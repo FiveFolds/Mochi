@@ -1,3 +1,4 @@
+import {debugWebConfig,DebugWebTransport} from './transports/web.js';
 import {ownerId} from './owner-id.js';
 import {redactCredentials} from './credentials.js';
 import './http-dispatcher.js';
@@ -79,6 +80,8 @@ const batches=new ReplyBatches(config.debounceMs,config.maxInputChars,async(mess
  }finally{failure.close();stopTyping?.();}
 },message=>history.add(chatKey(message),{role:'user',sender:message.sender,senderId:message.senderId,id:message.id,credentialEligible:message.credentialEligible===true,text:message.text,at:message.timestamp},message),error=>logger.error({err:errorType(error)},'reply failed'));
 registerTelegram(transports);
+const webConfig=debugWebConfig();
+if(webConfig)transports.set('web',new DebugWebTransport(webConfig));
 registerWhatsApp(transports,process.env,event=>logger.error({event},'WhatsApp operator intervention event'));
 registerDiscord(transports);
 const interrupted=takeInterruptedJobs();

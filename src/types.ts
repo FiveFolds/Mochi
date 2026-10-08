@@ -7,7 +7,7 @@ export interface MediaInput {
 }
 
 export interface IncomingMessage {
-  transport: 'telegram' | 'whatsapp' | 'discord';
+  transport: 'telegram' | 'whatsapp' | 'discord' | 'web';
   addressed?: boolean;
   /** Adapter-only verified canonical owner identity, not message-supplied. */
   authenticatedOwner?: boolean;

@@ -30,6 +30,7 @@ export function withoutWorkerOnly<T extends Record<string, unknown>>(tools: T): 
 export function canWork(incoming: IncomingMessage, authorized = (id: string) => sandboxes.authorized(id)): boolean {
   if(localDMOwner(incoming))return !!incoming.senderId&&authorized(incoming.senderId);
   if(incoming.transport==='discord')return Boolean((discordDMOwner(incoming)||internalVoiceOwner(incoming))&&incoming.senderId&&authorized(incoming.senderId));
+  if(incoming.transport==='web')return Boolean(incoming.authenticatedOwner && !incoming.isGroup && incoming.senderId && incoming.chatId===incoming.senderId && authorized(incoming.senderId));
   return incoming.transport === 'telegram' && Boolean(incoming.senderId && (incoming.isGroup || incoming.chatId === incoming.senderId) && allowed(config.telegramAllowed, incoming.chatId) && authorized(incoming.senderId));
 }
 
