@@ -41,4 +41,4 @@ docker compose up -d --build
 
 You can also clone from [Forgejo](https://git.operator.dev/operator/Mochi).
 
-See [the detailed guide](docs/DETAILS.md) for settings, boxes, disk limits, security and deployment notes. The [environment template](.env.example) lists available settings. When upgrading, keep existing data and database versions intact.
+See [the detailed guide](docs/DETAILS.md) for settings, boxes, disk limits, security and deployment notes. The [environment template](.env.example) groups all settings. Customize the name, prompt and personality there; mount prompt files under /app/config. Provider URLs and chat/worker models are configurable. See the [environment reference](docs/DETAILS.md#environment-reference) for precedence and defaults. When upgrading, keep existing data and database versions intact.
