@@ -84,7 +84,7 @@ export class SandboxManager {
   private lastUsed = new Map<string, number>();
   private readonly prefix: string;
   private readonly guards: EgressGuards;
-  constructor(private readonly settings: Settings = config.sandbox, docker?: Docker, private readonly workspaceCheck = checkWorkspace) {
+  constructor(private readonly settings: Settings = config.sandbox, docker?: Docker, private readonly workspaceCheck = checkWorkspace, private readonly clock = Date.now) {
     this.docker = docker ?? new Docker({ socketPath: settings.socketPath, timeout: 15000 });
     this.coreDocker = docker ?? new Docker({ socketPath: settings.coreSocketPath, timeout: 15000 });
     this.prefix = `kamakura-${settings.instance}`;
@@ -97,15 +97,15 @@ export class SandboxManager {
   private async serial<T>(userId: string, operation: () => Promise<T>, touchActivity = true): Promise<T> {
     const previous = this.queues.get(userId) ?? Promise.resolve();
     const task = previous.catch(() => undefined).then(async () => {
-      if (touchActivity) this.lastUsed.set(userId, Date.now());
+      if (touchActivity) this.lastUsed.set(userId, this.clock());
       try { return await operation(); }
-      finally { if (touchActivity) this.lastUsed.set(userId, Date.now()); }
+      finally { if (touchActivity) this.lastUsed.set(userId, this.clock()); }
     });
     this.queues.set(userId, task);
     try { return await task; } finally { if (this.queues.get(userId) === task) this.queues.delete(userId); }
   }
   private fingerprint(userId: string, guardIdentity: string): string {
-    const { allowed: _allowed, ...settings } = this.settings;
+    const { allowed: _allowed, idleMs: _idleMs, ...settings } = this.settings;
     return createHash('sha256').update('sandbox-runtime-v7-root-desktop-nnp').update(guardIdentity).update(JSON.stringify(rootPolicy())).update(JSON.stringify(settings)).digest('hex');
   }
   private async container(userId: string): Promise<Docker.Container> {
@@ -132,29 +132,45 @@ export class SandboxManager {
         try {
           const info = await existing.inspect();
           if (info.Config.Labels?.['kamakura.sandbox'] !== this.settings.instance || info.Config.Labels?.['kamakura.owner'] !== userId) throw new Error('Sandbox name collision');
-          await existing.remove({ force: true });
+          if(info.State.Paused) await existing.unpause();
+          if(info.State.Running) await existing.stop();
+          throw new Error('Existing owner box retained; security change needs operator reconciliation');
         } catch (error) { if ((error as { statusCode?: number }).statusCode !== 404) throw error; }
       };
       const guard = await this.guards.ready(userId, coreIps, removeOwner);
       const guardInfo = await guard.container.inspect();
       const guardId = guardInfo.Id;
       const guardNamespace = guard.namespace;
+      const verifiedNamespace = async (container: Docker.Container) => {
+        try { return await this.processNetworkNamespace(container) === guardNamespace; }
+        catch { return false; }
+      };
       const fingerprint = this.fingerprint(userId, guard.identity);
+      const {allowed: _allowed, ...legacySettings} = this.settings;
+      const legacyFingerprint = (identity:string, idleMs:number) => createHash('sha256').update('sandbox-runtime-v7-root-desktop-nnp').update(identity).update(JSON.stringify(rootPolicy())).update(JSON.stringify({...legacySettings,idleMs})).digest('hex');
+      const accepted = new Set([fingerprint,
+        legacyFingerprint(guard.identity, this.settings.idleMs),
+        legacyFingerprint(guard.identity, 1800000),
+        ...(guard.legacyIdentity ? [legacyFingerprint(guard.legacyIdentity,this.settings.idleMs),legacyFingerprint(guard.legacyIdentity,1800000)] : [])]);
       // A rebuilt tag must not leave old containers without current helpers.
       const image = await this.docker.getImage(this.settings.image).inspect();
       try {
         const info = await existing.inspect();
         if (info.Config.Labels?.['kamakura.sandbox'] !== this.settings.instance || info.Config.Labels?.['kamakura.owner'] !== userId) throw new Error('Sandbox name collision');
-        if (info.Image === image.Id && info.Config.Labels?.['kamakura.config'] === fingerprint && info.HostConfig.NetworkMode === `container:${guardId}` && info.Mounts?.some(m => m.Type === 'bind' && m.Source === workspace && m.Destination === '/work')) {
+        if (info.Image === image.Id && accepted.has(info.Config.Labels?.['kamakura.config'] ?? '') && info.HostConfig.NetworkMode === `container:${guardId}` && info.Mounts?.some(m => m.Type === 'bind' && m.Source === workspace && m.Destination === '/work')) {
           if (info.State.Paused) {
             await existing.unpause();
-            if (await this.processNetworkNamespace(existing) === guardNamespace) return existing;
+            info.State.Paused = false; info.State.Running = true;
+            if (await verifiedNamespace(existing)) return existing;
           } else if (!info.State.Running) {
             await existing.start();
-            if (await this.processNetworkNamespace(existing) === guardNamespace) return existing;
-          } else if (await this.processNetworkNamespace(existing) === guardNamespace) return existing;
+            info.State.Running = true;
+            if (await verifiedNamespace(existing)) return existing;
+          } else if (await verifiedNamespace(existing)) return existing;
         }
-        await existing.remove({ force: true });
+        if(info.State.Paused) await existing.unpause();
+        if(info.State.Running) await existing.stop();
+        throw new Error('Existing owner box retained; image, policy or namespace mismatch');
       } catch (error) { if ((error as { statusCode?: number }).statusCode !== 404) throw error; }
       // Image must be prebuilt/pulled by the operator, never selected by the model.
       await this.docker.getImage(this.settings.image).inspect();
@@ -165,8 +181,8 @@ export class SandboxManager {
       opts.Labels!['kamakura.quota'] = checked.hard ? 'loopback-ext4' : 'soft';
       const container = await this.docker.createContainer(opts);
       await container.start();
-      if (await this.processNetworkNamespace(container) !== guardNamespace) {
-        await container.remove({ force: true });
+      if (!await verifiedNamespace(container)) {
+        await container.stop();
         throw new Error('Owner did not join the verified firewall namespace');
       }
       return container;
@@ -216,7 +232,7 @@ export class SandboxManager {
     if (!this.authorized(userId)) throw new Error('This Telegram user is not authorized to run commands');
     if (!command.trim() || command.length > 8000 || command.includes('\0')) throw new Error('Command must be 1-8000 characters without NUL');
     return this.serial(userId, async () => {
-      this.lastUsed.set(userId, Date.now());
+      this.lastUsed.set(userId, this.clock());
       const container = await this.container(userId);
       try {
         if (this.settings.allowSoftQuota) {
@@ -227,11 +243,11 @@ export class SandboxManager {
         }
         const result = await this.execute(container, command);
         return { ...result, workspace: '/work', diskLimit: this.settings.disk, quota: this.settings.allowSoftQuota ? 'soft fallback enabled; can exceed limit on unmounted directories' : 'hard, fixed-size ext4 filesystem' };
-      } finally { this.lastUsed.set(userId, Date.now()); }
+      } finally { this.lastUsed.set(userId, this.clock()); }
     });
   }
   async changedWorkspaceFiles(userId:string,started:number):Promise<string[]>{
-    if(!this.authorized(userId)||!Number.isSafeInteger(started)||Date.now()-started>120000)return [];
+    if(!this.authorized(userId)||!Number.isSafeInteger(started)||this.clock()-started>120000)return [];
     return this.serial(userId,async()=>{
       const container=await this.container(userId),info=await container.inspect();
       if(info.Config.Labels?.['kamakura.owner']!==userId)throw new Error('Workspace owner mismatch');
@@ -301,7 +317,7 @@ print(json.dumps(files))
   async inspectVideo(userId: string, url: string, limits: VideoLimits, upload?:{id:string;sha256:string;bytes:number}) {
     if (!this.authorized(userId)) throw new Error('Video owner is not authorized');
     return this.serial(userId, async () => {
-      this.lastUsed.set(userId, Date.now());
+      this.lastUsed.set(userId, this.clock());
       const container = await this.container(userId);
       // Never copy arbitrary paths or mount credentials. Only helper-generated bounded JSON.
       const bounded = {...limits, timeout: Math.min(limits.timeout, Math.max(3, Math.floor(this.settings.commandMs/1000)-2))};
@@ -313,7 +329,7 @@ print(json.dumps(files))
         if(result.timedOut||result.truncated||result.exitCode!==0)throw new Error('Video helper unavailable or exceeded limits');
         if(instagramPostURI(url))instagramHelperError(result.output);
         return videoArtifacts(result.output,instagramPostURI(url)&&bounded.overview?{...bounded,overview:false}:bounded);
-      } finally {this.lastUsed.set(userId,Date.now());}
+      } finally {this.lastUsed.set(userId,this.clock());}
     });
   }
   async nativeVideoMetadata(userId:string,url:string):Promise<number> {return (await this.nativeVideoPublisherMetadata(userId,url)).duration;}
@@ -360,7 +376,7 @@ print(json.dumps(files))
     if (!this.authorized(userId)) throw new Error('This Telegram user is not authorized for computer use');
     if (!code.trim() || code.length > 8000 || code.includes('\0')) throw new Error('Code must be 1-8000 characters without NUL');
     return this.serial(userId, async () => {
-      this.lastUsed.set(userId, Date.now());
+      this.lastUsed.set(userId, this.clock());
       const container = await this.container(userId);
       try {
         const request = Buffer.from(JSON.stringify({ code })).toString('base64');
@@ -372,13 +388,13 @@ print(json.dumps(files))
         const response = parsed as { text?: unknown; images?: unknown };
         if (typeof response.text !== 'string' || !Array.isArray(response.images) || response.images.length > 2 || response.images.some(i => typeof i !== 'string' || i.length > 3 * 1024 * 1024 || !/^[A-Za-z0-9+/]*={0,2}$/.test(i))) throw new Error('Invalid desktop output');
         return { text: response.text.slice(0, this.settings.maxOutput), images: response.images as string[] };
-      } finally { this.lastUsed.set(userId, Date.now()); }
+      } finally { this.lastUsed.set(userId, this.clock()); }
     });
   }
   async desktopTarget(userId: string): Promise<{ url: string; authorization: string; containerId: string }> {
     if (!this.authorized(userId)) throw new Error('Desktop owner is not authorized');
     return this.serial(userId, async () => {
-      this.lastUsed.set(userId, Date.now());
+      this.lastUsed.set(userId, this.clock());
       const container = await this.container(userId);
       const info = await container.inspect();
       const mode = info.HostConfig.NetworkMode;
@@ -403,26 +419,21 @@ print(json.dumps(files))
     for (const item of containers) {
       const user = item.Labels['kamakura.owner'];
       if (!user || this.queues.has(user)) continue;
-      const last = this.lastUsed.get(user) ?? Date.now();
-      if (!this.lastUsed.has(user)) this.lastUsed.set(user, last);
-      if (this.authorized(user) && (this.settings.idleMs === 0 || Date.now() - last < this.settings.idleMs)) continue;
-      // Lock again to prevent cleanup racing a just-started command.
-      await this.serial(user, async () => {
-        if (this.authorized(user) && (this.settings.idleMs === 0 || Date.now() - (this.lastUsed.get(user) ?? 0) < this.settings.idleMs)) return;
-        const container = this.docker.getContainer(item.Id);
-        const info = await container.inspect();
-        if (info.Config.Labels?.['kamakura.sandbox'] !== this.settings.instance || info.Config.Labels?.['kamakura.owner'] !== user) return;
-        if (this.authorized(user)) {
-          // Docker pause freezes processes and retains their memory; the next request unpauses this same box.
-          if (info.State.Running && !info.State.Paused) await container.pause();
-          return;
-        }
-        await container.remove({ force: true });
-        await this.guards.remove(user);
-        this.lastUsed.delete(user);
-      }, false);
+      const now=this.clock(), stored=this.lastUsed.get(user);
+      // Unknown and future timestamps start a fresh bounded inactivity window.
+      if(stored===undefined || stored>now){this.lastUsed.set(user,now);continue;}
+      if(this.authorized(user)&&(this.settings.idleMs===0||now-stored<this.settings.idleMs))continue;
+      await this.serial(user,async()=>{
+        const idle=()=>!this.authorized(user)||(this.settings.idleMs!==0&&this.clock()-Math.min(this.clock(),this.lastUsed.get(user)??this.clock())>=this.settings.idleMs);
+        if(!idle())return;
+        const container=this.docker.getContainer(item.Id);
+        const info=await container.inspect();
+        if(info.Config.Labels?.['kamakura.sandbox']!==this.settings.instance||info.Config.Labels?.['kamakura.owner']!==user||!idle())return;
+        // Keep this exact container, root, workspace and firewall provider.
+        if(info.State.Paused)await container.unpause();
+        if(info.State.Running&&idle())await container.stop();
+      },false);
     }
-    // Authorized owner boxes are suspended, not removed. Their bind-mounted workspace survives all restarts.
   }
   stop(): void { clearInterval(this.timer); }
 }

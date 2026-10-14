@@ -35,6 +35,8 @@ done
 exec dbus-run-session -- bash -c '
   # Tailscale userspace networking needs no TUN device or NET_ADMIN. Keep its
   # login/node state in /work so it survives container and image replacement.
+  tailscale_daemon=""
+  if command -v tailscaled >/dev/null 2>&1; then
   mkdir -p /run/tailscale /work/.local/state/tailscale
   tailscaled --tun=userspace-networking \
     --statedir=/work/.local/state/tailscale \
@@ -48,6 +50,7 @@ exec dbus-run-session -- bash -c '
     if ! kill -0 "$tailscale_daemon" 2>/dev/null; then break; fi
     sleep 0.1
   done
+  fi
   xfce4-session &
   desktop=$!
   # Own-box X11 session only. No host endpoint, no approvals bypass or recording.

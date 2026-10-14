@@ -91,7 +91,7 @@ export class EgressGuards {
     }
     return Object.values(info.NetworkSettings.Networks ?? {}).flatMap(n => [n.IPAddress, n.GlobalIPv6Address]).filter(x => Boolean(x));
   }
-  async ready(user: string, coreIps: string[], removeOwner: () => Promise<void>): Promise<{ container: Docker.Container; identity: string; namespace: string }> {
+  async ready(user: string, coreIps: string[], removeOwner: () => Promise<void>): Promise<{ container: Docker.Container; identity: string; namespace: string; legacyIdentity: string }> {
     const name = `kamakura-${this.instance}-egress-u${user}`;
     const image = await this.docker.getImage(this.image).inspect();
     const options = guardOptions(name, this.image, this.instance, user, coreIps, deniedAddresses());
@@ -111,9 +111,13 @@ export class EgressGuards {
           // Reuse the same provider container after Docker/host restarts. The
           // guard's entrypoint reinstalls rules before this confirms the live
           // namespace, so the existing owner root layer remains attached.
-          if (!info.State.Running) await guard.start();
-          const proof = policyProof(await guardCommand(this.docker, guard, info.State.Running ? 'check' : 'install'));
-          return { container: guard, identity: `${info.Id}:${proof.identity}`, namespace: proof.namespace };
+          const wasRunning = info.State.Running;
+          if (!wasRunning) await guard.start();
+          if (!wasRunning) await guardCommand(this.docker, guard, 'install');
+          const raw = await guardCommand(this.docker, guard, 'check');
+          const proof = policyProof(raw);
+          const started = (await guard.inspect()).State.StartedAt;
+          return { container: guard, identity: `${info.Id}:${proof.identity}`, namespace: proof.namespace, legacyIdentity: info.Id + ':' + started + ':' + raw };
         } catch (error) { await invalidateOwner(); throw error; }
       }
       // Owner must be removed before its network provider is replaced.
@@ -127,9 +131,10 @@ export class EgressGuards {
     try {
       await guard.start();
       await guardCommand(this.docker, guard, 'install');
-      const proof = policyProof(await guardCommand(this.docker, guard, 'check'));
+      const raw = await guardCommand(this.docker, guard, 'check');
+      const proof = policyProof(raw);
       const info = await guard.inspect();
-      return { container: guard, identity: `${info.Id}:${proof.identity}`, namespace: proof.namespace };
+      return { container: guard, identity: `${info.Id}:${proof.identity}`, namespace: proof.namespace, legacyIdentity: info.Id + ':' + info.State.StartedAt + ':' + raw };
     } catch (error) { await guard.remove({ force: true }).catch(() => undefined); throw error; }
   }
   async remove(user: string): Promise<void> {

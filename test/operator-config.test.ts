@@ -11,7 +11,7 @@ function probe(env: Record<string,string>, body: string) {
 const inspect = "const {config}=await import('./src/config.ts');const {personaPrompt}=await import('./src/persona.ts');const {chatStyle,recentChatStyle}=await import('./src/chat-style.ts');console.log(JSON.stringify({name:config.botName,prompt:personaPrompt(),style:chatStyle(2),recent:recentChatStyle([]),mode:config.chatStyleMode,worker:config.workerModel,summary:config.summaryModel,learning:config.learningModel,review:config.reviewModel,base:config.provider.baseUrl}));";
 test('operator defaults retain persona, style and no inherited model defaults',()=>{
  const r=probe({},inspect);assert.equal(r.status,0,r.stderr);const v=JSON.parse(r.stdout);
- assert.equal(v.name,'Nino Nakano');assert.match(v.prompt,/You are Nino Nakano, an AI portrayal of Nino Nakano/);assert.equal(v.mode,'default');assert.match(v.style,/not an echo/);assert.equal(v.worker,'');
+ assert.equal(v.name,'Kamakura');assert.match(v.prompt,/You are Kamakura/);assert.equal(v.mode,'default');assert.match(v.style,/not an echo/);assert.equal(v.worker,'');
 });
 test('inline prompt overrides missing files and custom identity does not inherit fixed style',()=>{
  const r=probe({SYSTEM_PROMPT:'You are {{BOT_NAME}}, a formal archivist.',SYSTEM_PROMPT_PATH:'/missing',PERSONA_PATH:'/missing',BOT_NAME:'Archive',BOT_PERSONALITY:'Use complete sentences.',OPENAI_MODEL:'chat',OPENAI_WORKER_MODEL:'worker',OPENAI_SUMMARY_MODEL:'summary',OPENAI_LEARNING_MODEL:'learn',OPENAI_REVIEW_MODEL:'review',OPENAI_BASE_URL:'https://provider.example/v1'},inspect);

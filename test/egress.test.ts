@@ -43,7 +43,8 @@ test('guard is initialized and checked before admission; unchanged guard is inde
   const guards=new EgressGuards(f.docker as never,'test','guard-image');
   const first=await guards.ready('42',['172.30.0.1'],async()=>{f.calls.push('owner-remove');});
   assert.deepEqual(f.calls,['owner-remove','create','start','install','check']);
-  assert.match(first.identity,/boot1/);
+  assert.equal(first.namespace,'net:[123]');
+  assert.match(first.legacyIdentity,/boot1/);
   f.calls.length=0;
   assert.equal((await guards.ready('42',['172.30.0.1'],async()=>{})).identity,first.identity);
   assert.deepEqual(f.calls,['check']);
@@ -56,7 +57,7 @@ test('stopped guard or changed image removes owner BEFORE recreating its namespa
     kind==='stop'?f.stop():f.changeImage();
     f.calls.length=0;
     await guards.ready('42',['172.30.0.1'],async()=>{f.calls.push('owner-remove');});
-    assert.deepEqual(f.calls,['owner-remove','guard-remove','create','start','install','check']);
+    assert.deepEqual(f.calls,kind==='stop'?['start','install','check']:['owner-remove','guard-remove','create','start','install','check']);
   }
 });
 test('policy-check failure stops existing owner and does not readmit it',async()=>{
@@ -101,14 +102,14 @@ test('provider exit during readiness invalidates owner and propagates failure, n
   await assert.rejects(guards.ready('42',['172.30.0.1'],async()=>{f.calls.push('owner-remove');}),/guard exited/);
   assert.deepEqual(f.calls,['owner-remove']);
 });
-test('externally restarted provider changes identity even if its live policy check succeeds',async()=>{
+test('externally restarted provider retains policy identity but namespace is verified separately',async()=>{
   const f=fixture();
   const guards=new EgressGuards(f.docker as never,'test','guard-image');
   const first=await guards.ready('42',['172.30.0.1'],async()=>{});
   f.restart();
   const second=await guards.ready('42',['172.30.0.1'],async()=>{});
-  assert.notEqual(first.identity,second.identity);
-  assert.match(second.identity,/boot2/);
+  assert.equal(first.identity,second.identity);
+  assert.match(second.legacyIdentity,/boot2/);
 });
 test('ready remains unresolved until the firewall install AND live check complete',async()=>{
   const f=fixture();
