@@ -82,6 +82,24 @@ export class SandboxManager {
   private creation: Promise<unknown> = Promise.resolve();
   private timer?: NodeJS.Timeout;
   private lastUsed = new Map<string, number>();
+  private work = new Map<string, number>();
+  private generation = new Map<string, number>();
+  private lifecycleEpoch = 0;
+  /** Authenticated work lease spans queued model/worker activity between tools. */
+  retainWork(userId: string): () => void {
+    if (!this.authorized(userId)) return () => {};
+    this.generation.set(userId,(this.generation.get(userId)??0)+1);
+    this.work.set(userId,(this.work.get(userId)??0)+1);
+    this.lastUsed.set(userId,this.clock());
+    let released=false;
+    return () => {
+      if(released)return;released=true;
+      const count=(this.work.get(userId)??1)-1;
+      if(count>0)this.work.set(userId,count);else this.work.delete(userId);
+      this.lastUsed.set(userId,this.clock());
+      this.generation.set(userId,(this.generation.get(userId)??0)+1);
+    };
+  }
   private readonly prefix: string;
   private readonly guards: EgressGuards;
   constructor(private readonly settings: Settings = config.sandbox, docker?: Docker, private readonly workspaceCheck = checkWorkspace, private readonly clock = Date.now) {
@@ -95,6 +113,7 @@ export class SandboxManager {
     return ownerId(userId) && this.settings.allowed.has(userId);
   }
   private async serial<T>(userId: string, operation: () => Promise<T>, touchActivity = true): Promise<T> {
+    if(touchActivity)this.generation.set(userId,(this.generation.get(userId)??0)+1);
     const previous = this.queues.get(userId) ?? Promise.resolve();
     const task = previous.catch(() => undefined).then(async () => {
       if (touchActivity) this.lastUsed.set(userId, this.clock());
@@ -105,7 +124,7 @@ export class SandboxManager {
     try { return await task; } finally { if (this.queues.get(userId) === task) this.queues.delete(userId); }
   }
   private fingerprint(userId: string, guardIdentity: string): string {
-    const { allowed: _allowed, idleMs: _idleMs, ...settings } = this.settings;
+    const { allowed: _allowed, idleMs: _idleMs, stopIdleMs: _stopIdleMs, ...settings } = this.settings;
     return createHash('sha256').update('sandbox-runtime-v7-root-desktop-nnp').update(guardIdentity).update(JSON.stringify(rootPolicy())).update(JSON.stringify(settings)).digest('hex');
   }
   private async container(userId: string): Promise<Docker.Container> {
@@ -132,7 +151,6 @@ export class SandboxManager {
         try {
           const info = await existing.inspect();
           if (info.Config.Labels?.['kamakura.sandbox'] !== this.settings.instance || info.Config.Labels?.['kamakura.owner'] !== userId) throw new Error('Sandbox name collision');
-          if(info.State.Paused) await existing.unpause();
           if(info.State.Running) await existing.stop();
           throw new Error('Existing owner box retained; security change needs operator reconciliation');
         } catch (error) { if ((error as { statusCode?: number }).statusCode !== 404) throw error; }
@@ -146,7 +164,7 @@ export class SandboxManager {
         catch { return false; }
       };
       const fingerprint = this.fingerprint(userId, guard.identity);
-      const {allowed: _allowed, ...legacySettings} = this.settings;
+      const {allowed: _allowed, stopIdleMs: _stopIdleMs, ...legacySettings} = this.settings;
       const legacyFingerprint = (identity:string, idleMs:number) => createHash('sha256').update('sandbox-runtime-v7-root-desktop-nnp').update(identity).update(JSON.stringify(rootPolicy())).update(JSON.stringify({...legacySettings,idleMs})).digest('hex');
       const accepted = new Set([fingerprint,
         legacyFingerprint(guard.identity, this.settings.idleMs),
@@ -415,26 +433,41 @@ print(json.dumps(files))
     void this.cleanup().catch(error => logger.warn({ err: errorType(error) }, 'sandbox cleanup failed'));
   }
   async cleanup(): Promise<void> {
-    const containers = await this.docker.listContainers({ all: true, filters: JSON.stringify({ label: [`kamakura.sandbox=${this.settings.instance}`] }) });
-    for (const item of containers) {
-      const user = item.Labels['kamakura.owner'];
-      if (!user || this.queues.has(user)) continue;
-      const now=this.clock(), stored=this.lastUsed.get(user);
-      // Unknown and future timestamps start a fresh bounded inactivity window.
-      if(stored===undefined || stored>now){this.lastUsed.set(user,now);continue;}
-      if(this.authorized(user)&&(this.settings.idleMs===0||now-stored<this.settings.idleMs))continue;
+    const epoch=this.lifecycleEpoch;
+    const containers=await this.docker.listContainers({all:true,filters:JSON.stringify({label:[`kamakura.sandbox=${this.settings.instance}`]})});
+    if(epoch!==this.lifecycleEpoch)return;
+    for(const item of containers){
+      const user=item.Labels['kamakura.owner'];
+      if(!user||this.queues.has(user)||this.work.has(user))continue;
+      const now=this.clock(),stored=this.lastUsed.get(user);
+      if(stored===undefined||stored>now){this.lastUsed.set(user,now);continue;}
+      const expectedGeneration=this.generation.get(user)??0;
+      const stage=(): 'stop'|'pause'|undefined => {
+        if(epoch!==this.lifecycleEpoch||this.work.has(user)||(this.generation.get(user)??0)!==expectedGeneration)return;
+        const elapsed=Math.max(0,this.clock()-(this.lastUsed.get(user)??this.clock()));
+        if(!this.authorized(user)||(this.settings.stopIdleMs>0&&elapsed>=this.settings.stopIdleMs))return 'stop';
+        if(this.settings.idleMs>0&&elapsed>=this.settings.idleMs)return 'pause';
+      };
+      if(!stage())continue;
       await this.serial(user,async()=>{
-        const idle=()=>!this.authorized(user)||(this.settings.idleMs!==0&&this.clock()-Math.min(this.clock(),this.lastUsed.get(user)??this.clock())>=this.settings.idleMs);
-        if(!idle())return;
+        if(!stage())return;
         const container=this.docker.getContainer(item.Id);
-        const info=await container.inspect();
-        if(info.Config.Labels?.['kamakura.sandbox']!==this.settings.instance||info.Config.Labels?.['kamakura.owner']!==user||!idle())return;
-        // Keep this exact container, root, workspace and firewall provider.
-        if(info.State.Paused)await container.unpause();
-        if(info.State.Running&&idle())await container.stop();
+        let info=await container.inspect();
+        const owned=()=>info.Id===item.Id&&info.Config.Labels?.['kamakura.sandbox']===this.settings.instance&&info.Config.Labels?.['kamakura.owner']===user;
+        const action=stage();
+        if(!owned()||!action)return;
+        if(action==='stop'){
+          if(!info.State.Running)return;
+          // Docker can stop a paused container directly. Never unpause from a timer.
+          await container.stop();
+          info=await container.inspect();
+          if(!owned()||info.State.Running||info.State.Paused)throw new Error('Idle stop did not leave the owned container stopped');
+        }else if(info.State.Running&&!info.State.Paused){
+          await container.pause();
+        }
       },false);
     }
   }
-  stop(): void { clearInterval(this.timer); }
+  stop(): void { this.lifecycleEpoch++; clearInterval(this.timer); }
 }
 export const sandboxes = new SandboxManager();

@@ -47,7 +47,7 @@ test('changed image, mount, or config fails closed and retains stopped owner',as
  }
 });
 test('previous label migrates only for independently verified identical policy, changing idle alone is safe',async()=>{
- const f=fixture();const {allowed:_allowed,...legacySettings}=f.settings;
+ const f=fixture();const {allowed:_allowed,stopIdleMs:_stopIdleMs,...legacySettings}=f.settings;
  f.info.Config.Labels['kamakura.config']=createHash('sha256').update('sandbox-runtime-v7-root-desktop-nnp').update('legacy-policy').update(JSON.stringify(rootPolicy())).update(JSON.stringify({...legacySettings,idleMs:1800000})).digest('hex');
  assert.equal(await f.internal.container('42'),f.box);
  assert.deepEqual(f.calls,['network','verified-policy','start-original','namespace-check']);

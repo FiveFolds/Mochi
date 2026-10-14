@@ -1,3 +1,4 @@
+import {sandboxes} from './sandbox.js';
 import {cacheIncoming} from './cost-cache.js';
 import {habitLocalTools} from './habit-runtime.js';
 import {actionSafetyInstruction} from './action-safety.js';
@@ -76,7 +77,11 @@ export function startWorkers(deliver: (job: WorkJob, text: string) => Promise<vo
   if (jobs) throw new Error('Workers already initialized');
   jobs = new BackgroundJobs(runWorker, deliver, canWork,
     { concurrency: config.workerConcurrency, timeoutMs: config.workerTimeoutMs },
-    error => logger.error({ err: errorType(error) }, 'worker delivery failed'), activity);
+    error => logger.error({ err: errorType(error) }, 'worker delivery failed'), incoming => {
+      const release=sandboxes.retainWork(incoming.senderId!);
+      const stopActivity=activity?.(incoming);
+      return ()=>{try{stopActivity?.();}finally{release();}};
+    });
 }
 export function stopWorkers(): void { jobs?.stop(); }
 export function workerTool(incoming: IncomingMessage) {
@@ -101,4 +106,4 @@ export function workerTool(incoming: IncomingMessage) {
   }) };
 }
 
-export function runWorker(...args:Parameters<typeof runWorkerUncached>):ReturnType<typeof runWorkerUncached> {return cacheIncoming(args[0].incoming,'worker',()=>runWorkerUncached(...args));}
+export function runWorker(...args:Parameters<typeof runWorkerUncached>):ReturnType<typeof runWorkerUncached> {const release=canWork(args[0].incoming)?sandboxes.retainWork(args[0].incoming.senderId!):()=>{};try{return cacheIncoming(args[0].incoming,'worker',()=>runWorkerUncached(...args)).finally(release);}catch(error){release();throw error;}}

@@ -1,3 +1,4 @@
+import {sandboxes} from './sandbox.js';
 import {cacheIncoming} from './cost-cache.js';
 import {habitLocalTools} from './habit-runtime.js';
 import {historyLabel} from './owner-history.js';
@@ -198,4 +199,4 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   return finalResultText(redactCredentials(result.text + (missing.length ? `\n${missing.join('\n')}` : '')), Boolean(conversation));
 }
 
-export function think(...args:Parameters<typeof thinkUncached>):ReturnType<typeof thinkUncached> {return cacheIncoming(args[1],'chat',()=>thinkUncached(...args));}
+export function think(...args:Parameters<typeof thinkUncached>):ReturnType<typeof thinkUncached> {const release=canWork(args[1])?sandboxes.retainWork(args[1].senderId!):()=>{}; try{return cacheIncoming(args[1],'chat',()=>thinkUncached(...args)).finally(release);}catch(error){release();throw error;}}

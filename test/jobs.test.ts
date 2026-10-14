@@ -63,3 +63,12 @@ test('authorization revoked after start prevents execution and delivery', async 
   jobs.start(incoming(), 'task'); permitted = false; await jobs.drain();
   assert.equal(ran, false);
 });
+
+test('worker activity lease starts synchronously before queued runner and releases on failure',async()=>{
+ let held=0,ran=false;
+ const jobs=new BackgroundJobs(async()=>{ran=true;assert.equal(held,1);throw Error('fixture');},async()=>{},authorize,{concurrency:1,timeoutMs:100},()=>{},()=>{
+  held++;return()=>{held--;};
+ });
+ jobs.start(incoming(),'task');assert.equal(held,1);assert.equal(ran,false);
+ await jobs.drain();assert.equal(held,0);
+});

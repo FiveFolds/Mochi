@@ -48,8 +48,8 @@ export class BackgroundJobs {
       await this.deliver(job, text.trim());
       return { sent: true };
     };
+    const stopActivity = this.activity(job.incoming);
     entry.done = new Promise<void>(resolve => setImmediate(resolve)).then(async () => {
-      const stopActivity = this.activity(job.incoming);
       const timer = setTimeout(() => controller.abort(), this.settings.timeoutMs);
       let text: string;
       try {
