@@ -13,7 +13,7 @@ export class DangerousConfirmations {
   const serialized=JSON.stringify(args);
   const preview=exactLocalActionPreview('shell',args),id=randomUUID();
   const digest=createHash('sha256').update(JSON.stringify({owner:s.owner,transport:s.transport,chat:s.chat,action,args})).digest('hex');
-  const text=['Dangerous sandbox action confirmation',action,preview,'Request '+digest,'/confirm '+id,'/cancel '+id].join('\n');
+  const text=['External action confirmation',action,preview,'Request '+digest,'/confirm '+id,'/cancel '+id].join('\n');
   if(outgoingText(text)!==text||Buffer.byteLength(text)>1900)throw new Error('Exact confirmation cannot fit one message');
   await new Promise<void>((resolve,reject)=>{
    let timer:ReturnType<typeof setTimeout>;
@@ -29,7 +29,7 @@ export class DangerousConfirmations {
  }
  eligible(message:IncomingMessage){
   const s=localDMScope(message);if(!s)return [];
-  return [...this.pending].filter(([,p])=>p.expires>Date.now()&&p.owner===s.owner&&p.chat===s.chat&&p.transport===s.transport&&p.account===s.account&&p.current()).map(([id])=>({id,description:'sandbox action'}));
+  return [...this.pending].filter(([,p])=>p.expires>Date.now()&&p.owner===s.owner&&p.chat===s.chat&&p.transport===s.transport&&p.account===s.account&&p.current()).map(([id])=>({id,description:'external action'}));
  }
  settle(message:IncomingMessage,id:string,allow:boolean):boolean{
   if(!this.eligible(message).some(p=>p.id===id))return false;
