@@ -63,7 +63,7 @@ export function guardOptions(name: string, image: string, instance: string, user
       Tmpfs: { '/run': 'rw,noexec,nosuid,nodev,size=1m', '/tmp': 'rw,noexec,nosuid,nodev,size=1m' },
       // Reinstall the firewall after Docker restarts; owners remain stopped
       // until the manager verifies the live policy and starts them on demand.
-      RestartPolicy: { Name: 'unless-stopped' }, Init: true,
+      RestartPolicy: { Name: 'no' }, Init: true,
       LogConfig: { Type: 'local', Config: { 'max-size': '1m', 'max-file': '1', compress: 'false' } },
     },
   };

@@ -13,8 +13,9 @@ const settings = { ...config.sandbox, allowed: new Set(['42']), instance: 'test'
 function attachGuards(manager: SandboxManager) {
   (manager as unknown as {guards: unknown}).guards = {
     network: async () => ['172.30.0.1'],
-    ready: async () => ({container: {inspect: async () => ({Id: 'a'.repeat(64)})}, identity: 'verified'}),
+    ready: async () => ({container: {inspect: async () => ({Id: 'a'.repeat(64)})}, identity: 'verified', namespace: 'net:[123]'}),
   };
+  (manager as any).processNetworkNamespace = async () => 'net:[123]';
   return manager;
 }
 function mock(hard: boolean, missing = false) {

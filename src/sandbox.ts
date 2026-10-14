@@ -186,7 +186,6 @@ export class SandboxManager {
             if (await verifiedNamespace(existing)) return existing;
           } else if (await verifiedNamespace(existing)) return existing;
         }
-        if(info.State.Paused) await existing.unpause();
         if(info.State.Running) await existing.stop();
         throw new Error('Existing owner box retained; image, policy or namespace mismatch');
       } catch (error) { if ((error as { statusCode?: number }).statusCode !== 404) throw error; }
