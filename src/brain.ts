@@ -14,7 +14,7 @@ import { replyLengthHint, reviewChatReply } from './reply-review.js';
 import { turnWork } from './turn-work.js';
 import { currentTimeContext, messageTimestamp, ownerTimeZone } from './time-context.js';
 import { runtimeCapabilities } from './runtime-capabilities.js';
-import { chatTools, type ChatDelivery } from './chat-tools.js';
+import { chatTools, type ChatDelivery, type ChatFallbackDelivery } from './chat-tools.js';
 import type { HistoryStore } from './history.js';
 import { recentMedia } from './recent-media.js';
 import { taskProgress } from './task-progress.js';
@@ -39,6 +39,12 @@ import {ownerFactKey} from './owner-context.js';
 import { chatKey, type IncomingMessage } from './types.js';
 
 const persona = personaPrompt();
+const deepseekProvider = (() => {
+  try { return new URL(config.provider.baseUrl).hostname === 'api.deepseek.com' && config.model.startsWith('deepseek-'); }
+  catch { return false; }
+})();
+const deepseekThinking = deepseekProvider && config.reasoningEffort !== 'none';
+const requiredToolChoice = deepseekThinking ? 'auto' as const : 'required' as const;
 export const facts = new FactsStore(join(config.dataDir, 'facts'));
 export const reminders = new Reminders(join(config.dataDir, 'reminders.sqlite'));
 export function asksAboutHistory(text:string):boolean {
@@ -72,8 +78,9 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   const casual = chatCompletion();
   const progress = taskProgress(announce ? async text=>{work.progress();await announce(text);} : undefined,()=>sentIntent,conversation?.delivery.current);
   let searchedHistory=false;
+  let deliverFallback:ChatFallbackDelivery|undefined;
   const historyQuestion=Boolean(conversation&&asksAboutHistory(incoming.text));
-  const messaging=conversation?chatTools(incoming,conversation.history,conversation.delivery,history,(text,purpose,finishTurn)=>{sentIntent=true;work.sent(text,purpose);casual.delivered(purpose,finishTurn);},()=>{searchedHistory=true;work.attempted();},()=>work.canEnd(),config.replyReview.enabled?(text,messages,signal)=>reviewChatReply(text,incoming.text,messages,signal):undefined):{};
+  const messaging=conversation?chatTools(incoming,conversation.history,conversation.delivery,history,(text,purpose,finishTurn)=>{sentIntent=true;work.sent(text,purpose);casual.delivered(purpose,finishTurn);},()=>{searchedHistory=true;work.attempted();},()=>work.canEnd(),config.replyReview.enabled?(text,messages,signal)=>reviewChatReply(text,incoming.text,messages,signal):undefined,deliver=>{deliverFallback=deliver;}):{};
   const availableWork = workTools(incoming);
   const newURLs=canWork(incoming)&&Object.hasOwn(availableWork,'inspect_video_url')?newVideoURLs(incoming.text):[];
   const videoGate=videoRequestGate(newURLs.length===1?newURLs:[],Object.hasOwn(availableWork,'watch_video')?'watch_video':'inspect_video_url');
@@ -176,8 +183,8 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
     allowSystemInMessages: true,
     prepareStep: ({ messages: stepMessages }) => ({
       ...(useFast?{model:timedModel(turnModel),activeTools:[...casualTools].filter(name=>name!=='react'||config.reactions)}:{}),
-      ...(conversation ? {toolChoice:'required' as const} : {}),
-      ...(historyQuestion&&!searchedHistory ? {activeTools:['search_history'],toolChoice:{type:'tool' as const,toolName:'search_history'}} : conversation && work.pending ? {activeTools:[...Object.keys(availableWork),...Object.keys(availableWorkers),...(config.webSearch?['web_search']:[]),'search_history',...(!work.needsWork?['send_message','send_voice']:[])].filter(name=>name !== 'send_voice'||Boolean(conversation?.delivery.voice)),toolChoice:'required' as const} : {}),
+      ...(conversation ? {toolChoice:requiredToolChoice} : {}),
+      ...(historyQuestion&&!searchedHistory ? {activeTools:['search_history'],toolChoice:deepseekThinking?'auto' as const:{type:'tool' as const,toolName:'search_history'}} : conversation && work.pending ? {activeTools:[...Object.keys(availableWork),...Object.keys(availableWorkers),...(config.webSearch?['web_search']:[]),'search_history',...(!work.needsWork?['send_message','send_voice']:[])].filter(name=>name !== 'send_voice'||Boolean(conversation?.delivery.voice)),toolChoice:requiredToolChoice} : {}),
       ...videoGate.step(),
       messages: [
       ...stepMessages.filter(message => !(message.role === 'system' && typeof message.content === 'string' && (message.content === turnInstructions || message.content.startsWith(turnInstructions + '\n')))),
@@ -186,7 +193,7 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
     stopWhen: [isStepCount(config.chatMaxSteps), ()=>casual.canStop(work.pending), ({steps}:{steps:import('ai').StepResult<ToolSet>[]})=>!work.pending&&steps.at(-1)!.toolResults.some(result=>result.toolName==='end_turn'&&(result.output as {finished?:boolean})?.finished===true)],
     maxOutputTokens: config.maxOutputTokens,
     abortSignal: conversation?.signal?AbortSignal.any([conversation.signal,AbortSignal.timeout(config.timeoutMs)]):AbortSignal.timeout(config.timeoutMs),
-    providerOptions: { openai: { store: false, reasoningEffort: config.reasoningEffort, textVerbosity: 'low' } },
+    providerOptions: { openai: { store: false, reasoningEffort: config.reasoningEffort, ...(deepseekProvider?{forceReasoning:true}:{}), textVerbosity: 'low' } },
     maxRetries: useFast?0:2,
   }, config.chatContextTokens, {scope:summaryScope('chat',key,owner),model:()=>modelFor('summary')});
   promptBuilt(promptStart);
@@ -194,6 +201,9 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
     if(!toolStarted&&!options.abortSignal.aborted&&unsupportedVision(error)&&messages.some(message=>message.role==='user'&&Array.isArray(message.content)&&message.content.some(part=>(part.type==='image'||part.type==='file'&&part.mediaType.startsWith('image/')))))return generateText<ToolSet>({...options,messages:withoutImages(options.messages),maxRetries:0});
     throw error;
   }).finally(() => learning.finish());
+  const deliveryToolUsed=result.steps.some(step=>step.toolCalls.some(call=>['send_message','send_voice','react','end_turn'].includes(call.toolName)));
+  const finalStepText=result.steps.at(-1)?.text.trim()??'';
+  if(deepseekThinking&&conversation&&!deliveryToolUsed&&finalStepText)await deliverFallback?.(finalStepText,options.messages,options.abortSignal);
   const urls = [...new Set(result.sources.filter(s => s.sourceType === 'url').map(s => s.url))].slice(0, 3);
   const missing = urls.filter(url => !result.text.includes(url));
   return finalResultText(redactCredentials(result.text + (missing.length ? `\n${missing.join('\n')}` : '')), Boolean(conversation));
