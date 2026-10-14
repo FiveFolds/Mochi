@@ -54,6 +54,12 @@ RUN test "$SANDBOX_DISTRO" = fedora || { echo 'Unsupported or mismatched SANDBOX
 ENV DEBIAN_FRONTEND=noninteractive PLAYWRIGHT_BROWSERS_PATH=/opt/playwright
 COPY deploy/install-sandbox.sh /tmp/install-sandbox.sh
 RUN bash /tmp/install-sandbox.sh && rm /tmp/install-sandbox.sh
+# Official signed Tailscale RPM repository. The sandbox runs tailscaled in
+# userspace networking mode; it has no TUN device or NET_ADMIN capability.
+RUN curl --fail --location --retry 3 https://pkgs.tailscale.com/stable/fedora/tailscale.repo -o /etc/yum.repos.d/tailscale.repo \
+    && dnf install -y tailscale \
+    && tailscale version \
+    && dnf clean all
 COPY --from=sandbox-binaries /opt/cua-driver /opt/cua-driver
 COPY --from=sandbox-binaries /usr/local/bin/cloudflared /usr/local/bin/cloudflared
 RUN ln -s /opt/cua-driver/cua-driver /usr/local/bin/cua-driver \

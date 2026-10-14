@@ -147,7 +147,7 @@ test('approved voice base fits startup budget without replacing the text persona
  const f=await fixture();try{
   const {readFile}=await import('node:fs/promises');
   const index=await readFile(new URL('../src/index.ts',import.meta.url),'utf8');
-  assert.match(index,/instructions:'You are Kama, a sleepy shrine cat\./);
+  assert.match(index,/You are Nino Nakano, a 26-year-old fictional character portrayed by an AI/);
   const before=await readFile(new URL('../persona.md',import.meta.url),'utf8');
   await f.hello();
   f.send({type:'ready',self,username:'offline.cat'});await new Promise(r=>setTimeout(r,10));

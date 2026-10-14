@@ -94,9 +94,13 @@ export class SandboxManager {
     // Wildcards are deliberately not accepted for arbitrary shell execution.
     return ownerId(userId) && this.settings.allowed.has(userId);
   }
-  private async serial<T>(userId: string, operation: () => Promise<T>): Promise<T> {
+  private async serial<T>(userId: string, operation: () => Promise<T>, touchActivity = true): Promise<T> {
     const previous = this.queues.get(userId) ?? Promise.resolve();
-    const task = previous.catch(() => undefined).then(operation);
+    const task = previous.catch(() => undefined).then(async () => {
+      if (touchActivity) this.lastUsed.set(userId, Date.now());
+      try { return await operation(); }
+      finally { if (touchActivity) this.lastUsed.set(userId, Date.now()); }
+    });
     this.queues.set(userId, task);
     try { return await task; } finally { if (this.queues.get(userId) === task) this.queues.delete(userId); }
   }
@@ -132,7 +136,9 @@ export class SandboxManager {
         } catch (error) { if ((error as { statusCode?: number }).statusCode !== 404) throw error; }
       };
       const guard = await this.guards.ready(userId, coreIps, removeOwner);
-      const guardId = (await guard.container.inspect()).Id;
+      const guardInfo = await guard.container.inspect();
+      const guardId = guardInfo.Id;
+      const guardNamespace = guard.namespace;
       const fingerprint = this.fingerprint(userId, guard.identity);
       // A rebuilt tag must not leave old containers without current helpers.
       const image = await this.docker.getImage(this.settings.image).inspect();
@@ -140,8 +146,13 @@ export class SandboxManager {
         const info = await existing.inspect();
         if (info.Config.Labels?.['kamakura.sandbox'] !== this.settings.instance || info.Config.Labels?.['kamakura.owner'] !== userId) throw new Error('Sandbox name collision');
         if (info.Image === image.Id && info.Config.Labels?.['kamakura.config'] === fingerprint && info.HostConfig.NetworkMode === `container:${guardId}` && info.Mounts?.some(m => m.Type === 'bind' && m.Source === workspace && m.Destination === '/work')) {
-          if (!info.State.Running) await existing.start();
-          return existing;
+          if (info.State.Paused) {
+            await existing.unpause();
+            if (await this.processNetworkNamespace(existing) === guardNamespace) return existing;
+          } else if (!info.State.Running) {
+            await existing.start();
+            if (await this.processNetworkNamespace(existing) === guardNamespace) return existing;
+          } else if (await this.processNetworkNamespace(existing) === guardNamespace) return existing;
         }
         await existing.remove({ force: true });
       } catch (error) { if ((error as { statusCode?: number }).statusCode !== 404) throw error; }
@@ -154,10 +165,21 @@ export class SandboxManager {
       opts.Labels!['kamakura.quota'] = checked.hard ? 'loopback-ext4' : 'soft';
       const container = await this.docker.createContainer(opts);
       await container.start();
+      if (await this.processNetworkNamespace(container) !== guardNamespace) {
+        await container.remove({ force: true });
+        throw new Error('Owner did not join the verified firewall namespace');
+      }
       return container;
     });
     this.creation = create;
     return create;
+  }
+  private async processNetworkNamespace(container: Docker.Container): Promise<string | undefined> {
+    const result = await this.execute(container, '', 128,
+      ['python3', '-I', '-c', 'import os; print(os.readlink("/proc/self/ns/net"))'], 3000);
+    if (result.exitCode !== 0 || result.timedOut || result.truncated) return undefined;
+    const namespace = result.output.trim();
+    return /^net:\[\d+\]$/.test(namespace) ? namespace : undefined;
   }
   private async execute(container: Docker.Container, command: string, maxOutput = this.settings.maxOutput, argv?: string[], commandMs = this.settings.commandMs): Promise<{ output: string; exitCode: number | null; timedOut: boolean; truncated: boolean }> {
     const exec = await container.exec({ Cmd: ['timeout', '--signal=TERM', '--kill-after=2s', `${Math.ceil(commandMs / 1000)}s`, ...(argv ?? ['bash', '-lc', command])],
@@ -383,16 +405,24 @@ print(json.dumps(files))
       if (!user || this.queues.has(user)) continue;
       const last = this.lastUsed.get(user) ?? Date.now();
       if (!this.lastUsed.has(user)) this.lastUsed.set(user, last);
-      if (this.authorized(user) && Date.now() - last < this.settings.idleMs) continue;
+      if (this.authorized(user) && (this.settings.idleMs === 0 || Date.now() - last < this.settings.idleMs)) continue;
       // Lock again to prevent cleanup racing a just-started command.
       await this.serial(user, async () => {
-        if (this.authorized(user) && Date.now() - (this.lastUsed.get(user) ?? 0) < this.settings.idleMs) return;
-        await this.docker.getContainer(item.Id).remove({ force: true });
+        if (this.authorized(user) && (this.settings.idleMs === 0 || Date.now() - (this.lastUsed.get(user) ?? 0) < this.settings.idleMs)) return;
+        const container = this.docker.getContainer(item.Id);
+        const info = await container.inspect();
+        if (info.Config.Labels?.['kamakura.sandbox'] !== this.settings.instance || info.Config.Labels?.['kamakura.owner'] !== user) return;
+        if (this.authorized(user)) {
+          // Docker pause freezes processes and retains their memory; the next request unpauses this same box.
+          if (info.State.Running && !info.State.Paused) await container.pause();
+          return;
+        }
+        await container.remove({ force: true });
         await this.guards.remove(user);
         this.lastUsed.delete(user);
-      });
+      }, false);
     }
-    // Bind-mounted workspace directories survive idle cleanup and restarts.
+    // Authorized owner boxes are suspended, not removed. Their bind-mounted workspace survives all restarts.
   }
   stop(): void { clearInterval(this.timer); }
 }

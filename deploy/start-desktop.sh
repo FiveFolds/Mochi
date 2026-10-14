@@ -33,6 +33,21 @@ for i in {1..100}; do
   sleep 0.1
 done
 exec dbus-run-session -- bash -c '
+  # Tailscale userspace networking needs no TUN device or NET_ADMIN. Keep its
+  # login/node state in /work so it survives container and image replacement.
+  mkdir -p /run/tailscale /work/.local/state/tailscale
+  tailscaled --tun=userspace-networking \
+    --statedir=/work/.local/state/tailscale \
+    --socket=/run/tailscale/tailscaled.sock \
+    --socks5-server=127.0.0.1:1055 \
+    --outbound-http-proxy-listen=127.0.0.1:1055 \
+    >/tmp/kamakura-tailscaled.log 2>&1 &
+  tailscale_daemon=$!
+  for i in {1..30}; do
+    if test -S /run/tailscale/tailscaled.sock; then break; fi
+    if ! kill -0 "$tailscale_daemon" 2>/dev/null; then break; fi
+    sleep 0.1
+  done
   xfce4-session &
   desktop=$!
   # Own-box X11 session only. No host endpoint, no approvals bypass or recording.
@@ -56,6 +71,6 @@ exec dbus-run-session -- bash -c '
   websockify --web=/usr/share/novnc --web-auth --auth-plugin=BasicHTTPAuth --auth-source="kamakura:$KAMAKURA_DESKTOP_PASSWORD" 6080 127.0.0.1:5900 >/tmp/kamakura-websockify.log 2>&1 &
   proxy=$!
   pids="$desktop $cua $worker $vnc $proxy"
-  trap "kill $pids 2>/dev/null || true" EXIT TERM INT
+  trap "kill $pids $tailscale_daemon 2>/dev/null || true" EXIT TERM INT
   wait -n $pids
 '

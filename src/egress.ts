@@ -45,6 +45,10 @@ export async function guardCommand(docker: Docker, container: Docker.Container, 
   if (!/^[a-f0-9]{64}$/.test(proof.policy) || !/^net:\[\d+\]$/.test(proof.namespace)) throw new Error('Invalid egress guard proof');
   return text;
 }
+function policyProof(proof: string): { identity: string; namespace: string } {
+  const value = JSON.parse(proof) as { policy: string; namespace: string };
+  return { identity: value.policy, namespace: value.namespace };
+}
 export function guardOptions(name: string, image: string, instance: string, user: string, coreIps: string[], denied: string[]): Docker.ContainerCreateOptions {
   if ([...coreIps, ...denied].some(x => !isIP(x))) throw new Error('Invalid egress address');
   return {
@@ -57,7 +61,9 @@ export function guardOptions(name: string, image: string, instance: string, user
       Mounts: [], Devices: [], DeviceRequests: [], PidsLimit: 16,
       Memory: 64 * 1024 * 1024, MemorySwap: 64 * 1024 * 1024, NanoCpus: 100000000,
       Tmpfs: { '/run': 'rw,noexec,nosuid,nodev,size=1m', '/tmp': 'rw,noexec,nosuid,nodev,size=1m' },
-      RestartPolicy: { Name: 'no' }, Init: true,
+      // Reinstall the firewall after Docker restarts; owners remain stopped
+      // until the manager verifies the live policy and starts them on demand.
+      RestartPolicy: { Name: 'unless-stopped' }, Init: true,
       LogConfig: { Type: 'local', Config: { 'max-size': '1m', 'max-file': '1', compress: 'false' } },
     },
   };
@@ -85,7 +91,7 @@ export class EgressGuards {
     }
     return Object.values(info.NetworkSettings.Networks ?? {}).flatMap(n => [n.IPAddress, n.GlobalIPv6Address]).filter(x => Boolean(x));
   }
-  async ready(user: string, coreIps: string[], removeOwner: () => Promise<void>): Promise<{ container: Docker.Container; identity: string }> {
+  async ready(user: string, coreIps: string[], removeOwner: () => Promise<void>): Promise<{ container: Docker.Container; identity: string; namespace: string }> {
     const name = `kamakura-${this.instance}-egress-u${user}`;
     const image = await this.docker.getImage(this.image).inspect();
     const options = guardOptions(name, this.image, this.instance, user, coreIps, deniedAddresses());
@@ -99,11 +105,15 @@ export class EgressGuards {
     try {
       const info = await guard.inspect();
       if (info.Config.Labels?.['kamakura.egress'] !== this.instance || info.Config.Labels?.['kamakura.owner'] !== user) throw new Error('Egress guard name collision');
-      if (info.State.Running && info.Image === image.Id && info.Config.Labels?.['kamakura.config'] === fingerprint &&
+      if (info.Image === image.Id && info.Config.Labels?.['kamakura.config'] === fingerprint &&
           info.HostConfig.NetworkMode === networkName(this.instance)) {
         try {
-          const proof = await guardCommand(this.docker, guard, 'check');
-          return { container: guard, identity: info.Id + ':' + info.State.StartedAt + ':' + proof };
+          // Reuse the same provider container after Docker/host restarts. The
+          // guard's entrypoint reinstalls rules before this confirms the live
+          // namespace, so the existing owner root layer remains attached.
+          if (!info.State.Running) await guard.start();
+          const proof = policyProof(await guardCommand(this.docker, guard, info.State.Running ? 'check' : 'install'));
+          return { container: guard, identity: `${info.Id}:${proof.identity}`, namespace: proof.namespace };
         } catch (error) { await invalidateOwner(); throw error; }
       }
       // Owner must be removed before its network provider is replaced.
@@ -117,9 +127,9 @@ export class EgressGuards {
     try {
       await guard.start();
       await guardCommand(this.docker, guard, 'install');
-      const proof = await guardCommand(this.docker, guard, 'check');
+      const proof = policyProof(await guardCommand(this.docker, guard, 'check'));
       const info = await guard.inspect();
-      return { container: guard, identity: info.Id + ':' + info.State.StartedAt + ':' + proof };
+      return { container: guard, identity: `${info.Id}:${proof.identity}`, namespace: proof.namespace };
     } catch (error) { await guard.remove({ force: true }).catch(() => undefined); throw error; }
   }
   async remove(user: string): Promise<void> {
