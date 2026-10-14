@@ -19,6 +19,15 @@ export class LocalDMControl {
    try{await s.send(text);}catch{this.routes.delete(n.approvalId);throw new Error('Approval delivery failed');}
   }};
  }
+ eligible(message:IncomingMessage,devices:LocalDevices|undefined){
+  const s=localDMScope(message);if(!s||!devices)return [];
+  this.prune();return [...this.routes].filter(([id,r])=>r.owner===s.owner&&r.chat===s.chat&&r.transport===s.transport&&r.account===s.account&&r.current()&&devices.eligibleApproval(s.owner,id,r.scope)).map(([id])=>({id,description:'local device action'}));
+ }
+ async settle(message:IncomingMessage,devices:LocalDevices|undefined,id:string,allow:boolean):Promise<boolean>{
+  const s=localDMScope(message);if(!s||!devices||!this.eligible(message,devices).some(r=>r.id===id))return false;
+  const route=this.routes.get(id)!;this.routes.delete(id);
+  return devices.approve(s.owner,id,allow,route.scope);
+ }
  async handle(message:IncomingMessage,devices:LocalDevices|undefined):Promise<boolean>{
   if(!['telegram','discord','whatsapp'].includes(message.transport))return false;
   const command=/^\/(pair|devices|revoke|approve|deny)(?:\s+(.*))?$/i.exec(message.text.trim());

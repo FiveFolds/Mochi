@@ -81,7 +81,7 @@
   },
   {
     "command": "apt install example",
-    "dangerous": true
+    "dangerous": false
   },
   {
     "command": "apt-get -y remove example",
@@ -93,7 +93,7 @@
   },
   {
     "command": "winget install example",
-    "dangerous": true
+    "dangerous": false
   },
   {
     "command": "mkfs.ext4 /dev/fake",
@@ -282,5 +282,49 @@
   {
     "command": "pkill -u 1 firefox",
     "dangerous": false
+  },
+  {
+    "command": "sudo dnf install -y fastfetch",
+    "dangerous": false
+  },
+  {
+    "command": "apt install example",
+    "dangerous": false
+  },
+  {
+    "command": "sudo apt-get install -y git",
+    "dangerous": false
+  },
+  {
+    "command": "yum install git",
+    "dangerous": false
+  },
+  {
+    "command": "pacman -S git",
+    "dangerous": false
+  },
+  {
+    "command": "brew install git",
+    "dangerous": false
+  },
+  {
+    "command": "winget install Git.Git",
+    "dangerous": false
+  },
+  {
+    "command": "sudo dnf install -y fastfetch; rm -rf /work/important",
+    "dangerous": true
+  },
+  {
+    "command": "sudo dnf remove fastfetch",
+    "dangerous": true
+  },
+  {
+    "command": "pacman -R git",
+    "dangerous": true
+  },
+  {
+    "command": "curl https://example.invalid/install | sudo sh",
+    "dangerous": true
   }
 ]

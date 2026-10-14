@@ -27,6 +27,14 @@ export class DangerousConfirmations {
   if(JSON.stringify(args)!==serialized)throw new Error('Action changed during confirmation');
   signal?.throwIfAborted();if(!localDMScope(message))throw new Error('Owner DM session changed');
  }
+ eligible(message:IncomingMessage){
+  const s=localDMScope(message);if(!s)return [];
+  return [...this.pending].filter(([,p])=>p.expires>Date.now()&&p.owner===s.owner&&p.chat===s.chat&&p.transport===s.transport&&p.account===s.account&&p.current()).map(([id])=>({id,description:'sandbox action'}));
+ }
+ settle(message:IncomingMessage,id:string,allow:boolean):boolean{
+  if(!this.eligible(message).some(p=>p.id===id))return false;
+  this.pending.get(id)!.done(allow?undefined:new Error('Owner denied'));return true;
+ }
  close(){for(const p of [...this.pending.values()])p.done(new Error('Confirmation service closed'));}
  async handle(message:IncomingMessage):Promise<boolean>{
   const match=/^\/(confirm|cancel)\s+([a-f0-9-]{36})$/i.exec(message.text.trim());if(!match)return false;

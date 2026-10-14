@@ -114,3 +114,37 @@ test('batching carries only authenticated capabilities and drops them if any com
  batches.receive(first);batches.receive(second);await wait();assert(result);assert.equal(!!localDMOwner(result),!untrusted);batches.stop();
  }}finally{config.sandbox.allowed.delete(owner);}
 });
+
+test('unified bare consent counts real cloud plus CLI pending actions, ignores stale entries and routes exactly once',async()=>{
+ const {DangerousConfirmations}=await import('../src/dangerous-confirmations.js');
+ const {handleConfirmation}=await import('../src/confirmation-router.js');
+ config.sandbox.allowed.add(owner);
+ const cloud=new DangerousConfirmations(2000),control=new LocalDMControl(),service=new LocalDevices({dataDir:'/unused',store:new Store(),authorized:o=>o===owner,approvalTtlMs:2000,requestTtlMs:3000});
+ const server=service.createServer();server.listen(0,'127.0.0.1');await once(server,'listening');const addr=server.address();assert(addr&&typeof addr!=='string');
+ const pair=await service.issuePairCode(owner),device=await service.pair(pair.code,'fixture','linux');
+ const ws=new WebSocket('ws://127.0.0.1:'+addr.port+'/local-devices/connect',{headers:{Authorization:'Bearer '+device.token}});await once(ws,'open');
+ const received:any[]=[];ws.on('message',data=>{const m=JSON.parse(data.toString());if(m.type==='request')received.push(m)});
+ ws.send(JSON.stringify({type:'hello',version:2}));ws.send(JSON.stringify({type:'pause',paused:false}));await wait();
+ const out:string[]=[];const command=(s:string)=>trusted(s,'discord',()=>true,out);
+ try{
+ for(const allow of [true,false]){
+ const pending=service.execute(owner,device.deviceId,'shell',{command:'rm -rf /work/fixture'},undefined,control.approvalContext(command('task')));
+ const result=allow?pending:assert.rejects(pending,/denied/);await wait();
+ await handleConfirmation(command(allow?'/confirm':'/cancel'),service,cloud,control);await wait();
+ if(allow){assert.equal(received.length,1);ws.send(JSON.stringify({type:'result',id:received.pop().id,ok:true,result:'done'}));assert.equal(await result,'done')}else await result;
+ await handleConfirmation(command('/confirm'),service,cloud,control);assert.match(out.at(-1)!,/No pending/);
+ }
+ const cli=service.execute(owner,device.deviceId,'shell',{command:'rm -rf /work/fixture'},undefined,control.approvalContext(command('task'))),cliDenied=assert.rejects(cli,/denied/);
+ const cp=cloud.require(command('task'),'run_command',{command:'rm -rf /work/cloud'}),cloudDenied=assert.rejects(cp,/denied/);await wait();
+ await handleConfirmation(command('/confirm'),service,cloud,control);assert.match(out.at(-1)!,/More than one/);assert.equal(received.length,0);
+ assert.equal(control.eligible(command('task'),service).length,1);assert.equal(cloud.eligible(command('task')).length,1);
+ await handleConfirmation(command('/cancel '+cloud.eligible(command('task'))[0]!.id),service,cloud,control);await cloudDenied;
+ await Promise.all([handleConfirmation(command('/cancel'),service,cloud,control),handleConfirmation(command('/confirm'),service,cloud,control)]);await cliDenied;assert.equal(received.length,0);
+ // Two CLI requests are ambiguous too; neither executes until selected.
+ const a=service.execute(owner,device.deviceId,'shell',{command:'rm -rf /work/a'},undefined,control.approvalContext(command('task'))),b=service.execute(owner,device.deviceId,'shell',{command:'rm -rf /work/b'},undefined,control.approvalContext(command('task')));
+ const rejected=Promise.all([assert.rejects(a),assert.rejects(b)]);await wait();
+ await handleConfirmation(command('/cancel'),service,cloud,control);assert.match(out.at(-1)!,/More than one/);
+ for(const row of control.eligible(command('task'),service))await handleConfirmation(command('/cancel '+row.id),service,cloud,control);
+ await rejected;assert.equal(received.length,0);
+ }finally{cloud.close();await service.close();config.sandbox.allowed.delete(owner)}
+});

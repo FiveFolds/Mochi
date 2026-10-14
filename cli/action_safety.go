@@ -11,8 +11,10 @@ var commandSplit = regexp.MustCompile(`(?:;|&&|\|\||\n|\|)`)
 var sudoPrefix = regexp.MustCompile(`^sudo\s+(?:-[\w]+\s+)*`)
 var shellPrefix = regexp.MustCompile(`^(?:ba)?sh\s+-c\s+['"]?`)
 var dangerStart = regexp.MustCompile(`(?i)^(?:mkfs(?:\.\w+)?|wipefs|shred|truncate|chmod|chown|usermod|userdel|passwd|iptables|ufw|setfacl|Set-ExecutionPolicy|sendmail|shutdown|reboot|poweroff|format|diskpart)\b`)
-var dangerRest = regexp.MustCompile(`(?i)^dd\s+[^\n]*\bof\s*=\s*/dev/|^(?:s?fdisk)\b[^\n]*(?:/dev/|--delete)|^mongosh\b[^\n]*(?:dropDatabase\s*\(|deleteMany\s*\(\s*\{\s*\}|drop\s*\()|^(?:apt(?:-get)?|dnf|yum|pacman|brew|winget|choco)\s+[^\n]*(?:install|remove|uninstall|purge)\b`)
+var dangerRest = regexp.MustCompile(`(?i)^dd\s+[^\n]*\bof\s*=\s*/dev/|^(?:s?fdisk)\b[^\n]*(?:/dev/|--delete)|^mongosh\b[^\n]*(?:dropDatabase\s*\(|deleteMany\s*\(\s*\{\s*\}|drop\s*\()|^(?:apt(?:-get)?|dnf|yum|pacman|brew|winget|choco)\s+[^\n]*(?:remove|uninstall|purge|autoremove)\b`)
 
+var pacmanRemove = regexp.MustCompile(`^pacman\s+[^\n]*-[^-]*R`)
+var pipeInstaller = regexp.MustCompile(`\|\s*(?:sudo\s+)?(?:ba)?sh\b`)
 var deleteStart = regexp.MustCompile(`(?i)^(?:rm|rmdir|del|erase|rd|Remove-Item)\b`)
 var shellToken = regexp.MustCompile(`"[^"]*"|'[^']*'|[^\s]+`)
 var recursiveFlag = regexp.MustCompile(`(?i)^--recursive$|^-[^-]*r|^/s$`)
@@ -48,7 +50,7 @@ func dangerousText(text string) bool {
 		if deleteStart.MatchString(s) && dangerousDelete(s) {
 			return true
 		}
-		if criticalKill(s) || dangerStart.MatchString(s) || dangerRest.MatchString(s) {
+		if criticalKill(s) || dangerStart.MatchString(s) || dangerRest.MatchString(s) || pacmanRemove.MatchString(s) || pipeInstaller.MatchString(text) {
 			return true
 		}
 	}

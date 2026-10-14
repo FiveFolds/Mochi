@@ -20,6 +20,6 @@ export function copyLocalDM(source:IncomingMessage,copy:IncomingMessage){
 export function removeLocalDM(message:IncomingMessage){scopes.delete(message);}
 export function consumeLocalCommand(message:IncomingMessage){
  const s=localDMScope(message);
- if(!s||consumed.has(s)||message.id!==s.id||message.text!==s.original||!Number.isFinite(s.at)||Date.now()-s.at>120000||s.at>Date.now()+30000)return;
+ if(!s||message.credentialEligible===false||message.replyContext||consumed.has(s)||message.id!==s.id||message.text!==s.original||!Number.isFinite(s.at)||Date.now()-s.at>120000||s.at>Date.now()+30000)return;
  consumed.add(s);return s;
 }
