@@ -21,7 +21,7 @@ import { taskProgress } from './task-progress.js';
 import { budgetOptions, summaryScope, markContextSource } from './context-budget.js';
 import { captureCredentials, redactCredentials } from './credentials.js';
 import { canWork } from './work-tools.js';
-import { modelFor, toolsFor } from './model-provider.js';
+import { modelFor, toolsFor, usesBuilder } from './model-provider.js';
 import { generateText, isStepCount, tool, type ModelMessage, type ToolSet } from 'ai';
 import { personaPrompt } from './persona.js';
 import { join } from 'node:path';
@@ -40,7 +40,7 @@ import { chatKey, type IncomingMessage } from './types.js';
 
 const persona = personaPrompt();
 const deepseekProvider = (() => {
-  try { return new URL(config.provider.baseUrl).hostname === 'api.deepseek.com' && config.model.startsWith('deepseek-'); }
+  try { return !usesBuilder('chat') && new URL(config.provider.baseUrl).hostname === 'api.deepseek.com' && config.model.startsWith('deepseek-'); }
   catch { return false; }
 })();
 const deepseekThinking = deepseekProvider && config.reasoningEffort !== 'none';
