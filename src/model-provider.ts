@@ -16,7 +16,7 @@ export function generationSettings(part:GenerationPart):ProviderSettings {
 export function isolatedProvider(settings:ProviderSettings,part?:GenerationPart){
  return createOpenAI({baseURL:settings.baseUrl,apiKey:settings.apiKey,fetch:cachedGenerationFetch(settings,part,providerFetch)});
 }
-export function modelFor(part:GenerationPart){if(usesBuilder(part))return builderModel(part,config.generation[part]);const settings=generationSettings(part);return isolatedProvider(settings,part).responses(settings.model);}
+export function modelFor(part:GenerationPart){if(usesBuilder(part))return builderModel(part,config.generation[part]);const settings=generationSettings(part);const provider=isolatedProvider(settings,part);return settings.apiStyle==='chat'?provider.chat(settings.model):provider.responses(settings.model);}
 export function toolsFor(part:GenerationPart){if(usesBuilder(part))throw new Error('Builder does not support OpenAI hosted tools');return isolatedProvider(generationSettings(part),part).tools;}
 
 export function contextLimitFor(part:GenerationPart,configured:number){return generationContext(config.generation[part],configured);}

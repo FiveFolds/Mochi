@@ -79,7 +79,8 @@ test('manager never creates an owner when external enforcement is unavailable',a
   let created=false;
   try {
     const docker={info:async()=>({}),getContainer:()=>({}),createContainer:async()=>{created=true;}};
-    const manager=new SandboxManager({...config.sandbox,rootView:undefined},docker as never,async()=>({path:'/work/42',hard:true}));
+    // Allowlisted owner, so the per-owner Tailscale port is assigned and the guard is what refuses.
+    const manager=new SandboxManager({...config.sandbox,rootView:undefined,allowed:new Set(['42'])},docker as never,async()=>({path:'/work/42',hard:true}));
     (manager as unknown as {guards:unknown}).guards={network:async()=>['172.30.0.1'],ready:async()=>{throw new Error('enforcement unavailable');}};
     await assert.rejects((manager as unknown as {container:(id:string)=>Promise<unknown>}).container('42'),/enforcement unavailable/);
     assert.equal(created,false);
