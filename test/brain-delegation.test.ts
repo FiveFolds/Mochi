@@ -30,7 +30,8 @@ test('chat delegates a task to a worker, ends after a short handoff, and the wor
   };
   let handoffs = 0;
   await think([], incoming, undefined, undefined, { history: {} as HistoryStore, onHandoff: () => { handoffs++; }, delivery: { current: () => true, send: async value => { chat.push(value); }, react: async () => {} } });
-  assert.ok(chatTools[0]!.includes('start_worker') && chatTools[0]!.includes('worker_status'), 'chat can delegate and check progress');
+  assert.ok(['start_worker','worker_status','recent_activity'].every(name=>chatTools[0]!.includes(name)), 'chat can delegate, check progress and recall finished work');
+  assert.match(chatInstructions,/offered, never restarted on its own/);
   for (const name of ['run_command', 'exec_py', 'read_file', 'write_file', 'web_fetch']) assert.ok(!chatTools[0]!.includes(name), `chat must not hold ${name}`);
   assert.ok(chatInstructions.includes('You coordinate and background workers execute'));
   assert.deepEqual(chat, ["on it, i'll work on that now"]);

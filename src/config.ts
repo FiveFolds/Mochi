@@ -107,7 +107,8 @@ export const config = {
   workerContextTokens: number('WORKER_CONTEXT_TOKENS', generation.worker.provider==='builder'?200000:256000, 4096, 2000000),
   workerEffort: parseReasoningEffort(process.env.OPENAI_WORKER_EFFORT ?? 'high', 'OPENAI_WORKER_EFFORT'),
   workerTimeoutMs: number('WORKER_TIMEOUT_MS', 600000, 1000, 1800000),
-  workerMaxOutputTokens: generationOutputConfig(generation.worker.provider,process.env.WORKER_MAX_OUTPUT_TOKENS,4096,512,16384,'WORKER_MAX_OUTPUT_TOKENS'),
+  // Reasoning models count thinking toward this per-step cap; a step that hits it ends the job without a result.
+  workerMaxOutputTokens: generationOutputConfig(generation.worker.provider,process.env.WORKER_MAX_OUTPUT_TOKENS,4096,512,65536,'WORKER_MAX_OUTPUT_TOKENS'),
   // Long delegated tasks (installs, downloads, multi-stage research) need many tool steps; WORKER_TIMEOUT_MS still bounds the job.
   workerMaxSteps: number('WORKER_MAX_STEPS', 24, 2, 200),
   workerConcurrency: number('WORKER_MAX_CONCURRENT', 2, 1, 10),

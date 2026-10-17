@@ -2,6 +2,7 @@ import {copyDiscordDM} from './discord-dm-context.js';
 import {ProviderConfigError} from './provider-settings.js';
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage } from './types.js';
+import type { ActivityEntry, ActivityOutcome } from './activity-log.js';
 
 export interface WorkJob {
   id: string; task: string; incoming: IncomingMessage;
@@ -9,11 +10,13 @@ export interface WorkJob {
   sendMessage?: (text: string) => Promise<{ sent: boolean }>;
   /** Content-free progress trail for status questions: tool names only. */
   report?: (step: { tools: string[] }) => void;
+  /** Runner-known outcomes the job runner cannot infer: hit the step cap, or nothing worth telling the owner. */
+  setOutcome?: (outcome: 'step-limited' | 'output-limited' | 'quiet') => void;
 }
-type ActiveJob = { id: string; owner: string; task: string; incoming: IncomingMessage; inbox: string[]; sent: number; startedAt: number; steps: number; recentTools: string[]; lastUpdate?: string; finished?: boolean; controller: AbortController; done: Promise<void> };
+type ActiveJob = { id: string; owner: string; task: string; incoming: IncomingMessage; inbox: string[]; sent: number; startedAt: number; steps: number; recentTools: string[]; lastUpdate?: string; finished?: boolean; abortReason?: 'timed out' | 'cancelled' | 'interrupted'; flagged?: 'step-limited' | 'output-limited' | 'quiet'; controller: AbortController; done: Promise<void> };
 type Runner = (job: WorkJob, signal: AbortSignal) => Promise<string>;
 type Deliver = (job: WorkJob, text: string) => Promise<void>;
-export interface JobSettings { concurrency: number; timeoutMs: number; perOwner?: number; ledger?: { add(entry: { id: string; transport: string; chat: string; owner: string; task: string; startedAt: number }): void; remove(id: string): void } }
+export interface JobSettings { concurrency: number; timeoutMs: number; perOwner?: number; activity?: { record(entry: ActivityEntry): void }; ledger?: { add(entry: { id: string; transport: string; chat: string; owner: string; task: string; startedAt: number }): void; remove(id: string): void } }
 export interface WorkerStatus { id: string; task: string; status: 'running' | 'stopping' | 'finished, delivering its result'; elapsedSeconds: number; steps: number; recentTools: string[]; lastUpdate?: string; pendingMessages: number }
 
 // Minimal in-process handoff. No unbounded queue; a few concurrent jobs per owner.
@@ -58,31 +61,38 @@ export class BackgroundJobs {
       await this.deliver(job, text.trim());
       return { sent: true };
     };
+    job.setOutcome = outcome => { entry.flagged = outcome; };
     job.report = ({ tools }) => {
       entry.steps++;
       if (tools.length) entry.recentTools = [...entry.recentTools, ...tools].slice(-6);
     };
     const stopActivity = this.activity(job.incoming);
     entry.done = new Promise<void>(resolve => setImmediate(resolve)).then(async () => {
-      const timer = setTimeout(() => controller.abort(), this.settings.timeoutMs);
+      const timer = setTimeout(() => { entry.abortReason ??= 'timed out'; controller.abort(); }, this.settings.timeoutMs);
       let text: string;
+      let outcome: ActivityOutcome = 'done';
       try {
         if (!this.authorize(job.incoming)) throw new Error('Authorization revoked');
         controller.signal.throwIfAborted();
         const result = await this.run(job, controller.signal);
         controller.signal.throwIfAborted();
         text = result.trim() || 'the worker finished without a written result.';
+        outcome = entry.flagged ?? 'done';
       } catch(error) {
         if(error instanceof ProviderConfigError)this.reportDeliveryFailure(error);
         // Never send provider/tool error bodies, which may contain secrets.
-        text = controller.signal.aborted ? 'the worker stopped before finishing. a command already running may still finish.' : 'the worker failed before finishing. some actions may already have completed.';
+        outcome = controller.signal.aborted ? entry.abortReason ?? 'cancelled' : 'failed';
+        text = outcome === 'timed out' ? 'the worker stopped at its time limit before finishing. a command already running may still finish.' : controller.signal.aborted ? 'the worker stopped before finishing. a command already running may still finish.' : 'the worker failed before finishing. some actions may already have completed.';
       } finally { clearTimeout(timer); entry.finished = true; }
       try {
         // Every transport gets the result or failure; a finished worker is never silent.
         if (!this.stopped && this.authorize(job.incoming)) await this.deliver(job, text.slice(0, 12000));
       } catch (error) { this.reportDeliveryFailure(error); }
       // A shutdown abort leaves the ledger entry so the next boot reports the interruption.
-      finally { stopActivity(); this.active.delete(job.id); if (!this.stopped) this.settings.ledger?.remove(job.id); }
+      finally {
+        stopActivity(); this.active.delete(job.id); if (!this.stopped) this.settings.ledger?.remove(job.id);
+        this.settings.activity?.record({ id: job.id, owner, transport: job.incoming.transport, chat: job.incoming.chatId, task: entry.task, startedAt: entry.startedAt, endedAt: Date.now(), outcome, steps: entry.steps, summary: outcome === 'interrupted' ? 'interrupted by a restart before finishing' : text });
+      }
     });
     return { id: job.id, status: 'started' };
   }
@@ -111,13 +121,15 @@ export class BackgroundJobs {
     return { queued: true };
   }
   cancel(incoming: IncomingMessage, id: string): { cancelled: boolean } {
-    this.owned(incoming, id).controller.abort();
+    const entry = this.owned(incoming, id);
+    entry.abortReason ??= 'cancelled';
+    entry.controller.abort();
     return { cancelled: true };
   }
 
   async drain(): Promise<void> { await Promise.all([...this.active.values()].map(entry => entry.done)); }
   stop(): void {
     this.stopped = true;
-    for (const entry of this.active.values()) entry.controller.abort();
+    for (const entry of this.active.values()) { entry.abortReason ??= 'interrupted'; entry.controller.abort(); }
   }
 }

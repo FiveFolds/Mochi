@@ -21,7 +21,7 @@ import {HistoryStore} from './history.js';
 import {errorType,logger} from './logger.js';
 import {chatKey,type Transport} from './types.js';
 import {sandboxes} from './sandbox.js';
-import {startWorkers,stopWorkers,takeInterruptedJobs} from './worker.js';
+import {startWorkers,stopWorkers,takeInterruptedJobs,activityLog} from './worker.js';
 import {interruptedNotice} from './job-ledger.js';
 import {ReplyBatches} from './batching.js';
 import {replyFailureGate,failureNotice} from './reply-failure.js';
@@ -65,6 +65,7 @@ registerTelegram(transports);
 registerWhatsApp(transports,process.env,event=>logger.error({event},'WhatsApp operator intervention event'));
 registerDiscord(transports);
 const interrupted=takeInterruptedJobs();
+for(const job of interrupted)activityLog.record({id:job.id,owner:job.owner,transport:job.transport,chat:job.chat,task:job.task,startedAt:job.startedAt,endedAt:Date.now(),outcome:'interrupted',summary:'interrupted by a restart before finishing'});
 startWorkers(async(job,text)=>{
  const transport=transports.get(job.incoming.transport);if(!transport)throw new Error('Worker transport unavailable');
  const cleaned=text.replace(/<react:[^>\n]*>|<skip>/gi,'').trim();const size=Math.max(config.maxReplyChars,1200);const messages=[];for(let i=0;i<cleaned.length;i+=size)messages.push(cleaned.slice(i,i+size));if(!messages.length)messages.push('the worker finished without a written result.');

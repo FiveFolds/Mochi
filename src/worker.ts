@@ -19,6 +19,7 @@ import { learnedContext, learningObserver } from './learning-runtime.js';
 import { chatStyle } from './chat-style.js';
 import { BackgroundJobs, type WorkJob } from './jobs.js';
 import { JobLedger, type LedgerEntry } from './job-ledger.js';
+import { ActivityLog } from './activity-log.js';
 import { join } from 'node:path';
 import { canWork, workTools } from './work-tools.js';
 import { errorType, logger } from './logger.js';
@@ -80,21 +81,26 @@ async function runWorkerUncached(job: WorkJob, signal: AbortSignal): Promise<str
   const urls = [...new Set(result.sources.filter(source => source.sourceType === 'url').map(source => source.url))].slice(0, 5);
   // Stopped by the step cap while still calling tools: the last text is a progress line, never the result.
   const stepLimited = result.steps.length >= config.workerMaxSteps && result.finishReason === 'tool-calls';
-  logger.info({ event: 'worker_finished', steps: result.steps.length, finishReason: result.finishReason, stepLimited }, 'Worker finished');
-  const text = stepLimited
-    ? `${result.text.trim() ? result.text.trim() + '\n\n' : ''}[stopped at the ${config.workerMaxSteps}-step limit before finishing. some steps may have completed. tell me to continue and I'll pick it up from here.]`
-    : result.text || 'the worker reached its token budget. check any partial work before retrying.';
+  // A step that ran past the output cap (thinking included) ends the loop mid-task with no usable text.
+  const outputLimited = result.finishReason === 'length';
+  logger.info({ event: 'worker_finished', steps: result.steps.length, finishReason: result.finishReason, stepLimited, outputLimited }, 'Worker finished');
+  if (stepLimited) job.setOutcome?.('step-limited'); else if (outputLimited) job.setOutcome?.('output-limited');
+  const unfinished = stepLimited ? `stopped at the ${config.workerMaxSteps}-step limit before finishing` : outputLimited ? `my last step ran past the ${config.workerMaxOutputTokens}-token output limit before finishing (step ${result.steps.length})` : '';
+  const text = unfinished
+    ? `${result.text.trim() ? result.text.trim() + '\n\n' : ''}[${unfinished}. some steps may have completed. tell me to continue and I'll pick it up from here.]`
+    : result.text || 'the worker finished without a written result.';
   return redactCredentials(text + urls.filter(url => !text.includes(url)).map(url => `\n${url}`).join(''));
 }
 
 let jobs: BackgroundJobs | undefined;
 const ledger = new JobLedger(join(config.dataDir, 'workers-active.json'));
+export const activityLog = new ActivityLog(join(config.dataDir, 'activity-log.json'));
 /** Workers the previous process left unfinished. Call before startWorkers. */
 export function takeInterruptedJobs(): LedgerEntry[] { return ledger.take(); }
 export function startWorkers(deliver: (job: WorkJob, text: string) => Promise<void>, activity?: (incoming: IncomingMessage) => (() => void)): void {
   if (jobs) throw new Error('Workers already initialized');
   jobs = new BackgroundJobs(runWorker, deliver, canWork,
-    { concurrency: config.workerConcurrency, timeoutMs: config.workerTimeoutMs, perOwner: config.workerPerOwner, ledger },
+    { concurrency: config.workerConcurrency, timeoutMs: config.workerTimeoutMs, perOwner: config.workerPerOwner, ledger, activity: activityLog },
     error => logger.error({ err: errorType(error) }, 'worker delivery failed'), incoming => {
       const release=sandboxes.retainWork(incoming.senderId!);
       const stopActivity=activity?.(incoming);
@@ -117,6 +123,15 @@ export function workerTool(incoming: IncomingMessage) {
     description: 'Send this owner\'s follow-up context to their running worker. Delivered between model steps. Cannot grant permission for new risky actions, change owners, or revive a finished job.',
     inputSchema: z.object({ id: z.string().uuid(), text: z.string().trim().min(1).max(2000) }),
     execute: async ({ id, text }) => jobs!.message(incoming, id, text),
+  }),
+  recent_activity: tool({
+    description: 'List this owner\'s recently finished background tasks in this chat, newest first: task, outcome (done, failed, timed out, step-limited, output-limited, cancelled, interrupted, quiet), minutes since it ended and a short result. Use it to answer what you have been doing, and before continuing or retrying earlier work so the new task builds on what already happened.',
+    inputSchema: z.object({ limit: z.number().int().min(1).max(20).default(10) }),
+    execute: async ({ limit }) => {
+      if (!canWork(incoming)) throw new Error('Background work requires an authenticated authorized owner and chat');
+      const now = Date.now();
+      return { tasks: activityLog.recent(incoming.senderId!, incoming.transport, incoming.chatId, limit).map(e => ({ task: e.task, outcome: e.outcome, endedMinutesAgo: Math.round((now - e.endedAt) / 60000), durationMinutes: Math.round((e.endedAt - e.startedAt) / 60000), steps: e.steps, result: e.summary })) };
+    },
   }),
   cancel_worker: tool({
     description: 'Cancel the current owner\'s worker by ID. Already-running shell commands may continue until their timeout.',
