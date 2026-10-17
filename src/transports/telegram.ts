@@ -146,6 +146,15 @@ export class TelegramTransport implements Transport {
       process.kill(process.pid, 'SIGTERM');
     });
   }
+  /** Private owner chat message for a scheduler-fired task. No credentials, learning or command consumption; revoked with the session. */
+  scheduledOwnerMessage(chatId: string, owner: string, text: string, id: string): IncomingMessage | undefined {
+    const session = this.localSession;
+    const active = () => this.localSession === session && config.telegramAllowed.has(chatId) && config.sandbox.allowed.has(owner);
+    if (chatId !== owner || !active()) return undefined;
+    const message: IncomingMessage = { transport: 'telegram', chatId, id, senderId: owner, sender: 'owner', text, isGroup: false, addressed: true, authenticatedOwner: true, credentialEligible: false, learningEligible: false, timestamp: Date.now() };
+    bindLocalDM(message, active, async t => { if (!active()) throw new Error('DM session expired'); await this.bot.api.sendMessage(chatId, t, { link_preview_options: { is_disabled: true } }); });
+    return message;
+  }
   async send(chatId: string, text: string, options?: {replyTo?:string}): Promise<void> {
     text = outgoingText(text);
     if (!text) return;

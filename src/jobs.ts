@@ -6,6 +6,8 @@ import type { ActivityEntry, ActivityOutcome } from './activity-log.js';
 
 export interface WorkJob {
   id: string; task: string; incoming: IncomingMessage;
+  /** Follow-up chain depth: 0 for owner-requested work, n for the nth scheduled follow-up. */
+  depth?: number;
   takeMessages?: () => string[];
   sendMessage?: (text: string) => Promise<{ sent: boolean }>;
   /** Content-free progress trail for status questions: tool names only. */
@@ -32,7 +34,7 @@ export class BackgroundJobs {
 
   private ownerJobs(owner: string): ActiveJob[] { return [...this.active.values()].filter(entry => entry.owner === owner); }
 
-  start(incoming: IncomingMessage, task: string): { id: string; status: 'started' } {
+  start(incoming: IncomingMessage, task: string, options: { depth?: number } = {}): { id: string; status: 'started' } {
     if (this.stopped) throw new Error('Workers are shutting down');
     if (!this.authorize(incoming)) throw new Error('Background work requires an authenticated authorized owner and chat');
     if (!task.trim() || task.length > 8000) throw new Error('Worker task must be 1-8000 characters');
@@ -42,7 +44,7 @@ export class BackgroundJobs {
     if (running >= perOwner) throw new Error(perOwner === 1 ? 'You already have a worker running' : `You already have ${running} workers running; wait for one or cancel one first`);
     if (this.active.size >= this.settings.concurrency) throw new Error('Workers are busy, try again later');
     // Copy trusted routing fields. The model never chooses another owner/chat.
-    const job: WorkJob = { id: randomUUID(), task, incoming: copyDiscordDM(incoming,{ ...incoming, media: undefined }) };
+    const job: WorkJob = { id: randomUUID(), task, incoming: copyDiscordDM(incoming,{ ...incoming, media: undefined }), depth: options.depth ?? 0 };
     const controller = new AbortController();
     const entry: ActiveJob = { id: job.id, owner, task: task.trim(), incoming: job.incoming, inbox: [], sent: 0, startedAt: Date.now(), steps: 0, recentTools: [], controller, done: Promise.resolve() };
     this.active.set(job.id, entry);

@@ -117,3 +117,25 @@ test('sidecar-restored owner DM lets reminders and notices send after a restart,
   assert.equal(transport.ownerChat('dm:'+a,owner),true);assert.equal(transport.ownerChat('dm:'+a,other),false);assert.equal(transport.ownerChat('dm:'+b,other),true);assert.equal(transport.ownerChat('telegram-ish',owner),false);
  }finally{peer?.destroy();await transport.stop();config.sandbox.allowed.delete(owner);config.sandbox.allowed.delete(other);delete process.env.DISCORD_VOICE_IPC_DIR;rmSync(dir,{recursive:true,force:true});}
 });
+test('a scheduler-fired Discord owner message is owner-bound, cannot act as a command, and dies with the session',async()=>{
+ const {localDMScope,consumeLocalCommand}=await import('../src/local-dm-context.js');
+ const dir=mkdtempSync(join(tmpdir(),'discord-scheduled-test-'));const ipc=join(dir,'voice');
+ process.env.DISCORD_VOICE_IPC_DIR=ipc;process.env.DISCORD_VOICE_SELF_ID=self;config.sandbox.allowed.add(owner);config.sandbox.allowed.add(other);
+ const transport=new DiscordSelfTransport(discordConfig(env),async()=>Buffer.from(''),{claim:async()=>true});
+ let peer:ReturnType<typeof connect>|undefined;
+ try{
+  await transport.start(()=>{});const e=transport.sidecarEnv();
+  peer=connect(e.DISCORD_TEXT_IPC_PATH!);await new Promise<void>(r=>peer!.once('connect',r));
+  const write=(m:any)=>peer!.write(JSON.stringify(m)+'\n');
+  write({type:'hello',self,token:e.DISCORD_TEXT_IPC_TOKEN});await delay(15);
+  assert.equal(transport.scheduledOwnerMessage('dm:'+a,owner,'task','followup:1'),undefined,'no destination yet');
+  write({type:'destination',self,account:a,owner,channel});await delay(20);
+  assert.equal(transport.scheduledOwnerMessage('dm:'+a,other,'task','followup:1'),undefined,'wrong owner');
+  const message=transport.scheduledOwnerMessage('dm:'+a,owner,'[Scheduled follow-up] check the download','followup:1')!;
+  assert.equal(discordDMOwner(message),owner);assert.ok(localDMScope(message));
+  assert.equal(message.credentialEligible,false);assert.equal(message.learningEligible,false);
+  assert.equal(consumeLocalCommand({...message,text:'/confirm'}),undefined);assert.equal(consumeLocalCommand(message),undefined,'never usable as an owner command');
+  peer.destroy();await delay(20);
+  assert.equal(discordDMOwner(message),undefined,'revoked with the session');
+ }finally{peer?.destroy();await transport.stop();config.sandbox.allowed.delete(owner);config.sandbox.allowed.delete(other);delete process.env.DISCORD_VOICE_IPC_DIR;rmSync(dir,{recursive:true,force:true});}
+});

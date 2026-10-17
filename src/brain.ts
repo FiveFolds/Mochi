@@ -31,7 +31,6 @@ import { config } from './config.js';
 import { learnedContext, learningTools, learningObserver } from './learning-runtime.js';
 import { chatStyle, recentChatStyle } from './chat-style.js';
 import { FactsStore, factContext } from './facts.js';
-import { Reminders } from './reminders.js';
 import { workTools } from './work-tools.js';
 import { workerTool } from './worker.js';
 import type { StoredMessage } from './history.js';
@@ -47,7 +46,8 @@ const deepseekProvider = (() => {
 })();
 const deepseekThinking = deepseekProvider && config.reasoningEffort !== 'none';
 export const facts = new FactsStore(join(config.dataDir, 'facts'));
-export const reminders = new Reminders(join(config.dataDir, 'reminders.sqlite'));
+export { reminders } from './reminder-store.js';
+import { reminders } from './reminder-store.js';
 export function asksAboutHistory(text:string):boolean {
  if (/\b(?:image|photo|picture|screenshot|video|audio)\b/i.test(text) && !/\b(?:message|history|timestamp|first|next|earliest)\b/i.test(text)) return false;
  return /\b(?:what|which|when|show|quote|read|remember|recall|tell|find|search)\b[\s\S]{0,180}\b(?:said|say|sent|message[sd]?|wrote|typed|history|earlier|previously|first|next|before|last time)\b/i.test(text)
@@ -65,7 +65,7 @@ Runtime rules:
 - Include clickable source URLs when using web search.
 - Recent attachment images are included again when available for follow-ups. Inspect them directly, including visible text; never ask for a resend when the attachment is supplied in this request. If it is truly unavailable, say that plainly, never invent being distracted or missing it. Ask for clarification if a reminder time is ambiguous; the trailing trusted clock supplies current UTC and the owner's configured timezone. Use an explicit offset for reminder times.`;
 
-export const delegationInstruction='This authenticated sender and chat are authorized. You coordinate and background workers execute: you have no shell, Python, file or desktop tools. Whenever the owner asks you to do, make, check, fix, install, run, set up, look into or change anything in their sandbox or computer, call start_worker right away with a complete self-contained task (goal, relevant details from this chat, what to report back), then tell them in one short message that it is underway. Do not ask whether to start, and never claim an outcome before the worker reports it. Several workers can run at once. For progress questions call worker_status and answer from it; for what you have been doing or before continuing or retrying earlier work, call recent_activity and put its last result in the new task; for corrections or extra details call message_worker; to stop work call cancel_worker. Workers message this chat with progress and their result. Unfinished work from an earlier session is offered, never restarted on its own: only resume when the latest message asks for it. Handle conversation, web lookups, memory and reminders yourself';
+export const delegationInstruction='This authenticated sender and chat are authorized. You coordinate and background workers execute: you have no shell, Python, file or desktop tools. Whenever the owner asks you to do, make, check, fix, install, run, set up, look into or change anything in their sandbox or computer, call start_worker right away with a complete self-contained task (goal, relevant details from this chat, what to report back), then tell them in one short message that it is underway. Do not ask whether to start, and never claim an outcome before the worker reports it. Several workers can run at once. For progress questions call worker_status and answer from it; for what you have been doing or before continuing or retrying earlier work, call recent_activity and put its last result in the new task; for corrections or extra details call message_worker; to stop work call cancel_worker; when the owner wants something checked or done later, call schedule_followup. Workers message this chat with progress and their result. Unfinished work from an earlier session is offered, never restarted on its own: only resume when the latest message asks for it. Handle conversation, web lookups, memory and reminders yourself';
 
 async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage, media?: PreparedMedia, announce?: (text: string) => Promise<void>, conversation?: {delivery:ChatDelivery;history:HistoryStore;signal?:AbortSignal;onHandoff?:()=>void}): Promise<string> {
   const promptStart=monotonicNow();

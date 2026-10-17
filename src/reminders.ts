@@ -7,7 +7,12 @@ import { existsSync, lstatSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { errorType, logger } from './logger.js';
 import { collection,hash,namespace,migrate,nextSequence } from './mongo.js';
-export interface Reminder {id:number;transport:string;chat:string;owner:string;text:string;due:number;state:string;leaseUntil?:number;claim?:string;}
+export interface Reminder {id:number;transport:string;chat:string;owner:string;text:string;due:number;state:string;leaseUntil?:number;claim?:string;kind?:'task';depth?:number;attempts?:number;}
+/** Thrown by a task delivery that could not start yet (busy workers, destination not ready): retry later, never drop. */
+export class DeferDelivery extends Error {constructor(readonly delayMs=300000){super('Delivery deferred');this.name='DeferDelivery';}}
+const maxDeferrals=6;
+export const uncertainTaskNotice=(task:string)=>`a scheduled follow-up may not have run: "${task.replace(/\s+/g,' ').trim().slice(0,160)}". tell me if you want it run.`;
+export const failedTaskNotice=(task:string)=>`a scheduled follow-up couldn't start after several tries: "${task.replace(/\s+/g,' ').trim().slice(0,160)}". tell me if you want it run.`;
 interface Bucket {_id:string;ns:string;chat:string;items:Reminder[];}
 // At most 100 pending and the 100 highest-ID non-pending records per chat are retained.
 // Terminal audit retention follows scheduling order, not completion time; legacy backups are untouched.
@@ -28,10 +33,10 @@ export class Reminders {
   for(const row of rows){preventCredentialStorage(row.text);if(!Number.isSafeInteger(row.id)||!Number.isFinite(row.due))throw new Error('Invalid legacy reminder');maximum=Math.max(maximum,row.id);const _id=`${this.ns}:${hash(row.chat)}`;await coll.updateOne({_id},{$setOnInsert:{ns:this.ns,chat:row.chat,items:[]}},{upsert:true});await coll.updateOne({_id,'items.id':{$ne:row.id}},{$push:{items:row}});await coll.updateOne({_id},retention);}
   await(await collection<{_id:string;value:number}>('counters')).updateOne({_id:`${this.ns}:reminders`},{$max:{value:maximum}},{upsert:true});
  });}
- async schedule(transport:string,chat:string,owner:string,text:string,due:number):Promise<number>{
+ async schedule(transport:string,chat:string,owner:string,text:string,due:number,options:{kind?:'task';depth?:number}={}):Promise<number>{
   if(!Number.isSafeInteger(due)||due<Date.now()+1000||due>Date.now()+366*86400000)throw new Error('Due time must be within the next year');if(!text.trim()||text.length>1200)throw new Error('Reminder must be 1-1200 characters');preventCredentialStorage(text);await this.ready();
   await this.repository.initialize(this.ns,chat);const id=await this.repository.next(this.ns);
-  await this.repository.schedule(this.ns,chat,{id,transport,chat,owner,text,due,state:'pending'});return id;
+  await this.repository.schedule(this.ns,chat,{id,transport,chat,owner,text,due,state:'pending',...(options.kind==='task'?{kind:'task' as const,depth:options.depth??1}:{})});return id;
  }
  async list(chat:string,owner:string):Promise<Reminder[]>{await this.ready();return (await this.repository.list(this.ns,chat)).filter(r=>r.owner===owner&&(r.state==='pending'||r.state==='sending')).sort((a,b)=>a.due-b.due);}
  async cancel(chat:string,owner:string,id:number):Promise<boolean>{
@@ -46,6 +51,8 @@ export class Reminders {
    for(const {bucket,item}of due){
     const match={id:item.id,state:item.state,...(item.state==='sending'?{claim:item.claim,leaseUntil:item.leaseUntil}:{})};
     if(!authorized(item)){await repo.transition(bucket,match,{state:'revoked'});continue;}
+    // A task whose lease lapsed mid-start may already have started a worker: report, never run it twice.
+    if(item.kind==='task'&&item.state==='sending'){if(await repo.transition(bucket,match,{state:'uncertain'},true))await deliver({...item,kind:undefined,text:uncertainTaskNotice(item.text)}).catch(()=>{});continue;}
     const claim=randomUUID();if(!await repo.transition(bucket,match,{state:'sending',claim,leaseUntil:now+120000}))continue;
     const owned={id:item.id,state:'sending',claim};
     try{
@@ -53,7 +60,15 @@ export class Reminders {
      await deliver(item);
      const committed=await repo.transition(bucket,owned,{state:'sent'},true);
      if(!committed)throw new Error('Reminder delivery commit not acknowledged');
-    }catch(error){logger.error({err:errorType(error),reminderId:item.id,event:'reminder_delivery_retry_pending'},'Reminder delivery or persistence uncertain; durable lease will retry, duplicate delivery possible');}
+    }catch(error){
+     if(error instanceof DeferDelivery&&item.kind==='task'){
+      const attempts=(item.attempts??0)+1;
+      if(attempts>maxDeferrals){await repo.transition(bucket,owned,{state:'failed'},true);await deliver({...item,kind:undefined,text:failedTaskNotice(item.text)}).catch(()=>{});}
+      else await repo.transition(bucket,owned,{state:'pending',due:Date.now()+error.delayMs,attempts},true);
+      continue;
+     }
+     logger.error({err:errorType(error),reminderId:item.id,event:'reminder_delivery_retry_pending'},'Reminder delivery or persistence uncertain; durable lease will retry, duplicate delivery possible');
+    }
    }
    await repo.retain(this.ns);
   }finally{this.busy=false;}

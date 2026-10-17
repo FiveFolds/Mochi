@@ -85,6 +85,16 @@ export class DiscordSelfTransport implements Transport {
   const chat='dm:'+account,old=this.destinations.get(chat);if(old&&old.channel!==channel)return;
   this.destinations.set(chat,{account,owner,channel});
  }
+ /** Owner DM message for a scheduler-fired task. No credentials, learning or command consumption; revoked with the session. */
+ scheduledOwnerMessage(chat:string,owner:string,text:string,id:string):IncomingMessage|undefined{
+  const account=chat.startsWith('dm:')?chat.slice(3):'',generation=this.generation;
+  const active=()=>!this.stopped&&this.authenticated&&this.generation===generation&&this.ownerChat(chat,owner)&&this.destinations.get(chat)?.owner===owner;
+  if(!active())return undefined;
+  const message:IncomingMessage={transport:'discord',chatId:chat,id,sender:owner,senderId:owner,authenticatedOwner:true,authenticatedAccountId:account,isGroup:false,addressed:true,text,timestamp:Date.now(),learningEligible:false,credentialEligible:false};
+  bindDiscordDM(message,account,owner,active);
+  bindLocalDM(message,active,async t=>{if(!active())throw new Error('DM unavailable');await this.send(chat,t);},async file=>{if(!active())throw new Error('DM unavailable');const receipt=await this.uploadFile(chat,file);if(!active())throw new Error('Delivery unconfirmed, do not retry');return receipt;});
+  return message;
+ }
  /** Whether chat is still a configured, authorized owner DM, for reminders and notices sent later. */
  ownerChat(chat:string,owner:string):boolean{
   const account=chat.startsWith('dm:')?chat.slice(3):'';
