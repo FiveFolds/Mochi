@@ -118,14 +118,18 @@ test('sidecar-restored owner DM lets reminders and notices send after a restart,
  }finally{peer?.destroy();await transport.stop();config.sandbox.allowed.delete(owner);config.sandbox.allowed.delete(other);delete process.env.DISCORD_VOICE_IPC_DIR;rmSync(dir,{recursive:true,force:true});}
 });
 test('a scheduler-fired Discord owner message is owner-bound, cannot act as a command, and dies with the session',async()=>{
- const {localDMScope,consumeLocalCommand}=await import('../src/local-dm-context.js');
+ const {localDMScope,consumeLocalCommand,copyLocalDM}=await import('../src/local-dm-context.js');
+ const {LocalDMControl}=await import('../src/local-device-dm.js');
+ const {DangerousConfirmations}=await import('../src/dangerous-confirmations.js');
+ const {captureHabit}=await import('../src/habits.js');
  const dir=mkdtempSync(join(tmpdir(),'discord-scheduled-test-'));const ipc=join(dir,'voice');
  process.env.DISCORD_VOICE_IPC_DIR=ipc;process.env.DISCORD_VOICE_SELF_ID=self;config.sandbox.allowed.add(owner);config.sandbox.allowed.add(other);
  const transport=new DiscordSelfTransport(discordConfig(env),async()=>Buffer.from(''),{claim:async()=>true});
- let peer:ReturnType<typeof connect>|undefined;
+ let peer:ReturnType<typeof connect>|undefined;const seen:any[]=[];const sent:any[]=[];
  try{
-  await transport.start(()=>{});const e=transport.sidecarEnv();
+  await transport.start(m=>seen.push(m));const e=transport.sidecarEnv();
   peer=connect(e.DISCORD_TEXT_IPC_PATH!);await new Promise<void>(r=>peer!.once('connect',r));
+  let buffer='';peer.on('data',chunk=>{buffer+=chunk;let i;while((i=buffer.indexOf('\n'))>=0){const row=JSON.parse(buffer.slice(0,i));buffer=buffer.slice(i+1);if(row.type==='send')sent.push(row);if(row.type==='send')peer!.write(JSON.stringify({type:'result',request:row.request,ok:true})+'\n');}});
   const write=(m:any)=>peer!.write(JSON.stringify(m)+'\n');
   write({type:'hello',self,token:e.DISCORD_TEXT_IPC_TOKEN});await delay(15);
   assert.equal(transport.scheduledOwnerMessage('dm:'+a,owner,'task','followup:1'),undefined,'no destination yet');
@@ -135,6 +139,43 @@ test('a scheduler-fired Discord owner message is owner-bound, cannot act as a co
   assert.equal(discordDMOwner(message),owner);assert.ok(localDMScope(message));
   assert.equal(message.credentialEligible,false);assert.equal(message.learningEligible,false);
   assert.equal(consumeLocalCommand({...message,text:'/confirm'}),undefined);assert.equal(consumeLocalCommand(message),undefined,'never usable as an owner command');
+  const local=new LocalDMControl(),cloud=new DangerousConfirmations();
+  const {handleConfirmation}=await import('../src/confirmation-router.js');
+  const deviceCalls:string[]=[];const devices:any={issuePairCode:async()=>{deviceCalls.push('pair');return {code:'fixture',expiresAt:Date.now()+60000};},list:async()=>{deviceCalls.push('list');return [];},revoke:async()=>deviceCalls.push('revoke'),approve:async()=>{deviceCalls.push('approve');return true;}};
+  const uuid='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+  for(const text of ['/confirm','/cancel','/confirm '+uuid,'/cancel '+uuid,'/pair','/devices','/revoke '+uuid,'/approve '+uuid,'/deny '+uuid]){
+   const scheduled=transport.scheduledOwnerMessage('dm:'+a,owner,text,'followup:'+text)!;
+   assert.ok(localDMScope(scheduled),'scheduled requested work retains current owner scope');
+   assert.equal(scheduled.credentialEligible,false);assert.equal(scheduled.learningEligible,false);
+   assert.equal(captureHabit(scheduled),undefined);
+   await handleConfirmation(scheduled,devices,cloud,local);await cloud.handle(scheduled);await local.handle(scheduled,devices);
+   assert.equal(consumeLocalCommand(scheduled),undefined,'exact scheduled command is never fresh owner input');
+   // Copying or mutating public identity flags cannot upgrade adapter provenance.
+   scheduled.credentialEligible=true;
+   assert.equal(consumeLocalCommand(scheduled),undefined);
+   assert.equal(consumeLocalCommand(copyLocalDM(scheduled,{...scheduled})),undefined);
+  }
+  assert.deepEqual(deviceCalls,[]);assert.deepEqual(sent,[],'synthetic commands neither act nor send a command receipt');
+  const fresh=async(text:string)=>{
+   const id=String(555555555555555555n+BigInt(seen.length));
+   write({type:'message',self,account:a,owner,channel,id,text,at:Date.now(),recipient:a,dm:true,guild:false,group:false,bot:false,webhook:false,system:false,reference:false,embeds:false,snapshots:false,attachments:[]});
+   await delay(25);const m=seen.at(-1)!;assert.equal(m.text,text);assert.equal(m.credentialEligible,true);return m;
+  };
+  await local.handle(await fresh('/pair'),devices);assert.deepEqual(deviceCalls,['pair']);
+  for(const allow of [true,false]){
+   let outcome='pending';const pending=cloud.require(message,'external test',{command:'fixture'}).then(()=>{outcome='allowed';},()=>{outcome='denied';});
+   await delay(25);const id=cloud.eligible(message)[0]!.id;
+   for(const verb of ['confirm','cancel']){
+    await handleConfirmation(transport.scheduledOwnerMessage('dm:'+a,owner,'/'+verb,'synthetic:bare:'+verb)!,devices,cloud,local);
+    await handleConfirmation(transport.scheduledOwnerMessage('dm:'+a,owner,'/'+verb+' '+id,'synthetic:'+verb)!,devices,cloud,local);
+   }
+   assert.equal(outcome,'pending','synthetic confirm/cancel cannot settle an existing action');
+   await handleConfirmation(await fresh(allow?'/confirm':'/cancel'),devices,cloud,local);await pending;
+   assert.equal(outcome,allow?'allowed':'denied');
+  }
+  // Ordinary reminders and requested scheduled work remain usable through the existing owner-bound delivery policy.
+  await transport.send('dm:'+a,'normal reminder');assert.ok(sent.some(row=>row.text==='normal reminder'));
+  assert.ok(localDMScope(message));cloud.close();
   peer.destroy();await delay(20);
   assert.equal(discordDMOwner(message),undefined,'revoked with the session');
  }finally{peer?.destroy();await transport.stop();config.sandbox.allowed.delete(owner);config.sandbox.allowed.delete(other);delete process.env.DISCORD_VOICE_IPC_DIR;rmSync(dir,{recursive:true,force:true});}
