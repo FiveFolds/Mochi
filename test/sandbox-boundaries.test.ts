@@ -40,7 +40,7 @@ test('guard is external to owner authority, has no host mounts, APIs or autorest
   assert.deepEqual(options.HostConfig!.SecurityOpt,['no-new-privileges:true']);
   assert.deepEqual(options.HostConfig!.RestartPolicy,{Name:'no'});
   assert.equal(options.HostConfig!.PidMode,undefined);
-  assert.equal(options.HostConfig!.PortBindings,undefined);
+  assert.deepEqual(options.HostConfig!.PortBindings,{'41641/udp':[{HostIp:'0.0.0.0',HostPort:'41641'}]});
   assert.throws(() => guardOptions('g','i','test','42',['x; flush ruleset'],[]), /Invalid egress/);
 });
 test('public host deny addresses are numeric, not untrusted nft expressions', () => {

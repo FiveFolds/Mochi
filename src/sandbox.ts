@@ -12,7 +12,7 @@ import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { checkWorkspace } from './workspace.js';
 import { config } from './config.js';
-import { EgressGuards, networkName } from './egress.js';
+import { EgressGuards, networkName, TAILSCALE_UDP_PORT, tailscaleUdpPort } from './egress.js';
 import { logger, errorType } from './logger.js';
 
 export function instagramHelperError(output:string):void {
@@ -47,12 +47,12 @@ export function assertRootStorage(info: { Driver?: string; DriverStatus?: string
   }
 }
 export function sandboxNetwork(instance: string) { return { name: networkName(instance) }; }
-export function sandboxOptions(userId: string, settings: Settings, workspace: string, guardId: string): Docker.ContainerCreateOptions {
+export function sandboxOptions(userId: string, settings: Settings, workspace: string, guardId: string, tailscalePort = TAILSCALE_UDP_PORT): Docker.ContainerCreateOptions {
   const root = rootPolicy();
   if (!/^[a-f0-9]{64}$/.test(guardId)) throw new Error('A verified egress guard ID is required');
   return {
     Image: settings.image, User: '0:0', WorkingDir: '/work',
-    Cmd: ['bash', '/opt/kamakura/start-desktop.sh'], Env: ['HOME=/work', 'TMPDIR=/tmp', 'DISPLAY=:99', 'XAUTHORITY=/tmp/kamakura.Xauthority'],
+    Cmd: ['bash', '/opt/kamakura/start-desktop.sh'], Env: ['HOME=/work', 'TMPDIR=/tmp', 'DISPLAY=:99', 'XAUTHORITY=/tmp/kamakura.Xauthority', `TAILSCALE_UDP_PORT=${tailscalePort}`],
     Labels: { 'kamakura.sandbox': settings.instance, 'kamakura.owner': userId },
     HostConfig: {
       Mounts: [{ Type: 'bind', Source: workspace, Target: '/work', ReadOnly: false, BindOptions: { Propagation: 'rprivate' } }],
@@ -155,7 +155,8 @@ export class SandboxManager {
           throw new Error('Existing owner box retained; security change needs operator reconciliation');
         } catch (error) { if ((error as { statusCode?: number }).statusCode !== 404) throw error; }
       };
-      const guard = await this.guards.ready(userId, coreIps, removeOwner);
+      const tailscalePort = tailscaleUdpPort(userId, this.settings.allowed);
+      const guard = await this.guards.ready(userId, coreIps, removeOwner, tailscalePort);
       const guardInfo = await guard.container.inspect();
       const guardId = guardInfo.Id;
       const guardNamespace = guard.namespace;
@@ -191,7 +192,7 @@ export class SandboxManager {
       } catch (error) { if ((error as { statusCode?: number }).statusCode !== 404) throw error; }
       // Image must be prebuilt/pulled by the operator, never selected by the model.
       await this.docker.getImage(this.settings.image).inspect();
-      const opts = sandboxOptions(userId, this.settings, workspace, guardId);
+      const opts = sandboxOptions(userId, this.settings, workspace, guardId, tailscalePort);
       opts.Env!.push(`KAMAKURA_DESKTOP_PASSWORD=${randomBytes(32).toString('hex')}`);
       opts.name = name;
       opts.Labels!['kamakura.config'] = fingerprint;

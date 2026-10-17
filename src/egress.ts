@@ -8,6 +8,12 @@ export function networkName(instance: string): string {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$/.test(name)) throw new Error('Invalid sandbox network name');
   return name;
 }
+export const TAILSCALE_UDP_PORT = 41641;
+export function tailscaleUdpPort(user: string, allowedUsers: Iterable<string>): number {
+  const index = [...new Set(allowedUsers)].sort().indexOf(user);
+  if (index < 0 || TAILSCALE_UDP_PORT + index > 65535) throw new Error('No stable Tailscale UDP port is assigned to this sandbox owner');
+  return TAILSCALE_UDP_PORT + index;
+}
 export function deniedAddresses(): string[] {
   const addresses = (process.env.SANDBOX_DENIED_IPS || '').split(',').map(x => x.trim()).filter(Boolean);
   if (addresses.some(x => !isIP(x))) throw new Error('SANDBOX_DENIED_IPS must contain numeric host/LAN public addresses');
@@ -49,14 +55,17 @@ function policyProof(proof: string): { identity: string; namespace: string } {
   const value = JSON.parse(proof) as { policy: string; namespace: string };
   return { identity: value.policy, namespace: value.namespace };
 }
-export function guardOptions(name: string, image: string, instance: string, user: string, coreIps: string[], denied: string[]): Docker.ContainerCreateOptions {
+export function guardOptions(name: string, image: string, instance: string, user: string, coreIps: string[], denied: string[], tailscalePort = TAILSCALE_UDP_PORT): Docker.ContainerCreateOptions {
   if ([...coreIps, ...denied].some(x => !isIP(x))) throw new Error('Invalid egress address');
+  if (!Number.isInteger(tailscalePort) || tailscalePort < 1 || tailscalePort > 65535) throw new Error('Invalid Tailscale UDP port');
   return {
     name, Image: image, User: '0', Entrypoint: ['python3', '/opt/kamakura/egress-guard.py'], Cmd: [],
-    Env: [`CORE_IPS=${coreIps.sort().join(',')}`, `DENIED_IPS=${denied.join(',')}`],
+    ExposedPorts: { [`${tailscalePort}/udp`]: {} },
+    Env: [`CORE_IPS=${coreIps.sort().join(',')}`, `DENIED_IPS=${denied.join(',')}`, `TAILSCALE_UDP_PORT=${tailscalePort}`],
     Labels: { 'kamakura.egress': instance, 'kamakura.owner': user },
     HostConfig: {
       NetworkMode: networkName(instance), ReadonlyRootfs: true, Privileged: false,
+      PortBindings: { [`${tailscalePort}/udp`]: [{ HostIp: '0.0.0.0', HostPort: String(tailscalePort) }] },
       CapDrop: ['ALL'], CapAdd: ['NET_ADMIN'], SecurityOpt: ['no-new-privileges:true'],
       Mounts: [], Devices: [], DeviceRequests: [], PidsLimit: 16,
       Memory: 64 * 1024 * 1024, MemorySwap: 64 * 1024 * 1024, NanoCpus: 100000000,
@@ -91,10 +100,10 @@ export class EgressGuards {
     }
     return Object.values(info.NetworkSettings.Networks ?? {}).flatMap(n => [n.IPAddress, n.GlobalIPv6Address]).filter(x => Boolean(x));
   }
-  async ready(user: string, coreIps: string[], removeOwner: () => Promise<void>): Promise<{ container: Docker.Container; identity: string; namespace: string; legacyIdentity: string }> {
+  async ready(user: string, coreIps: string[], removeOwner: () => Promise<void>, tailscalePort = TAILSCALE_UDP_PORT): Promise<{ container: Docker.Container; identity: string; namespace: string; legacyIdentity: string }> {
     const name = `kamakura-${this.instance}-egress-u${user}`;
     const image = await this.docker.getImage(this.image).inspect();
-    const options = guardOptions(name, this.image, this.instance, user, coreIps, deniedAddresses());
+    const options = guardOptions(name, this.image, this.instance, user, coreIps, deniedAddresses(), tailscalePort);
     const fingerprint = createHash('sha256').update(JSON.stringify(options)).update(image.Id).digest('hex');
     options.Labels!['kamakura.config'] = fingerprint;
     let guard = this.docker.getContainer(name);

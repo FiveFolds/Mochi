@@ -38,7 +38,7 @@ exec dbus-run-session -- bash -c '
   tailscale_daemon=""
   if command -v tailscaled >/dev/null 2>&1; then
   mkdir -p /run/tailscale /work/.local/state/tailscale
-  tailscaled --tun=userspace-networking \
+  tailscaled --tun=userspace-networking --port="${TAILSCALE_UDP_PORT:-41641}" \
     --statedir=/work/.local/state/tailscale \
     --socket=/run/tailscale/tailscaled.sock \
     --socks5-server=127.0.0.1:1055 \

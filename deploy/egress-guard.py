@@ -9,6 +9,8 @@ from pathlib import Path
 import subprocess
 import sys
 
+TAILSCALE_UDP_PORT = 41641
+
 V4_DENY = [
     '0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8',
     '169.254.0.0/16', '172.16.0.0/12', '192.0.0.0/24', '192.0.2.0/24',
@@ -22,7 +24,9 @@ V6_DENY = ['2001::/23', '2001:db8::/32', '2002::/16', '3fff::/20']
 def addresses(value):
     return sorted(set(str(ipaddress.ip_address(x)) for x in value.split(',') if x))
 
-def rules(core, extra):
+def rules(core, extra, tailscale_udp_port=TAILSCALE_UDP_PORT):
+    if not isinstance(tailscale_udp_port, int) or not 1 <= tailscale_udp_port <= 65535:
+        raise ValueError('Invalid Tailscale UDP port')
     core = addresses(core)
     extra = addresses(extra)
     v4 = V4_DENY + [x + '/32' for x in core + extra if ':' not in x]
@@ -53,6 +57,7 @@ def rules(core, extra):
         'chain input { type filter hook input priority -150; policy drop;',
         'iifname "lo" accept',
         'ct state established,related accept',
+        f'udp dport {tailscale_udp_port} accept',
         'icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert } ip6 hoplimit 255 accept',
     ]
     for ip in core:
@@ -97,7 +102,11 @@ def main():
         if Path('/run/policy.json').exists():
             check()
         else:
-            policy = rules(os.environ.get('CORE_IPS', ''), os.environ.get('DENIED_IPS', ''))
+            try:
+                tailscale_udp_port = int(os.environ.get('TAILSCALE_UDP_PORT', TAILSCALE_UDP_PORT))
+            except ValueError as error:
+                raise RuntimeError('Invalid Tailscale UDP port') from error
+            policy = rules(os.environ.get('CORE_IPS', ''), os.environ.get('DENIED_IPS', ''), tailscale_udp_port)
             subprocess.run(['nft', '-f', '-'], input=policy, text=True, check=True)
             Path('/run/policy.json').write_text(snapshot())
             Path('/run/namespace').write_text(namespace())
