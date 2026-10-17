@@ -10,11 +10,11 @@ export interface WorkJob {
   /** Content-free progress trail for status questions: tool names only. */
   report?: (step: { tools: string[] }) => void;
 }
-type ActiveJob = { id: string; owner: string; task: string; incoming: IncomingMessage; inbox: string[]; sent: number; startedAt: number; steps: number; recentTools: string[]; lastUpdate?: string; controller: AbortController; done: Promise<void> };
+type ActiveJob = { id: string; owner: string; task: string; incoming: IncomingMessage; inbox: string[]; sent: number; startedAt: number; steps: number; recentTools: string[]; lastUpdate?: string; finished?: boolean; controller: AbortController; done: Promise<void> };
 type Runner = (job: WorkJob, signal: AbortSignal) => Promise<string>;
 type Deliver = (job: WorkJob, text: string) => Promise<void>;
 export interface JobSettings { concurrency: number; timeoutMs: number; perOwner?: number; ledger?: { add(entry: { id: string; transport: string; chat: string; owner: string; task: string; startedAt: number }): void; remove(id: string): void } }
-export interface WorkerStatus { id: string; task: string; status: 'running' | 'stopping'; elapsedSeconds: number; steps: number; recentTools: string[]; lastUpdate?: string; pendingMessages: number }
+export interface WorkerStatus { id: string; task: string; status: 'running' | 'stopping' | 'finished, delivering its result'; elapsedSeconds: number; steps: number; recentTools: string[]; lastUpdate?: string; pendingMessages: number }
 
 // Minimal in-process handoff. No unbounded queue; a few concurrent jobs per owner.
 // Jobs are never persisted/replayed because they can have external side effects.
@@ -76,7 +76,7 @@ export class BackgroundJobs {
         if(error instanceof ProviderConfigError)this.reportDeliveryFailure(error);
         // Never send provider/tool error bodies, which may contain secrets.
         text = controller.signal.aborted ? 'the worker stopped before finishing. a command already running may still finish.' : 'the worker failed before finishing. some actions may already have completed.';
-      } finally { clearTimeout(timer); }
+      } finally { clearTimeout(timer); entry.finished = true; }
       try {
         // Every transport gets the result or failure; a finished worker is never silent.
         if (!this.stopped && this.authorize(job.incoming)) await this.deliver(job, text.slice(0, 12000));
@@ -97,7 +97,8 @@ export class BackgroundJobs {
     if (!this.authorize(incoming)) throw new Error('Background work requires an authenticated authorized owner and chat');
     const now = Date.now();
     return { workers: this.ownerJobs(incoming.senderId!).filter(entry => entry.incoming.transport === incoming.transport && entry.incoming.chatId === incoming.chatId).map(entry => ({
-      id: entry.id, task: entry.task.slice(0, 200), status: entry.controller.signal.aborted ? 'stopping' : 'running',
+      // A finished job stays listed while its result is still being delivered; never report it as still working.
+      id: entry.id, task: entry.task.slice(0, 200), status: entry.finished ? 'finished, delivering its result' : entry.controller.signal.aborted ? 'stopping' : 'running',
       elapsedSeconds: Math.round((now - entry.startedAt) / 1000), steps: entry.steps, recentTools: entry.recentTools,
       ...(entry.lastUpdate ? { lastUpdate: entry.lastUpdate } : {}), pendingMessages: entry.inbox.length,
     })) };

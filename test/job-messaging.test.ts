@@ -34,3 +34,14 @@ test('owner-scoped two-way messages have bounded inbox, progress and cancellatio
   assert.deepEqual(jobs.status(incoming()).workers, []);
   assert.equal(sent.length, 5);
 });
+
+test('a worker whose run ended is reported as delivering its result, not still running', async () => {
+  let release!: () => void;
+  const delivering = new Promise<void>(resolve => { release = resolve; });
+  const jobs = new BackgroundJobs(async () => 'done', async () => { await delivering; }, authorize);
+  jobs.start(incoming(), 'task');
+  for (let i = 0; i < 20 && jobs.status(incoming()).workers[0]?.status === 'running'; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(jobs.status(incoming()).workers[0]?.status, 'finished, delivering its result');
+  release(); await jobs.drain();
+  assert.deepEqual(jobs.status(incoming()).workers, []);
+});
