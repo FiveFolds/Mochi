@@ -108,7 +108,8 @@ export const config = {
   workerEffort: parseReasoningEffort(process.env.OPENAI_WORKER_EFFORT ?? 'high', 'OPENAI_WORKER_EFFORT'),
   workerTimeoutMs: number('WORKER_TIMEOUT_MS', 600000, 1000, 1800000),
   workerMaxOutputTokens: generationOutputConfig(generation.worker.provider,process.env.WORKER_MAX_OUTPUT_TOKENS,4096,512,16384,'WORKER_MAX_OUTPUT_TOKENS'),
-  workerMaxSteps: number('WORKER_MAX_STEPS', 24, 2, 30),
+  // Long delegated tasks (installs, downloads, multi-stage research) need many tool steps; WORKER_TIMEOUT_MS still bounds the job.
+  workerMaxSteps: number('WORKER_MAX_STEPS', 24, 2, 200),
   workerConcurrency: number('WORKER_MAX_CONCURRENT', 2, 1, 10),
   workerPerOwner: number('WORKER_MAX_PER_OWNER', 3, 1, 10),
   discord: discordConfig(),

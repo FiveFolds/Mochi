@@ -78,7 +78,13 @@ async function runWorkerUncached(job: WorkJob, signal: AbortSignal): Promise<str
   }, contextLimitFor('worker',config.workerContextTokens), {scope:summaryScope('worker',`${job.incoming.transport}:${job.incoming.chatId}`,job.incoming.senderId!,job.id),model:()=>modelFor('summary')})).finally(() => learning.finish());
   if (result.finishReason === 'error' || result.finishReason === 'content-filter') throw new Error('Worker generation failed');
   const urls = [...new Set(result.sources.filter(source => source.sourceType === 'url').map(source => source.url))].slice(0, 5);
-  return redactCredentials((result.text || 'the worker reached its step or token budget. check any partial work before retrying.') + urls.filter(url => !result.text.includes(url)).map(url => `\n${url}`).join(''));
+  // Stopped by the step cap while still calling tools: the last text is a progress line, never the result.
+  const stepLimited = result.steps.length >= config.workerMaxSteps && result.finishReason === 'tool-calls';
+  logger.info({ event: 'worker_finished', steps: result.steps.length, finishReason: result.finishReason, stepLimited }, 'Worker finished');
+  const text = stepLimited
+    ? `${result.text.trim() ? result.text.trim() + '\n\n' : ''}[stopped at the ${config.workerMaxSteps}-step limit before finishing. some steps may have completed. tell me to continue and I'll pick it up from here.]`
+    : result.text || 'the worker reached its token budget. check any partial work before retrying.';
+  return redactCredentials(text + urls.filter(url => !text.includes(url)).map(url => `\n${url}`).join(''));
 }
 
 let jobs: BackgroundJobs | undefined;
