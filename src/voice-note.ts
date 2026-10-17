@@ -9,8 +9,9 @@ import {config} from './config.js';
 import {contextOwner} from './owner-context.js';
 import {providerUrl,ProviderConfigError} from './provider-settings.js';
 import type {IncomingMessage} from './types.js';
+import {chatCompletionsUrl,chatTranscriptionBody,chatTranscriptionText,transcriptionApiStyle,ChatAudioTooLarge,type TranscriptionApiStyle} from './chat-transcription.js';
 const exec=promisify(execFile),serial=pLimit(1);
-export interface STTConfig {enabled:boolean;url:string;key:string;model:string;requestTimeoutMs?:number}
+export interface STTConfig {enabled:boolean;url:string;key:string;model:string;requestTimeoutMs?:number;apiStyle?:TranscriptionApiStyle}
 export class VoiceNoteError extends Error {constructor(readonly code:string){super(code);this.name='VoiceNoteError';}}
 export function sttConfig(env:NodeJS.ProcessEnv=process.env):STTConfig {
  const seconds=Number(env.STT_REQUEST_TIMEOUT_SECONDS??60);if(!Number.isInteger(seconds)||seconds<1||seconds>120)throw new ProviderConfigError('STT_REQUEST_TIMEOUT_SECONDS must be 1-120');
@@ -20,7 +21,10 @@ export function sttConfig(env:NodeJS.ProcessEnv=process.env):STTConfig {
  if(!url.trim())throw new ProviderConfigError('STT_URL required with STT_KEY');
  if(!key.trim()||key!==key.trim()||/[\x00-\x1f\x7f]/.test(key))throw new ProviderConfigError('STT_KEY required with STT_URL');
  if(!model||model.length>200||/[\x00-\x20\x7f]/.test(model))throw new ProviderConfigError('STT_MODEL');
- return {enabled:true,url:sttEndpoint(providerUrl(url,'STT_URL')),key,model,requestTimeoutMs};
+ // STT_API_STYLE=chat sends audio as an input_audio chat completion (Xiaomi MiMo ASR); default is /audio/transcriptions.
+ const apiStyle=transcriptionApiStyle(env.STT_API_STYLE,'STT_API_STYLE',field=>new ProviderConfigError(field));
+ const base=providerUrl(url,'STT_URL');
+ return {enabled:true,url:apiStyle==='chat'?chatCompletionsUrl(base):sttEndpoint(base),key,model,requestTimeoutMs,apiStyle};
 }
 export function sttEndpoint(base:string):string {
  const u=new URL(base);let p=u.pathname.replace(/\/+$/,'');
@@ -81,7 +85,9 @@ export interface STTClock {
 const sttClock:STTClock={now:()=>performance.now(),schedule:(callback,ms)=>setTimeout(callback,ms),clear:timer=>clearTimeout(timer)};
 export async function transcribeVoiceNote(audio:NormalAudio,cfg:STTConfig,authorized:()=>boolean,signal:AbortSignal,request:typeof fetch=fetch,clock:STTClock=sttClock):Promise<STTResult>{
  if(!cfg.enabled)throw new VoiceNoteError('stt_disabled');if(!authorized())throw new VoiceNoteError('audio_owner_denied');signal.throwIfAborted();
- const form=new FormData();form.set('file',new Blob([new Uint8Array(audio.data)],{type:'audio/wav'}),'voice-note.wav');form.set('model',cfg.model);form.set('response_format','json');
+ const chat=cfg.apiStyle==='chat';let body:FormData|string;
+ if(chat){try{body=chatTranscriptionBody(cfg.model,audio.data);}catch(error){throw error instanceof ChatAudioTooLarge?new VoiceNoteError('audio_duration_limit'):error;}}
+ else{const form=new FormData();form.set('file',new Blob([new Uint8Array(audio.data)],{type:'audio/wav'}),'voice-note.wav');form.set('model',cfg.model);form.set('response_format','json');body=form;}
  // Language intentionally omitted: automatic detection is the provider default, not an invented "auto" language code.
  const start=clock.now(),deadline=start+(cfg.requestTimeoutMs??60000),timeout=new AbortController();
  const expire=()=>timeout.abort(new VoiceNoteError('stt_timeout'));
@@ -91,9 +97,10 @@ export async function transcribeVoiceNote(audio:NormalAudio,cfg:STTConfig,author
  const checkDeadline=()=>{if(clock.now()>=deadline)expire();requestSignal.throwIfAborted();};
  const requestSignal=AbortSignal.any([signal,timeout.signal]);let status:number|undefined,code='success',response:Response|undefined;
  try{
- try{response=await abortable(request(cfg.url,{method:'POST',headers:{Authorization:'Bearer '+cfg.key},body:form,signal:requestSignal,redirect:'error'}),requestSignal,r=>{void r.body?.cancel().catch(()=>{});});status=response.status;checkDeadline();}catch{throw new VoiceNoteError(timeout.signal.aborted?'stt_timeout':signal.aborted?'stt_cancelled':'stt_endpoint_unavailable');}
+ try{response=await abortable(request(cfg.url,{method:'POST',headers:{Authorization:'Bearer '+cfg.key,...(chat?{'Content-Type':'application/json'}:{})},body,signal:requestSignal,redirect:'error'}),requestSignal,r=>{void r.body?.cancel().catch(()=>{});});status=response.status;checkDeadline();}catch{throw new VoiceNoteError(timeout.signal.aborted?'stt_timeout':signal.aborted?'stt_cancelled':'stt_endpoint_unavailable');}
  if(!response.ok){await response.body?.cancel();throw new VoiceNoteError(response.status===401||response.status===403?'stt_auth_rejected':response.status===404?'stt_endpoint_or_model_missing':response.status===400||response.status===422?'stt_model_or_request_rejected':response.status===429?'stt_rate_limited':'stt_http_'+response.status);}
- const raw=await boundedJSON(response,requestSignal,checkDeadline) as {text?:unknown;language?:unknown};checkDeadline();if(!raw||typeof raw!=='object')throw new VoiceNoteError('stt_response_invalid');requestSignal.throwIfAborted();if(!authorized())throw new VoiceNoteError('audio_owner_denied');
+ const parsed=await boundedJSON(response,requestSignal,checkDeadline);
+ const raw=(chat?{text:chatTranscriptionText(parsed)}:parsed) as {text?:unknown;language?:unknown};checkDeadline();if(!raw||typeof raw!=='object')throw new VoiceNoteError('stt_response_invalid');requestSignal.throwIfAborted();if(!authorized())throw new VoiceNoteError('audio_owner_denied');
  if(typeof raw.text!=='string'||raw.text.length>16000)throw new VoiceNoteError('stt_response_invalid');const text=raw.text.trim();if(!text)throw new VoiceNoteError('stt_no_speech');
  checkDeadline();return {text,duration:audio.duration,sourceBytes:audio.sourceBytes,uploadBytes:audio.data.length,requestMs:clock.now()-start,...(typeof raw.language==='string'&&/^[a-zA-Z-]{2,32}$/.test(raw.language)?{language:raw.language}:{})};
  }catch(error){const e=timeout.signal.aborted?new VoiceNoteError('stt_timeout'):signal.aborted?new VoiceNoteError('stt_cancelled'):error;code=e instanceof VoiceNoteError?e.code:'stt_response_invalid';throw e;

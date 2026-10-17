@@ -22,6 +22,14 @@ class PolicyTests(unittest.TestCase):
         self.assertLess(policy.index('ip daddr @denied4 counter reject'), policy.index('meta nfproto ipv4 accept'))
         self.assertLess(policy.index('ip6 daddr @denied6 counter reject'), policy.index('ip6 daddr 2000::/3 accept'))
         self.assertIn('ct direction reply ct original proto-dst 6080', policy)
+    def test_tailscale_direct_path_allows_only_replies_on_peer_started_flows(self):
+        policy = guard.rules('172.19.0.2', '', 41642)
+        rule = 'udp sport 41642 ct state established ct direction reply accept'
+        self.assertIn(rule, policy)
+        self.assertLess(policy.index(rule), policy.index('ip daddr @denied4 counter reject'))
+        self.assertIn('udp dport 41642 accept', policy)
+        output = policy[policy.index('chain output'):policy.index('chain input')]
+        self.assertNotIn('ct state established,related accept', output, 'no general established bypass of the private deny')
     def test_nft_injection_rejected(self):
         with self.assertRaises(ValueError):
             guard.rules('1.2.3.4; accept', '')

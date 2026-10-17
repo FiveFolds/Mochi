@@ -46,6 +46,9 @@ def rules(core, extra, tailscale_udp_port=TAILSCALE_UDP_PORT):
         family = 'ip6' if ':' in ip else 'ip'
         lines.append(f'{family} daddr {ip} tcp sport 6080 ct state established ct direction reply ct original proto-dst 6080 accept')
     lines += [
+        # Replies on WireGuard flows a peer started toward this owner's Tailscale port, so the
+        # host or a LAN peer can hold a direct path instead of DERP. New private flows stay denied.
+        f'udp sport {tailscale_udp_port} ct state established ct direction reply accept',
         'ip daddr @denied4 counter reject with icmpx type admin-prohibited',
         'ip6 daddr @denied6 counter reject with icmpx type admin-prohibited',
         # NDP only, not general link-local connectivity. Root has no NET_RAW.
