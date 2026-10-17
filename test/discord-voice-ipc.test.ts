@@ -238,9 +238,9 @@ test('xAI local close cannot override a backend ignoring cancellation',async()=>
  }finally{release('cleanup');await f.cleanup();}
 });
 
-test('sidecar loss after a healthy start reports an unexpected exit, even when IPC closes first',async()=>{
- const exits:boolean[]=[];const f=await fixture(undefined,'gpt-live',{onUnexpectedExit:({ready})=>{exits.push(ready);}});
- await f.hello();f.peer.destroy();await delay(30);
+test('sidecar loss after a stable Discord session reports a restartable exit, even when IPC closes first',async()=>{
+ const exits:boolean[]=[];const f=await fixture(undefined,'gpt-live',{stableAfterMs:0,onUnexpectedExit:({ready})=>{exits.push(ready);}});
+ await f.hello();f.send({type:'ready',self,username:'mochiko.exe'});await delay(20);f.peer.destroy();await delay(30);
  assert.deepEqual(exits,[true]);assert.ok(f.counts().kills>=1,'sidecar is stopped');
  await f.cleanup();assert.deepEqual(exits,[true],'operator stop adds no report');
 });
@@ -251,5 +251,15 @@ test('operator stop is not an unexpected sidecar exit',async()=>{
 test('a sidecar that never authenticated is reported as not ready, so core does not crash-loop',async()=>{
  const exits:boolean[]=[];const f=await fixture(undefined,'gpt-live',{onUnexpectedExit:({ready})=>{exits.push(ready);}});
  f.peer.destroy();await delay(30);
+ assert.deepEqual(exits,[false]);await f.cleanup();
+});
+test('IPC hello alone is not health: a Discord login failure never asks core to restart',async()=>{
+ const exits:boolean[]=[];const f=await fixture(undefined,'gpt-live',{stableAfterMs:0,onUnexpectedExit:({ready})=>{exits.push(ready);}});
+ await f.hello();f.peer.destroy();await delay(30);
+ assert.deepEqual(exits,[false]);await f.cleanup();
+});
+test('a Discord session that drops soon after connecting is not restartable, avoiding login loops',async()=>{
+ const exits:boolean[]=[];const f=await fixture(undefined,'gpt-live',{stableAfterMs:60000,onUnexpectedExit:({ready})=>{exits.push(ready);}});
+ await f.hello();f.send({type:'ready',self,username:'mochiko.exe'});await delay(20);f.peer.destroy();await delay(30);
  assert.deepEqual(exits,[false]);await f.cleanup();
 });

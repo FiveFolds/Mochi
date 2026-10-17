@@ -17,7 +17,7 @@ import {logger} from './logger.js';
 import {snowflake} from './discord-config.js';
 const secretMatches=(a:unknown,b:string)=>typeof a==='string'&&a.length===b.length&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 /** Local supervisor only. No listener or subprocess exists when the flag is OFF. */
-export interface VoiceDependencies {spawnChild?:(python:string,args:string[],opts:SpawnOptions)=>ChildProcess;connect?:(cfg:VoiceConfig)=>VoiceLive;backend?:Backend;instructions?:string;bridge?:VoiceBridge;textEnv?:NodeJS.ProcessEnv;onUnexpectedExit?:(info:{ready:boolean})=>void}
+export interface VoiceDependencies {spawnChild?:(python:string,args:string[],opts:SpawnOptions)=>ChildProcess;connect?:(cfg:VoiceConfig)=>VoiceLive;backend?:Backend;instructions?:string;bridge?:VoiceBridge;textEnv?:NodeJS.ProcessEnv;onUnexpectedExit?:(info:{ready:boolean})=>void;stableAfterMs?:number}
 export function createVoiceBackend(cfg:VoiceConfig):Backend {
  validateVoiceProviders(cfg);
  const provider=isolatedProvider(voiceBackendSettings(cfg));
@@ -37,7 +37,10 @@ export async function startDiscordVoice(cfg:VoiceConfig=voiceConfig(),dependenci
  const st=await lstat(cfg.directory);
  if(!st.isDirectory()||st.isSymbolicLink()||st.uid!==process.getuid?.()||(st.mode&0o777)!==0o700)throw new Error('Unsafe voice IPC directory');
  let child:ChildProcess|undefined,peer:Socket|undefined,session:VoiceSession|undefined,identity:Record<string,string>|undefined;
- let stopping=false,requested=false,authenticated=false,unconfirmed=false,callDeadline:ReturnType<typeof setTimeout>|undefined,teardown:string|undefined;
+ let stopping=false,requested=false,authenticated=false,unconfirmed=false,callDeadline:ReturnType<typeof setTimeout>|undefined,teardown:string|undefined,connectedAt:number|undefined;
+ // IPC hello precedes Discord login, so only a Discord session that stayed up counts as healthy;
+ // a revoked token or locked account must not crash-loop core and take other transports down with it.
+ const stable=()=>connectedAt!==undefined&&Date.now()-connectedAt>=(dependencies.stableAfterMs??300000);
  const server=createServer(socket=>{
   if(peer||stopping){socket.destroy();return;}peer=socket;
   const lines=new VoiceLines();const usedCalls=new Set<string>();let clean=false,finished=false,confirmed=false,reusable=false;
@@ -64,7 +67,7 @@ export async function startDiscordVoice(cfg:VoiceConfig=voiceConfig(),dependenci
     }
     if(msg.type==='ready'){
      if(msg.self!==cfg.selfId||typeof msg.username!=='string'||!/^[A-Za-z0-9_.]{2,32}$/.test(msg.username))throw new Error('Invalid voice readiness');
-     logger.info({event:'discord_voice_ready',username:msg.username},'Discord voice account connected');continue;
+     connectedAt??=Date.now();logger.info({event:'discord_voice_ready',username:msg.username},'Discord voice account connected');continue;
     }
     if(msg.type==='begin'){
      if(!snowflake(msg.user)||!snowflake(msg.channel)||typeof msg.call!=='string'||!/^[a-f0-9]{32}$/.test(msg.call)||msg.self!==cfg.selfId||cfg.owners.get(msg.user)!==msg.owner)throw new Error('Unauthorized voice call');
@@ -149,7 +152,7 @@ export async function startDiscordVoice(cfg:VoiceConfig=voiceConfig(),dependenci
   child.once('error',()=>{if(!requested)logger.error({event:'discord_sidecar_spawn_failed'},'Discord sidecar could not start');void close('spawn_failed');});
   child.once('exit',(code,signal)=>{
    // Never silent: IPC loss usually tears down before exit is observed, so only an operator stop is expected.
-   if(!requested){logger.error({event:'discord_sidecar_exit',code,signal,ready:authenticated,teardown:teardown??'exited'},'Discord sidecar exited');dependencies.onUnexpectedExit?.({ready:authenticated});}
+   if(!requested){const ready=stable();logger.error({event:'discord_sidecar_exit',code,signal,ready,connected:connectedAt!==undefined,teardown:teardown??'exited'},'Discord sidecar exited');dependencies.onUnexpectedExit?.({ready});}
    void close('exited');
   });
   const boot=setTimeout(()=>{if(!authenticated){logger.error({event:'discord_sidecar_boot_timeout'},'Discord sidecar did not connect');void close('boot_timeout');}},30000);boot.unref();child.once('exit',()=>clearTimeout(boot));
