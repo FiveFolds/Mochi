@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {replyFailureGate} from '../src/reply-failure.js';
+import {replyFailureGate,failureNotice} from '../src/reply-failure.js';
 const deadline = () => new DOMException('sensitive provider details', 'TimeoutError');
 test('current deadline before delivery permits only a safe notice',()=>{
  const gate=replyFailureGate(()=>true);
@@ -44,3 +44,20 @@ test('notice superseded before it begins is never attempted',()=>{
  assert.throws(()=>gate.noticeStarted(),/unavailable/);
 });
 
+test('a current turn that delivered nothing always gets a safe notice kind',()=>{
+ const gate=replyFailureGate(()=>true);
+ assert.equal(gate.noticeKind(deadline()),'timeout');
+ assert.equal(gate.noticeKind(new Error('provider 500 with sensitive body')),'failure');
+ assert.equal(gate.noticeKind({name:'TimeoutError'}),'failure');
+ gate.deliveryStarted();assert.equal(gate.noticeKind(new Error('late')),undefined);
+});
+test('superseded turns get no notice kind',()=>{
+ let current=true;const gate=replyFailureGate(()=>current);current=false;
+ assert.equal(gate.noticeKind(new Error('x')),undefined);
+});
+test('after a worker handoff the notice never invites a retry that would duplicate the task',()=>{
+ for(const kind of ['timeout','failure'] as const){
+  assert.match(failureNotice(kind,true),/started that in the background/);assert.doesNotMatch(failureNotice(kind,true),/try again/);
+  assert.match(failureNotice(kind,false),/try again/);
+ }
+});

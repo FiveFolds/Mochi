@@ -12,8 +12,9 @@ test('owner-scoped two-way messages have bounded inbox, progress and cancellatio
   const sent: string[] = [];
   const jobs = new BackgroundJobs(async job => { jobRef = job; await gate; return 'done'; }, async (_job, text) => { sent.push(text); }, authorize);
   const started = jobs.start(incoming(), 'task');
-  assert.equal(jobs.status(incoming())?.id, started.id);
-  assert.equal(jobs.status(incoming('456')), null);
+  assert.equal(jobs.status(incoming()).workers[0]?.id, started.id);
+  assert.equal(jobs.status(incoming()).workers[0]?.task, 'task');
+  assert.deepEqual(jobs.status(incoming('456')).workers, []);
   assert.throws(() => jobs.message(incoming('456'), started.id, 'cross-user'), /not found/);
   jobs.message(incoming(), started.id, 'follow up');
   await new Promise(resolve => setImmediate(resolve));
@@ -23,12 +24,13 @@ test('owner-scoped two-way messages have bounded inbox, progress and cancellatio
   assert.throws(() => jobs.message(incoming(), started.id, 'overflow'), /limit/);
   assert.equal(jobRef!.takeMessages!().length, 8);
   for (let i = 0; i < 4; i++) await jobRef!.sendMessage!('progress');
+  assert.equal(jobs.status(incoming()).workers[0]?.lastUpdate, 'progress');
   await assert.rejects(jobRef!.sendMessage!('spam'), /limit/);
   assert.throws(() => jobs.cancel(incoming('456'), started.id), /not found/);
   jobs.cancel(incoming(), started.id);
-  assert.equal(jobs.status(incoming())?.status, 'stopping');
+  assert.equal(jobs.status(incoming()).workers[0]?.status, 'stopping');
   assert.throws(() => jobs.message(incoming(), started.id, 'too late'));
   release(); await jobs.drain();
-  assert.equal(jobs.status(incoming()), null);
+  assert.deepEqual(jobs.status(incoming()).workers, []);
   assert.equal(sent.length, 5);
 });

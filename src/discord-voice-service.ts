@@ -17,7 +17,7 @@ import {logger} from './logger.js';
 import {snowflake} from './discord-config.js';
 const secretMatches=(a:unknown,b:string)=>typeof a==='string'&&a.length===b.length&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 /** Local supervisor only. No listener or subprocess exists when the flag is OFF. */
-export interface VoiceDependencies {spawnChild?:(python:string,args:string[],opts:SpawnOptions)=>ChildProcess;connect?:(cfg:VoiceConfig)=>VoiceLive;backend?:Backend;instructions?:string;bridge?:VoiceBridge;textEnv?:NodeJS.ProcessEnv}
+export interface VoiceDependencies {spawnChild?:(python:string,args:string[],opts:SpawnOptions)=>ChildProcess;connect?:(cfg:VoiceConfig)=>VoiceLive;backend?:Backend;instructions?:string;bridge?:VoiceBridge;textEnv?:NodeJS.ProcessEnv;onUnexpectedExit?:(info:{ready:boolean})=>void}
 export function createVoiceBackend(cfg:VoiceConfig):Backend {
  validateVoiceProviders(cfg);
  const provider=isolatedProvider(voiceBackendSettings(cfg));
@@ -37,7 +37,7 @@ export async function startDiscordVoice(cfg:VoiceConfig=voiceConfig(),dependenci
  const st=await lstat(cfg.directory);
  if(!st.isDirectory()||st.isSymbolicLink()||st.uid!==process.getuid?.()||(st.mode&0o777)!==0o700)throw new Error('Unsafe voice IPC directory');
  let child:ChildProcess|undefined,peer:Socket|undefined,session:VoiceSession|undefined,identity:Record<string,string>|undefined;
- let stopping=false,authenticated=false,unconfirmed=false,callDeadline:ReturnType<typeof setTimeout>|undefined;
+ let stopping=false,requested=false,authenticated=false,unconfirmed=false,callDeadline:ReturnType<typeof setTimeout>|undefined,teardown:string|undefined;
  const server=createServer(socket=>{
   if(peer||stopping){socket.destroy();return;}peer=socket;
   const lines=new VoiceLines();const usedCalls=new Set<string>();let clean=false,finished=false,confirmed=false,reusable=false;
@@ -53,7 +53,7 @@ export async function startDiscordVoice(cfg:VoiceConfig=voiceConfig(),dependenci
   };
   const authTimer=setTimeout(()=>socket.destroy(),3000);
   socket.on('error',()=>socket.destroy());
-  socket.on('close',()=>{clearTimeout(authTimer);clearTimeout(callDeadline);session?.disconnected();void close();});
+  socket.on('close',()=>{clearTimeout(authTimer);clearTimeout(callDeadline);session?.disconnected();void close('ipc_closed');});
   socket.on('data',chunk=>{
    try{for(const raw of lines.feed(chunk)){
     if(!raw||typeof raw!=='object'||Array.isArray(raw))throw new Error('IPC object required');
@@ -116,9 +116,9 @@ export async function startDiscordVoice(cfg:VoiceConfig=voiceConfig(),dependenci
    }}catch{session?.stop('ipc_protocol_failure');socket.destroy();}
   });
  });
- server.on('error',()=>{void close();});
- async function close(){
-  if(stopping)return;stopping=true;clearTimeout(callDeadline);session?.stop();peer?.destroy();child?.kill('SIGTERM');
+ server.on('error',()=>{void close('server_error');});
+ async function close(reason='stop'){
+  if(stopping)return;stopping=true;teardown=reason;clearTimeout(callDeadline);session?.stop();peer?.destroy();child?.kill('SIGTERM');
   const c=child;if(c&&!c.killed)c.kill('SIGTERM');
   if(c){const kill=setTimeout(()=>{if(c.exitCode===null)c.kill('SIGKILL');},2500);kill.unref();c.once('exit',()=>clearTimeout(kill));}
   await new Promise<void>(resolve=>server.close(()=>resolve()));
@@ -146,10 +146,15 @@ export async function startDiscordVoice(cfg:VoiceConfig=voiceConfig(),dependenci
     }else if(!stderrDropping){if(stderrBuffer.length<1024)stderrBuffer+=char;else{stderrBuffer='';stderrDropping=true;}}
    }
   });
-  child.once('error',()=>{void close();});child.once('exit',()=>{void close();});
-  const boot=setTimeout(()=>{if(!authenticated)void close();},30000);boot.unref();child.once('exit',()=>clearTimeout(boot));
-  return close;
- }catch(error){await close();throw error;}
+  child.once('error',()=>{if(!requested)logger.error({event:'discord_sidecar_spawn_failed'},'Discord sidecar could not start');void close('spawn_failed');});
+  child.once('exit',(code,signal)=>{
+   // Never silent: IPC loss usually tears down before exit is observed, so only an operator stop is expected.
+   if(!requested){logger.error({event:'discord_sidecar_exit',code,signal,ready:authenticated,teardown:teardown??'exited'},'Discord sidecar exited');dependencies.onUnexpectedExit?.({ready:authenticated});}
+   void close('exited');
+  });
+  const boot=setTimeout(()=>{if(!authenticated){logger.error({event:'discord_sidecar_boot_timeout'},'Discord sidecar did not connect');void close('boot_timeout');}},30000);boot.unref();child.once('exit',()=>clearTimeout(boot));
+  return async()=>{requested=true;await close();};
+ }catch(error){requested=true;await close();throw error;}
 }
 
 const diagnosticStages=new Set(['handshake_trace','gateway_call_entry','client_ready_state','incoming_create','incoming_update','incoming_delete','voice_state_entry','accept_entry','call_gate','discord_connect','provider_ready','listen_start','streaming','streaming_exit','call_finished','call_counters','listen_stopped','decrypt_errors','transport_decode_errors','dave_state','packet_identity_freshness','opus_decode','opus_packet_size','pcm_frame_size','barge_in','receive_queue']);

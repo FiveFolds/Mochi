@@ -28,8 +28,8 @@ test('private DM capability cannot be forged/cloned or cross-routed; worker comp
  assert.equal(discordDMOwner({...msg}),undefined);
  const clone=copyDiscordDM(msg,{...msg});assert.equal(discordDMOwner(clone),owner);
  assert.throws(()=>copyDiscordDM(msg,{...msg,chatId:'dm:'+b}));
- const sent:string[]=[];const jobs=new BackgroundJobs(async job=>{assert.equal(discordDMOwner(job.incoming),owner);await job.sendMessage!('explicit');return 'private final prose';},async(_job,text)=>{sent.push(text)},m=>!!discordDMOwner(m));
- jobs.start(msg,'task');await jobs.drain();assert.deepEqual(sent,['explicit']);
+ const sent:string[]=[];const jobs=new BackgroundJobs(async job=>{assert.equal(discordDMOwner(job.incoming),owner);await job.sendMessage!('progress');return 'final result';},async(_job,text)=>{sent.push(text)},m=>!!discordDMOwner(m));
+ jobs.start(msg,'task');await jobs.drain();assert.deepEqual(sent,['progress','final result'],'Discord workers are never silent at the end');
  active=false;assert.equal(discordDMOwner(clone),undefined);assert.equal(contextOwner(msg),undefined);
  }finally{config.sandbox.allowed.delete(owner);}
 });

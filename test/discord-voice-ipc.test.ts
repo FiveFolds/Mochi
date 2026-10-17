@@ -4,13 +4,14 @@ import {mkdtemp,lstat,rm,mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {EventEmitter,once} from 'node:events';
+import {setTimeout as delay} from 'node:timers/promises';
 import {connect,type Socket} from 'node:net';
 import type {ChildProcess,SpawnOptions} from 'node:child_process';
 import type {VoiceLive} from '../src/discord-voice-provider.js';
 import {voiceConfig} from '../src/discord-voice-config.js';
-import {startDiscordVoice} from '../src/discord-voice-service.js';
+import {startDiscordVoice,type VoiceDependencies} from '../src/discord-voice-service.js';
 const self='222222222222222222',user='111111111111111111',channel='333333333333333333';
-async function fixture(backend?: (prompt:string,signal:AbortSignal)=>Promise<string>,provider:'gpt-live'|'xai'='gpt-live'){
+async function fixture(backend?: (prompt:string,signal:AbortSignal)=>Promise<string>,provider:'gpt-live'|'xai'='gpt-live',extra:Partial<VoiceDependencies>={}){
  const parent=await mkdtemp(join(tmpdir(),'voice-offline-')),directory=join(parent,'ipc');
  const cfg=voiceConfig({DISCORD_VOICE_PROVIDER:provider,XAI_VOICE_API_KEY:'offline-xai',DISCORD_VOICE_ENABLED:'true',DISCORD_VOICE_SELF_ID:self,DISCORD_VOICE_USER_TOKEN:'fake-discord',OPENAI_LIVE_BASE_URL:'https://api.openai.com/v1',OPENAI_LIVE_MODEL:'gpt-live-1',DISCORD_VOICE_BACKEND_BASE_URL:'https://backend.example.test/v1',DISCORD_VOICE_BACKEND_API_KEY:'offline-backend',DISCORD_VOICE_BACKEND_MODEL:'backend-model',OPENAI_LIVE_API_KEY:'fake-model',SANDBOX_ALLOWED_USERS:'1',DISCORD_VOICE_ALLOWED_USERS:user,DISCORD_VOICE_OWNER_IDS:JSON.stringify({[user]:'1'}),DISCORD_VOICE_IPC_DIR:directory});
  let env:NodeJS.ProcessEnv={},creates=0,kills=0;
@@ -21,7 +22,7 @@ async function fixture(backend?: (prompt:string,signal:AbortSignal)=>Promise<str
   const live=Object.assign(events,{socket,locallyClosed:false,send:(e:unknown)=>{sent.push(e);},close:()=>{}}) as unknown as VoiceLive;
   providers.push({events,socket,sent,live});return live;
  };
- const stop=await startDiscordVoice(cfg,{instructions:'offline test',spawnChild:(_p,_a,options:SpawnOptions)=>{env=options.env??{};return child;},connect:()=>{creates++;return makeLive();},backend:backend??(async()=> 'offline')});
+ const stop=await startDiscordVoice(cfg,{instructions:'offline test',spawnChild:(_p,_a,options:SpawnOptions)=>{env=options.env??{};return child;},connect:()=>{creates++;return makeLive();},backend:backend??(async()=> 'offline'),...extra});
  const peer=connect(env.DISCORD_VOICE_IPC_PATH!);await once(peer,'connect');peer.on('error',()=>{});
  const identity={call:'a'.repeat(32),user,channel,self,owner:'1'};
  const send=(msg:unknown)=>peer.write(JSON.stringify(msg)+'\n');
@@ -235,4 +236,20 @@ test('xAI local close cannot override a backend ignoring cancellation',async()=>
   f.send({...f.identity,call:'b'.repeat(32),type:'begin'});await read('declined');assert.equal(f.counts().creates,1);
   assert.equal(current.provider.sent.some(e=>(e as {type:string}).type==='session.commentary.append'),false);
  }finally{release('cleanup');await f.cleanup();}
+});
+
+test('sidecar loss after a healthy start reports an unexpected exit, even when IPC closes first',async()=>{
+ const exits:boolean[]=[];const f=await fixture(undefined,'gpt-live',{onUnexpectedExit:({ready})=>{exits.push(ready);}});
+ await f.hello();f.peer.destroy();await delay(30);
+ assert.deepEqual(exits,[true]);assert.ok(f.counts().kills>=1,'sidecar is stopped');
+ await f.cleanup();assert.deepEqual(exits,[true],'operator stop adds no report');
+});
+test('operator stop is not an unexpected sidecar exit',async()=>{
+ const exits:boolean[]=[];const f=await fixture(undefined,'gpt-live',{onUnexpectedExit:({ready})=>{exits.push(ready);}});
+ await f.hello();await f.cleanup();assert.deepEqual(exits,[]);
+});
+test('a sidecar that never authenticated is reported as not ready, so core does not crash-loop',async()=>{
+ const exits:boolean[]=[];const f=await fixture(undefined,'gpt-live',{onUnexpectedExit:({ready})=>{exits.push(ready);}});
+ f.peer.destroy();await delay(30);
+ assert.deepEqual(exits,[false]);await f.cleanup();
 });

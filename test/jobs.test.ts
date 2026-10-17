@@ -11,7 +11,7 @@ test('handoff returns before runner, snapshots owner, sends result and releases 
   const wait = new Promise<void>(resolve => { release = resolve; });
   let ran = false;
   const sent: string[] = [];
-  const jobs = new BackgroundJobs(async job => { ran = true; await wait; assert.equal(job.incoming.chatId, '123'); return 'done'; }, async (job, text) => { sent.push(`${job.incoming.chatId} ${text}`); }, authorize);
+  const jobs = new BackgroundJobs(async job => { ran = true; await wait; assert.equal(job.incoming.chatId, '123'); return 'done'; }, async (job, text) => { sent.push(`${job.incoming.chatId} ${text}`); }, authorize, { concurrency: 2, timeoutMs: 600000, perOwner: 1 });
   const source = incoming();
   assert.equal(jobs.start(source, 'task').status, 'started');
   source.chatId = '999';
@@ -71,4 +71,22 @@ test('worker activity lease starts synchronously before queued runner and releas
  });
  jobs.start(incoming(),'task');assert.equal(held,1);assert.equal(ran,false);
  await jobs.drain();assert.equal(held,0);
+});
+
+test('an owner can run several workers up to the per-owner cap, each with its own status and cancel', async () => {
+  const gates: Array<() => void> = [];
+  const jobs = new BackgroundJobs(async (job, signal) => { job.report!({ tools: ['run_command'] }); await new Promise<void>(resolve => { gates.push(resolve); signal.addEventListener('abort', () => resolve(), { once: true }); }); return `done ${job.task}`; }, async () => {}, authorize, { concurrency: 5, timeoutMs: 600000, perOwner: 2 });
+  const a = jobs.start(incoming(), 'first'); const b = jobs.start(incoming(), 'second');
+  assert.throws(() => jobs.start(incoming(), 'third'), /already have 2 workers running/);
+  jobs.start(incoming('456'), 'other owner');
+  await new Promise(resolve => setImmediate(resolve));
+  const mine = jobs.status(incoming()).workers;
+  assert.deepEqual(mine.map(w => w.task).sort(), ['first', 'second']);
+  assert.ok(mine.every(w => w.status === 'running' && w.steps === 1 && w.recentTools[0] === 'run_command' && w.elapsedSeconds >= 0));
+  jobs.cancel(incoming(), a.id);
+  assert.equal(jobs.status(incoming()).workers.find(w => w.id === a.id)?.status, 'stopping');
+  assert.throws(() => jobs.cancel(incoming('456'), b.id), /not found/);
+  for (const release of gates) release();
+  await jobs.drain();
+  assert.deepEqual(jobs.status(incoming()).workers, []);
 });

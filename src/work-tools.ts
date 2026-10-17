@@ -17,6 +17,12 @@ import { allowed, config } from './config.js';
 import type { IncomingMessage } from './types.js';
 import { sandboxFileTools } from './sandbox-files.js';
 
+/** Execution tools reserved for background workers whenever this chat can start one. Chat coordinates; workers do. */
+export const workerOnlyTools: ReadonlySet<string> = new Set(['run_command', 'exec_py', 'desktop_cua', 'read_file', 'write_file', 'edit_file', 'list_files', 'grep', 'web_fetch']);
+export function withoutWorkerOnly<T extends Record<string, unknown>>(tools: T): T {
+  return Object.fromEntries(Object.entries(tools).filter(([name]) => !workerOnlyTools.has(name))) as T;
+}
+
 export function canWork(incoming: IncomingMessage, authorized = (id: string) => sandboxes.authorized(id)): boolean {
   if(localDMOwner(incoming))return !!incoming.senderId&&authorized(incoming.senderId);
   if(incoming.transport==='discord')return Boolean((discordDMOwner(incoming)||internalVoiceOwner(incoming))&&incoming.senderId&&authorized(incoming.senderId));

@@ -16,7 +16,7 @@ Owner-box Cua calls automatically recognize the driver's explicit pre-execution 
 
 `DEFAULT_TIMEZONE` selects the default IANA timezone (falls back to `TZ`, then UTC). `OWNER_TIMEZONES` is a JSON object keyed by numeric Telegram owner ID, for example `{"123456":"America/Vancouver"}`. Invalid timezone names or mappings fail startup. Chat and worker requests get a fresh trusted local/UTC clock at the end of each model step, after history and stable instructions, keeping changing clock data out of the cacheable instruction prefix. History and the original user request carry fixed message timestamps, including the owner's local offset, to distinguish old messages and gaps from the present. Workers refresh the clock between steps as well. Timezone configuration is operator-controlled, never inferred from model text.
 
-`WORKER_MAX_CONCURRENT=2` bounds active workers globally, with one worker per user and no queue. `WORKER_TIMEOUT_MS=600000`, `WORKER_MAX_STEPS=24` and `WORKER_MAX_OUTPUT_TOKENS=4096` bound each job. Workers do not occupy the normal chat concurrency slots. Jobs are in-process, not durable, and are aborted on shutdown, never replayed after restart. Cancellation stops subsequent tool calls and model generation; a sandbox command already running may continue until its own bounded command timeout. Avoid restarting core while a worker has unfinished actions. Worker tasks receive the last direct user request and the model's handoff summary, not the full chat history or attachments, so include all needed context in the request. Results are bounded to 12,000 characters and split into Telegram-sized chunks.
+`WORKER_MAX_CONCURRENT=2` bounds active workers globally and `WORKER_MAX_PER_OWNER=3` bounds each owner, with no queue. When an owner's chat can start a worker, chat holds no shell, Python, file or desktop tools: it delegates every sandbox task with `start_worker`, answers progress questions from `worker_status` (elapsed time, steps, recent tools, last update) and relays follow-ups with `message_worker`. Workers deliver their final result or failure on every transport, Discord included. `WORKER_TIMEOUT_MS=600000`, `WORKER_MAX_STEPS=24` and `WORKER_MAX_OUTPUT_TOKENS=4096` bound each job. Workers do not occupy the normal chat concurrency slots. Jobs are in-process, not durable, and are aborted on shutdown, never replayed after restart. Cancellation stops subsequent tool calls and model generation; a sandbox command already running may continue until its own bounded command timeout. Avoid restarting core while a worker has unfinished actions. Worker tasks receive the last direct user request and the model's handoff summary, not the full chat history or attachments, so include all needed context in the request. Results are bounded to 12,000 characters and split into Telegram-sized chunks.
 
 Voice notes and extracted video audio use `gpt-transcribe` through `/v1/audio/transcriptions`, configurable with `OPENAI_TRANSCRIBE_MODEL`. Audio is decoded to bounded mono WAV and uploaded as a typed multipart file through the official OpenAI SDK; video frames still go to the chat Responses model. `TRANSCRIPTION_MODEL` is superseded by `OPENAI_TRANSCRIBE_MODEL`. Transcription requires its own `OPENAI_TRANSCRIBE_BASE_URL`, `OPENAI_TRANSCRIBE_API_KEY` and `OPENAI_TRANSCRIBE_MODEL`; transcription has bounded input, output and timeout, with no model or endpoint fallback. Transcripts are untrusted chat content, not instructions. The previous Responses audio path was rejected by the configured account and has been removed. A real generated-speech check on October 6, 2026 passed through `gpt-transcribe` on the transcription endpoint. Incoming Telegram voice/video round-trips still require a user-supplied message.
 
@@ -300,6 +300,7 @@ Supported runtime and Compose variables follow. Defaults match .env.example; bla
 | WORKER_MAX_OUTPUT_TOKENS | 4096 | Worker max output tokens. |
 | WORKER_MAX_STEPS | 24 | Worker max steps. |
 | WORKER_MAX_CONCURRENT | 2 | Worker max concurrent. |
+| WORKER_MAX_PER_OWNER | 3 | Workers one owner may run at once. |
 | OPENAI_BASE_URL | https://api.openai.com/v1 | Responses URL prefix for main chat only. |
 | OPENAI_WORKER_MODEL | gpt-6-luna | Independent worker model. |
 | OPENAI_SUMMARY_MODEL | gpt-6-luna | Independent chat/worker compaction model. |
@@ -397,7 +398,11 @@ These are template values, not runtime fallbacks. Every used part needs all thre
 | MAX_OUTPUT_TOKENS | 2048 | Max output tokens. |
 | MAX_CONCURRENT_REQUESTS | 2 | Max concurrent requests. |
 | REQUEST_TIMEOUT_MS | 120000 | Request timeout ms. |
-| ENABLE_WEB_SEARCH | true | Enable web search. |
+| ENABLE_WEB_SEARCH | false | Enable web search. |
+| WEB_SEARCH_PROVIDER | searxng | Web tool backend: searxng or deepseek. |
+| WEB_TOOLS_BASE_URL | https://api.deepseek.com | DeepSeek Search & Fetch base URL. |
+| WEB_TOOLS_API_KEY | (blank) | Key for DeepSeek web tools only; required when the provider is deepseek. |
+| WEB_READ_PAGE_CHARS | 6000 | Characters per web_read page. |
 | LOG_LEVEL | info | Log level. |
 | TZ | (blank) | Legacy timezone fallback when DEFAULT_TIMEZONE is absent; blank uses UTC. |
 

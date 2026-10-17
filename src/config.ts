@@ -38,6 +38,10 @@ export function parseReasoningEffort(value = 'low', name = 'OPENAI_REASONING_EFF
   if (!(reasoningEfforts as readonly string[]).includes(value)) throw new Error(`${name} must be none, low, medium, high, xhigh or max`);
   return value as typeof reasoningEfforts[number];
 }
+function webSearchProvider(value: string): 'searxng' | 'deepseek' {
+  if (value !== 'searxng' && value !== 'deepseek') throw new Error('WEB_SEARCH_PROVIDER must be searxng or deepseek');
+  return value;
+}
 export function endpoint(value: string, name: string): string {
   let url: URL;
   try { url = new URL(value); } catch { throw new Error(name + ' must be an HTTP(S) URL'); }
@@ -106,6 +110,7 @@ export const config = {
   workerMaxOutputTokens: generationOutputConfig(generation.worker.provider,process.env.WORKER_MAX_OUTPUT_TOKENS,4096,512,16384,'WORKER_MAX_OUTPUT_TOKENS'),
   workerMaxSteps: number('WORKER_MAX_STEPS', 24, 2, 30),
   workerConcurrency: number('WORKER_MAX_CONCURRENT', 2, 1, 10),
+  workerPerOwner: number('WORKER_MAX_PER_OWNER', 3, 1, 10),
   discord: discordConfig(),
   telegramToken: process.env.TELEGRAM_BOT_TOKEN || '',
   telegramAllowed: list('TELEGRAM_ALLOWED_CHATS'),
@@ -127,6 +132,13 @@ export const config = {
   webSearch: flag('ENABLE_WEB_SEARCH', false),
   searxngUrl: process.env.SEARXNG_URL || 'http://searxng:8080',
   webSearchTimeoutMs: number('WEB_SEARCH_TIMEOUT_MS',15000,1000,60000),
+  // Web tool backend. deepseek uses the hosted Search & Fetch APIs with their own key, never the chat key.
+  webSearchProvider: webSearchProvider(process.env.WEB_SEARCH_PROVIDER || 'searxng'),
+  webTools: {
+    baseUrl: endpoint(process.env.WEB_TOOLS_BASE_URL || 'https://api.deepseek.com', 'WEB_TOOLS_BASE_URL'),
+    apiKey: process.env.WEB_TOOLS_API_KEY?.trim() ?? '',
+    pageChars: number('WEB_READ_PAGE_CHARS', 6000, 1000, 20000),
+  },
   localDevices: {
     enabled: flag('LOCAL_DEVICES_ENABLED'),
     host: process.env.LOCAL_DEVICES_HOST ?? '0.0.0.0',

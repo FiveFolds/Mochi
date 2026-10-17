@@ -7,34 +7,42 @@ export interface WorkJob {
   id: string; task: string; incoming: IncomingMessage;
   takeMessages?: () => string[];
   sendMessage?: (text: string) => Promise<{ sent: boolean }>;
+  /** Content-free progress trail for status questions: tool names only. */
+  report?: (step: { tools: string[] }) => void;
 }
-type ActiveJob = { id: string; incoming: IncomingMessage; inbox: string[]; sent: number; controller: AbortController; done: Promise<void> };
+type ActiveJob = { id: string; owner: string; task: string; incoming: IncomingMessage; inbox: string[]; sent: number; startedAt: number; steps: number; recentTools: string[]; lastUpdate?: string; controller: AbortController; done: Promise<void> };
 type Runner = (job: WorkJob, signal: AbortSignal) => Promise<string>;
 type Deliver = (job: WorkJob, text: string) => Promise<void>;
+export interface JobSettings { concurrency: number; timeoutMs: number; perOwner?: number }
+export interface WorkerStatus { id: string; task: string; status: 'running' | 'stopping'; elapsedSeconds: number; steps: number; recentTools: string[]; lastUpdate?: string; pendingMessages: number }
 
-// Minimal in-process handoff. No unbounded queue, one active job per owner.
+// Minimal in-process handoff. No unbounded queue; a few concurrent jobs per owner.
 // Jobs are never persisted/replayed because they can have external side effects.
 export class BackgroundJobs {
   private readonly active = new Map<string, ActiveJob>();
   private stopped = false;
   constructor(private readonly run: Runner, private readonly deliver: Deliver,
     private readonly authorize: (incoming: IncomingMessage) => boolean,
-    private readonly settings = { concurrency: 2, timeoutMs: 600000 },
+    private readonly settings: JobSettings = { concurrency: 2, timeoutMs: 600000 },
     private readonly reportDeliveryFailure: (error: unknown) => void = () => {},
     private readonly activity: (incoming: IncomingMessage) => (() => void) = () => () => {}) {}
+
+  private ownerJobs(owner: string): ActiveJob[] { return [...this.active.values()].filter(entry => entry.owner === owner); }
 
   start(incoming: IncomingMessage, task: string): { id: string; status: 'started' } {
     if (this.stopped) throw new Error('Workers are shutting down');
     if (!this.authorize(incoming)) throw new Error('Background work requires an authenticated authorized owner and chat');
     if (!task.trim() || task.length > 8000) throw new Error('Worker task must be 1-8000 characters');
     const owner = incoming.senderId!;
-    if (this.active.has(owner)) throw new Error('You already have a worker running');
+    const perOwner = this.settings.perOwner ?? 3;
+    const running = this.ownerJobs(owner).length;
+    if (running >= perOwner) throw new Error(perOwner === 1 ? 'You already have a worker running' : `You already have ${running} workers running; wait for one or cancel one first`);
     if (this.active.size >= this.settings.concurrency) throw new Error('Workers are busy, try again later');
     // Copy trusted routing fields. The model never chooses another owner/chat.
     const job: WorkJob = { id: randomUUID(), task, incoming: copyDiscordDM(incoming,{ ...incoming, media: undefined }) };
     const controller = new AbortController();
-    const entry: ActiveJob = { id: job.id, incoming: job.incoming, inbox: [], sent: 0, controller, done: Promise.resolve() };
-    this.active.set(owner, entry);
+    const entry: ActiveJob = { id: job.id, owner, task: task.trim(), incoming: job.incoming, inbox: [], sent: 0, startedAt: Date.now(), steps: 0, recentTools: [], controller, done: Promise.resolve() };
+    this.active.set(job.id, entry);
     job.takeMessages = () => {
       controller.signal.throwIfAborted();
       if (!this.authorize(job.incoming)) throw new Error('Authorization revoked');
@@ -45,8 +53,13 @@ export class BackgroundJobs {
       if (this.stopped || !this.authorize(job.incoming)) throw new Error('Worker cannot send messages');
       if (!text.trim() || text.length > 2000 || entry.sent >= 4) throw new Error('Worker progress message limit reached');
       entry.sent++;
+      entry.lastUpdate = text.trim().slice(0, 300);
       await this.deliver(job, text.trim());
       return { sent: true };
+    };
+    job.report = ({ tools }) => {
+      entry.steps++;
+      if (tools.length) entry.recentTools = [...entry.recentTools, ...tools].slice(-6);
     };
     const stopActivity = this.activity(job.incoming);
     entry.done = new Promise<void>(resolve => setImmediate(resolve)).then(async () => {
@@ -64,23 +77,28 @@ export class BackgroundJobs {
         text = controller.signal.aborted ? 'the worker stopped before finishing. a command already running may still finish.' : 'the worker failed before finishing. some actions may already have completed.';
       } finally { clearTimeout(timer); }
       try {
-        if (job.incoming.transport!=='discord' && !this.stopped && this.authorize(job.incoming)) await this.deliver(job, text.slice(0, 12000));
+        // Every transport gets the result or failure; a finished worker is never silent.
+        if (!this.stopped && this.authorize(job.incoming)) await this.deliver(job, text.slice(0, 12000));
       } catch (error) { this.reportDeliveryFailure(error); }
-      finally { stopActivity(); this.active.delete(owner); }
+      finally { stopActivity(); this.active.delete(job.id); }
     });
     return { id: job.id, status: 'started' };
   }
 
   private owned(incoming: IncomingMessage, id: string): ActiveJob {
     if (!this.authorize(incoming)) throw new Error('Background work requires an authenticated authorized owner and chat');
-    const entry = this.active.get(incoming.senderId!);
-    if (!entry || entry.id !== id || (entry.incoming.chatId !== incoming.chatId || entry.incoming.transport !== incoming.transport)) throw new Error('Worker not found for this owner');
+    const entry = this.active.get(id);
+    if (!entry || entry.owner !== incoming.senderId || entry.incoming.chatId !== incoming.chatId || entry.incoming.transport !== incoming.transport) throw new Error('Worker not found for this owner');
     return entry;
   }
-  status(incoming: IncomingMessage): { id: string; status: string; pendingMessages: number } | null {
+  status(incoming: IncomingMessage): { workers: WorkerStatus[] } {
     if (!this.authorize(incoming)) throw new Error('Background work requires an authenticated authorized owner and chat');
-    const entry = this.active.get(incoming.senderId!);
-    return entry && entry.incoming.transport===incoming.transport && entry.incoming.chatId===incoming.chatId ? { id: entry.id, status: entry.controller.signal.aborted ? 'stopping' : 'running', pendingMessages: entry.inbox.length } : null;
+    const now = Date.now();
+    return { workers: this.ownerJobs(incoming.senderId!).filter(entry => entry.incoming.transport === incoming.transport && entry.incoming.chatId === incoming.chatId).map(entry => ({
+      id: entry.id, task: entry.task.slice(0, 200), status: entry.controller.signal.aborted ? 'stopping' : 'running',
+      elapsedSeconds: Math.round((now - entry.startedAt) / 1000), steps: entry.steps, recentTools: entry.recentTools,
+      ...(entry.lastUpdate ? { lastUpdate: entry.lastUpdate } : {}), pendingMessages: entry.inbox.length,
+    })) };
   }
   message(incoming: IncomingMessage, id: string, text: string): { queued: boolean } {
     const entry = this.owned(incoming, id);
