@@ -13,7 +13,8 @@ export class DangerousConfirmations {
   const serialized=JSON.stringify(args);
   const preview=exactLocalActionPreview('shell',args),id=randomUUID();
   const digest=createHash('sha256').update(JSON.stringify({owner:s.owner,transport:s.transport,chat:s.chat,action,args})).digest('hex');
-  const text=['External action confirmation',action,preview,'Request '+digest,'/confirm '+id,'/cancel '+id].join('\n');
+  // A bare /confirm or /cancel settles the only pending request; the ID is needed only when several wait.
+  const text=['External action confirmation',action,preview,'Reply /confirm to allow, or /cancel to stop.','If more than one is waiting: /confirm '+id+' or /cancel '+id,'Request '+digest].join('\n');
   if(outgoingText(text)!==text||Buffer.byteLength(text)>1900)throw new Error('Exact confirmation cannot fit one message');
   await new Promise<void>((resolve,reject)=>{
    let timer:ReturnType<typeof setTimeout>;

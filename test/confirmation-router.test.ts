@@ -22,7 +22,7 @@ test('bare cloud zero/one/many, owner/DM isolation, explicit selection and concu
  for(const fields of [{chatId:'foreign'},{senderId:other},{transport:'whatsapp' as const}]){
   const foreign:string[]=[];await handleConfirmation(msg('/confirm',foreign,fields),undefined,c,l);assert.match(foreign[0]!,/No pending/);assert.equal(executed,0);
  }
- const nonce=out[0]!.match(/\/confirm ([a-f0-9-]+)/)![1]!;
+ const nonce=out[0]!.match(/\/confirm ([a-f0-9-]+)/)![1]!;assert.match(out[0]!,/Reply \/confirm to allow, or \/cancel to stop\./,'bare form advertised first');
  await handleConfirmation({...msg('/confirm')},undefined,c,l);assert.equal(executed,0);
  const modified=msg('/cancel');modified.text='/confirm';await handleConfirmation(modified,undefined,c,l);assert.equal(executed,0);
  await Promise.all([handleConfirmation(msg('  /CoNfIrM  '),undefined,c,l),handleConfirmation(msg('/confirm'),undefined,c,l)]);await a;assert.equal(executed,1);
