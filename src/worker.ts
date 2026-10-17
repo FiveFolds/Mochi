@@ -18,6 +18,8 @@ import { config } from './config.js';
 import { learnedContext, learningObserver } from './learning-runtime.js';
 import { chatStyle } from './chat-style.js';
 import { BackgroundJobs, type WorkJob } from './jobs.js';
+import { JobLedger, type LedgerEntry } from './job-ledger.js';
+import { join } from 'node:path';
 import { canWork, workTools } from './work-tools.js';
 import { errorType, logger } from './logger.js';
 import type { IncomingMessage } from './types.js';
@@ -80,10 +82,13 @@ async function runWorkerUncached(job: WorkJob, signal: AbortSignal): Promise<str
 }
 
 let jobs: BackgroundJobs | undefined;
+const ledger = new JobLedger(join(config.dataDir, 'workers-active.json'));
+/** Workers the previous process left unfinished. Call before startWorkers. */
+export function takeInterruptedJobs(): LedgerEntry[] { return ledger.take(); }
 export function startWorkers(deliver: (job: WorkJob, text: string) => Promise<void>, activity?: (incoming: IncomingMessage) => (() => void)): void {
   if (jobs) throw new Error('Workers already initialized');
   jobs = new BackgroundJobs(runWorker, deliver, canWork,
-    { concurrency: config.workerConcurrency, timeoutMs: config.workerTimeoutMs, perOwner: config.workerPerOwner },
+    { concurrency: config.workerConcurrency, timeoutMs: config.workerTimeoutMs, perOwner: config.workerPerOwner, ledger },
     error => logger.error({ err: errorType(error) }, 'worker delivery failed'), incoming => {
       const release=sandboxes.retainWork(incoming.senderId!);
       const stopActivity=activity?.(incoming);

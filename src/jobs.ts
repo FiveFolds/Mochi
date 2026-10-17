@@ -13,7 +13,7 @@ export interface WorkJob {
 type ActiveJob = { id: string; owner: string; task: string; incoming: IncomingMessage; inbox: string[]; sent: number; startedAt: number; steps: number; recentTools: string[]; lastUpdate?: string; controller: AbortController; done: Promise<void> };
 type Runner = (job: WorkJob, signal: AbortSignal) => Promise<string>;
 type Deliver = (job: WorkJob, text: string) => Promise<void>;
-export interface JobSettings { concurrency: number; timeoutMs: number; perOwner?: number }
+export interface JobSettings { concurrency: number; timeoutMs: number; perOwner?: number; ledger?: { add(entry: { id: string; transport: string; chat: string; owner: string; task: string; startedAt: number }): void; remove(id: string): void } }
 export interface WorkerStatus { id: string; task: string; status: 'running' | 'stopping'; elapsedSeconds: number; steps: number; recentTools: string[]; lastUpdate?: string; pendingMessages: number }
 
 // Minimal in-process handoff. No unbounded queue; a few concurrent jobs per owner.
@@ -43,6 +43,7 @@ export class BackgroundJobs {
     const controller = new AbortController();
     const entry: ActiveJob = { id: job.id, owner, task: task.trim(), incoming: job.incoming, inbox: [], sent: 0, startedAt: Date.now(), steps: 0, recentTools: [], controller, done: Promise.resolve() };
     this.active.set(job.id, entry);
+    this.settings.ledger?.add({ id: job.id, transport: job.incoming.transport, chat: job.incoming.chatId, owner, task: entry.task, startedAt: entry.startedAt });
     job.takeMessages = () => {
       controller.signal.throwIfAborted();
       if (!this.authorize(job.incoming)) throw new Error('Authorization revoked');
@@ -80,7 +81,8 @@ export class BackgroundJobs {
         // Every transport gets the result or failure; a finished worker is never silent.
         if (!this.stopped && this.authorize(job.incoming)) await this.deliver(job, text.slice(0, 12000));
       } catch (error) { this.reportDeliveryFailure(error); }
-      finally { stopActivity(); this.active.delete(job.id); }
+      // A shutdown abort leaves the ledger entry so the next boot reports the interruption.
+      finally { stopActivity(); this.active.delete(job.id); if (!this.stopped) this.settings.ledger?.remove(job.id); }
     });
     return { id: job.id, status: 'started' };
   }

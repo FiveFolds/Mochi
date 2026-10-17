@@ -639,7 +639,8 @@ async def main():
         loop.add_signal_handler(sig, lambda: asyncio.create_task(client.close()))
     try:
         # Credential never goes to Node IPC, logs, argv or model input.
-        await client.start(os.environ["DISCORD_VOICE_USER_TOKEN"], reconnect=False)
+        # Reconnect through transient gateway drops; a dead sidecar takes text DMs offline too.
+        await client.start(os.environ["DISCORD_VOICE_USER_TOKEN"], reconnect=True)
     finally:
         await client.close()
 

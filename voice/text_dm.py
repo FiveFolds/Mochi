@@ -50,6 +50,20 @@ class TextDM:
                 raise ValueError("Text IPC handshake")
             self.task = asyncio.create_task(self.commands())
         await self.write({"type": "ready", "self": self.self_id})
+        await self.restore_destinations()
+
+    async def restore_destinations(self):
+        """Owner DM channels from the login payload, so results and reminders reach owners after a restart."""
+        for channel in list(getattr(self.client, "private_channels", None) or []):
+            account = str(getattr(getattr(channel, "recipient", None), "id", ""))
+            if account not in self.owners or not self.valid(channel, account):
+                continue
+            previous = self.channels.get(account)
+            if previous is not None and str(previous.id) != str(channel.id):
+                continue
+            self.channels[account] = channel
+            await self.write({"type": "destination", "self": self.self_id, "account": account,
+                              "owner": self.owners[account], "channel": str(channel.id)})
 
     def valid(self, channel, account):
         return (isinstance(channel, self.discord.DMChannel)

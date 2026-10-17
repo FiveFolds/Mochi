@@ -38,6 +38,7 @@ export class DiscordSelfTransport implements Transport {
       if(!this.authenticated){if(m.type!=='hello'||m.self!==this.self||typeof m.token!=='string'||m.token.length!==64||!timingSafeEqual(Buffer.from(m.token),Buffer.from(this.token)))throw new Error('IPC auth');this.authenticated=true;clearTimeout(timer);this.write({type:'hello'});continue;}
       if(m.type==='ready'){if(m.self!==this.self)throw new Error('Identity');logger.info({event:'discord_text_ready'},'Discord self DM listener ready');continue;}
       if(m.type==='result'){const p=this.pending.get(m.request);if(p){clearTimeout(p.timer);this.pending.delete(m.request);if(m.ok===true)p.resolve();else p.reject();}continue;}
+      if(m.type==='destination'){this.restore(m);continue;}
       if(m.type!=='message'||this.queued>=32)throw new Error('IPC type/budget');
       const generation=this.generation;this.queued++;this.queue=this.queue.then(()=>this.receive(m,generation)).catch(()=>logger.warn('Discord DM unavailable')).finally(()=>this.queued--);
      }
@@ -75,6 +76,19 @@ export class DiscordSelfTransport implements Transport {
   bindDiscordDM(message,account,owner,active);
   if(direct&&m.snapshots===false)bindLocalDM(message,active,async text=>{if(!active())throw new Error("DM unavailable");await this.send(chat,text);},async file=>{if(!active())throw new Error("DM unavailable");const receipt=await this.uploadFile(chat,file);if(!active())throw new Error("Delivery unconfirmed, do not retry");return receipt;});
   this.callback?.(message);
+ }
+ /** Sidecar-reported owner DM channel from Discord's login payload, under the same owner checks as an inbound DM. */
+ private restore(m:Record<string,unknown>){
+  if(m.self!==this.self||!snowflake(m.account)||m.account===this.self||!snowflake(m.channel))throw new Error('IPC destination');
+  const account=m.account,channel=m.channel,owner=this.cfg.owners.get(account);
+  if(!owner||m.owner!==owner||!config.sandbox.allowed.has(owner))return;
+  const chat='dm:'+account,old=this.destinations.get(chat);if(old&&old.channel!==channel)return;
+  this.destinations.set(chat,{account,owner,channel});
+ }
+ /** Whether chat is still a configured, authorized owner DM, for reminders and notices sent later. */
+ ownerChat(chat:string,owner:string):boolean{
+  const account=chat.startsWith('dm:')?chat.slice(3):'';
+  return snowflake(account)&&this.cfg.owners.get(account)===owner&&config.sandbox.allowed.has(owner);
  }
  preflight(chat:string,kind:'send'|'react'|'voice',id?:string){
   const d=this.destinations.get(chat);if(this.stopped||!this.authenticated||!d||this.cfg.owners.get(d.account)!==d.owner||!config.sandbox.allowed.has(d.owner))throw new Error('DM destination unavailable');

@@ -53,6 +53,20 @@ class TextTests(unittest.IsolatedAsyncioTestCase):
         m={'request':'d'*32,'type':'react','account':'11','owner':'91','channel':'44','self':'33','id':'55','emoji':'⭐'}
         await a.command(m);channel.partial.add_reaction.assert_awaited_once_with('⭐')
         with self.assertRaises(ValueError):await a.command({**m,'request':'e'*32,'id':'66'})
+    async def test_restart_restores_only_owner_dm_destinations_for_unprompted_sends(self):
+        a=self.make();owner=DM(11,44)
+        a.client.private_channels=[owner,DM(99,77),object(),SimpleNamespace(recipient=None,id=5)]
+        await a.restore_destinations()
+        self.assertEqual(a.write.await_count,1)
+        self.assertEqual(a.write.call_args.args[0],{'type':'destination','self':'33','account':'11','owner':'91','channel':'44'})
+        await a.command({'request':'f'*32,'type':'send','account':'11','owner':'91','channel':'44','self':'33','text':'reminder'})
+        owner.send.assert_awaited_once()
+        with self.assertRaises(ValueError):await a.command({'request':'g'*32,'type':'send','account':'99','owner':'91','channel':'77','self':'33','text':'x'})
+    async def test_restore_never_replaces_a_channel_learned_from_a_message(self):
+        a=self.make();await a.message(self.msg(DM(11,44)));a.write.reset_mock()
+        a.client.private_channels=[DM(11,45)]
+        await a.restore_destinations()
+        self.assertEqual(a.write.await_count,0);self.assertEqual(str(a.channels['11'].id),'44')
     async def test_disabled_no_reader_or_messages(self):
         a=self.make();a.enabled=False;await a.ready();await a.message(self.msg());self.assertEqual(a.write.await_count,0)
 

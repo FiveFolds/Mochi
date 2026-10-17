@@ -95,3 +95,25 @@ test('authenticated Discord video catalog and implicit opinion intent are availa
  assert.deepEqual(Object.keys(workTools({...msg})),[]);
  }finally{config.sandbox.allowed.delete(owner);if(prior===undefined)delete process.env.VIDEO_LINK_ENABLED;else process.env.VIDEO_LINK_ENABLED=prior;}
 });
+test('sidecar-restored owner DM lets reminders and notices send after a restart, under owner checks',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'discord-restore-test-'));const ipc=join(dir,'voice');
+ process.env.DISCORD_VOICE_IPC_DIR=ipc;process.env.DISCORD_VOICE_SELF_ID=self;config.sandbox.allowed.add(owner);config.sandbox.allowed.add(other);
+ const transport=new DiscordSelfTransport(discordConfig(env),async()=>Buffer.from(''),{claim:async()=>true});
+ let peer:ReturnType<typeof connect>|undefined;const commands:any[]=[];
+ try{
+  await transport.start(()=>{});const e=transport.sidecarEnv();
+  peer=connect(e.DISCORD_TEXT_IPC_PATH!);await new Promise<void>(r=>peer!.once('connect',r));
+  let buf='';peer.on('data',chunk=>{buf+=chunk;let i;while((i=buf.indexOf('\n'))>=0){const row=JSON.parse(buf.slice(0,i));buf=buf.slice(i+1);if(row.type==='send'){commands.push(row);peer!.write(JSON.stringify({type:'result',request:row.request,ok:true})+'\n');}}});
+  const write=(m:any)=>peer!.write(JSON.stringify(m)+'\n');
+  write({type:'hello',self,token:e.DISCORD_TEXT_IPC_TOKEN});await delay(15);
+  await assert.rejects(transport.send('dm:'+a,'before restore'),/unavailable/);
+  write({type:'destination',self,account:b,owner,channel:'555555555555555555'});
+  write({type:'destination',self,account:a,owner,channel});
+  write({type:'destination',self,account:a,owner,channel:'666666666666666666'});
+  await delay(20);
+  await transport.send('dm:'+a,'your reminder');
+  assert.equal(commands.length,1);assert.equal(commands[0].channel,channel,'first restored channel wins');assert.equal(commands[0].owner,owner);
+  await assert.rejects(transport.send('dm:'+b,'mismatched owner never restored'),/unavailable/);
+  assert.equal(transport.ownerChat('dm:'+a,owner),true);assert.equal(transport.ownerChat('dm:'+a,other),false);assert.equal(transport.ownerChat('dm:'+b,other),true);assert.equal(transport.ownerChat('telegram-ish',owner),false);
+ }finally{peer?.destroy();await transport.stop();config.sandbox.allowed.delete(owner);config.sandbox.allowed.delete(other);delete process.env.DISCORD_VOICE_IPC_DIR;rmSync(dir,{recursive:true,force:true});}
+});
