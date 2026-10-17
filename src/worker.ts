@@ -21,7 +21,8 @@ import { BackgroundJobs, type WorkJob } from './jobs.js';
 import { JobLedger, type LedgerEntry } from './job-ledger.js';
 import { ActivityLog } from './activity-log.js';
 import { reminders } from './reminder-store.js';
-import { DeferDelivery } from './reminders.js';
+import { DeferDelivery, followupStartNotice, type Reminder } from './reminders.js';
+import type { Transport } from './types.js';
 import type { ToolSet } from 'ai';
 import { join } from 'node:path';
 import { canWork, workTools } from './work-tools.js';
@@ -131,6 +132,16 @@ export function followupTool(incoming: IncomingMessage, depth: number): ToolSet 
       return { id, scheduledFor: new Date(due).toISOString() };
     },
   }) };
+}
+/** Fire a due follow-up: start its worker under an adapter-minted owner message, then tell the owner it has begun. */
+export async function fireFollowup(item: Pick<Reminder, 'id' | 'chat' | 'owner' | 'text' | 'depth'>, transport: Pick<Transport, 'send' | 'scheduledOwnerMessage'>, remember?: (text: string) => Promise<void>): Promise<void> {
+  const message = transport.scheduledOwnerMessage?.(item.chat, item.owner, `[Scheduled follow-up #${item.id} from earlier in this chat; not a new owner message]\n${item.text}`, 'followup:' + item.id);
+  if (!message) throw new DeferDelivery();
+  startFollowup(message, item.text, item.depth ?? 1);
+  // The worker owns the task now: a failed heads-up must never make the scheduler think the start failed.
+  const notice = followupStartNotice(item.text);
+  try { await transport.send(item.chat, notice); await remember?.(notice); }
+  catch (error) { logger.warn({ err: errorType(error) }, 'Follow-up start notice unavailable'); }
 }
 /** Fire a due follow-up as a worker. DeferDelivery when workers are busy, so the scheduler retries instead of dropping it. */
 export function startFollowup(message: IncomingMessage, task: string, depth: number): void {

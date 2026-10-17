@@ -12,6 +12,7 @@ export interface Reminder {id:number;transport:string;chat:string;owner:string;t
 export class DeferDelivery extends Error {constructor(readonly delayMs=300000){super('Delivery deferred');this.name='DeferDelivery';}}
 const maxDeferrals=6;
 export const uncertainTaskNotice=(task:string)=>`a scheduled follow-up may not have run: "${task.replace(/\s+/g,' ').trim().slice(0,160)}". tell me if you want it run.`;
+export const followupStartNotice=(task:string)=>`starting the scheduled check now: "${task.replace(/\s+/g,' ').trim().slice(0,140)}". I'll report back when it's done.`;
 export const failedTaskNotice=(task:string)=>`a scheduled follow-up couldn't start after several tries: "${task.replace(/\s+/g,' ').trim().slice(0,160)}". tell me if you want it run.`;
 interface Bucket {_id:string;ns:string;chat:string;items:Reminder[];}
 // At most 100 pending and the 100 highest-ID non-pending records per chat are retained.
