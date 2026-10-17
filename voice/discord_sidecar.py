@@ -21,6 +21,7 @@ from handshake_trace import bounded_connect, traced_voice_class, STEPS
 
 from latency import InputPacer, mark, duration
 from protocol import AudioGate, ReceiveGate, authorize, decode_pcm, LINE
+from gateway_watchdog import Watchdog, DOWN_AFTER
 
 # Free-form exception messages are never emitted. Only exact fixed reasons survive.
 DIAGNOSTIC_REASONS = frozenset((
@@ -325,6 +326,39 @@ async def main():
             self.voice_blocked = False
             from text_dm import TextDM
             self.text_dm = TextDM(self, discord, owners, self_id)
+            self.gateway = Watchdog()
+            self.watchdog_tripped = False
+            self.last_frame = time.monotonic()
+            self.watch_task = None
+
+        async def on_socket_raw_receive(self, _msg):
+            # Every gateway frame, heartbeat ACKs included: silence means the socket is dead.
+            self.last_frame = time.monotonic()
+
+        async def on_disconnect(self):
+            diagnostic("gateway_disconnect")
+
+        async def on_resumed(self):
+            diagnostic("gateway_resumed")
+
+        def gateway_healthy(self):
+            return (not self.is_closed() and self.is_ready() and getattr(self, "ws", None) is not None
+                    and time.monotonic() - self.last_frame < DOWN_AFTER)
+
+        async def watch(self):
+            # Reconnect can leave a session that looks alive but delivers nothing; exit so core restarts it.
+            while not self.is_closed():
+                await asyncio.sleep(30)
+                action, outage = self.gateway.step(self.gateway_healthy(), time.monotonic())
+                if action == "down":
+                    diagnostic("gateway_down")
+                elif action == "up":
+                    diagnostic("gateway_up", counters={"outage_seconds": outage})
+                elif action == "exit":
+                    diagnostic("gateway_watchdog_exit", counters={"outage_seconds": outage})
+                    self.watchdog_tripped = True
+                    await self.close()
+                    return
 
         def event_entry(self, stage, call=None):
             diagnostic_attempt.set(self.active["diagnostic_id"] if self.active else secrets.token_hex(8))
@@ -344,6 +378,9 @@ async def main():
                 return
             await send(writer, {"type": "ready", "self": self_id, "username": self.user.name})
             await self.text_dm.ready()
+            self.last_frame = time.monotonic()
+            if self.watch_task is None:
+                self.watch_task = asyncio.create_task(self.watch())
 
         async def on_message(self, message):
             try:
@@ -643,6 +680,8 @@ async def main():
         await client.start(os.environ["DISCORD_VOICE_USER_TOKEN"], reconnect=True)
     finally:
         await client.close()
+    if client.watchdog_tripped:
+        raise SystemExit(75)  # Core treats 75 as a stuck-but-authenticated session and restarts.
 
 async def send(writer, event):
     data = (json.dumps(event, separators=(",", ":")) + "\n").encode()

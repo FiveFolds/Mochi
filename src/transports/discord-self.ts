@@ -95,6 +95,8 @@ export class DiscordSelfTransport implements Transport {
   bindLocalDM(message,active,async t=>{if(!active())throw new Error('DM unavailable');await this.send(chat,t);},async file=>{if(!active())throw new Error('DM unavailable');const receipt=await this.uploadFile(chat,file);if(!active())throw new Error('Delivery unconfirmed, do not retry');return receipt;});
   return message;
  }
+ /** Configured, authorized owner DM chats, for notices that are not replies (outages). */
+ ownerChats():{chat:string;owner:string}[]{return [...this.cfg.owners].filter(([,owner])=>config.sandbox.allowed.has(owner)).map(([account,owner])=>({chat:'dm:'+account,owner}));}
  /** Whether chat is still a configured, authorized owner DM, for reminders and notices sent later. */
  ownerChat(chat:string,owner:string):boolean{
   const account=chat.startsWith('dm:')?chat.slice(3):'';

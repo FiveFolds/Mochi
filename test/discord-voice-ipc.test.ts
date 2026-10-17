@@ -5,17 +5,18 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {EventEmitter,once} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
+import {PassThrough} from 'node:stream';
 import {connect,type Socket} from 'node:net';
 import type {ChildProcess,SpawnOptions} from 'node:child_process';
 import type {VoiceLive} from '../src/discord-voice-provider.js';
 import {voiceConfig} from '../src/discord-voice-config.js';
-import {startDiscordVoice,type VoiceDependencies} from '../src/discord-voice-service.js';
+import {startDiscordVoice,safeVoiceDiagnostic,type VoiceDependencies} from '../src/discord-voice-service.js';
 const self='222222222222222222',user='111111111111111111',channel='333333333333333333';
 async function fixture(backend?: (prompt:string,signal:AbortSignal)=>Promise<string>,provider:'gpt-live'|'xai'='gpt-live',extra:Partial<VoiceDependencies>={}){
  const parent=await mkdtemp(join(tmpdir(),'voice-offline-')),directory=join(parent,'ipc');
  const cfg=voiceConfig({DISCORD_VOICE_PROVIDER:provider,XAI_VOICE_API_KEY:'offline-xai',DISCORD_VOICE_ENABLED:'true',DISCORD_VOICE_SELF_ID:self,DISCORD_VOICE_USER_TOKEN:'fake-discord',OPENAI_LIVE_BASE_URL:'https://api.openai.com/v1',OPENAI_LIVE_MODEL:'gpt-live-1',DISCORD_VOICE_BACKEND_BASE_URL:'https://backend.example.test/v1',DISCORD_VOICE_BACKEND_API_KEY:'offline-backend',DISCORD_VOICE_BACKEND_MODEL:'backend-model',OPENAI_LIVE_API_KEY:'fake-model',SANDBOX_ALLOWED_USERS:'1',DISCORD_VOICE_ALLOWED_USERS:user,DISCORD_VOICE_OWNER_IDS:JSON.stringify({[user]:'1'}),DISCORD_VOICE_IPC_DIR:directory});
  let env:NodeJS.ProcessEnv={},creates=0,kills=0;
- const child=new EventEmitter() as ChildProcess;child.exitCode=null;child.kill=()=>{kills++;child.exitCode=0;child.emit('exit',0);return true;};
+ const child=new EventEmitter() as ChildProcess;child.exitCode=null;Object.assign(child,{stdout:new PassThrough()});child.kill=()=>{kills++;child.exitCode=0;child.emit('exit',0);return true;};
  const providers:Array<{events:EventEmitter;socket:EventEmitter;sent:unknown[];live:VoiceLive}>=[];
  const makeLive=()=>{
   const events=new EventEmitter(),socket=new EventEmitter(),sent:unknown[]=[];Object.assign(socket,{platformSocket:{bufferedAmount:0}});
@@ -31,7 +32,7 @@ async function fixture(backend?: (prompt:string,signal:AbortSignal)=>Promise<str
  };
  const closed=()=>once(peer,'close');
  const cleanup=async()=>{peer.destroy();await stop();await rm(parent,{recursive:true,force:true});};
- return {parent,directory,cfg,env,stop,peer,identity,send,hello,closed,cleanup,providers,counts:()=>({creates,kills})};
+ return {parent,directory,cfg,env,stop,peer,identity,send,hello,closed,cleanup,providers,child,counts:()=>({creates,kills})};
 }
 test('OFF creates neither Unix listener nor Python child',async()=>{
  let touched=false;
@@ -262,4 +263,28 @@ test('a Discord session that drops soon after connecting is not restartable, avo
  const exits:boolean[]=[];const f=await fixture(undefined,'gpt-live',{stableAfterMs:60000,onUnexpectedExit:({ready})=>{exits.push(ready);}});
  await f.hello();f.send({type:'ready',self,username:'mochiko.exe'});await delay(20);f.peer.destroy();await delay(30);
  assert.deepEqual(exits,[false]);await f.cleanup();
+});
+
+test('watchdog stages survive the allowlist; a long gateway outage is reported, a blip is not',async()=>{
+ assert.deepEqual(safeVoiceDiagnostic({stage:'gateway_up',counters:{outage_seconds:90,secret:'x'}})?.counters,{outage_seconds:90});
+ for(const stage of ['gateway_disconnect','gateway_resumed','gateway_down','gateway_watchdog_exit'])assert.equal(safeVoiceDiagnostic({stage})?.stage,stage);
+ const outages:{since:number;until:number}[]=[];const f=await fixture(undefined,'gpt-live',{onGatewayOutage:o=>{outages.push(o);}});
+ const emit=(d:object)=>(f.child.stdout as PassThrough).write(JSON.stringify(d)+'\n');
+ emit({stage:'gateway_down'});emit({stage:'gateway_up',counters:{outage_seconds:20}});await delay(20);
+ assert.deepEqual(outages,[],'short blip');
+ emit({stage:'gateway_down'});emit({stage:'gateway_up',counters:{outage_seconds:90}});await delay(20);
+ assert.equal(outages.length,1);assert.ok(Math.abs(outages[0]!.until-outages[0]!.since-90000)<1000);
+ await f.cleanup();
+});
+test('exit 75 from the watchdog restarts core even without a long stable session, and carries when Discord went quiet',async()=>{
+ const exits:{ready:boolean;downSince?:number}[]=[];const f=await fixture(undefined,'gpt-live',{onUnexpectedExit:i=>{exits.push(i);}});
+ await f.hello();(f.child.stdout as PassThrough).write(JSON.stringify({stage:'gateway_down'})+'\n');await delay(20);
+ const before=Date.now();f.child.emit('exit',75,null);await delay(20);
+ assert.equal(exits.length,1);assert.equal(exits[0]!.ready,true);assert.ok(exits[0]!.downSince!<=before&&exits[0]!.downSince!>before-5000);
+ await f.cleanup();
+});
+test('an ordinary early sidecar crash still does not restart core',async()=>{
+ const exits:{ready:boolean}[]=[];const f=await fixture(undefined,'gpt-live',{onUnexpectedExit:i=>{exits.push(i);}});
+ await f.hello();f.child.emit('exit',1,null);await delay(20);
+ assert.deepEqual(exits.map(e=>e.ready),[false]);await f.cleanup();
 });
