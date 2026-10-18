@@ -52,6 +52,8 @@ test('authenticated Unix adapter, duplicates, owner denial, attachments, ACK/err
  for(const patch of [{reference:true},{snapshots:true},{embeds:true},{snapshots:undefined},{text:'> /pair'}]){write({...incoming,...patch,id:String(BigInt(incoming.id)+100n+BigInt(seen.length))});await delay(15);assert.equal(localDMOwner(seen.at(-1)),undefined);}
  seen.splice(1);
  write({...incoming,id:'555555555555555556',text:'video',attachments:[{url:'https://cdn.discordapp.com/attachments/1/2/a.mp4',mime:'video/mp4',size:6}]});await delay(30);
+ write({...incoming,id:'555555555555555560',text:'convert this',attachments:[{url:'https://cdn.discordapp.com/attachments/1/2/cv.pptx',mime:'application/vnd.openxmlformats-officedocument.presentationml.presentation',size:6,filename:'Job_Application.pptx'}]});await delay(30);
+ {const doc=seen.at(-1);assert.equal(doc.media[0].kind,'document');assert.equal(doc.media[0].filename,'Job_Application.pptx');seen.pop();downloads--;}
  assert.equal(downloads,1);assert.equal(seen[1].media[0].kind,'video');assert.equal(seen[1].credentialEligible,false);
  write({...incoming,id:'555555555555555557',text:'',attachments:[{url:'https://cdn.discordapp.com/attachments/1/2/a.ogg',mime:'audio/ogg',size:6}]});await delay(30);assert.equal(downloads,2);assert.equal(seen[2].media[0].kind,'audio');assert.equal(discordDMOwner(seen[2]),owner);assert.equal(seen[2].credentialEligible,false);
  write({...incoming,id:'555555555555555558',owner:other,attachments:[{url:'https://cdn.discordapp.com/attachments/1/2/a.ogg',mime:'audio/ogg',size:6}]});await delay(15);assert.equal(downloads,2);

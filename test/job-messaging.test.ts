@@ -45,3 +45,11 @@ test('a worker whose run ended is reported as delivering its result, not still r
   release(); await jobs.drain();
   assert.deepEqual(jobs.status(incoming()).workers, []);
 });
+
+test('worker status carries the worker\'s own latest note, not a guess from tool names', async () => {
+  let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
+  const jobs = new BackgroundJobs(async job => { job.report!({ tools: ['exec_py'], note: 'opened the portal in chromium, waiting for the login form' }); await gate; return 'done'; }, async () => {}, authorize);
+  jobs.start(incoming(), 'task'); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(jobs.status(incoming()).workers[0]?.latestNote, 'opened the portal in chromium, waiting for the login form');
+  release(); await jobs.drain();
+});

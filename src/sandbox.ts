@@ -46,6 +46,13 @@ export function assertRootStorage(info: { Driver?: string; DriverStatus?: string
     throw new Error('Optional root quota requires classic overlay2 on XFS with project quotas; omit SANDBOX_ROOTFS_SIZE on Docker Desktop (no hard root quota)');
   }
 }
+/** Safe single path component from an untrusted attachment name, keeping a short extension. */
+export function inboxName(filename:string):string {
+  const base=(filename.split(/[\\/]/).pop()??'').normalize('NFKC').replace(/[^A-Za-z0-9._ -]+/g,'_').replace(/\s+/g,' ').replace(/^[.\s_-]+/,'').trim();
+  const ext=/\.[A-Za-z0-9]{1,8}$/.exec(base)?.[0]??'';
+  const stem=base.slice(0,base.length-ext.length).slice(0,100).trim()||'attachment';
+  return stem+ext;
+}
 export function sandboxNetwork(instance: string) { return { name: networkName(instance) }; }
 export function sandboxOptions(userId: string, settings: Settings, workspace: string, guardId: string, tailscalePort = TAILSCALE_UDP_PORT): Docker.ContainerCreateOptions {
   const root = rootPolicy();
@@ -307,6 +314,19 @@ print(json.dumps(files))
     });
   }
 
+  /** Owner document attachment into /work/inbox under a fresh unique name. Untrusted content, box-local only. */
+  async saveInboxFile(userId:string,filename:string,data:Buffer):Promise<string> {
+    if(!this.authorized(userId)||!data.length||data.length>config.maxMediaBytes)throw new Error('Inbox file unavailable or over limit');
+    const name=new Date().toISOString().replace(/[:.]/g,'-')+'-'+inboxName(filename);
+    return this.serial(userId,async()=>{
+      const container=await this.container(userId);
+      const archive=pack(); const done=container.putArchive(archive as unknown as NodeJS.ReadableStream,{path:'/work'});
+      archive.entry({name:'inbox/',type:'directory',mode:0o700});
+      archive.entry({name:'inbox/'+name,size:data.length,mode:0o600,type:'file'},data);archive.finalize();
+      await done;
+      return '/work/inbox/'+name;
+    });
+  }
   async stageVideoUpload(userId:string,data:Buffer) {
     if(!this.authorized(userId)||!data.length||data.length>Math.min(config.maxMediaBytes,32*1024*1024))throw new Error('Video upload unavailable or over limit');
     return this.serial(userId,async()=>{

@@ -1,7 +1,9 @@
 export interface MediaInput {
-  kind: 'image' | 'video' | 'audio';
+  kind: 'image' | 'video' | 'audio' | 'document';
   data: Buffer;
   mime: string;
+  /** Original attachment name, for documents saved into the owner's box. */
+  filename?: string;
 }
 
 export interface IncomingMessage {

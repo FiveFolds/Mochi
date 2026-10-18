@@ -93,7 +93,8 @@ class TextDM:
             return
         self.channels[account] = channel
         self.accepted[(cid, mid)] = now + 300
-        attachments = [{"url": a.url, "mime": a.content_type or "", "size": a.size}
+        attachments = [{"url": a.url, "mime": a.content_type or "", "size": a.size,
+                        "filename": str(getattr(a, "filename", "") or "attachment")[:255]}
                        for a in m.attachments[:4]]
         await self.write({"type": "message", "self": self.self_id, "account": account,
                           "owner": self.owners[account], "channel": cid, "id": mid,

@@ -103,12 +103,15 @@ export class TelegramTransport implements Transport {
         if (mime.startsWith('image/') || /\.hei[cf]$/i.test(message.document.file_name ?? '')) kind = 'image';
         else if (mime.startsWith('audio/')) kind = 'audio';
         else if (mime.startsWith('video/')) kind = 'video';
+        else kind = 'document';
       }
       if (!text && !kind) return;
       let attachmentError = '';
       if (file && kind) {
         if(kind==='audio'&&(!sttConfig().enabled||isGroup||chatId!==String(message.from.id)||!config.telegramAllowed.has(chatId)||!config.sandbox.allowed.has(chatId))){
           attachmentError=' [Voice-note transcription disabled or private owner unavailable. No audio was downloaded.]';
+        }else if(kind==='document'&&(isGroup||chatId!==String(message.from.id)||!config.telegramAllowed.has(chatId)||!config.sandbox.allowed.has(chatId))){
+          attachmentError=' [Documents are only stored for the private owner chat. Nothing was downloaded.]';
         }else {
         try {
           if ((file.file_size ?? 0) > config.maxMediaBytes) throw new Error('Attachment too large');
@@ -117,7 +120,7 @@ export class TelegramTransport implements Transport {
           if(!/^[a-zA-Z0-9_/-]+[.][a-zA-Z0-9]+$/.test(remote.file_path)||remote.file_path.split('/').some(part=>part==='..'))throw new Error('Attachment path unavailable');
           const data=await this.download(`https://api.telegram.org/file/bot${this.token}/${remote.file_path}`,'telegram',config.maxMediaBytes,AbortSignal.timeout(config.mediaTimeoutMs));
           if(kind==='audio'&&(!config.telegramAllowed.has(chatId)||!config.sandbox.allowed.has(chatId)))return;
-          media.push({kind,mime,data});
+          media.push({kind,mime,data,...(kind==='document'?{filename:message.document?.file_name??'attachment'}:{})});
         } catch (error) {
           logger.warn({ err: errorType(error) }, 'Telegram attachment unavailable');
           attachmentError = '\n[Attachment unavailable or over the download limit. Do not pretend to have seen or heard it.]';

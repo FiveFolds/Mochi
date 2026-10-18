@@ -35,7 +35,7 @@ class TextTests(unittest.IsolatedAsyncioTestCase):
         await a.message(m);await a.message(m)
         self.assertEqual(a.write.await_count,1)
         row=a.write.call_args.args[0]
-        self.assertEqual(row['owner'],'91');self.assertEqual(row['account'],'11');self.assertEqual(row['attachments'][0]['mime'],'video/mp4')
+        self.assertEqual(row['owner'],'91');self.assertEqual(row['account'],'11');self.assertEqual(row['attachments'][0]['mime'],'video/mp4');self.assertEqual(row['attachments'][0]['filename'],'attachment')
     async def test_send_ack_only_after_sdk_success_reply_and_no_mentions(self):
         a=self.make();channel=DM();await a.message(self.msg(channel))
         m={'request':'a'*32,'type':'send','account':'11','owner':'91','channel':'44','self':'33','text':'result','replyTo':'55'}

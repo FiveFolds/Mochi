@@ -11,15 +11,15 @@ export interface WorkJob {
   takeMessages?: () => string[];
   sendMessage?: (text: string) => Promise<{ sent: boolean }>;
   /** Content-free progress trail for status questions: tool names only. */
-  report?: (step: { tools: string[] }) => void;
+  report?: (step: { tools: string[]; note?: string }) => void;
   /** Runner-known outcomes the job runner cannot infer: hit the step cap, or nothing worth telling the owner. */
   setOutcome?: (outcome: 'step-limited' | 'output-limited' | 'quiet') => void;
 }
-type ActiveJob = { id: string; owner: string; task: string; incoming: IncomingMessage; inbox: string[]; sent: number; startedAt: number; steps: number; recentTools: string[]; lastUpdate?: string; finished?: boolean; abortReason?: 'timed out' | 'cancelled' | 'interrupted'; flagged?: 'step-limited' | 'output-limited' | 'quiet'; controller: AbortController; done: Promise<void> };
+type ActiveJob = { id: string; owner: string; task: string; incoming: IncomingMessage; inbox: string[]; sent: number; startedAt: number; steps: number; recentTools: string[]; lastUpdate?: string; latestNote?: string; finished?: boolean; abortReason?: 'timed out' | 'cancelled' | 'interrupted'; flagged?: 'step-limited' | 'output-limited' | 'quiet'; controller: AbortController; done: Promise<void> };
 type Runner = (job: WorkJob, signal: AbortSignal) => Promise<string>;
 type Deliver = (job: WorkJob, text: string) => Promise<void>;
 export interface JobSettings { concurrency: number; timeoutMs: number; perOwner?: number; activity?: { record(entry: ActivityEntry): void }; ledger?: { add(entry: { id: string; transport: string; chat: string; owner: string; task: string; startedAt: number }): void; remove(id: string): void } }
-export interface WorkerStatus { id: string; task: string; status: 'running' | 'stopping' | 'finished, delivering its result'; elapsedSeconds: number; steps: number; recentTools: string[]; lastUpdate?: string; pendingMessages: number }
+export interface WorkerStatus { id: string; task: string; status: 'running' | 'stopping' | 'finished, delivering its result'; elapsedSeconds: number; steps: number; recentTools: string[]; latestNote?: string; lastUpdate?: string; pendingMessages: number }
 
 // Minimal in-process handoff. No unbounded queue; a few concurrent jobs per owner.
 // Jobs are never persisted/replayed because they can have external side effects.
@@ -64,8 +64,9 @@ export class BackgroundJobs {
       return { sent: true };
     };
     job.setOutcome = outcome => { entry.flagged = outcome; };
-    job.report = ({ tools }) => {
+    job.report = ({ tools, note }) => {
       entry.steps++;
+      if (note?.trim()) entry.latestNote = note.trim().slice(-300);
       if (tools.length) entry.recentTools = [...entry.recentTools, ...tools].slice(-6);
     };
     const stopActivity = this.activity(job.incoming);
@@ -112,7 +113,7 @@ export class BackgroundJobs {
       // A finished job stays listed while its result is still being delivered; never report it as still working.
       id: entry.id, task: entry.task.slice(0, 200), status: entry.finished ? 'finished, delivering its result' : entry.controller.signal.aborted ? 'stopping' : 'running',
       elapsedSeconds: Math.round((now - entry.startedAt) / 1000), steps: entry.steps, recentTools: entry.recentTools,
-      ...(entry.lastUpdate ? { lastUpdate: entry.lastUpdate } : {}), pendingMessages: entry.inbox.length,
+      ...(entry.latestNote ? { latestNote: entry.latestNote } : {}), ...(entry.lastUpdate ? { lastUpdate: entry.lastUpdate } : {}), pendingMessages: entry.inbox.length,
     })) };
   }
   message(incoming: IncomingMessage, id: string, text: string): { queued: boolean } {

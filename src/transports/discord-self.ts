@@ -59,11 +59,13 @@ export class DiscordSelfTransport implements Transport {
   if(attachments.length>4)suffix+=' [Only the first four attachments can be inspected.]';
   for(const raw of attachments.slice(0,4)){
    try{
-    const a=raw as {url?:unknown;mime?:unknown;size?:unknown};
+    const a=raw as {url?:unknown;mime?:unknown;size?:unknown;filename?:unknown};
     if(typeof a.url!=='string'||typeof a.mime!=='string'||typeof a.size!=='number'||!Number.isSafeInteger(a.size)||a.size<0||a.size>config.maxMediaBytes)throw new Error('Attachment');
-    const kind=a.mime.startsWith('image/')?'image':a.mime.startsWith('video/')?'video':a.mime.startsWith('audio/')&&sttConfig().enabled?'audio':undefined;if(!kind)throw new Error('Attachment type');
+    if(a.filename!==undefined&&(typeof a.filename!=='string'||a.filename.length>255))throw new Error('Attachment name');
+    // Anything that is not media to inspect is a document for the owner's box (pptx, pdf, zip...).
+    const kind=a.mime.startsWith('image/')?'image':a.mime.startsWith('video/')?'video':a.mime.startsWith('audio/')?(sttConfig().enabled?'audio':undefined):'document';if(!kind)throw new Error('Attachment type');
     const data=await this.download(a.url,'discord',config.maxMediaBytes,AbortSignal.any([this.abort.signal,AbortSignal.timeout(config.mediaTimeoutMs)]));
-    if(!active())return;media.push({kind,mime:a.mime,data});
+    if(!active())return;media.push({kind,mime:a.mime,data,...(kind==='document'?{filename:typeof a.filename==='string'?a.filename:'attachment'}:{})});
    }catch{suffix+=' [Attachment unavailable or unsupported. Do not pretend to have seen it.]';}
   }
   if(!active())return;
