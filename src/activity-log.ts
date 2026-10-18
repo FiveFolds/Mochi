@@ -3,7 +3,7 @@ import {redactCredentials} from './credentials.js';
 import {errorType,logger} from './logger.js';
 
 export type ActivityOutcome='done'|'failed'|'timed out'|'step-limited'|'output-limited'|'cancelled'|'interrupted'|'quiet';
-export interface ActivityEntry {id:string;owner:string;transport:string;chat:string;task:string;startedAt:number;endedAt:number;outcome:ActivityOutcome;steps?:number;summary:string}
+export interface ActivityEntry {id:string;owner:string;transport:string;chat:string;task:string;tier?:'quick'|'deep';startedAt:number;endedAt:number;outcome:ActivityOutcome;steps?:number;summary:string}
 const outcomes=new Set<ActivityOutcome>(['done','failed','timed out','step-limited','output-limited','cancelled','interrupted','quiet']);
 const valid=(e:unknown):e is ActivityEntry=>{
  const v=e as Record<string,unknown>;

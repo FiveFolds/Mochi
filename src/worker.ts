@@ -10,7 +10,7 @@ import {localDeviceTools} from './local-device-tools.js';
 import {localDevices} from './local-device-service.js';
 import { budgetOptions, summaryScope } from './context-budget.js';
 import { captureCredentials, redactCredentials } from './credentials.js';
-import { modelFor, contextLimitFor, generationRetries } from './model-provider.js';
+import { modelFor, contextLimitFor, generationRetries, workerModelFor } from './model-provider.js';
 import { generateText, isStepCount, tool } from 'ai';
 import { z } from 'zod';
 import { personaPrompt } from './persona.js';
@@ -36,7 +36,8 @@ export function withoutRawFetch<T extends Record<string, unknown>>(tools: T, web
 
 async function runWorkerUncached(job: WorkJob, signal: AbortSignal): Promise<string> {
   if (!canWork(job.incoming)) throw new Error('Worker owner is not authorized');
-  const workerModel=modelFor('worker');
+  // Deep uses the configured worker model; quick swaps only the model name on the same worker provider.
+  const workerModel=job.tier==='quick'?workerModelFor('quick'):modelFor('worker');
   captureCredentials(job.incoming.text);
   const owner = job.incoming.senderId!;
   const timeZone = ownerTimeZone(owner, config.time);
@@ -80,7 +81,7 @@ async function runWorkerUncached(job: WorkJob, signal: AbortSignal): Promise<str
     maxOutputTokens: config.workerMaxOutputTokens,
     maxRetries: generationRetries('worker',2),
     abortSignal: signal,
-    providerOptions: { openai: { store: false, reasoningEffort: config.workerEffort } },
+    providerOptions: { openai: { store: false, reasoningEffort: job.tier === 'quick' ? config.workerQuickEffort : config.workerEffort } },
   }, contextLimitFor('worker',config.workerContextTokens), {scope:summaryScope('worker',`${job.incoming.transport}:${job.incoming.chatId}`,job.incoming.senderId!,job.id),model:()=>modelFor('summary')})).finally(() => learning.finish());
   if (result.finishReason === 'error' || result.finishReason === 'content-filter') throw new Error('Worker generation failed');
   const urls = [...new Set(result.sources.filter(source => source.sourceType === 'url').map(source => source.url))].slice(0, 5);
@@ -120,41 +121,41 @@ export function followupTool(incoming: IncomingMessage, depth: number): ToolSet 
   if (!['telegram', 'discord'].includes(incoming.transport) || isDiscordVoiceDM(incoming) || internalVoiceOwner(incoming) || !canWork(incoming)) return {};
   return { schedule_followup: tool({
     description: `Schedule a background check-back in this chat: after delay_minutes (3 to 1440) a new worker runs the task and reports here. Use it when work keeps going in the background (downloads, builds, waiting on a service) instead of ending with "it's still running", or when the owner asks you to check something later. The task must be self-contained: what to check, where, and what to report. It runs without a new owner message, so external actions still need the owner's /confirm at that time. At most ${MAX_PENDING_FOLLOWUPS} pending per owner; follow-ups chain at most ${MAX_FOLLOWUP_DEPTH} deep.`,
-    inputSchema: z.object({ delay_minutes: z.number().int().min(3).max(1440), task: z.string().trim().min(1).max(1000) }),
-    execute: async ({ delay_minutes, task }) => {
+    inputSchema: z.object({ delay_minutes: z.number().int().min(3).max(1440), task: z.string().trim().min(1).max(1000), tier: z.enum(['quick', 'deep']).default('quick') }),
+    execute: async ({ delay_minutes, task, tier }) => {
       if (!canWork(incoming)) throw new Error('Follow-ups require an authenticated authorized owner and chat');
       if (depth > MAX_FOLLOWUP_DEPTH) throw new Error('Follow-up chain limit reached; report the current state to the owner instead');
       const owner = incoming.senderId!;
       const pending = (await reminders.list(incoming.chatId, owner)).filter(r => r.kind === 'task').length;
       if (pending >= MAX_PENDING_FOLLOWUPS) throw new Error(`This owner already has ${pending} follow-ups pending`);
       const due = Date.now() + delay_minutes * 60000;
-      const id = await reminders.schedule(incoming.transport, incoming.chatId, owner, task, due, { kind: 'task', depth });
+      const id = await reminders.schedule(incoming.transport, incoming.chatId, owner, task, due, { kind: 'task', depth, tier });
       return { id, scheduledFor: new Date(due).toISOString() };
     },
   }) };
 }
 /** Fire a due follow-up: start its worker under an adapter-minted owner message, then tell the owner it has begun. */
-export async function fireFollowup(item: Pick<Reminder, 'id' | 'chat' | 'owner' | 'text' | 'depth'>, transport: Pick<Transport, 'send' | 'scheduledOwnerMessage'>, remember?: (text: string) => Promise<void>): Promise<void> {
+export async function fireFollowup(item: Pick<Reminder, 'id' | 'chat' | 'owner' | 'text' | 'depth' | 'tier'>, transport: Pick<Transport, 'send' | 'scheduledOwnerMessage'>, remember?: (text: string) => Promise<void>): Promise<void> {
   const message = transport.scheduledOwnerMessage?.(item.chat, item.owner, `[Scheduled follow-up #${item.id} from earlier in this chat; not a new owner message]\n${item.text}`, 'followup:' + item.id);
   if (!message) throw new DeferDelivery();
-  startFollowup(message, item.text, item.depth ?? 1);
+  startFollowup(message, item.text, item.depth ?? 1, item.tier ?? 'quick');
   // The worker owns the task now: a failed heads-up must never make the scheduler think the start failed.
   const notice = followupStartNotice(item.text);
   try { await transport.send(item.chat, notice); await remember?.(notice); }
   catch (error) { logger.warn({ err: errorType(error) }, 'Follow-up start notice unavailable'); }
 }
 /** Fire a due follow-up as a worker. DeferDelivery when workers are busy, so the scheduler retries instead of dropping it. */
-export function startFollowup(message: IncomingMessage, task: string, depth: number): void {
+export function startFollowup(message: IncomingMessage, task: string, depth: number, tier: 'quick' | 'deep' = 'quick'): void {
   if (!jobs) throw new DeferDelivery();
-  try { jobs.start(message, task, { depth }); }
+  try { jobs.start(message, task, { depth, tier }); }
   catch (error) { if (/busy|already have|shutting down/i.test((error as Error).message)) throw new DeferDelivery(); throw error; }
 }
 export function workerTool(incoming: IncomingMessage) {
   if (isDiscordVoiceDM(incoming) || internalVoiceOwner(incoming) || !jobs || !canWork(incoming)) return {} as Record<string, never>;
   return { ...followupTool(incoming, 1), start_worker: tool({
     description: 'Hand off any sandbox, desktop, computer or in-depth research task this user asks you to do. Returns immediately with a job ID; the worker messages this chat with progress and always with its result or failure. Several jobs may run at once. Do not delegate ambient conversation or risky actions lacking user approval. Supply a short, literal, self-contained task without credentials: the goal, the details from the chat it needs, and what to report back. Never add steps, checks or deliverables the owner did not ask for. The worker has sandbox tools and optionally web search but cannot create other workers.',
-    inputSchema: z.object({ task: z.string().trim().min(1).max(8000) }),
-    execute: async ({ task }) => jobs!.start(incoming, task),
+    inputSchema: z.object({ task: z.string().trim().min(1).max(8000), tier: z.enum(['quick', 'deep']).default('quick').describe('quick: fast and cheap, for well-defined work (convert or send a file, check or install something, a known sequence of commands). deep: slower and stronger, for research, debugging, unfamiliar websites, multi-stage builds, or anything a quick worker already failed at.') }),
+    execute: async ({ task, tier }) => jobs!.start(incoming, task, { tier }),
   }),
   worker_status: tool({
     description: 'List this owner\'s running workers in this chat: ID, task, elapsed seconds, steps, recent tools, the worker\'s latest own note and last progress update. Answer progress questions only from these fields, quoting what the worker actually wrote; never infer intent from tool names (exec_py does not mean logging in). An empty list means nothing is running. Never lists other users\' jobs.',
@@ -171,7 +172,7 @@ export function workerTool(incoming: IncomingMessage) {
     execute: async ({ limit }) => {
       if (!canWork(incoming)) throw new Error('Background work requires an authenticated authorized owner and chat');
       const now = Date.now();
-      return { tasks: activityLog.recent(incoming.senderId!, incoming.transport, incoming.chatId, limit).map(e => ({ task: e.task, outcome: e.outcome, endedMinutesAgo: Math.round((now - e.endedAt) / 60000), durationMinutes: Math.round((e.endedAt - e.startedAt) / 60000), steps: e.steps, result: e.summary })) };
+      return { tasks: activityLog.recent(incoming.senderId!, incoming.transport, incoming.chatId, limit).map(e => ({ task: e.task, tier: e.tier, outcome: e.outcome, endedMinutesAgo: Math.round((now - e.endedAt) / 60000), durationMinutes: Math.round((e.endedAt - e.startedAt) / 60000), steps: e.steps, result: e.summary })) };
     },
   }),
   cancel_worker: tool({

@@ -54,7 +54,7 @@ test('follow-ups are offered only to authorized owners, capped at 5 pending and 
   for(let i=0;i<5;i++)await run(tools,{delay_minutes:10+i,task:'check '+i});
   await assert.rejects(run(tools,{delay_minutes:30,task:'one too many'}),/already has 5 follow-ups pending/);
   const pending=(await reminders.list(owner,owner)).filter(r=>r.kind==='task');
-  assert.equal(pending.length,5);assert.ok(pending.every(r=>r.depth===1&&r.due>Date.now()+9*60000));
+  assert.equal(pending.length,5);assert.ok(pending.every(r=>r.depth===1&&r.tier==='quick'&&r.due>Date.now()+9*60000));
  }finally{sandboxes.authorized=auth;}
 });
 

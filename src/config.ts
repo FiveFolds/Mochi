@@ -106,6 +106,9 @@ export const config = {
   chatContextTokens: number('CHAT_CONTEXT_TOKENS', generation.chat.provider==='builder'?200000:256000, 4096, 2000000),
   workerContextTokens: number('WORKER_CONTEXT_TOKENS', generation.worker.provider==='builder'?200000:256000, 4096, 2000000),
   workerEffort: parseReasoningEffort(process.env.OPENAI_WORKER_EFFORT ?? 'high', 'OPENAI_WORKER_EFFORT'),
+  // Quick workers: a faster, cheaper model on the worker's own provider for well-defined tasks. Blank uses the worker model.
+  workerQuickModel: process.env.WORKER_QUICK_MODEL?.trim() ?? '',
+  workerQuickEffort: parseReasoningEffort(process.env.WORKER_QUICK_EFFORT ?? 'low', 'WORKER_QUICK_EFFORT'),
   workerTimeoutMs: number('WORKER_TIMEOUT_MS', 600000, 1000, 1800000),
   // Reasoning models count thinking toward this per-step cap; a step that hits it ends the job without a result.
   workerMaxOutputTokens: generationOutputConfig(generation.worker.provider,process.env.WORKER_MAX_OUTPUT_TOKENS,4096,512,65536,'WORKER_MAX_OUTPUT_TOKENS'),

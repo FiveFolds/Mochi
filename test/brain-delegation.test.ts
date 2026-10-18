@@ -16,13 +16,14 @@ const text = (value: string) => json([{ type: 'message', id: 'msg_0', role: 'ass
 test('chat delegates a task to a worker, ends after a short handoff, and the worker result is delivered', async () => {
  const original = globalThis.fetch; const auth = sandboxes.authorized; const key = process.env.OPENAI_API_KEY;
  process.env.OPENAI_API_KEY = 'test-key'; sandboxes.authorized = () => true; config.telegramAllowed.add('7000000032');
+ let workerModel = ''; const priorQuick = config.workerQuickModel; config.workerQuickModel = 'quick-fixture-model';
  const delivered: string[] = []; const chat: string[] = []; const chatTools: string[][] = []; let chatInstructions = ''; let chatCalls = 0;
  startWorkers(async (_job, value) => { delivered.push(value); });
  const incoming = { transport: 'telegram' as const, chatId: '7000000032', senderId: '7000000032', sender: 'owner', id: '1', text: 'install htop in my box', isGroup: false, credentialEligible: true, timestamp: 0, learningEligible: false };
  try {
   globalThis.fetch = async (_url, init) => {
    const body = JSON.parse(String(init?.body));
-   if (JSON.stringify(body).includes('You are a background worker')) return text('htop is installed');
+   if (JSON.stringify(body).includes('You are a background worker')) { workerModel = body.model; return text('htop is installed'); }
    chatCalls++; chatTools.push(body.tools.map((t: { name: string }) => t.name)); chatInstructions ||= JSON.stringify(body);
    if (chatCalls === 1) return call('start_worker', { task: 'Install htop in the owner sandbox and report the installed version.' });
    if (chatCalls === 2) return call('send_message', { text: "on it, i'll work on that now", purpose: 'chat', finish_turn: true });
@@ -39,5 +40,6 @@ test('chat delegates a task to a worker, ends after a short handoff, and the wor
   assert.ok(chatCalls <= 3, `handoff note does not force more work (${chatCalls} chat calls)`);
   for (let i = 0; i < 100 && !delivered.length; i++) await delay(20);
   assert.deepEqual(delivered, ['htop is installed']);
- } finally { stopWorkers(); globalThis.fetch = original; sandboxes.authorized = auth; if (key === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = key; await reminders.close(); sandboxes.stop(); await closeMongo(); }
+  assert.equal(workerModel, 'quick-fixture-model', 'start_worker defaults to the quick tier');
+ } finally { config.workerQuickModel = priorQuick; stopWorkers(); globalThis.fetch = original; sandboxes.authorized = auth; if (key === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = key; await reminders.close(); sandboxes.stop(); await closeMongo(); }
 });
