@@ -1,7 +1,7 @@
 import {cacheRole} from './cost-cache.js';
 import {generateText} from 'ai';
 import {z} from 'zod';
-import {modelFor} from './model-provider.js';
+import {modelFor,lowVerbosity} from './model-provider.js';
 import {config} from './config.js';
 import {redactCredentials} from './credentials.js';
 import {unsafeLesson} from './learning.js';
@@ -22,7 +22,7 @@ export const classifyReceipt:ReceiptClassifier=async(c,name,input,result,signal)
   prompt:JSON.stringify({ownerRequest:redactCredentials(c.text).slice(0,2000),tool:name,arguments:safeArgs,status:'success',artifactCount:artifacts}).slice(0,4000),
   maxOutputTokens:256,maxRetries:0,
   abortSignal:signal?AbortSignal.any([signal,AbortSignal.timeout(config.learning.timeoutMs)]):AbortSignal.timeout(config.learning.timeoutMs),
-  providerOptions:{openai:{store:false,reasoningEffort:'low',textVerbosity:'low'}}
+  providerOptions:{openai:{store:false,reasoningEffort:'low',...lowVerbosity('learning')}}
  }));
  const parsed=schema.parse(JSON.parse(r.text.trim().replace(/^\`\`\`(?:json)?\s*|\s*\`\`\`$/g,'')));
  if(!parsed.ownerRequested||!parsed.intent||unsafeLesson(parsed.intent)||/[\`$;{}<>]|https?:\/\/|[/\\]/.test(parsed.intent))return;

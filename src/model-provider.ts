@@ -17,6 +17,8 @@ export function isolatedProvider(settings:ProviderSettings,part?:GenerationPart)
  return createOpenAI({baseURL:settings.baseUrl,apiKey:settings.apiKey,fetch:cachedGenerationFetch(settings,part,providerFetch)});
 }
 export function modelFor(part:GenerationPart){if(usesBuilder(part))return builderModel(part,config.generation[part]);const settings=generationSettings(part);const provider=isolatedProvider(settings,part);return settings.apiStyle==='chat'?provider.chat(settings.model):provider.responses(settings.model);}
+/** textVerbosity is an OpenAI Responses setting; OpenAI-compatible chat APIs may reject `verbosity` (Azure GLM does). */
+export function lowVerbosity(part:GenerationPart):{textVerbosity?:'low'}{return usesBuilder(part)||generationSettings(part).apiStyle!=='chat'?{textVerbosity:'low'}:{};}
 export type WorkerTier='quick'|'deep';
 /** Deep uses the configured worker model; quick swaps in WORKER_QUICK_MODEL on the same provider, key and wire API. */
 export function workerModelFor(tier:WorkerTier){

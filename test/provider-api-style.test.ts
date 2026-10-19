@@ -17,3 +17,14 @@ test('roles default to the Responses API and may opt into chat completions; chat
   assert.equal((modelFor('chat') as {provider:string}).provider,'openai.responses');
  }finally{config.workerProvider.apiStyle=prior;}
 });
+
+test('low verbosity is only sent on the Responses API, since chat-compatible providers may reject it',async()=>{
+ const {config}=await import('../src/config.js');const {lowVerbosity}=await import('../src/model-provider.js');
+ const prior={...config.learningProvider},model=config.learningModel;
+ try{
+  Object.assign(config.learningProvider,{baseUrl:'https://example.test/v1',apiKey:'key',apiStyle:'chat'});config.learningModel='glm';
+  assert.deepEqual(lowVerbosity('learning'),{});
+  config.learningProvider.apiStyle='responses';assert.deepEqual(lowVerbosity('learning'),{textVerbosity:'low'});
+  delete config.learningProvider.apiStyle;assert.deepEqual(lowVerbosity('learning'),{textVerbosity:'low'});
+ }finally{Object.assign(config.learningProvider,prior);if(!('apiStyle' in prior))delete config.learningProvider.apiStyle;config.learningModel=model;}
+});

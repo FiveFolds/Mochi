@@ -3,7 +3,7 @@ import {teachTypedNote} from './procedure-runtime.js';
 import {habitContext,habitTools} from './habit-runtime.js';
 import {copyDiscordDM} from './discord-dm-context.js';
 import {ownerId} from './owner-id.js';
-import { modelFor, generationRetries } from './model-provider.js';
+import { modelFor, generationRetries, lowVerbosity } from './model-provider.js';
 import { generateText, tool } from 'ai';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -65,7 +65,7 @@ async function reflectOwnerUncached(incoming: IncomingMessage, observations: Too
     prompt: JSON.stringify({ ownerText: evidence.slice(0, 4000) }),
     maxOutputTokens: 1024, maxRetries: generationRetries('learning',2),
     abortSignal: signal ? AbortSignal.any([signal, AbortSignal.timeout(config.learning.timeoutMs)]) : AbortSignal.timeout(config.learning.timeoutMs),
-    providerOptions: { openai: { store: false, reasoningEffort: 'low', textVerbosity: 'low' } },
+    providerOptions: { openai: { store: false, reasoningEffort: 'low', ...lowVerbosity('learning') } },
   });
   const clean = result.text.trim().replace(/^```(?:json)?\s*|\s*```$/g, '');
   const parsed = reflectionSchema.parse(JSON.parse(clean));
