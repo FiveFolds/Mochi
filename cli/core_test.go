@@ -19,11 +19,18 @@ import (
 	"time"
 )
 
+// isolated points every platform's user config directory (Linux XDG_CONFIG_HOME,
+// macOS $HOME/Library/Application Support, Windows %AppData%) at a temp dir so a
+// test run can never overwrite or stop the developer's own paired connector.
 func isolated(t *testing.T) {
 	t.Helper()
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	if os.Getenv("HOME") == "" {
-		t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("AppData", filepath.Join(home, "AppData"))
+	real, e := os.UserConfigDir()
+	if e != nil || !strings.HasPrefix(real, home) {
+		t.Fatalf("config dir %q escapes the test home %q", real, home)
 	}
 }
 func TestEndpoints(t *testing.T) {
