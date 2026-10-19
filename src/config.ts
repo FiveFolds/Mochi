@@ -68,6 +68,8 @@ export const config = {
   provider: {
     baseUrl: process.env.OPENAI_BASE_URL ?? '',
     apiKey: process.env.OPENAI_API_KEY ?? '',
+    // The chat role must honor the wire-API selector too (e.g. MiMo needs chat).
+    ...(process.env.OPENAI_API_STYLE?.trim() ? {apiStyle: process.env.OPENAI_API_STYLE.trim()} : {}),
   },
   workerProvider: readProvider('worker'),
   workerModel: process.env.OPENAI_WORKER_MODEL ?? '',
