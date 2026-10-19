@@ -230,6 +230,74 @@ func TestFakeCoreIntegration(t *testing.T) {
 		t.Fatal("failed to stop")
 	}
 }
+func TestReconnectKeepsOwnerResume(t *testing.T) {
+	isolated(t)
+	id := "run-reconnect"
+	if e := writeJSON("control.json", Control{RunID: id, Paused: true}); e != nil {
+		t.Fatal(e)
+	}
+	connections := make(chan *websocket.Conn, 2)
+	up := websocket.Upgrader{}
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if c, e := up.Upgrade(w, r, nil); e == nil {
+			connections <- c
+		}
+	}))
+	defer srv.Close()
+	tlsConfig := srv.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+	dial := &websocket.Dialer{TLSClientConfig: tlsConfig, HandshakeTimeout: time.Second}
+	done := make(chan error, 1)
+	go func() { done <- runWithDialer(Config{CoreURL: srv.URL, Token: "token", DeviceID: "d"}, id, dial) }()
+	next := func() *websocket.Conn {
+		select {
+		case ws := <-connections:
+			_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+			return ws
+		case <-time.After(5 * time.Second):
+			t.Fatal("no connection")
+		}
+		return nil
+	}
+	pauses := func(ws *websocket.Conn) []bool {
+		var seen []bool
+		for {
+			var m map[string]any
+			if e := ws.ReadJSON(&m); e != nil {
+				t.Fatal(seen, e)
+			}
+			if m["type"] == "pause" {
+				seen = append(seen, m["paused"] == true)
+				if m["paused"] == false {
+					return seen
+				}
+			}
+		}
+	}
+	first := next()
+	_ = writeJSON("control.json", Control{RunID: id, Paused: false})
+	if got := pauses(first); got[0] != true {
+		t.Fatal("a connection must open paused", got)
+	}
+	_ = first.Close()
+	second := next()
+	defer second.Close()
+	if got := pauses(second); got[0] != true {
+		t.Fatal("a reconnect must open paused before applying the owner's choice", got)
+	}
+	var ctl Control
+	if e := readJSON("control.json", &ctl); e != nil || ctl.Paused {
+		t.Fatal("reconnect overwrote the owner's resume", ctl, e)
+	}
+	_ = writeJSON("control.json", Control{RunID: id, Paused: true, Stop: true})
+	select {
+	case e := <-done:
+		if e != nil {
+			t.Fatal(e)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("failed to stop")
+	}
+}
 func TestPinnedAssets(t *testing.T) {
 	if len(assets) != 6 {
 		t.Fatal("missing platforms")
