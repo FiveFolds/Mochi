@@ -31,6 +31,7 @@ test('capability, not serialized identity, gates tools; clones, groups, stale se
  try{
  const m=trusted('task'),devices=new LocalDevices({dataDir:'/unused',store:new Store(),authorized:()=>true});
  assert.equal(canWork(m,()=>true),true);assert.equal(Object.keys(localDeviceTools(m,devices,()=>true)).length,4);assert.deepEqual(workTools(m),{});
+ const cua=String((localDeviceTools(m,devices,()=>true) as Record<string,{description?:string}>).local_cua?.description);assert.match(cua,/deviceId is top level, never inside args/);assert.match(cua,/get_window_state \{pid, window_id/);assert.match(cua,/click \{element_token\}/);assert.match(cua,/use local_shell instead/);
  for(const fake of [{...m},{...m,isGroup:true},{...m,chatId:'dm:other'},{...m,senderId:other},JSON.parse(JSON.stringify(m))]){assert.equal(localDMOwner(fake),undefined);assert.deepEqual(localDeviceTools(fake,devices,()=>true),{});}
  const copy=copyLocalDM(m,{...m});assert.equal(localDMOwner(copy),owner);
  m.senderId=other;assert.equal(localDMOwner(m),undefined);m.senderId=owner;m.text='/pair';assert.equal(consumeLocalCommand(m),undefined);
