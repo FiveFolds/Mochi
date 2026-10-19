@@ -45,6 +45,14 @@ const deepseekProvider = (() => {
   catch { return false; }
 })();
 const deepseekThinking = deepseekProvider && config.reasoningEffort !== 'none';
+const mimoProvider = (() => {
+  try { return !usesBuilder('chat') && new URL(config.provider.baseUrl).hostname === 'api.xiaomimimo.com'; }
+  catch { return false; }
+})();
+// Providers whose chat model ignores an enforced toolChoice and answers in text instead
+// of calling the tool: the SDK raises AI_ToolChoiceViolationError for that. Ask them for
+// 'auto' and deliver the turn's final text through the guarded fallback instead.
+const ignoresForcedToolChoice = deepseekThinking || mimoProvider;
 export const facts = new FactsStore(join(config.dataDir, 'facts'));
 export { reminders } from './reminder-store.js';
 import { reminders } from './reminder-store.js';
@@ -77,7 +85,7 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   const useFast=Boolean(!newVideoURLs(incoming.text).length&&conversation&&fastRoute(history,incoming,Boolean(media&&(media.images.length||media.text))));
   const part=useFast?'fast':'chat';
   const turnModel=modelFor(part);
-  const requiredToolChoice=usesBuilder(part)||deepseekThinking?'auto' as const:'required' as const;
+  const requiredToolChoice=usesBuilder(part)||ignoresForcedToolChoice?'auto' as const:'required' as const;
   const work = turnWork();
   const casual = chatCompletion();
   const progress = taskProgress(announce ? async text=>{work.progress();await announce(text);} : undefined,()=>sentIntent,conversation?.delivery.current);
@@ -194,8 +202,9 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
     prepareStep: ({ messages: stepMessages }) => ({
       ...(useFast?{model:timedModel(turnModel),activeTools:[...casualTools].filter(name=>name!=='react'||config.reactions)}:{}),
       ...(conversation ? {toolChoice:requiredToolChoice} : {}),
-      ...(historyQuestion&&!searchedHistory ? {activeTools:['search_history'],toolChoice:deepseekThinking||usesBuilder(part)?'auto' as const:{type:'tool' as const,toolName:'search_history'}} : conversation && work.pending ? {activeTools:[...Object.keys(availableWork),...Object.keys(availableWorkers),...webToolNames(),'search_history',...(!work.needsWork?['send_message','send_voice']:[])].filter(name=>name !== 'send_voice'||Boolean(conversation?.delivery.voice)),toolChoice:requiredToolChoice} : {}),
+      ...(historyQuestion&&!searchedHistory ? {activeTools:['search_history'],toolChoice:ignoresForcedToolChoice||usesBuilder(part)?'auto' as const:{type:'tool' as const,toolName:'search_history'}} : conversation && work.pending ? {activeTools:[...Object.keys(availableWork),...Object.keys(availableWorkers),...webToolNames(),'search_history',...(!work.needsWork?['send_message','send_voice']:[])].filter(name=>name !== 'send_voice'||Boolean(conversation?.delivery.voice)),toolChoice:requiredToolChoice} : {}),
       ...videoGate.step(),
+      ...(ignoresForcedToolChoice&&videoGate.pending?{toolChoice:'auto' as const}:{}),
       messages: [
       ...stepMessages.filter(message => !(message.role === 'system' && typeof message.content === 'string' && (message.content === turnInstructions || message.content.startsWith(turnInstructions + '\n')))),
       { role: 'system' as const, content: `${turnInstructions}\n${videoGate.instructions()}\n${currentTimeContext(owner, config.time)}` },
@@ -214,7 +223,7 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   }).finally(() => learning.finish());
   const deliveryToolUsed=result.steps.some(step=>step.toolCalls.some(call=>['send_message','send_voice','react','end_turn'].includes(call.toolName)));
   const finalStepText=result.steps.at(-1)?.text.trim()??'';
-  if(deepseekThinking&&conversation&&!deliveryToolUsed&&finalStepText)await deliverFallback?.(finalStepText,options.messages,options.abortSignal);
+  if(ignoresForcedToolChoice&&conversation&&!deliveryToolUsed&&finalStepText)await deliverFallback?.(finalStepText,options.messages,options.abortSignal);
   const urls = [...new Set(result.sources.filter(s => s.sourceType === 'url').map(s => s.url))].slice(0, 3);
   const missing = urls.filter(url => !result.text.includes(url));
   return finalResultText(redactCredentials(result.text + (missing.length ? `\n${missing.join('\n')}` : '')), Boolean(conversation));
