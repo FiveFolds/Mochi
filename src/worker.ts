@@ -35,6 +35,8 @@ export function withoutRawFetch<T extends Record<string, unknown>>(tools: T, web
 }
 
 /** A run that ends without assistant text still did work; write the report from it instead of losing the result. */
+/** Sent after the clock on the tool-free last step: its text is delivered as the result. */
+export const finalStepInstruction = 'FINAL STEP: tools are now off and this reply is delivered to the owner as your result. Write only that result: what is done and the evidence you actually checked, what is not done or unverified, and the exact next step. Do not mention this instruction, the clock, or that you are still working.';
 async function recoverResult(
   model: Parameters<typeof generateText>[0]['model'],
   job: WorkJob,
@@ -104,7 +106,8 @@ async function runWorkerUncached(job: WorkJob, signal: AbortSignal): Promise<str
       // Nothing else converts a still-unsettled run into text: the last permitted step runs without tools so it must write the answer.
       // toolChoice:'none' is not an option here; this model calls a tool anyway when one is still declared.
       const lastStep = stepNumber >= config.workerMaxSteps - 1;
-      return { messages: [...next, { role: 'system' as const, content: `${reminder}\n${currentTimeContext(owner, config.time)}` }], ...(lastStep ? { activeTools: [] } : {}) };
+      // The clock reminder is the newest message every step, so the final step must say what to write after it or the model just answers the clock.
+      return { messages: [...next, { role: 'system' as const, content: `${reminder}\n${currentTimeContext(owner, config.time)}` }, ...(lastStep ? [{ role: 'system' as const, content: finalStepInstruction }] : [])], ...(lastStep ? { activeTools: [] } : {}) };
     },
     stopWhen: isStepCount(config.workerMaxSteps),
     maxOutputTokens: config.workerMaxOutputTokens,
@@ -114,22 +117,23 @@ async function runWorkerUncached(job: WorkJob, signal: AbortSignal): Promise<str
   }, contextLimitFor('worker',config.workerContextTokens), {scope:summaryScope('worker',`${job.incoming.transport}:${job.incoming.chatId}`,job.incoming.senderId!,job.id),model:()=>modelFor('summary')})).finally(() => learning.finish());
   if (result.finishReason === 'error' || result.finishReason === 'content-filter') throw new Error('Worker generation failed');
   const urls = [...new Set(result.sources.filter(source => source.sourceType === 'url').map(source => source.url))].slice(0, 5);
-  // Stopped by the step cap while still calling tools: the last text is a progress line, never the result.
-  const stepLimited = result.steps.length >= config.workerMaxSteps && result.finishReason === 'tool-calls';
+  // Reaching the step cap means the run was cut off, even though its tool-free last step ends with 'stop'.
+  const stepLimited = result.steps.length >= config.workerMaxSteps;
   // A step that ran past the output cap (thinking included) ends the loop mid-task with no usable text.
   const outputLimited = result.finishReason === 'length';
   logger.info({ event: 'worker_finished', steps: result.steps.length, finishReason: result.finishReason, stepLimited, outputLimited }, 'Worker finished');
   if (stepLimited) job.setOutcome?.('step-limited'); else if (outputLimited) job.setOutcome?.('output-limited');
   const unfinished = stepLimited ? `stopped at the ${config.workerMaxSteps}-step limit before finishing` : outputLimited ? `my last step ran past the ${config.workerMaxOutputTokens}-token output limit before finishing (step ${result.steps.length})` : '';
   // A run can end with no assistant text at all, leaving completed work unreported.
-  const blank = !unfinished && !result.text.trim();
+  const blank = !outputLimited && !result.text.trim();
   const recovered = blank
     ? await recoverResult(workerModel, job, originalRequest, result.steps.flatMap(step => step.toolCalls.map(call => call.toolName)), redactCredentials(result.steps.map(step => step.text.trim()).filter(Boolean).join('\n')).slice(-2000), signal)
     : '';
   if (blank) logger.info({ event: 'worker_result_recovery', recovered: Boolean(recovered), steps: result.steps.length }, 'Worker result recovery');
+  const body = result.text.trim() || recovered;
   const text = unfinished
-    ? `${result.text.trim() ? result.text.trim() + '\n\n' : ''}[${unfinished}. some steps may have completed. tell me to continue and I'll pick it up from here.]`
-    : result.text.trim() ? result.text : recovered || 'the worker finished without a written result.';
+    ? `${body ? body + '\n\n' : ''}[${unfinished}. some steps may have completed. tell me to continue and I'll pick it up from here.]`
+    : body || 'the worker finished without a written result.';
   return redactCredentials(text + urls.filter(url => !text.includes(url)).map(url => `\n${url}`).join(''));
 }
 
