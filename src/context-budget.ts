@@ -1,4 +1,5 @@
 import {cacheRole} from './cost-cache.js';
+import { isToolImage, toolImageTokens } from './tool-images.js';
 import {summaryRepository} from './summary-storage.js';
 import {storageBackend} from './sqlite.js';
 import { elideOldToolOutputs } from './tool-elision.js';
@@ -96,6 +97,10 @@ export function messageTokens(message: ModelMessage): number {
       const data = part.type === 'image' ? part.image : part.data;
       if (part.type === 'file' && (data instanceof Uint8Array || typeof data === 'string')) total += data.length;
       total += textTokens(JSON.stringify({ ...part, ...(part.type === 'image' ? {image: undefined} : {data: undefined}) }));
+    } else if (part.type === 'tool-result' && part.output.type === 'content') {
+      // Tool images go to the model as images (tool-images.ts), never as their base64 text.
+      for (const item of part.output.value) total += isToolImage(item) ? toolImageTokens : textTokens(JSON.stringify(item)) + 4;
+      total += textTokens(JSON.stringify({ ...part, output: undefined })) + 16;
     } else total += textTokens(JSON.stringify(part)) + 16;
   }
   return total;
