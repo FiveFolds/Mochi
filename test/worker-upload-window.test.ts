@@ -18,3 +18,21 @@ test("a worker's copy of the owner's message can send files until its deadline; 
   const expired = copyLocalDM(original, { ...original }); extendLocalUpload(expired, Date.now() - 1);
   assert.throws(() => currentOriginDestination(expired), /Current origin DM unavailable/, 'after the deadline uploads stop');
 });
+
+test("a worker sends a file it made through send_file long after the owner's message; without its deadline it cannot", async () => {
+  const { sendFileTools } = await import('../src/send-file.js');
+  const { sandboxes } = await import('../src/sandbox.js');
+  const owner = '7700223355'; config.sandbox.allowed.add(owner); config.telegramAllowed.add(owner);
+  let uploads = 0;
+  const original: IncomingMessage = { id: 'm-old', text: 'build it and send a screenshot', transport: 'telegram', chatId: owner, sender: owner, senderId: owner, isGroup: false, authenticatedOwner: true, timestamp: Date.now() - 10 * 60000 };
+  bindLocalDM(original, () => true, async () => {}, async () => { uploads++; return { receipt: 'r' + uploads }; });
+  const prior = sandboxes.workspaceBytes;
+  sandboxes.workspaceBytes = async (_o, p) => ({ data: Buffer.from('fixture ' + p), sha256: 'sha-' + p, bytes: 9, box: 'box', path: p });
+  try {
+    const plain = copyLocalDM(original, { ...original });
+    await assert.rejects(async () => sendFileTools(plain).send_file!.execute!({ path: 'a.txt' }, { toolCallId: 'a', messages: [] }), /expired|unavailable/, 'control: ten minutes later, no worker deadline, no upload');
+    const worker = copyLocalDM(original, { ...original }); extendLocalUpload(worker, Date.now() + 60000);
+    const out = await sendFileTools(worker).send_file!.execute!({ path: 'b.txt' }, { toolCallId: 'b', messages: [] }) as { sent: boolean };
+    assert.equal(out.sent, true); assert.equal(uploads, 1);
+  } finally { sandboxes.workspaceBytes = prior; }
+});
