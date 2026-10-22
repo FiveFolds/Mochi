@@ -17,7 +17,7 @@ export interface WorkJob {
   /** Runner-known outcomes the job runner cannot infer: hit the step cap, or nothing worth telling the owner. */
   setOutcome?: (outcome: 'step-limited' | 'output-limited' | 'quiet') => void;
 }
-type ActiveJob = { id: string; owner: string; task: string; tier: 'quick' | 'deep'; incoming: IncomingMessage; inbox: string[]; sent: number; notes: string[]; held: string[]; holdTimer?: NodeJS.Timeout; startedAt: number; steps: number; recentTools: string[]; lastUpdate?: string; latestNote?: string; finished?: boolean; abortReason?: 'timed out' | 'cancelled' | 'interrupted'; flagged?: 'step-limited' | 'output-limited' | 'quiet'; controller: AbortController; done: Promise<void> };
+type ActiveJob = { id: string; owner: string; task: string; tier: 'quick' | 'deep'; incoming: IncomingMessage; inbox: string[]; sent: number; notes: string[]; held: string[]; holdTimer?: NodeJS.Timeout; toolsUsed: Set<string>; startedAt: number; steps: number; recentTools: string[]; lastUpdate?: string; latestNote?: string; finished?: boolean; abortReason?: 'timed out' | 'cancelled' | 'interrupted'; flagged?: 'step-limited' | 'output-limited' | 'quiet'; controller: AbortController; done: Promise<void> };
 type Runner = (job: WorkJob, signal: AbortSignal) => Promise<string>;
 type Deliver = (job: WorkJob, text: string) => Promise<void>;
 export interface JobSettings { concurrency: number; timeoutMs: number; perOwner?: number; /** Hold worker progress messages this long and drop them if the result arrives first; 0 sends at once. */ progressHoldMs?: number; activity?: { record(entry: ActivityEntry): void }; ledger?: { add(entry: { id: string; transport: string; chat: string; owner: string; task: string; startedAt: number }): void; remove(id: string): void } }
@@ -59,7 +59,7 @@ export class BackgroundJobs {
     // Copy trusted routing fields. The model never chooses another owner/chat.
     const job: WorkJob = { id: randomUUID(), task, incoming: copyDiscordDM(incoming,{ ...incoming, media: undefined }), depth: options.depth ?? 0, tier: options.tier ?? 'deep' };
     const controller = new AbortController();
-    const entry: ActiveJob = { id: job.id, owner, task: task.trim(), tier: job.tier!, incoming: job.incoming, inbox: [], sent: 0, notes: [], held: [], startedAt: Date.now(), steps: 0, recentTools: [], controller, done: Promise.resolve() };
+    const entry: ActiveJob = { id: job.id, owner, task: task.trim(), tier: job.tier!, incoming: job.incoming, inbox: [], sent: 0, notes: [], held: [], toolsUsed: new Set(), startedAt: Date.now(), steps: 0, recentTools: [], controller, done: Promise.resolve() };
     this.active.set(job.id, entry);
     this.settings.ledger?.add({ id: job.id, transport: job.incoming.transport, chat: job.incoming.chatId, owner, task: entry.task, startedAt: entry.startedAt });
     job.takeMessages = () => {
@@ -91,6 +91,7 @@ export class BackgroundJobs {
       entry.steps++;
       if (note?.trim()) { entry.latestNote = note.trim().slice(-300); entry.notes = [...entry.notes, entry.latestNote].slice(-3); }
       if (tools.length) entry.recentTools = [...entry.recentTools, ...tools].slice(-6);
+      for (const tool of tools) entry.toolsUsed.add(tool);
     };
     const stopActivity = this.activity(job.incoming);
     entry.done = new Promise<void>(resolve => setImmediate(resolve)).then(async () => {
@@ -120,7 +121,7 @@ export class BackgroundJobs {
       // A shutdown abort leaves the ledger entry so the next boot reports the interruption.
       finally {
         stopActivity(); this.active.delete(job.id); if (!this.stopped) this.settings.ledger?.remove(job.id);
-        this.settings.activity?.record({ id: job.id, owner, transport: job.incoming.transport, chat: job.incoming.chatId, task: entry.task, tier: entry.tier, startedAt: entry.startedAt, endedAt: Date.now(), outcome, steps: entry.steps, summary: outcome === 'interrupted' ? 'interrupted by a restart before finishing' : text });
+        this.settings.activity?.record({ id: job.id, owner, transport: job.incoming.transport, chat: job.incoming.chatId, task: entry.task, tier: entry.tier, startedAt: entry.startedAt, endedAt: Date.now(), outcome, steps: entry.steps, tools: [...entry.toolsUsed], summary: outcome === 'interrupted' ? 'interrupted by a restart before finishing' : text });
       }
     });
     return { id: job.id, status: 'started', tier: job.tier! };

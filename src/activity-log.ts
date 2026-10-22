@@ -3,7 +3,7 @@ import {redactCredentials} from './credentials.js';
 import {errorType,logger} from './logger.js';
 
 export type ActivityOutcome='done'|'failed'|'timed out'|'step-limited'|'output-limited'|'cancelled'|'interrupted'|'quiet';
-export interface ActivityEntry {id:string;owner:string;transport:string;chat:string;task:string;tier?:'quick'|'deep';startedAt:number;endedAt:number;outcome:ActivityOutcome;steps?:number;summary:string}
+export interface ActivityEntry {id:string;owner:string;transport:string;chat:string;task:string;tier?:'quick'|'deep';startedAt:number;endedAt:number;outcome:ActivityOutcome;steps?:number;summary:string;/** Tool names used, so a later worker can tell where the work ran. */tools?:string[]}
 const outcomes=new Set<ActivityOutcome>(['done','failed','timed out','step-limited','output-limited','cancelled','interrupted','quiet']);
 const valid=(e:unknown):e is ActivityEntry=>{
  const v=e as Record<string,unknown>;
@@ -18,7 +18,7 @@ export class ActivityLog {
  private write(entries:ActivityEntry[]){const tmp=this.path+'.tmp';writeFileSync(tmp,JSON.stringify(entries),{mode:0o600});renameSync(tmp,this.path);}
  record(entry:ActivityEntry):void{
   try{
-   const clean={...entry,task:redactCredentials(entry.task).replace(/\s+/g,' ').trim().slice(0,200),summary:redactCredentials(entry.summary).trim().slice(0,500)};
+   const clean={...entry,task:redactCredentials(entry.task).replace(/\s+/g,' ').trim().slice(0,200),summary:redactCredentials(entry.summary).trim().slice(0,500),...(entry.tools?{tools:[...new Set(entry.tools)].filter(t=>/^[a-z_]{1,40}$/.test(t)).slice(0,20)}:{})};
    const all=[...this.read().filter(e=>e.id!==clean.id),clean];
    const mine=all.filter(e=>e.owner===clean.owner),drop=new Set(mine.slice(0,Math.max(0,mine.length-PER_OWNER)).map(e=>e.id));
    this.write(all.filter(e=>!drop.has(e.id)).slice(-TOTAL));
