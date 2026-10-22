@@ -17,11 +17,22 @@ export interface WorkJob {
   /** Runner-known outcomes the job runner cannot infer: hit the step cap, or nothing worth telling the owner. */
   setOutcome?: (outcome: 'step-limited' | 'output-limited' | 'quiet') => void;
 }
-type ActiveJob = { id: string; owner: string; task: string; tier: 'quick' | 'deep'; incoming: IncomingMessage; inbox: string[]; sent: number; startedAt: number; steps: number; recentTools: string[]; lastUpdate?: string; latestNote?: string; finished?: boolean; abortReason?: 'timed out' | 'cancelled' | 'interrupted'; flagged?: 'step-limited' | 'output-limited' | 'quiet'; controller: AbortController; done: Promise<void> };
+type ActiveJob = { id: string; owner: string; task: string; tier: 'quick' | 'deep'; incoming: IncomingMessage; inbox: string[]; sent: number; notes: string[]; held: string[]; holdTimer?: NodeJS.Timeout; startedAt: number; steps: number; recentTools: string[]; lastUpdate?: string; latestNote?: string; finished?: boolean; abortReason?: 'timed out' | 'cancelled' | 'interrupted'; flagged?: 'step-limited' | 'output-limited' | 'quiet'; controller: AbortController; done: Promise<void> };
 type Runner = (job: WorkJob, signal: AbortSignal) => Promise<string>;
 type Deliver = (job: WorkJob, text: string) => Promise<void>;
-export interface JobSettings { concurrency: number; timeoutMs: number; perOwner?: number; activity?: { record(entry: ActivityEntry): void }; ledger?: { add(entry: { id: string; transport: string; chat: string; owner: string; task: string; startedAt: number }): void; remove(id: string): void } }
+export interface JobSettings { concurrency: number; timeoutMs: number; perOwner?: number; /** Hold worker progress messages this long and drop them if the result arrives first; 0 sends at once. */ progressHoldMs?: number; activity?: { record(entry: ActivityEntry): void }; ledger?: { add(entry: { id: string; transport: string; chat: string; owner: string; task: string; startedAt: number }): void; remove(id: string): void } }
 export interface WorkerStatus { id: string; task: string; tier: 'quick' | 'deep'; status: 'running' | 'stopping' | 'finished, delivering its result'; elapsedSeconds: number; steps: number; recentTools: string[]; latestNote?: string; lastUpdate?: string; pendingMessages: number }
+
+/** What an unfinished worker had done, so its notice says where it got instead of only that it stopped. */
+function progressReport(entry: ActiveJob): string {
+  const lines: string[] = [];
+  if (entry.held.length) lines.push('progress not yet sent:', ...entry.held.map(note => `- ${note.slice(0, 400)}`));
+  const notes = entry.notes.filter(note => !entry.held.includes(note));
+  if (notes.length) lines.push('its last notes:', ...notes.map(note => `- ${note.slice(0, 300)}`));
+  if (entry.recentTools.length) lines.push(`last tools: ${[...new Set(entry.recentTools)].join(', ')}`);
+  lines.push("tell me to continue and a new worker will pick up from there.");
+  return `\n\n${lines.join('\n')}`;
+}
 
 // Minimal in-process handoff. No unbounded queue; a few concurrent jobs per owner.
 // Jobs are never persisted/replayed because they can have external side effects.
@@ -48,7 +59,7 @@ export class BackgroundJobs {
     // Copy trusted routing fields. The model never chooses another owner/chat.
     const job: WorkJob = { id: randomUUID(), task, incoming: copyDiscordDM(incoming,{ ...incoming, media: undefined }), depth: options.depth ?? 0, tier: options.tier ?? 'deep' };
     const controller = new AbortController();
-    const entry: ActiveJob = { id: job.id, owner, task: task.trim(), tier: job.tier!, incoming: job.incoming, inbox: [], sent: 0, startedAt: Date.now(), steps: 0, recentTools: [], controller, done: Promise.resolve() };
+    const entry: ActiveJob = { id: job.id, owner, task: task.trim(), tier: job.tier!, incoming: job.incoming, inbox: [], sent: 0, notes: [], held: [], startedAt: Date.now(), steps: 0, recentTools: [], controller, done: Promise.resolve() };
     this.active.set(job.id, entry);
     this.settings.ledger?.add({ id: job.id, transport: job.incoming.transport, chat: job.incoming.chatId, owner, task: entry.task, startedAt: entry.startedAt });
     job.takeMessages = () => {
@@ -62,13 +73,23 @@ export class BackgroundJobs {
       if (!text.trim() || text.length > 2000 || entry.sent >= 4) throw new Error('Worker progress message limit reached');
       entry.sent++;
       entry.lastUpdate = text.trim().slice(0, 300);
-      await this.deliver(job, text.trim());
+      const hold = this.settings.progressHoldMs ?? 0;
+      if (!hold) { await this.deliver(job, text.trim()); return { sent: true }; }
+      // A result right behind a progress note repeats it: hold notes briefly, drop them if the result comes first.
+      entry.held.push(text.trim());
+      entry.holdTimer ??= setTimeout(() => {
+        entry.holdTimer = undefined;
+        const due = entry.held.splice(0);
+        if (entry.finished || this.stopped) return;
+        void (async () => { for (const note of due) await this.deliver(job, note); })().catch(error => this.reportDeliveryFailure(error));
+      }, hold);
+      entry.holdTimer.unref?.();
       return { sent: true };
     };
     job.setOutcome = outcome => { entry.flagged = outcome; };
     job.report = ({ tools, note }) => {
       entry.steps++;
-      if (note?.trim()) entry.latestNote = note.trim().slice(-300);
+      if (note?.trim()) { entry.latestNote = note.trim().slice(-300); entry.notes = [...entry.notes, entry.latestNote].slice(-3); }
       if (tools.length) entry.recentTools = [...entry.recentTools, ...tools].slice(-6);
     };
     const stopActivity = this.activity(job.incoming);
@@ -87,8 +108,11 @@ export class BackgroundJobs {
         if(error instanceof ProviderConfigError)this.reportDeliveryFailure(error);
         // Never send provider/tool error bodies, which may contain secrets.
         outcome = controller.signal.aborted ? entry.abortReason ?? 'cancelled' : 'failed';
-        text = outcome === 'timed out' ? 'the worker stopped at its time limit before finishing. a command already running may still finish.' : controller.signal.aborted ? 'the worker stopped before finishing. a command already running may still finish.' : 'the worker failed before finishing. some actions may already have completed.';
-      } finally { clearTimeout(timer); entry.finished = true; }
+        const minutes = Math.max(1, Math.round((Date.now() - entry.startedAt) / 60000));
+        text = (outcome === 'timed out' ? `the worker stopped at its ${Math.max(1, Math.round(this.settings.timeoutMs / 60000))}-minute time limit after ${entry.steps} steps, before finishing. a command already running may still finish.` : controller.signal.aborted ? `the worker stopped after ${entry.steps} steps (${minutes} min), before finishing. a command already running may still finish.` : `the worker failed after ${entry.steps} steps (${minutes} min). some actions may already have completed.`) + progressReport(entry);
+      } finally { clearTimeout(timer); clearTimeout(entry.holdTimer); entry.holdTimer = undefined; entry.finished = true; }
+      // The result supersedes progress notes still on hold; failure notices above already carry them.
+      entry.held.length = 0;
       try {
         // Every transport gets the result or failure; a finished worker is never silent.
         if (!this.stopped && this.authorize(job.incoming)) await this.deliver(job, text.slice(0, 12000));

@@ -145,7 +145,7 @@ export function takeInterruptedJobs(): LedgerEntry[] { return ledger.take(); }
 export function startWorkers(deliver: (job: WorkJob, text: string) => Promise<void>, activity?: (incoming: IncomingMessage) => (() => void)): void {
   if (jobs) throw new Error('Workers already initialized');
   jobs = new BackgroundJobs(runWorker, deliver, canWork,
-    { concurrency: config.workerConcurrency, timeoutMs: config.workerTimeoutMs, perOwner: config.workerPerOwner, ledger, activity: activityLog },
+    { concurrency: config.workerConcurrency, timeoutMs: config.workerTimeoutMs, perOwner: config.workerPerOwner, progressHoldMs: 45000, ledger, activity: activityLog },
     error => logger.error({ err: errorType(error) }, 'worker delivery failed'), incoming => {
       const release=sandboxes.retainWork(incoming.senderId!);
       const stopActivity=activity?.(incoming);

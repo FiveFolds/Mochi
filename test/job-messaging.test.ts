@@ -53,3 +53,37 @@ test('worker status carries the worker\'s own latest note, not a guess from tool
   assert.equal(jobs.status(incoming()).workers[0]?.latestNote, 'opened the portal in chromium, waiting for the login form');
   release(); await jobs.drain();
 });
+
+test('held progress notes are dropped when the result arrives first and sent when the job keeps working', async () => {
+  let finish!: () => void; const gate = new Promise<void>(resolve => { finish = resolve; });
+  let jobRef: WorkJob | undefined; const sent: string[] = [];
+  const jobs = new BackgroundJobs(async job => { jobRef = job; await gate; return 'the result'; }, async (_job, text) => { sent.push(text); }, authorize, { concurrency: 2, timeoutMs: 60000, progressHoldMs: 40 });
+  jobs.start(incoming(), 'task'); await new Promise(resolve => setImmediate(resolve));
+  await jobRef!.sendMessage!('still building');
+  await new Promise(resolve => setTimeout(resolve, 80));
+  assert.deepEqual(sent, ['still building'], 'a note is delivered once the hold passes and the job is still running');
+  await jobRef!.sendMessage!('done: sent the file');
+  finish(); await jobs.drain();
+  await new Promise(resolve => setTimeout(resolve, 80));
+  assert.deepEqual(sent, ['still building', 'the result'], 'a note right before the result is dropped, not repeated');
+});
+
+test('a timed-out worker says what it had done instead of only that it stopped', async () => {
+  let jobRef: WorkJob | undefined; const sent: string[] = [];
+  const jobs = new BackgroundJobs(async (job, signal) => {
+    jobRef = job;
+    job.report!({ tools: ['run_command'], note: 'installed the SDK' });
+    job.report!({ tools: ['run_command', 'local_shell'], note: 'emulator booting on the Mac' });
+    await job.sendMessage!('booting the emulator now');
+    await new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('aborted'))));
+    return 'unreachable';
+  }, async (_job, text) => { sent.push(text); }, authorize, { concurrency: 2, timeoutMs: 30, progressHoldMs: 60000 });
+  jobs.start(incoming(), 'task'); await jobs.drain();
+  assert.ok(jobRef);
+  assert.equal(sent.length, 1, 'the held note is folded into the notice, not sent separately');
+  assert.match(sent[0], /stopped at its 1-minute time limit after 2 steps/);
+  assert.match(sent[0], /progress not yet sent:\n- booting the emulator now/);
+  assert.match(sent[0], /- installed the SDK\n- emulator booting on the Mac/);
+  assert.match(sent[0], /last tools: run_command, local_shell/);
+  assert.match(sent[0], /tell me to continue/);
+});
