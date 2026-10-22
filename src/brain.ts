@@ -1,4 +1,5 @@
 import {webSearchTools,webToolNames} from './web-tools.js';
+import { stripHistoryLabels } from './outgoing-text.js';
 import {sandboxes} from './sandbox.js';
 import {cacheIncoming} from './cost-cache.js';
 import {habitLocalTools} from './habit-runtime.js';
@@ -123,7 +124,7 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
     const occurrence=(occurrences.get(identity)??0)+1;occurrences.set(identity,occurrence);
     return markContextSource({
       role: item.sourceChat&&item.sourceChat!==key?'user':item.role,
-      content: historyLabel(item)+(item.voiceCall?`[Voice call ${item.voiceCall}, timeline ${item.voiceStartMs}-${item.voiceEndMs} ms. ${item.voiceCoverage}]\n`:'')+`[message sent ${messageTimestamp(item.at, timeZone)}]\n` + (item.role === 'user' ? `[message ${item.id??'unknown'}, source chat ${item.sourceChat??key}, sender ${item.senderId??'unknown'}] ${item.sender ?? 'someone'}: ${redactCredentials(item.text)}` : redactCredentials(item.text)),
+      content: historyLabel(item)+(item.voiceCall?`[Voice call ${item.voiceCall}, timeline ${item.voiceStartMs}-${item.voiceEndMs} ms. ${item.voiceCoverage}]\n`:'')+`[message sent ${messageTimestamp(item.at, timeZone)}]\n` + (item.role === 'user' ? `[message ${item.id??'unknown'}, source chat ${item.sourceChat??key}, sender ${item.senderId??'unknown'}] ${item.sender ?? 'someone'}: ${redactCredentials(item.text)}` : redactCredentials(stripHistoryLabels(item.text))),
     },identity+':'+occurrence);
   });
   const attachments = recentMedia.get(key, owner, history);

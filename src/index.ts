@@ -1,4 +1,5 @@
 import {handleConfirmation} from './confirmation-router.js';
+import {stripHistoryLabels} from './outgoing-text.js';
 import {dangerousConfirmations} from './dangerous-confirmations.js';
 import {localDMControl} from './local-device-dm.js';
 import {localDevices} from './local-device-service.js';
@@ -69,7 +70,7 @@ const interrupted=takeInterruptedJobs();
 for(const job of interrupted)activityLog.record({id:job.id,owner:job.owner,transport:job.transport,chat:job.chat,task:job.task,startedAt:job.startedAt,endedAt:Date.now(),outcome:'interrupted',summary:'interrupted by a restart before finishing'});
 startWorkers(async(job,text)=>{
  const transport=transports.get(job.incoming.transport);if(!transport)throw new Error('Worker transport unavailable');
- const cleaned=text.replace(/<react:[^>\n]*>|<skip>/gi,'').trim();const size=Math.max(config.maxReplyChars,1200);const messages=[];for(let i=0;i<cleaned.length;i+=size)messages.push(cleaned.slice(i,i+size));if(!messages.length)messages.push('the worker finished without a written result.');
+ const cleaned=stripHistoryLabels(text).replace(/<react:[^>\n]*>|<skip>/gi,'').trim();const size=Math.max(config.maxReplyChars,1200);const messages=[];for(let i=0;i<cleaned.length;i+=size)messages.push(cleaned.slice(i,i+size));if(!messages.length)messages.push('the worker finished without a written result.');
  for(const [index,text]of messages.entries()){if(index)await pause(Math.min(2000,config.messageDelayMs+text.length*12));await transport.send(job.incoming.chatId,text);await history.add(chatKey(job.incoming),{role:'assistant',senderId:job.incoming.senderId,text,at:Date.now()},job.incoming);}
 },incoming=>transports.get(incoming.transport)?.startTyping?.(incoming.chatId)??(()=>{}));
 for(const transport of transports.values())await transport.start(message=>{void handleConfirmation(message,localDevices).then(handled=>handled||localDMControl.handle(message,localDevices)).then(handled=>{if(!handled)batches.receive(message);}).catch(()=>logger.warn('Local device control unavailable'));});sandboxes.start();await startDesktopAccess();await startLocalDevices();const stopDiscordVoice=await startDiscordVoice(startupVoice,{bridge:mainVoiceBridge,textEnv:transports.get('discord') instanceof DiscordSelfTransport?(transports.get('discord') as DiscordSelfTransport).sidecarEnv():undefined,
