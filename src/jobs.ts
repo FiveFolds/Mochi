@@ -10,6 +10,8 @@ export interface WorkJob {
   depth?: number;
   /** quick: fast cheaper model for well-defined work; deep: the strongest worker model. */
   tier?: 'quick' | 'deep';
+  /** When the job's time limit aborts it (epoch ms); work that would run past it is skipped. */
+  deadline?: number;
   takeMessages?: () => string[];
   sendMessage?: (text: string) => Promise<{ sent: boolean }>;
   /** Content-free progress trail for status questions: tool names only. */
@@ -95,6 +97,7 @@ export class BackgroundJobs {
     };
     const stopActivity = this.activity(job.incoming);
     entry.done = new Promise<void>(resolve => setImmediate(resolve)).then(async () => {
+      job.deadline = Date.now() + this.settings.timeoutMs;
       const timer = setTimeout(() => { entry.abortReason ??= 'timed out'; controller.abort(); }, this.settings.timeoutMs);
       let text: string;
       let outcome: ActivityOutcome = 'done';

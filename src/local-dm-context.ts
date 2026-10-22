@@ -18,6 +18,13 @@ export function copyLocalDM(source:IncomingMessage,copy:IncomingMessage){
  const s=localDMScope(source);if(s){scopes.set(copy,s);if(!localDMScope(copy))scopes.delete(copy);}return copy;
 }
 export function removeLocalDM(message:IncomingMessage){scopes.delete(message);}
+const uploadDeadlines=new WeakMap<IncomingMessage,number>();
+/**
+ * A background worker's own copy of the owner's message may upload files to that same owner DM until the worker's
+ * deadline (at most two hours out); the chat turn keeps the two-minute window. The scope itself is unchanged.
+ */
+export function extendLocalUpload(message:IncomingMessage,until:number){if(scopes.get(message)?.upload&&Number.isFinite(until))uploadDeadlines.set(message,Math.min(until,Date.now()+2*3600000));}
+export function localUploadUntil(message:IncomingMessage):number|undefined{return uploadDeadlines.get(message);}
 export function consumeLocalCommand(message:IncomingMessage){
  const s=localDMScope(message);
  if(!s||!s.commandEligible||message.credentialEligible===false||message.replyContext||consumed.has(s)||message.id!==s.id||message.text!==s.original||!Number.isFinite(s.at)||Date.now()-s.at>120000||s.at>Date.now()+30000)return;

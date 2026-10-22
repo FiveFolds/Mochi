@@ -8,6 +8,7 @@ import {internalVoiceOwner} from './voice-owner-context.js';
 import { currentTimeContext, messageTimestamp, ownerTimeZone } from './time-context.js';
 import {localDeviceTools} from './local-device-tools.js';
 import {localDevices} from './local-device-service.js';
+import {extendLocalUpload} from './local-dm-context.js';
 import { budgetOptions, summaryScope } from './context-budget.js';
 import { captureCredentials, redactCredentials } from './credentials.js';
 import { modelFor, contextLimitFor, generationRetries, workerModelFor } from './model-provider.js';
@@ -74,6 +75,8 @@ async function recoverResult(
 
 async function runWorkerUncached(job: WorkJob, signal: AbortSignal): Promise<string> {
   if (!canWork(job.incoming)) throw new Error('Worker owner is not authorized');
+  // The worker delivers files it makes to the owner's DM for as long as it runs, not only in the chat turn's two minutes.
+  if (job.deadline) extendLocalUpload(job.incoming, job.deadline);
   // Deep uses the configured worker model; quick swaps only the model name on the same worker provider.
   const workerModel=job.tier==='quick'?workerModelFor('quick'):modelFor('worker');
   captureCredentials(job.incoming.text);
