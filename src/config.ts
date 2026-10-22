@@ -111,6 +111,10 @@ export const config = {
   // Quick workers: a faster, cheaper model on the worker's own provider for well-defined tasks. Blank uses the worker model.
   workerQuickModel: process.env.WORKER_QUICK_MODEL?.trim() ?? '',
   workerQuickEffort: parseReasoningEffort(process.env.WORKER_QUICK_EFFORT ?? 'low', 'WORKER_QUICK_EFFORT'),
+  // Supervisor: checks finished worker reports against their evidence and decides whether a cut-off run continues.
+  workerSupervisor: (process.env.WORKER_SUPERVISOR ?? 'on').trim().toLowerCase() !== 'off',
+  workerSupervisorModel: process.env.WORKER_SUPERVISOR_MODEL?.trim() ?? '',
+  workerAutoContinue: number('WORKER_AUTO_CONTINUE', 2, 0, 5),
   workerTimeoutMs: number('WORKER_TIMEOUT_MS', 600000, 1000, 1800000),
   // Reasoning models count thinking toward this per-step cap; a step that hits it ends the job without a result.
   workerMaxOutputTokens: generationOutputConfig(generation.worker.provider,process.env.WORKER_MAX_OUTPUT_TOKENS,4096,512,65536,'WORKER_MAX_OUTPUT_TOKENS'),

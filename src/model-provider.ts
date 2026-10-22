@@ -29,6 +29,11 @@ export function workerModelFor(tier:WorkerTier){
  if(tier==='deep'||!config.workerQuickModel||usesBuilder('worker'))return modelFor('worker');
  return chatOrResponses(validateProvider('worker',{...generationSettings('worker'),model:config.workerQuickModel}),'worker');
 }
+/** The supervisor runs on the worker's provider, key and wire API; WORKER_SUPERVISOR_MODEL picks a different model there. */
+export function supervisorModel(){
+ if(!config.workerSupervisorModel||usesBuilder('worker'))return modelFor('worker');
+ return chatOrResponses(validateProvider('worker',{...generationSettings('worker'),model:config.workerSupervisorModel}),'worker');
+}
 export function toolsFor(part:GenerationPart){if(usesBuilder(part))throw new Error('Builder does not support OpenAI hosted tools');return isolatedProvider(generationSettings(part),part).tools;}
 
 export function contextLimitFor(part:GenerationPart,configured:number){return generationContext(config.generation[part],configured);}
