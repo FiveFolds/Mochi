@@ -49,10 +49,15 @@ const mimoProvider = (() => {
   try { return !usesBuilder('chat') && new URL(config.provider.baseUrl).hostname === 'api.xiaomimimo.com'; }
   catch { return false; }
 })();
+// GLM answers in text instead of calling a forced tool, whichever endpoint serves it.
+const glmProvider = (() => {
+  try { return !usesBuilder('chat') && /glm/i.test(config.model); }
+  catch { return false; }
+})();
 // Providers whose chat model ignores an enforced toolChoice and answers in text instead
 // of calling the tool: the SDK raises AI_ToolChoiceViolationError for that. Ask them for
 // 'auto' and deliver the turn's final text through the guarded fallback instead.
-const ignoresForcedToolChoice = deepseekThinking || mimoProvider;
+const ignoresForcedToolChoice = deepseekThinking || mimoProvider || glmProvider;
 export const facts = new FactsStore(join(config.dataDir, 'facts'));
 export { reminders } from './reminder-store.js';
 import { reminders } from './reminder-store.js';
