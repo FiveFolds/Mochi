@@ -9,6 +9,15 @@ import {transferPath} from './workspace-bytes.js';
 import type {IncomingMessage} from './types.js';
 type Artifact={scope:NonNullable<ReturnType<typeof localDMScope>>;path:string;sha256:string;box:string;bytes:number;expires:number;used:boolean};
 const artifacts=new Map<string,Artifact>();
+/** Image type from the bytes actually sent, never the file name. */
+export function sentImageType(data:Uint8Array):string|undefined{
+ const b=data.subarray(0,12);
+ if(b[0]===0x89&&b[1]===0x50&&b[2]===0x4e&&b[3]===0x47)return 'image/png';
+ if(b[0]===0xff&&b[1]===0xd8&&b[2]===0xff)return 'image/jpeg';
+ if(String.fromCharCode(...b.subarray(0,4))==='RIFF'&&String.fromCharCode(...b.subarray(8,12))==='WEBP')return 'image/webp';
+ if(String.fromCharCode(...b.subarray(0,4))==='GIF8')return 'image/gif';
+}
+type SendResult={sent:boolean;bytes:number;receipt:string;image?:{mediaType:string;data:string}};
 export async function executionArtifacts(m:IncomingMessage,started:number){
  const scope=localDMScope(m);if(!scope||Date.now()-scope.at>120000||m.text!==scope.original)return [];
  for(const [key,value] of artifacts)if(value.expires<=Date.now()||value.used)artifacts.delete(key);
@@ -48,6 +57,11 @@ export function sendFileTools(m:IncomingMessage,signal?:AbortSignal):ToolSet{
   if(!await transferStore.claim(scope.owner,['send_file',m.transport,scope.chat,scope.account,m.id,file.box,file.path,file.sha256]))throw new Error('File upload already attempted, do not retry');
   check();const sent=await scope.upload!({data:file.data,filename:file.path.split('/').at(-1)!});check();
   if(!sent?.receipt)throw new Error('File upload unconfirmed, do not retry');
-  return {sent:true,bytes:file.bytes,receipt:sent.receipt};
- }})};
+  // Whoever sends a picture sees it, so it never describes what it sent from someone else's report.
+  const mediaType=file.bytes<=3*1024*1024?sentImageType(file.data):undefined;
+  return {sent:true,bytes:file.bytes,receipt:sent.receipt,...(mediaType?{image:{mediaType,data:Buffer.from(file.data).toString('base64')}}:{})} satisfies SendResult;
+ },toModelOutput:({output}:{output:SendResult})=>({type:'content' as const,value:[
+  {type:'text' as const,text:JSON.stringify({sent:output.sent,bytes:output.bytes,receipt:output.receipt,...(output.image?{image:'This is the image you just sent. Describe it only from what you see here.'}:{})})},
+  ...(output.image?[{type:'file' as const,mediaType:output.image.mediaType,data:{type:'data' as const,data:output.image.data}}]:[]),
+ ]})})};
 }

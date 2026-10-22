@@ -123,3 +123,25 @@ test('normal model tool pipeline delivers current-X artifact once; old path, rep
  await assert.rejects(async()=>tools.send_file!.execute!({artifact_handle:result.fresh_artifacts[0].artifact_handle},opts));assert.equal(sends,1);
  }finally{sandboxes.workspaceBytes=old.read;sandboxes.changedWorkspaceFiles=old.changed;}
 });
+
+test('send_file shows the sender any image it sent, detected from the bytes, and only text for other files', async () => {
+ const {sentImageType}=await import('../src/send-file.js');
+ const png=Uint8Array.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0,0,0,0]);
+ assert.equal(sentImageType(png),'image/png');
+ assert.equal(sentImageType(Uint8Array.from([0xff,0xd8,0xff,0xe0,0,0,0,0,0,0,0,0])),'image/jpeg');
+ assert.equal(sentImageType(new TextEncoder().encode('RIFF\0\0\0\0WEBPVP8 ')),'image/webp');
+ assert.equal(sentImageType(new TextEncoder().encode('plain text file')),undefined);
+ config.sandbox.allowed.add(owner);config.telegramAllowed.add(owner);
+ const m:IncomingMessage={id:'file-image',text:'show me',transport:'telegram',chatId:owner,sender:owner,senderId:owner,isGroup:false,authenticatedOwner:true,timestamp:Date.now()};
+ bindLocalDM(m,()=>true,async()=>{},async()=>({receipt:'r1'}));
+ const prior=sandboxes.workspaceBytes;
+ sandboxes.workspaceBytes=async(_o,p)=>({data:Buffer.from(png),bytes:png.length,sha256:'img-sha',box:'fixture-owner-box',path:p});
+ try{
+  const tool=sendFileTools(m).send_file!;
+  const out=await tool.execute!({path:'shot.png'},{toolCallId:'img',messages:[]}) as {image?:{mediaType:string}};
+  assert.equal(out.image?.mediaType,'image/png');
+  const model=await tool.toModelOutput!({toolCallId:'img',input:{path:'shot.png'},output:out} as never) as {value:Array<{type:string;mediaType?:string;text?:string}>};
+  assert.equal(model.value[1]?.type,'file');assert.equal(model.value[1]?.mediaType,'image/png');
+  assert.match(model.value[0]!.text!,/the image you just sent/);assert.doesNotMatch(model.value[0]!.text!,/iVBOR/,'no base64 in the text part');
+ }finally{sandboxes.workspaceBytes=prior;}
+});
