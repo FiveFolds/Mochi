@@ -9,6 +9,7 @@ import {transferPath} from './workspace-bytes.js';
 import type {IncomingMessage} from './types.js';
 type Artifact={scope:NonNullable<ReturnType<typeof localDMScope>>;path:string;sha256:string;box:string;bytes:number;expires:number;used:boolean};
 const artifacts=new Map<string,Artifact>();
+const blankAsMissing=(value:unknown)=>value===''||value===null?undefined:value;
 /** Image type from the bytes actually sent, never the file name. */
 export function sentImageType(data:Uint8Array):string|undefined{
  const b=data.subarray(0,12);
@@ -48,7 +49,11 @@ export async function consumeArtifact(m:IncomingMessage,handle:string,expectedPa
 export function sendFileTools(m:IncomingMessage,signal?:AbortSignal):ToolSet{
  const scope=localDMScope(m);if(!scope?.upload)return {};
  const check=()=>{signal?.throwIfAborted();currentOriginDestination(m);if(localDMScope(m)!==scope||m.text!==scope.original||m.id!==scope.id||Date.now()>(localUploadUntil(m)??scope.at+120000))throw new Error('Current owner origin DM expired');};
- return {send_file:tool({description:'Upload one nonsecret regular file from your owner sandbox /work workspace to THIS authenticated immutable origin DM only. No destination argument or host access. Existing media cap or 8 MiB, whichever smaller. Symlinks, nested mounts, secret-like names and recognizable credentials are denied. This current-owner DM delivery does not need generic external-send confirmation. Delivery failures and ambiguous SDK acknowledgements must NOT be retried automatically. For a learned followup use ONLY the current successful execution artifact_handle, never a historical path or substituted file. Handles expire after two minutes and are bound to this exact owner DM turn.',inputSchema:z.object({path:z.string().min(1).max(240).optional(),artifact_handle:z.string().regex(/^[a-f0-9]{48}$/).optional()}).strict(),execute:async({path,artifact_handle})=>{
+ return {send_file:tool({description:'Upload one nonsecret regular file from your owner sandbox /work workspace to THIS authenticated immutable origin DM only. No destination argument or host access. Existing media cap or 8 MiB, whichever smaller. Symlinks, nested mounts, secret-like names and recognizable credentials are denied. This current-owner DM delivery does not need generic external-send confirmation. Delivery failures and ambiguous SDK acknowledgements must NOT be retried automatically. For a learned followup use ONLY the current successful execution artifact_handle, never a historical path or substituted file. Handles expire after two minutes and are bound to this exact owner DM turn.',inputSchema:z.object({
+  // Models fill unused fields with "" or null: treat those as left out rather than failing the call.
+  path:z.preprocess(blankAsMissing,z.string().min(1).max(240).optional()).describe('The file in /work to send, e.g. reel_audio.mp3 or /work/out/report.pdf. Use this for files you made.'),
+  artifact_handle:z.preprocess(blankAsMissing,z.string().regex(/^[a-f0-9]{48}$/).optional()).describe('Leave this out. Only for a handle a learned follow-up tool just returned in this turn.'),
+ }).strict(),execute:async({path,artifact_handle})=>{
   check();if(!!path===!!artifact_handle)throw new Error('Choose exactly one path or fresh artifact handle');
   const a=artifact_handle?artifacts.get(artifact_handle):undefined;
   if(artifact_handle&&(!a||a.used||a.scope!==scope||a.expires<=Date.now()))throw new Error('Artifact expired or foreign');

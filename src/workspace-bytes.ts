@@ -3,7 +3,10 @@ import {hasCredentials} from './credentials.js';
 export const TRANSFER_MAX_BYTES=8*1024*1024;
 export function transferPath(input:string):string {
  const path=input.startsWith('/work/')?input.slice(6):input;
- if(path.length>240||!path||!path.split('/').every(s=>/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(s))||/(?:^|[\/_.-])(?:credentials?|secrets?|tokens?|passwords?|passwd|shadow|cookies?|private|id_rsa|id_ed25519|\.env|system|proc|dev|etc|root|home)(?:$|[\/_.-])/i.test(path)||hasCredentials(path))throw new Error('Only nonsecret regular workspace files are transferable');
+ // Each rule says what is wrong, so a worker can fix the name instead of guessing.
+ if(path.length>240||!path)throw new Error('The path must be 1-240 characters inside /work');
+ if(!path.split('/').every(s=>/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(s)))throw new Error('File and folder names may only use letters, digits, ".", "-" and "_" (no spaces, brackets or leading dots): copy the file to a name like reel_audio.mp3 first');
+ if(/(?:^|[\/_.-])(?:credentials?|secrets?|tokens?|passwords?|passwd|shadow|cookies?|private|id_rsa|id_ed25519|\.env|system|proc|dev|etc|root|home)(?:$|[\/_.-])/i.test(path)||hasCredentials(path))throw new Error('Files with secret-like names (credentials, tokens, passwords, cookies, private keys, .env, system paths) are not transferable');
  return path;
 }
 // openat/no-follow for EVERY component; pinned descriptor; nonblocking to reject pipes,

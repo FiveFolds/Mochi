@@ -145,3 +145,21 @@ test('send_file shows the sender any image it sent, detected from the bytes, and
   assert.match(model.value[0]!.text!,/the image you just sent/);assert.doesNotMatch(model.value[0]!.text!,/iVBOR/,'no base64 in the text part');
  }finally{sandboxes.workspaceBytes=prior;}
 });
+
+test('send_file ignores blank fields models fill in, and file-name errors say what to fix', async () => {
+ assert.throws(()=>transferPath('Video by itsuki.18.oficial [DbPGObmx8bA].mp3'),/only use letters, digits.*no spaces, brackets/);
+ assert.throws(()=>transferPath('tokens.txt'),/secret-like names/);
+ assert.equal(transferPath('/work/reel_audio.mp3'),'reel_audio.mp3');
+ config.sandbox.allowed.add(owner);config.telegramAllowed.add(owner);
+ const m:IncomingMessage={id:'file-blank',text:'send it',transport:'telegram',chatId:owner,sender:owner,senderId:owner,isGroup:false,authenticatedOwner:true,timestamp:Date.now()};
+ let sends=0;bindLocalDM(m,()=>true,async()=>{},async()=>{sends++;return {receipt:'r-blank'};});
+ const prior=sandboxes.workspaceBytes;
+ sandboxes.workspaceBytes=async(_o,p)=>({data:Buffer.from('mp3 bytes'),bytes:9,sha256:'blank-sha',box:'fixture-owner-box',path:p});
+ try{
+  const tool=sendFileTools(m).send_file!;
+  const input=(tool.inputSchema as unknown as {parse:(v:unknown)=>{path?:string;artifact_handle?:string}}).parse({artifact_handle:'',path:'/work/reel_audio.mp3'});
+  assert.equal(input.path,'/work/reel_audio.mp3');assert.equal(input.artifact_handle,undefined,'a blank handle counts as left out');
+  const out=await tool.execute!(input as never,{toolCallId:'blank',messages:[]}) as {sent:boolean};
+  assert.equal(out.sent,true);assert.equal(sends,1);
+ }finally{sandboxes.workspaceBytes=prior;}
+});
