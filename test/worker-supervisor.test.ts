@@ -52,3 +52,24 @@ test('an unreadable review fails open, and runs without tools or with the superv
   config.workerSupervisor = false;
   try { const off = await scenario([unsupported('x', 'y')]); assert.equal(off.reviews.length, 0); } finally { config.workerSupervisor = true; }
 });
+
+test('three identical tool errors end the run with a written report instead of burning the step budget', async () => {
+  const original = globalThis.fetch, run = sandboxes.run, auth = sandboxes.authorized;
+  sandboxes.authorized = () => true; config.telegramAllowed.add('7000000032');
+  sandboxes.run = async () => { throw new Error('Existing owner box retained; security change needs operator reconciliation'); };
+  const work: Record<string, unknown>[] = [];
+  try {
+    globalThis.fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body)), raw = JSON.stringify(body);
+      if (raw.includes('final REPORT against the EVIDENCE')) return text('{"verdict":"supported","problems":[]}');
+      work.push(body);
+      if (raw.includes('STOP: your last three steps failed with the same tool error')) return text('Blocked: the sandbox is locked and needs operator reconciliation; nothing was downloaded.');
+      return call();
+    };
+    const result = await runWorker({ id: 'job-stuck', task: 'Download the PDF.', incoming }, new AbortController().signal);
+    assert.equal(work.length, 4, 'three failing steps, then the forced final step');
+    assert.ok(!(work[3]!.tools as unknown[] | undefined)?.length, 'the final step has no tools');
+    assert.match(result, /^Blocked: the sandbox is locked/);
+    assert.doesNotMatch(result, /step limit/, 'not reported as hitting the step cap');
+  } finally { globalThis.fetch = original; sandboxes.run = run; sandboxes.authorized = auth; sandboxes.stop(); await closeMongo(); }
+});

@@ -1,5 +1,6 @@
 import {handleConfirmation} from './confirmation-router.js';
-import {stripHistoryLabels} from './outgoing-text.js';
+import {EmbeddingUnavailable} from './embeddings.js';
+import {splitMessage,stripHistoryLabels} from './outgoing-text.js';
 import {dangerousConfirmations} from './dangerous-confirmations.js';
 import {localDMControl} from './local-device-dm.js';
 import {localDevices} from './local-device-service.js';
@@ -39,7 +40,7 @@ const pause=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
 // Mongo remains canonical. Durable pending history permits degraded chat while claims stay fail closed.
 validateStorage();
 const recoverStorage=async()=>{await checkStorageDisk(config.dataDir);try{await Promise.all([history.recover(),mainVoiceBridge?.recover(),facts.ready(),lessons.ready(),reminders.ready()]);}catch(error){if(!isStorageUnavailable(error))throw error;logger.warn({err:errorType(error)},'Storage unavailable; bounded pending history only, reminders paused');}};
-await recoverStorage();const storageRetry=setInterval(()=>void recoverStorage().catch(error=>logger.error({err:errorType(error)},'Storage recovery blocked; operator intervention required')),15000);storageRetry.unref();
+await recoverStorage();const storageRetry=setInterval(()=>void recoverStorage().catch(error=>error instanceof EmbeddingUnavailable?logger.warn({err:errorType(error)},'History save waiting for the embedding service; retrying'):logger.error({err:errorType(error)},'Storage recovery blocked; operator intervention required')),15000);storageRetry.unref();
 const voiceEnabled=await speechAvailable();
 const batches=new ReplyBatches(config.debounceMs,config.maxInputChars,async(message,current,markDelivered)=>{
  const key=chatKey(message),transport=transports.get(message.transport)!;const stopTyping=transport.startTyping?.(message.chatId);let sent=0,handedOff=false;const failure=replyFailureGate(current);
@@ -70,7 +71,7 @@ const interrupted=takeInterruptedJobs();
 for(const job of interrupted)activityLog.record({id:job.id,owner:job.owner,transport:job.transport,chat:job.chat,task:job.task,startedAt:job.startedAt,endedAt:Date.now(),outcome:'interrupted',summary:'interrupted by a restart before finishing'});
 startWorkers(async(job,text)=>{
  const transport=transports.get(job.incoming.transport);if(!transport)throw new Error('Worker transport unavailable');
- const cleaned=stripHistoryLabels(text).replace(/<react:[^>\n]*>|<skip>/gi,'').trim();const size=Math.max(config.maxReplyChars,1200);const messages=[];for(let i=0;i<cleaned.length;i+=size)messages.push(cleaned.slice(i,i+size));if(!messages.length)messages.push('the worker finished without a written result.');
+ const cleaned=stripHistoryLabels(text).replace(/<react:[^>\n]*>|<skip>/gi,'').trim();const size=Math.max(config.maxReplyChars,1200);const messages=splitMessage(cleaned,size);if(!messages.length)messages.push('the worker finished without a written result.');
  for(const [index,text]of messages.entries()){if(index)await pause(Math.min(2000,config.messageDelayMs+text.length*12));await transport.send(job.incoming.chatId,text);await history.add(chatKey(job.incoming),{role:'assistant',senderId:job.incoming.senderId,text,at:Date.now()},job.incoming);}
 },incoming=>transports.get(incoming.transport)?.startTyping?.(incoming.chatId)??(()=>{}));
 for(const transport of transports.values())await transport.start(message=>{void handleConfirmation(message,localDevices).then(handled=>handled||localDMControl.handle(message,localDevices)).then(handled=>{if(!handled)batches.receive(message);}).catch(()=>logger.warn('Local device control unavailable'));});sandboxes.start();await startDesktopAccess();await startLocalDevices();const stopDiscordVoice=await startDiscordVoice(startupVoice,{bridge:mainVoiceBridge,textEnv:transports.get('discord') instanceof DiscordSelfTransport?(transports.get('discord') as DiscordSelfTransport).sidecarEnv():undefined,

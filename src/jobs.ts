@@ -17,15 +17,15 @@ export interface WorkJob {
   takeMessages?: () => string[];
   sendMessage?: (text: string) => Promise<{ sent: boolean }>;
   /** Content-free progress trail for status questions: tool names only. */
-  report?: (step: { tools: string[]; note?: string }) => void;
+  report?: (step: { tools: string[]; note?: string; errors?: string[] }) => void;
   /** Runner-known outcomes the job runner cannot infer: hit the step cap, or nothing worth telling the owner. */
   setOutcome?: (outcome: 'step-limited' | 'output-limited' | 'quiet') => void;
 }
-type ActiveJob = { id: string; owner: string; task: string; tier: 'quick' | 'deep'; incoming: IncomingMessage; inbox: string[]; sent: number; notes: string[]; held: string[]; holdTimer?: NodeJS.Timeout; toolsUsed: Set<string>; cancelled?: boolean; startedAt: number; steps: number; recentTools: string[]; lastUpdate?: string; latestNote?: string; finished?: boolean; abortReason?: 'timed out' | 'cancelled' | 'interrupted'; flagged?: 'step-limited' | 'output-limited' | 'quiet'; controller: AbortController; done: Promise<void> };
+type ActiveJob = { id: string; owner: string; task: string; tier: 'quick' | 'deep'; incoming: IncomingMessage; inbox: string[]; sent: number; notes: string[]; held: string[]; holdTimer?: NodeJS.Timeout; toolsUsed: Set<string>; cancelled?: boolean; errors: string[]; startedAt: number; steps: number; recentTools: string[]; lastUpdate?: string; latestNote?: string; finished?: boolean; abortReason?: 'timed out' | 'cancelled' | 'interrupted'; flagged?: 'step-limited' | 'output-limited' | 'quiet'; controller: AbortController; done: Promise<void> };
 type Runner = (job: WorkJob, signal: AbortSignal) => Promise<string>;
 type Deliver = (job: WorkJob, text: string) => Promise<void>;
 /** A run cut off by a limit, as handed to the supervisor. */
-export type EarlyStop = { outcome: 'step-limited' | 'output-limited' | 'timed out'; steps: number; minutes: number; notes: string[]; tools: string[]; report: string };
+export type EarlyStop = { outcome: 'step-limited' | 'output-limited' | 'timed out'; steps: number; minutes: number; notes: string[]; tools: string[]; errors: string[]; report: string };
 export type SuperviseDecision = { continue: true; task: string; tier: 'quick' | 'deep'; note: string } | { continue: false; note: string };
 export interface JobSettings { concurrency: number; timeoutMs: number; perOwner?: number; /** How many times a cut-off run may be continued automatically. */ autoContinue?: number; /** Decides whether a cut-off run continues; undefined means "no decision", and the normal notice goes out. */ supervise?: (job: WorkJob, stop: EarlyStop) => Promise<SuperviseDecision | undefined>; /** Hold worker progress messages this long and drop them if the result arrives first; 0 sends at once. */ progressHoldMs?: number; activity?: { record(entry: ActivityEntry): void }; ledger?: { add(entry: { id: string; transport: string; chat: string; owner: string; task: string; startedAt: number }): void; remove(id: string): void } }
 export interface WorkerStatus { id: string; task: string; tier: 'quick' | 'deep'; status: 'running' | 'stopping' | 'finished, delivering its result'; elapsedSeconds: number; steps: number; recentTools: string[]; latestNote?: string; lastUpdate?: string; pendingMessages: number }
@@ -66,7 +66,7 @@ export class BackgroundJobs {
     // Copy trusted routing fields. The model never chooses another owner/chat.
     const job: WorkJob = { id: randomUUID(), task, incoming: copyDiscordDM(incoming,{ ...incoming, media: undefined }), depth: options.depth ?? 0, tier: options.tier ?? 'deep', continuation: options.continuation ?? 0 };
     const controller = new AbortController();
-    const entry: ActiveJob = { id: job.id, owner, task: task.trim(), tier: job.tier!, incoming: job.incoming, inbox: [], sent: 0, notes: [], held: [], toolsUsed: new Set(), startedAt: Date.now(), steps: 0, recentTools: [], controller, done: Promise.resolve() };
+    const entry: ActiveJob = { id: job.id, owner, task: task.trim(), tier: job.tier!, incoming: job.incoming, inbox: [], sent: 0, notes: [], held: [], toolsUsed: new Set(), errors: [], startedAt: Date.now(), steps: 0, recentTools: [], controller, done: Promise.resolve() };
     this.active.set(job.id, entry);
     this.settings.ledger?.add({ id: job.id, transport: job.incoming.transport, chat: job.incoming.chatId, owner, task: entry.task, startedAt: entry.startedAt });
     job.takeMessages = () => {
@@ -94,7 +94,8 @@ export class BackgroundJobs {
       return { sent: true };
     };
     job.setOutcome = outcome => { entry.flagged = outcome; };
-    job.report = ({ tools, note }) => {
+    job.report = ({ tools, note, errors }) => {
+      if (errors?.length) entry.errors = [...entry.errors, ...errors].slice(-5);
       entry.steps++;
       if (note?.trim()) { entry.latestNote = note.trim().slice(-300); entry.notes = [...entry.notes, entry.latestNote].slice(-3); }
       if (tools.length) entry.recentTools = [...entry.recentTools, ...tools].slice(-6);
@@ -126,7 +127,7 @@ export class BackgroundJobs {
       let next: { task: string; tier: 'quick' | 'deep' } | undefined;
       // A run cut off by a limit goes to the supervisor, which continues it (a bounded number of times) or says why not.
       if ((outcome === 'step-limited' || outcome === 'output-limited' || outcome === 'timed out') && this.settings.supervise && (job.continuation ?? 0) < (this.settings.autoContinue ?? 0) && !this.stopped && !entry.cancelled && this.authorize(job.incoming)) {
-        const plan = await this.settings.supervise(job, { outcome, steps: entry.steps, minutes: Math.max(1, Math.round((Date.now() - entry.startedAt) / 60000)), notes: [...entry.notes], tools: [...entry.toolsUsed], report: text }).catch(() => undefined);
+        const plan = await this.settings.supervise(job, { outcome, steps: entry.steps, minutes: Math.max(1, Math.round((Date.now() - entry.startedAt) / 60000)), notes: [...entry.notes], tools: [...entry.toolsUsed], errors: [...entry.errors], report: text }).catch(() => undefined);
         if (plan && !entry.cancelled && !this.stopped) {
           if (plan.continue) { next = { task: plan.task, tier: plan.tier }; text = plan.note; }
           else text = `${text}\n\n${plan.note}`;

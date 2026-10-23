@@ -105,7 +105,7 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   const chatWork = <T extends Record<string,unknown>>(tools:T):T=>delegating?withoutWorkerOnly(tools):tools;
   const availableWork = chatWork(workTools(incoming));
   const newURLs=canWork(incoming)&&Object.hasOwn(availableWork,'inspect_video_url')?newVideoURLs(incoming.text):[];
-  const videoGate=videoRequestGate(newURLs.length===1?newURLs:[],Object.hasOwn(availableWork,'watch_video')?'watch_video':'inspect_video_url');
+  const videoGate=videoRequestGate(newURLs.length===1?newURLs:[],Object.hasOwn(availableWork,'watch_video')?'watch_video':'inspect_video_url',delegating?['start_worker']:[]);
   traceTurn(incoming,'turn_context',{latestHash:contentHash(request),historyRows:history.length,historyLastHash:history.at(-1)?contentHash(history.at(-1)!.text):null,newVideoCount:newURLs.length,videoGate:videoGate.pending});
   const capabilities = runtimeCapabilities({
     transport: incoming.transport,
@@ -157,7 +157,7 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   const generationWork:ToolSet=chatWork(workTools(incoming,conversation?.signal));
   // A successful handoff answers a task request; the turn may end after a short note.
   const generationWorkers:ToolSet=workerTool(incoming);
-  if(generationWorkers.start_worker?.execute){const execute=generationWorkers.start_worker.execute;generationWorkers.start_worker={...generationWorkers.start_worker,execute:async(args,opts)=>{const result=await execute(args,opts);work.handedOff();conversation?.onHandoff?.();return result;}};}
+  if(generationWorkers.start_worker?.execute){const execute=generationWorkers.start_worker.execute;generationWorkers.start_worker={...generationWorkers.start_worker,execute:async(args,opts)=>{const result=await execute(args,opts);work.handedOff();videoGate.satisfy();conversation?.onHandoff?.();return result;}};}
   if(generationWork.inspect_video_url?.execute){const execute=generationWork.inspect_video_url.execute;generationWork.inspect_video_url={...generationWork.inspect_video_url,execute:(args,opts)=>videoGate.inspect((args as {url?:string}).url,async()=>await execute(args,opts))};}
   if(generationWork.watch_video?.execute){const execute=generationWork.watch_video.execute;generationWork.watch_video={...generationWork.watch_video,execute:(args,opts)=>videoGate.inspect((args as {url?:string}).url,async()=>await execute(args,opts))};}
   const options = await budgetOptions({

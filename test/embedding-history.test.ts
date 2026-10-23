@@ -40,7 +40,9 @@ test('full-scope streamed cosine finds old semantic matches beyond 64, filters t
 test('save embedding failure leaves durable pending record and no unvectorized Mongo row; query fails closed; recovery retries full save',async()=>{
  const dir=mkdtempSync(join(tmpdir(),'vector-failure-')),base=process.env.EMBEDDING_BASE_URL;try{
   const store=new HistoryStore(dir,2);process.env.EMBEDDING_BASE_URL='http://127.0.0.1:1/v1';
-  await assert.rejects(store.add('telegram:42',{role:'user',senderId:'42',id:'retry',text:'not silently dropped',at:1}),EmbeddingUnavailable);
+  // Accepted into the durable journal: an embedding outage must not fail the reply that saved it.
+  await store.add('telegram:42',{role:'user',senderId:'42',id:'retry',text:'not silently dropped',at:1});
+  assert.deepEqual((await store.get('telegram:42')).map(m=>m.id),['retry'],'still in the chat context while it waits to be saved');
   assert.equal(await storedCount('history',{ns:namespace(dir)}),0);
   assert.equal(JSON.parse(readFileSync(join(dir,process.env.STORAGE==='sqlite'?'history-pending-sqlite.json':'history-pending.json'),'utf8')).length,1);
   const unavailable=await store.lookup('telegram:42','42',{query:'not silently dropped'});assert.equal(unavailable.retrieval,'unavailable');assert.deepEqual(unavailable.messages,[]);
@@ -49,6 +51,9 @@ test('save embedding failure leaves durable pending record and no unvectorized M
   await assert.rejects(store.lookup('telegram:42','42',{query:'not silently dropped',exact:true}),/unsupported/);
   for(const anchor of [{afterId:'missing'},{beforeId:'missing'}])await assert.rejects(store.lookup('telegram:42','42',{query:'not silently dropped',exact:true,...anchor}),/unsupported/);
   const chronology=await store.lookup('telegram:42','42',{query:'',exact:true});assert.equal(chronology.retrieval,'chronological');assert.equal(chronology.messages.length,1);
+  process.env.EMBEDDING_BASE_URL='http://127.0.0.1:1/v1';await store.add('telegram:42',{role:'user',senderId:'42',id:'later',text:'saved while embeddings are down',at:2});
+  assert.deepEqual((await new HistoryStore(dir,5).get('telegram:42')).map(m=>m.id),['retry','later'],'committed rows stay readable during an embedding outage, pending rows follow');
+  process.env.EMBEDDING_BASE_URL=base;
  }finally{process.env.EMBEDDING_BASE_URL=base;rmSync(dir,{recursive:true,force:true});}
 });
 test('cosine normalization and metadata are strict, including zero and nonfinite vectors',async()=>{

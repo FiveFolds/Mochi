@@ -2,6 +2,7 @@ import type Docker from 'dockerode';
 import { Writable } from 'node:stream';
 import { createHash } from 'node:crypto';
 import { isIP } from 'node:net';
+import { logger } from './logger.js';
 
 export function networkName(instance: string): string {
   const name = process.env.SANDBOX_NETWORK_NAME || `kamakura-${instance}-sandboxes`;
@@ -116,19 +117,29 @@ export class EgressGuards {
       if (info.Config.Labels?.['kamakura.egress'] !== this.instance || info.Config.Labels?.['kamakura.owner'] !== user) throw new Error('Egress guard name collision');
       if (info.Image === image.Id && info.Config.Labels?.['kamakura.config'] === fingerprint &&
           info.HostConfig.NetworkMode === networkName(this.instance)) {
+        let stage = 'start';
         try {
           // Reuse the same provider container after Docker/host restarts. The
           // guard's entrypoint reinstalls rules before this confirms the live
           // namespace, so the existing owner root layer remains attached.
           const wasRunning = info.State.Running;
           if (!wasRunning) await guard.start();
+          stage = 'install';
           if (!wasRunning) await guardCommand(this.docker, guard, 'install');
+          stage = 'check';
           const raw = await guardCommand(this.docker, guard, 'check');
           const proof = policyProof(raw);
           const started = (await guard.inspect()).State.StartedAt;
           return { container: guard, identity: `${info.Id}:${proof.identity}`, namespace: proof.namespace, legacyIdentity: info.Id + ':' + started + ':' + raw };
-        } catch (error) { await invalidateOwner(); throw error; }
+        } catch (error) {
+          // Diagnosis only: the lockout that follows needs to say which step failed.
+          logger.warn({ event: 'egress_guard_check_failed', user: user.slice(0, 24), stage, wasRunning: info.State.Running, error: String((error as Error)?.message ?? error).slice(0, 300) }, 'Egress guard failed; owner box locked for reconciliation');
+          await invalidateOwner(); throw error;
+        }
       }
+      // Diagnosis only (never part of the fingerprint): which guard setting changed and locked the owner box.
+      const oldEnv = new Set(info.Config.Env ?? []), newEnv = new Set(options.Env ?? []);
+      logger.warn({ event: 'egress_guard_changed', user: user.slice(0, 24), image: info.Image === image.Id ? 'same' : 'changed', network: info.HostConfig.NetworkMode === networkName(this.instance) ? 'same' : `${info.HostConfig.NetworkMode} -> ${networkName(this.instance)}`, envRemoved: [...oldEnv].filter(v => !newEnv.has(v) && /^(CORE_IPS|DENIED_IPS|TAILSCALE_UDP_PORT)=/.test(v)), envAdded: [...newEnv].filter(v => !oldEnv.has(v)) }, 'Egress guard settings changed; owner box locked for reconciliation');
       // Owner must be removed before its network provider is replaced.
       await invalidateOwner();
       await guard.remove({ force: true });

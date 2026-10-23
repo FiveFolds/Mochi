@@ -13,3 +13,27 @@ export function outgoingText(text: string): string {
     .replace(/\bcite(?:turn\d+(?:search|news|fetch|view)\d+)+\b/g, '')
   ).join('').trim();
 }
+/**
+ * Split a long message for delivery at the last paragraph, line, sentence or word boundary that fits, never inside a
+ * fenced code block unless the block alone is too long, and hard-cut only a single run longer than the limit.
+ * Only whitespace at the cuts is dropped.
+ */
+export function splitMessage(text: string, size: number): string[] {
+  const parts: string[] = [];
+  let rest = text.trim();
+  while (rest.length > size) {
+    const window = rest.slice(0, size + 1);
+    const inFence = (at: number) => (rest.slice(0, at).match(/```/g)?.length ?? 0) % 2 === 1;
+    let cut = -1;
+    for (const [pattern, keep] of [[/\n[ \t]*\n/g, 0], [/\n/g, 0], [/[.!?…](?=\s)/g, 1], [/\s/g, 0]] as const) {
+      let best = -1;
+      for (const match of window.matchAll(pattern)) { const at = match.index! + keep; if (at > 0 && at <= size && at >= size * 0.4 && !inFence(at)) best = at; }
+      if (best > 0) { cut = best; break; }
+    }
+    if (cut <= 0) cut = size;
+    parts.push(rest.slice(0, cut).trimEnd());
+    rest = rest.slice(cut).trimStart();
+  }
+  if (rest) parts.push(rest);
+  return parts;
+}
