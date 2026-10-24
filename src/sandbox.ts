@@ -1,5 +1,6 @@
 import {transferPath,workspaceReadPython,decodeWorkspaceBytes,TRANSFER_MAX_BYTES} from './workspace-bytes.js';
 import {parseMediaPost,type PostCaps} from './media-post.js';
+import {songAudioPython,parseSongAudio,SONG_WINDOW_SECONDS,type SongAudio} from './song-audio.js';
 import {instagramPostURI,youtubeVideoURI,youtubePostURI} from './video-url.js';
 import {publisherMetadata,sanitizedVideoError,type PublisherMetadata} from './gemini-video.js';
 import {videoArtifacts, type VideoLimits} from './video-link.js';
@@ -408,6 +409,21 @@ print(json.dumps(files))
         if(v.mode!==(v.sourceDuration<c.maxShort?'static':'agentic')||v.pipelineVersion!==c.version||v.codec!=='h264'||!Number.isFinite(v.sourceDuration)||v.sourceDuration<=0||!Number.isFinite(v.end)||v.end<=v.start||v.end>v.sourceDuration+0.05||v.end-v.start>(v.sourceDuration<c.maxShort?c.maxShort:(c.maxLong??c.maxShort))||v.fps!==c.fps||![v.width,v.height].every(n=>Number.isInteger(n)&&n>0&&n<=c.dimension)||v.frameCount!==Math.ceil((v.end-v.start)*c.fps-0.00001)||!Number.isFinite(v.encodedDuration)||v.encodedDuration<v.end-v.start-0.15||v.encodedDuration>v.end-v.start+1/c.fps+0.15||!/^([a-f0-9]{64})$/.test(v.sourceFingerprint)||typeof v.fullSource!=='boolean'||(!c.explicitRange&&(!v.fullSource||v.end!==v.sourceDuration)))throw new Error('Native clip verified coverage failure');
       }
       return {mode:v.mode as 'static'|'agentic',sourceDuration:v.sourceDuration as number,fullSource:v.fullSource as boolean,fps:v.fps as number,width:v.width as number,height:v.height as number,frameCount:v.frameCount as number,encodedDuration:v.encodedDuration as number,codec:v.codec as string,pipelineVersion:v.pipelineVersion as string,sourceFingerprint:v.sourceFingerprint as string,data,mime:'video/mp4' as const,start:v.start as number,end:v.end as number,transferBytes:v.transferBytes as number,processedSeconds:v.processedSeconds as number,fingerprint:v.fingerprint as string};
+    });
+  }
+  /** Audio windows for song recognition, from a public link (yt-dlp in the box) or a file in /work. */
+  async songAudio(userId:string,source:{url:string}|{path:string},start?:number):Promise<SongAudio> {
+    if(!this.authorized(userId))throw new Error('Song recognition owner is not authorized');
+    return this.serial(userId,async()=>{
+      this.lastUsed.set(userId,this.clock());
+      const container=await this.container(userId);
+      try {
+        const payload=Buffer.from(JSON.stringify({...source,window:SONG_WINDOW_SECONDS,downloadSeconds:60,...(start===undefined?{}:{start})})).toString('base64');
+        const r=await this.execute(container,'',3*1024*1024,['env','-i','HOME=/tmp','PATH=/opt/desktop-venv/bin:/usr/bin:/bin','PYTHONNOUSERSITE=1','YTDLP_NO_PLUGINS=1','/usr/bin/python3','-I','-W','ignore','-c',songAudioPython,payload],110000);
+        if(r.timedOut)throw new Error('Fetching the audio took too long');
+        if(r.truncated)throw new Error('Song audio helper output exceeded its limit');
+        return parseSongAudio(r.output);
+      } finally {this.lastUsed.set(userId,this.clock());}
     });
   }
   async execPython(userId: string, code: string): Promise<{ text: string; images: string[] }> {

@@ -115,6 +115,8 @@ export const config = {
   workerSupervisor: (process.env.WORKER_SUPERVISOR ?? 'on').trim().toLowerCase() !== 'off',
   workerSupervisorModel: process.env.WORKER_SUPERVISOR_MODEL?.trim() ?? '',
   workerAutoContinue: number('WORKER_AUTO_CONTINUE', 2, 0, 5),
+  /** identify_song: Shazam recognition of clips and /work files (SONG_ID=off disables). */
+  songId: (process.env.SONG_ID ?? 'on').trim().toLowerCase() !== 'off',
   workerTimeoutMs: number('WORKER_TIMEOUT_MS', 600000, 1000, 1800000),
   // Reasoning models count thinking toward this per-step cap; a step that hits it ends the job without a result.
   workerMaxOutputTokens: generationOutputConfig(generation.worker.provider,process.env.WORKER_MAX_OUTPUT_TOKENS,4096,512,65536,'WORKER_MAX_OUTPUT_TOKENS'),

@@ -73,3 +73,11 @@ test('three identical tool errors end the run with a written report instead of b
     assert.doesNotMatch(result, /step limit/, 'not reported as hitting the step cap');
   } finally { globalThis.fetch = original; sandboxes.run = run; sandboxes.authorized = auth; sandboxes.stop(); await closeMongo(); }
 });
+
+test('a review with a long claim, extra problems or a capitalized verdict still counts', async () => {
+  const long = 'Dame Hombro is the original song '.repeat(20);
+  const many = JSON.stringify({ verdict: 'Unsupported', problems: Array.from({ length: 7 }, (_, i) => ({ claim: i ? `claim ${i}` : long, why: 'only a chart listing, no fingerprint match' })) });
+  const { reviews, revisions } = await scenario([many, '{"verdict":"supported","problems":[]}']);
+  assert.equal(reviews.length, 2, 'the report was re-checked after revision');
+  assert.equal(revisions.length, 1, 'the clipped review still sent the worker back once');
+});

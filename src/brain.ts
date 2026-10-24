@@ -1,4 +1,6 @@
 import {webSearchTools,webToolNames} from './web-tools.js';
+import { logger, errorType } from './logger.js';
+import { workerNewsNote } from './worker-news.js';
 import { stripHistoryLabels } from './outgoing-text.js';
 import {sandboxes} from './sandbox.js';
 import {cacheIncoming} from './cost-cache.js';
@@ -79,7 +81,22 @@ Runtime rules:
 - Include clickable source URLs when using web search.
 - Recent attachment images are included again when available for follow-ups. Inspect them directly, including visible text; never ask for a resend when the attachment is supplied in this request. If it is truly unavailable, say that plainly, never invent being distracted or missing it. Ask for clarification if a reminder time is ambiguous; the trailing trusted clock supplies current UTC and the owner's configured timezone. Use an explicit offset for reminder times.`;
 
-export const delegationInstruction='This authenticated sender and chat are authorized. You coordinate and background workers execute: you have no shell, Python, file or desktop tools. Whenever the owner asks you to do, make, check, fix, install, run, set up, look into or change anything in their sandbox or computer, call start_worker right away with a short self-contained task (goal, relevant details from this chat, what to report back) and tier quick for well-defined work or deep for research, debugging, unfamiliar sites, GUI control of a paired computer, multi-stage builds or a retry after a quick worker failed, then tell them in one short message that it is underway. Do not ask whether to start, and never claim an outcome before the worker reports it. Several workers can run at once. For progress questions call worker_status and answer only from what it returns (steps, elapsed time, the latest worker note and last update), never guessing what a tool name means; for what you have been doing or before continuing or retrying earlier work, call recent_activity and put its last result in the new task; for corrections or extra details call message_worker; to stop work call cancel_worker; when the owner wants something checked or done later, call schedule_followup. Workers message this chat with progress and their result. Unfinished work from an earlier session is offered, never restarted on its own: only resume when the latest message asks for it. To give the owner a file that is already in the box, call send_file yourself. A worker report is a claim by that worker, not something you checked: relay it as what the worker reported. Describe a picture only from what you see yourself (send_file shows you any image it sends), say a file was sent only when send_file succeeded in this turn, and never say "above" for something not already in this chat. When a worker stopped early, tell the owner where it got and offer to continue. Handle conversation, web lookups, memory and reminders yourself';
+/** A new video link plus a song question may go straight to identify_song instead of the video inspector. */
+export const asksAboutMusic=(text:string)=>/\b(?:songs?|music|track|sound|audio|beat|tune|soundtrack|ost|bgm|shazam)\b/i.test(text);
+const deliveryTools=['send_message','send_voice','react','end_turn'];
+/**
+ * Whether a model that skips forced tool choice ended on prose nobody saw: no delivery at all, or
+ * an early note ("pulling up the reel now") followed by more tool work whose answer only reached
+ * the final text.
+ */
+export function unsentFinalText(steps:readonly {toolCalls:readonly {toolName:string}[]}[]):boolean{
+  const last=steps.findLastIndex(step=>step.toolCalls.some(call=>deliveryTools.includes(call.toolName)));
+  if(last<0)return true;
+  if(last===steps.length-1)return false;
+  return steps.slice(last+1,-1).some(step=>step.toolCalls.length>0);
+}
+
+export const delegationInstruction='This authenticated sender and chat are authorized. You coordinate and background workers execute: you have no shell, Python, file or desktop tools. Whenever the owner asks you to do, make, check, fix, install, run, set up, look into or change anything in their sandbox or computer, call start_worker right away with a short self-contained task (goal, relevant details from this chat, what to report back) and tier quick for well-defined work or deep for research, debugging, unfamiliar sites, GUI control of a paired computer, multi-stage builds or a retry after a quick worker failed, then tell them in one short message that it is underway. Do not ask whether to start, and never claim an outcome before the worker reports it. Several workers can run at once. For progress questions call worker_status and answer only from what it returns (steps, elapsed time, the latest worker note and last update), never guessing what a tool name means; for what you have been doing or before continuing or retrying earlier work, call recent_activity and put its last result in the new task; for corrections or extra details call message_worker; to stop work call cancel_worker; when the owner wants something checked or done later, call schedule_followup. Workers message this chat with progress and their result. Unfinished work from an earlier session is offered, never restarted on its own: only resume when the latest message asks for it. To give the owner a file that is already in the box, call send_file yourself. A worker report is a claim by that worker, not something you checked: relay it as what the worker reported. Describe a picture only from what you see yourself (send_file shows you any image it sends), say a file was sent only when send_file succeeded in this turn, and never say "above" for something not already in this chat. When a worker stopped early, tell the owner where it got and offer to continue. Handle conversation, web lookups, song recognition (identify_song), memory and reminders yourself';
 
 async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage, media?: PreparedMedia, announce?: (text: string) => Promise<void>, conversation?: {delivery:ChatDelivery;history:HistoryStore;signal?:AbortSignal;onHandoff?:()=>void}): Promise<string> {
   const promptStart=monotonicNow();
@@ -92,6 +109,8 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   const part=useFast?'fast':'chat';
   const turnModel=modelFor(part);
   const requiredToolChoice=usesBuilder(part)||ignoresForcedToolChoice?'auto' as const:'required' as const;
+  // A worker result can land after history was loaded; the small overlap only risks a harmless repeat.
+  const turnStarted = Date.now() - 5000;
   const work = turnWork();
   const casual = chatCompletion();
   const progress = taskProgress(announce ? async text=>{work.progress();await announce(text);} : undefined,()=>sentIntent,conversation?.delivery.current);
@@ -105,7 +124,7 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   const chatWork = <T extends Record<string,unknown>>(tools:T):T=>delegating?withoutWorkerOnly(tools):tools;
   const availableWork = chatWork(workTools(incoming));
   const newURLs=canWork(incoming)&&Object.hasOwn(availableWork,'inspect_video_url')?newVideoURLs(incoming.text):[];
-  const videoGate=videoRequestGate(newURLs.length===1?newURLs:[],Object.hasOwn(availableWork,'watch_video')?'watch_video':'inspect_video_url',delegating?['start_worker']:[]);
+  const videoGate=videoRequestGate(newURLs.length===1?newURLs:[],Object.hasOwn(availableWork,'watch_video')?'watch_video':'inspect_video_url',[...(delegating?['start_worker']:[]),...(Object.hasOwn(availableWork,'identify_song')&&asksAboutMusic(incoming.text)?['identify_song']:[])]);
   traceTurn(incoming,'turn_context',{latestHash:contentHash(request),historyRows:history.length,historyLastHash:history.at(-1)?contentHash(history.at(-1)!.text):null,newVideoCount:newURLs.length,videoGate:videoGate.pending});
   const capabilities = runtimeCapabilities({
     transport: incoming.transport,
@@ -158,6 +177,7 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   // A successful handoff answers a task request; the turn may end after a short note.
   const generationWorkers:ToolSet=workerTool(incoming);
   if(generationWorkers.start_worker?.execute){const execute=generationWorkers.start_worker.execute;generationWorkers.start_worker={...generationWorkers.start_worker,execute:async(args,opts)=>{const result=await execute(args,opts);work.handedOff();videoGate.satisfy();conversation?.onHandoff?.();return result;}};}
+  if(generationWork.identify_song?.execute){const execute=generationWork.identify_song.execute;generationWork.identify_song={...generationWork.identify_song,execute:async(args,opts)=>{const result=await execute(args,opts);videoGate.satisfy();return result;}};}
   if(generationWork.inspect_video_url?.execute){const execute=generationWork.inspect_video_url.execute;generationWork.inspect_video_url={...generationWork.inspect_video_url,execute:(args,opts)=>videoGate.inspect((args as {url?:string}).url,async()=>await execute(args,opts))};}
   if(generationWork.watch_video?.execute){const execute=generationWork.watch_video.execute;generationWork.watch_video={...generationWork.watch_video,execute:(args,opts)=>videoGate.inspect((args as {url?:string}).url,async()=>await execute(args,opts))};}
   const options = await budgetOptions({
@@ -213,7 +233,7 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
       ...(ignoresForcedToolChoice&&videoGate.pending?{toolChoice:'auto' as const}:{}),
       messages: [
       ...stepMessages.filter(message => !(message.role === 'system' && typeof message.content === 'string' && (message.content === turnInstructions || message.content.startsWith(turnInstructions + '\n')))),
-      { role: 'system' as const, content: `${turnInstructions}\n${videoGate.instructions()}\n${currentTimeContext(owner, config.time)}` },
+      { role: 'system' as const, content: `${turnInstructions}\n${videoGate.instructions()}\n${currentTimeContext(owner, config.time)}${conversation?workerNewsNote(incoming,turnStarted):''}` },
     ] }),
     // A newer message superseded this turn: stop instead of retrying tools that can only fail.
     stopWhen: [isStepCount(config.chatMaxSteps), ()=>Boolean(conversation&&!conversation.delivery.current()), ()=>casual.canStop(work.pending), ({steps}:{steps:import('ai').StepResult<ToolSet>[]})=>!work.pending&&steps.at(-1)!.toolResults.some(result=>result.toolName==='end_turn'&&(result.output as {finished?:boolean})?.finished===true)],
@@ -227,9 +247,13 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
     if(!toolStarted&&!options.abortSignal.aborted&&unsupportedVision(error)&&messages.some(message=>message.role==='user'&&Array.isArray(message.content)&&message.content.some(part=>(part.type==='image'||part.type==='file'&&part.mediaType.startsWith('image/')))))return generateText<ToolSet>({...options,messages:withoutImages(options.messages),maxRetries:0});
     throw error;
   }).finally(() => learning.finish());
-  const deliveryToolUsed=result.steps.some(step=>step.toolCalls.some(call=>['send_message','send_voice','react','end_turn'].includes(call.toolName)));
   const finalStepText=result.steps.at(-1)?.text.trim()??'';
-  if(ignoresForcedToolChoice&&conversation&&!deliveryToolUsed&&finalStepText)await deliverFallback?.(finalStepText,options.messages,options.abortSignal);
+  if(ignoresForcedToolChoice&&conversation&&finalStepText&&unsentFinalText(result.steps)){
+    // After an earlier note the bubble budget may be spent; that must not turn a delivered turn into a failure.
+    const earlier=result.steps.some(step=>step.toolCalls.some(call=>deliveryTools.includes(call.toolName)));
+    try{await deliverFallback?.(finalStepText,options.messages,options.abortSignal);}
+    catch(error){if(!earlier)throw error;logger.warn({event:'final_text_undelivered',err:errorType(error)},'Final reply text could not be delivered');}
+  }
   const urls = [...new Set(result.sources.filter(s => s.sourceType === 'url').map(s => s.url))].slice(0, 3);
   const missing = urls.filter(url => !result.text.includes(url));
   return finalResultText(redactCredentials(result.text + (missing.length ? `\n${missing.join('\n')}` : '')), Boolean(conversation));

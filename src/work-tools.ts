@@ -16,6 +16,7 @@ import { sandboxes } from './sandbox.js';
 import { allowed, config } from './config.js';
 import type { IncomingMessage } from './types.js';
 import { sandboxFileTools } from './sandbox-files.js';
+import { identifySongTool } from './song-tool.js';
 
 /** Execution tools reserved for background workers whenever this chat can start one. Chat coordinates; workers do. */
 export const workerOnlyTools: ReadonlySet<string> = new Set(['run_command', 'exec_py', 'desktop_cua', 'read_file', 'write_file', 'edit_file', 'list_files', 'grep', 'web_fetch']);
@@ -41,6 +42,7 @@ export function workTools(incoming: IncomingMessage, signal?: AbortSignal) {
   return {
     ...sendFileTools(incoming,signal),
     ...videoLinkTools(incoming, signal),
+    ...identifySongTool(owner, check, signal),
     watch_desktop: tool({
       description: 'Create a one-time private noVNC watch/control bootstrap link to this owner\'s sandbox desktop only. Anyone holding the link can control the sandbox until expiry. Share solely in this owner\'s private chat, never in a group or public page. Requires configured HTTPS reverse proxy; never claim external reachability without testing.',
       inputSchema: z.object({}),

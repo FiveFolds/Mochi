@@ -28,6 +28,7 @@ import type { ModelMessage, StepResult, ToolSet } from 'ai';
 import { collectEvidence, decideContinuation, reviewReport, type Review } from './supervisor.js';
 import { join } from 'node:path';
 import { canWork, workTools } from './work-tools.js';
+import { noteWorkerDelivery } from './worker-news.js';
 import { errorType, logger } from './logger.js';
 import type { IncomingMessage } from './types.js';
 
@@ -233,7 +234,7 @@ export const activityLog = new ActivityLog(join(config.dataDir, 'activity-log.js
 export function takeInterruptedJobs(): LedgerEntry[] { return ledger.take(); }
 export function startWorkers(deliver: (job: WorkJob, text: string) => Promise<void>, activity?: (incoming: IncomingMessage) => (() => void)): void {
   if (jobs) throw new Error('Workers already initialized');
-  jobs = new BackgroundJobs(runWorker, deliver, canWork,
+  jobs = new BackgroundJobs(runWorker, async (job, text) => { await deliver(job, text); noteWorkerDelivery(job.incoming, text); }, canWork,
     { concurrency: config.workerConcurrency, timeoutMs: config.workerTimeoutMs, perOwner: config.workerPerOwner, progressHoldMs: 45000, autoContinue: config.workerSupervisor ? config.workerAutoContinue : 0, supervise: superviseEarlyStop, ledger, activity: activityLog },
     error => logger.error({ err: errorType(error) }, 'worker delivery failed'), incoming => {
       const release=sandboxes.retainWork(incoming.senderId!);
@@ -278,16 +279,22 @@ export function startFollowup(message: IncomingMessage, task: string, depth: num
   try { jobs.start(message, task, { depth, tier }); }
   catch (error) { if (/busy|already have|shutting down/i.test((error as Error).message)) throw new DeferDelivery(); throw error; }
 }
+const STATUS_CHECKS_PER_REPLY = 2;
 export function workerTool(incoming: IncomingMessage) {
   if (isDiscordVoiceDM(incoming) || internalVoiceOwner(incoming) || !jobs || !canWork(incoming)) return {} as Record<string, never>;
+  let statusChecks = 0;
   return { ...followupTool(incoming, 1), start_worker: tool({
     description: 'Hand off any sandbox, desktop, computer or in-depth research task this user asks you to do. Returns immediately with a job ID; the worker messages this chat with progress and always with its result or failure. Several jobs may run at once. Do not delegate ambient conversation or risky actions lacking user approval. Supply a short, literal, self-contained task without credentials: the goal, the details from the chat it needs, and what to report back. Never add steps, checks or deliverables the owner did not ask for. The worker has sandbox tools and optionally web search but cannot create other workers.',
     inputSchema: z.object({ task: z.string().trim().min(1).max(8000), tier: z.enum(['quick', 'deep']).default('quick').describe('quick: fast and cheap, for well-defined work (convert or send a file, check or install something, a known sequence of commands). deep: slower and stronger, for research, debugging, unfamiliar websites, clicking through apps on a paired computer, multi-stage builds, or anything a quick worker already failed at.') }),
     execute: async ({ task, tier }) => jobs!.start(incoming, task, { tier }),
   }),
   worker_status: tool({
-    description: 'List this owner\'s running workers in this chat: ID, task, elapsed seconds, steps, recent tools, the worker\'s latest own note and last progress update. Answer progress questions only from these fields, quoting what the worker actually wrote; never infer intent from tool names (exec_py does not mean logging in). An empty list means nothing is running. Never lists other users\' jobs.',
-    inputSchema: z.object({}), execute: async () => jobs!.status(incoming),
+    description: 'List this owner\'s running workers in this chat: ID, task, elapsed seconds, steps, recent tools, the worker\'s latest own note and last progress update. Answer progress questions only from these fields, quoting what the worker actually wrote; never infer intent from tool names (exec_py does not mean logging in). An empty list means nothing is running. Never lists other users\' jobs. Check once per reply: workers message the owner themselves when they finish, so never poll or wait for one.',
+    inputSchema: z.object({}), execute: async () => {
+      // One reply polling in a loop ran into the reply deadline and the owner got nothing.
+      if (++statusChecks > STATUS_CHECKS_PER_REPLY) throw new Error('Status was already checked in this reply. Workers report to the owner on their own when they finish; do not poll. Reply to the owner now with what you know, or end the turn.');
+      return jobs!.status(incoming);
+    },
   }),
   message_worker: tool({
     description: 'Send this owner\'s follow-up context to their running worker. Delivered between model steps. Cannot grant permission for new risky actions, change owners, or revive a finished job.',
