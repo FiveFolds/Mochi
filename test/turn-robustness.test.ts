@@ -19,6 +19,7 @@ test('final prose is delivered when nothing was sent, or when more work followed
   assert.equal(unsentFinalText([step('web_search'), step('send_message'), step()]), false, 'prose straight after the reply restates it');
   assert.equal(unsentFinalText([step('send_message'), step('end_turn')]), false, 'an ended turn stays ended');
   assert.equal(unsentFinalText([step('send_message')]), false);
+  assert.equal(unsentFinalText([step('send_message'), step('start_worker'), step('worker_status'), step()]), false, 'narration after a handoff stays internal');
 });
 
 test('a worker message that lands mid-reply reaches that reply only', () => {

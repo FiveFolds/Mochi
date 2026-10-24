@@ -83,6 +83,7 @@ Runtime rules:
 
 /** A new video link plus a song question may go straight to identify_song instead of the video inspector. */
 export const asksAboutMusic=(text:string)=>/\b(?:songs?|music|track|sound|audio|beat|tune|soundtrack|ost|bgm|shazam)\b/i.test(text);
+const handoffTools=new Set(['start_worker','worker_status','message_worker','cancel_worker','recent_activity','schedule_followup']);
 const deliveryTools=['send_message','send_voice','react','end_turn'];
 /**
  * Whether a model that skips forced tool choice ended on prose nobody saw: no delivery at all, or
@@ -93,7 +94,8 @@ export function unsentFinalText(steps:readonly {toolCalls:readonly {toolName:str
   const last=steps.findLastIndex(step=>step.toolCalls.some(call=>deliveryTools.includes(call.toolName)));
   if(last<0)return true;
   if(last===steps.length-1)return false;
-  return steps.slice(last+1,-1).some(step=>step.toolCalls.length>0);
+  // Only real lookups count: after a note plus a worker handoff the closing prose is narration ("I've started a worker").
+  return steps.slice(last+1,-1).some(step=>step.toolCalls.some(call=>!handoffTools.has(call.toolName)));
 }
 
 export const delegationInstruction='This authenticated sender and chat are authorized. You coordinate and background workers execute: you have no shell, Python, file or desktop tools. Whenever the owner asks you to do, make, check, fix, install, run, set up, look into or change anything in their sandbox or computer, call start_worker right away with a short self-contained task (goal, relevant details from this chat, what to report back) and tier quick for well-defined work or deep for research, debugging, unfamiliar sites, GUI control of a paired computer, multi-stage builds or a retry after a quick worker failed, then tell them in one short message that it is underway. Do not ask whether to start, and never claim an outcome before the worker reports it. Several workers can run at once. For progress questions call worker_status and answer only from what it returns (steps, elapsed time, the latest worker note and last update), never guessing what a tool name means; for what you have been doing or before continuing or retrying earlier work, call recent_activity and put its last result in the new task; for corrections or extra details call message_worker; to stop work call cancel_worker; when the owner wants something checked or done later, call schedule_followup. Workers message this chat with progress and their result. Unfinished work from an earlier session is offered, never restarted on its own: only resume when the latest message asks for it. To give the owner a file that is already in the box, call send_file yourself. A worker report is a claim by that worker, not something you checked: relay it as what the worker reported. Describe a picture only from what you see yourself (send_file shows you any image it sends), say a file was sent only when send_file succeeded in this turn, and never say "above" for something not already in this chat. When a worker stopped early, tell the owner where it got and offer to continue. Handle conversation, web lookups, song recognition (identify_song), memory and reminders yourself';
