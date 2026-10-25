@@ -2,6 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { registerDesktopCapability } from './credentials.js';
 import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http';
 import { isIP, type Socket } from 'node:net';
+import { logger } from './logger.js';
 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 const newKey = () => digest(randomBytes(32).toString('hex'));
@@ -19,7 +20,20 @@ export interface DesktopAccessOptions {
   maxTokens?: number;
   now?: () => number;
 }
-interface Grant { ownerId: string; containerId: string; redeemed: boolean; sessionHash?: string; expires: number; sockets: Set<Socket> }
+interface Grant { ownerId: string; containerId: string; redeemed: boolean; sessionHash?: string; expires: number; sockets: Set<Socket>; lookup?: { at: number; value: Promise<{ ip: string; authorization: string }> } }
+
+/** Why a desktop request was refused; logged and shown to the owner, never containing the key. */
+type DenialReason = 'expired' | 'already_opened' | 'no_session' | 'box_unavailable' | 'bad_request';
+class Denied extends Error { constructor(readonly reason: DenialReason, message: string = reason) { super(message); } }
+const denialText: Record<DenialReason, string> = {
+  expired: 'This desktop link has expired or is no longer valid. Links last an hour and stop working when the bot restarts. Ask for a new one.',
+  already_opened: 'This link was already opened in another browser or tab, and each link opens once. Go back to that tab, or ask for a new link.',
+  no_session: 'This browser has no session for this link (it was opened in another browser, or cookies are blocked). Open the link in one browser only, or ask for a new one.',
+  box_unavailable: 'Your box is not ready right now (it may be starting, busy or locked). Try again in a minute, or ask for a new link.',
+  bad_request: 'Desktop access unavailable',
+};
+/** Concurrent page requests share one target lookup for this long. */
+const LOOKUP_MS = 10_000;
 
 export function validateDesktopTarget(ip: string): string {
   if (isIP(ip) !== 4) throw new Error('Desktop target must be a private bridge IPv4 address');
@@ -90,14 +104,14 @@ export class DesktopAccess {
     }
     const raw = req.url ?? '';
     // Reject ambiguous encoding and traversal before URL normalization can hide it.
-    if (!raw.startsWith('/') || /[%\\\x00-\x20\x7f]/.test(raw.split('?')[0]!) || raw.split('?')[0]!.split('/').some(p => p === '.' || p === '..')) throw new Error('Invalid desktop path');
+    if (!raw.startsWith('/') || /[%\\\x00-\x20\x7f]/.test(raw.split('?')[0]!) || raw.split('?')[0]!.split('/').some(p => p === '.' || p === '..')) throw new Denied('bad_request', 'Invalid desktop path');
     const url = new URL(raw, this.base);
     const match = /^\/([a-f0-9]{64})(\/[^?]*)?$/.exec(url.pathname);
-    if (!match || url.origin !== this.base.origin) throw new Error('Invalid desktop path');
+    if (!match || url.origin !== this.base.origin) throw new Denied('bad_request', 'Invalid desktop path');
     this.sweep();
     const id = match[1]!;
     const grant = this.grants.get(digest(id));
-    if (!grant) throw new Error('Desktop access expired');
+    if (!grant) throw new Denied('expired');
     const cookies = (req.headers.cookie ?? '').split(';').map(p => p.trim());
     const cookie = cookies.find(p => p.startsWith('desktop_access='))?.slice('desktop_access='.length);
     return { id, grant, url, path: match[2] ?? '', cookie };
@@ -106,11 +120,27 @@ export class DesktopAccess {
     return !!secret && !!grant.sessionHash && /^[a-f0-9]{64}$/.test(secret) && timingSafeEqual(Buffer.from(sessionDigest(grant.ownerId, secret), 'hex'), Buffer.from(grant.sessionHash, 'hex'));
   }
   private async target(grant: Grant): Promise<{ ip: string; authorization: string }> {
-    const target = await this.options.resolveTarget(grant.ownerId, grant.containerId);
-    const ip = validateDesktopTarget(target.ip);
-    if (!/^Basic [A-Za-z0-9+/]+={0,2}$/.test(target.authorization)) throw new Error('Invalid desktop backend authentication');
-    if (grant.expires <= this.now() || !this.options.isAuthorized(grant.ownerId) || ![...this.grants.values()].includes(grant)) throw new Error('Desktop access expired');
-    return { ip, authorization: target.authorization };
+    if (!grant.lookup || this.now() - grant.lookup.at >= LOOKUP_MS) {
+      const value = this.options.resolveTarget(grant.ownerId, grant.containerId).then(target => {
+        const ip = validateDesktopTarget(target.ip);
+        if (!/^Basic [A-Za-z0-9+/]+={0,2}$/.test(target.authorization)) throw new Error('Invalid desktop backend authentication');
+        return { ip, authorization: target.authorization };
+      });
+      const lookup = { at: this.now(), value };
+      grant.lookup = lookup;
+      value.catch(() => { if (grant.lookup === lookup) grant.lookup = undefined; });
+    }
+    let target: { ip: string; authorization: string };
+    try { target = await grant.lookup.value; }
+    catch (error) { throw new Denied('box_unavailable', (error as Error)?.message ?? 'unavailable'); }
+    // Expiry and authorization are rechecked on every request, shared lookup or not.
+    if (grant.expires <= this.now() || !this.options.isAuthorized(grant.ownerId) || ![...this.grants.values()].includes(grant)) throw new Denied('expired');
+    return target;
+  }
+  private deny(kind: 'page' | 'upgrade', error: unknown, started: number): DenialReason {
+    const reason = error instanceof Denied ? error.reason : 'bad_request';
+    logger.warn({ event: 'desktop_access_denied', kind, reason, ...(reason === 'box_unavailable' || reason === 'bad_request' ? { detail: String((error as Error)?.message ?? error).slice(0, 200) } : {}), elapsedMs: this.now() - started }, 'Desktop access denied');
+    return reason;
   }
   private secureHeaders(res: ServerResponse): void {
     res.setHeader('Cache-Control', 'no-store');
@@ -121,15 +151,17 @@ export class DesktopAccess {
   private async handleHttp(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if(this.options.resultHandler?.(req,res))return;
     this.secureHeaders(res);
+    const started = this.now();
     try {
       if (req.method !== 'GET' && req.method !== 'HEAD') throw new Error('Method denied');
       const { id, grant, url, path, cookie } = this.parse(req);
       if (path === '') {
-        if (req.method !== 'GET' || url.search || grant.redeemed) throw new Error('Access denied');
+        if (req.method !== 'GET' || url.search) throw new Denied('bad_request', 'Access denied');
+        if (grant.redeemed) throw new Denied('already_opened');
         // Inspect the exact owner/container before redemption; recheck after the await
         // so simultaneous bootstrap requests cannot both mint a session.
         await this.target(grant);
-        if (grant.redeemed) throw new Error('Access denied');
+        if (grant.redeemed) throw new Denied('already_opened');
         const session = newKey();
         registerDesktopCapability(session, Date.now() + Math.max(0, grant.expires - this.now()));
         grant.sessionHash = sessionDigest(grant.ownerId, session);
@@ -141,7 +173,7 @@ export class DesktopAccess {
         res.end(`<!doctype html><html><head><meta charset="utf-8"><title>Desktop</title></head><body><a href="${location.replaceAll('&', '&amp;')}">Open desktop</a></body></html>`);
         return;
       }
-      if (!this.matches(cookie, grant)) throw new Error('Access denied');
+      if (!this.matches(cookie, grant)) throw new Denied('no_session');
       const { ip, authorization } = await this.target(grant);
       // Only server-owned backend auth is forwarded, never incoming credentials.
       const upstream = httpRequest({ hostname: ip, port: 6080, path, method: req.method, headers: { Authorization: authorization }, timeout: 10_000 }, response => {
@@ -155,12 +187,15 @@ export class DesktopAccess {
       upstream.on('error', () => { if (!res.headersSent) res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Desktop backend unavailable'); });
       res.on('close', () => upstream.destroy());
       upstream.end();
-    } catch { if (!res.headersSent) res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Desktop access unavailable'); }
+    } catch (error) { const reason = this.deny('page', error, started); if (!res.headersSent) res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end(denialText[reason]); }
   }
   private async handleUpgrade(req: IncomingMessage, socket: Socket, head: Buffer): Promise<void> {
+    const started = this.now();
     try {
       const { grant, path, cookie, url } = this.parse(req);
-      if (path !== '/websockify' || url.search || !this.matches(cookie, grant) || req.headers.origin !== this.base.origin || req.headers.upgrade?.toLowerCase() !== 'websocket') throw new Error('Upgrade denied');
+      if (path !== '/websockify' || url.search || req.headers.upgrade?.toLowerCase() !== 'websocket') throw new Denied('bad_request', 'Upgrade denied: path');
+      if (!this.matches(cookie, grant)) throw new Denied('no_session');
+      if (req.headers.origin !== this.base.origin) throw new Denied('bad_request', 'Upgrade denied: origin');
       const key = req.headers['sec-websocket-key'];
       if (typeof key !== 'string' || !/^[A-Za-z0-9+/]{22}==$/.test(key) || req.headers['sec-websocket-version'] !== '13') throw new Error('Invalid websocket');
       // Current noVNC opens WebSocket with no subprotocols. An unsolicited
@@ -193,6 +228,6 @@ export class DesktopAccess {
       upstream.on('timeout', () => upstream.destroy());
       upstream.on('error', () => socket.destroy());
       upstream.end();
-    } catch { socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n'); }
+    } catch (error) { this.deny('upgrade', error, started); socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n'); }
   }
 }

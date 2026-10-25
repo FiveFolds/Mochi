@@ -83,6 +83,8 @@ export function sandboxOptions(userId: string, settings: Settings, workspace: st
   };
 }
 
+/** How long a full box check vouches for inspect-only desktop resolution. */
+const DESKTOP_VERIFIED_MS = 30000;
 export class SandboxManager {
   private readonly docker: Docker;
   private readonly coreDocker: Docker;
@@ -90,6 +92,8 @@ export class SandboxManager {
   private creation: Promise<unknown> = Promise.resolve();
   private timer?: NodeJS.Timeout;
   private lastUsed = new Map<string, number>();
+  /** Owner box id and time it last passed the full container() check. */
+  private verifiedBox = new Map<string, { id: string; at: number }>();
   private work = new Map<string, number>();
   private generation = new Map<string, number>();
   private lifecycleEpoch = 0;
@@ -169,8 +173,13 @@ export class SandboxManager {
       const guardId = guardInfo.Id;
       const guardNamespace = guard.namespace;
       const verifiedNamespace = async (container: Docker.Container) => {
-        try { return await this.processNetworkNamespace(container) === guardNamespace; }
-        catch { return false; }
+        // A busy box (Chromium) can miss the 3 s probe; that is no answer, not a different namespace,
+        // and stopping the box over it killed the owner's desktop. Only a real answer decides.
+        for (const ms of [3000, 10000]) {
+          try { const found = await this.processNetworkNamespace(container, ms); if (found !== undefined) return found === guardNamespace; }
+          catch { /* retried once, then treated as unverified */ }
+        }
+        return false;
       };
       const fingerprint = this.fingerprint(userId, guard.identity);
       const {allowed: _allowed, stopIdleMs: _stopIdleMs, ...legacySettings} = this.settings;
@@ -214,11 +223,13 @@ export class SandboxManager {
       return container;
     });
     this.creation = create;
+    // Every caller of container() gets a box that just passed the full guard/namespace/image check.
+    void create.then(container => this.verifiedBox.set(userId, { id: container.id, at: this.clock() }), () => this.verifiedBox.delete(userId));
     return create;
   }
-  private async processNetworkNamespace(container: Docker.Container): Promise<string | undefined> {
+  private async processNetworkNamespace(container: Docker.Container, ms = 3000): Promise<string | undefined> {
     const result = await this.execute(container, '', 128,
-      ['python3', '-I', '-c', 'import os; print(os.readlink("/proc/self/ns/net"))'], 3000);
+      ['python3', '-I', '-c', 'import os; print(os.readlink("/proc/self/ns/net"))'], ms);
     if (result.exitCode !== 0 || result.timedOut || result.truncated) return undefined;
     const namespace = result.output.trim();
     return /^net:\[\d+\]$/.test(namespace) ? namespace : undefined;
@@ -445,20 +456,38 @@ print(json.dumps(files))
       } finally { this.lastUsed.set(userId, this.clock()); }
     });
   }
+  /**
+   * The desktop page makes ~60 requests (noVNC modules, icons, websocket). Running the full lifecycle
+   * check for each, serialized behind worker commands, took 30+ s and any hiccup denied the page.
+   * Within DESKTOP_VERIFIED_MS of a full check, inspect-only resolution confirms the same running,
+   * owner-labelled, guard-attached container; otherwise the full check runs as before.
+   */
   async desktopTarget(userId: string): Promise<{ url: string; authorization: string; containerId: string }> {
     if (!this.authorized(userId)) throw new Error('Desktop owner is not authorized');
+    const recent = this.verifiedBox.get(userId);
+    if (recent && this.clock() - recent.at < DESKTOP_VERIFIED_MS) {
+      try {
+        const target = await this.desktopTargetOf(userId, this.docker.getContainer(recent.id), true);
+        this.lastUsed.set(userId, this.clock());
+        return target;
+      } catch { /* fall back to the full check */ }
+    }
     return this.serial(userId, async () => {
       this.lastUsed.set(userId, this.clock());
-      const container = await this.container(userId);
-      const info = await container.inspect();
-      const mode = info.HostConfig.NetworkMode;
-      if (!mode?.startsWith('container:')) throw new Error('Desktop is not attached to an egress guard');
-      const guard = await this.docker.getContainer(mode.slice('container:'.length)).inspect();
-      const ip = guard.NetworkSettings.Networks?.[sandboxNetwork(this.settings.instance).name]?.IPAddress;
-      const password = info.Config.Env?.find(value => value.startsWith('KAMAKURA_DESKTOP_PASSWORD='))?.split('=')[1];
-      if (!ip || !/^\d+\.\d+\.\d+\.\d+$/.test(ip) || !password || !/^[a-f0-9]{64}$/.test(password)) throw new Error('Desktop network or authentication unavailable');
-      return { url: `http://${ip}:6080`, authorization: `Basic ${Buffer.from(`kamakura:${password}`).toString('base64')}`, containerId: info.Id };
+      return this.desktopTargetOf(userId, await this.container(userId), false);
     });
+  }
+  private async desktopTargetOf(userId: string, container: Docker.Container, quick: boolean): Promise<{ url: string; authorization: string; containerId: string }> {
+    const info = await container.inspect();
+    if (quick && (!info.State.Running || info.State.Paused || info.Config.Labels?.['kamakura.owner'] !== userId || info.Config.Labels?.['kamakura.sandbox'] !== this.settings.instance)) throw new Error('Desktop box needs a full check');
+    const mode = info.HostConfig.NetworkMode;
+    if (!mode?.startsWith('container:')) throw new Error('Desktop is not attached to an egress guard');
+    const guard = await this.docker.getContainer(mode.slice('container:'.length)).inspect();
+    if (quick && !guard.State.Running) throw new Error('Desktop guard needs a full check');
+    const ip = guard.NetworkSettings.Networks?.[sandboxNetwork(this.settings.instance).name]?.IPAddress;
+    const password = info.Config.Env?.find(value => value.startsWith('KAMAKURA_DESKTOP_PASSWORD='))?.split('=')[1];
+    if (!ip || !/^\d+\.\d+\.\d+\.\d+$/.test(ip) || !password || !/^[a-f0-9]{64}$/.test(password)) throw new Error('Desktop network or authentication unavailable');
+    return { url: `http://${ip}:6080`, authorization: `Basic ${Buffer.from(`kamakura:${password}`).toString('base64')}`, containerId: info.Id };
   }
   start(): void {
     if (!this.settings.allowed.size) return;

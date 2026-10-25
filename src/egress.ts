@@ -127,7 +127,13 @@ export class EgressGuards {
           stage = 'install';
           if (!wasRunning) await guardCommand(this.docker, guard, 'install');
           stage = 'check';
-          const raw = await guardCommand(this.docker, guard, 'check');
+          // A loaded host can push the check past its 10 s limit; that is no answer, so ask once more
+          // before locking the box. Any real failure (bad policy, wrong namespace) still locks at once.
+          const raw = await guardCommand(this.docker, guard, 'check').catch(error => {
+            if (!/timed out/i.test(String((error as Error)?.message))) throw error;
+            logger.warn({ event: 'egress_guard_check_retry', user: user.slice(0, 24) }, 'Egress guard check timed out; retrying once');
+            return guardCommand(this.docker, guard, 'check');
+          });
           const proof = policyProof(raw);
           const started = (await guard.inspect()).State.StartedAt;
           return { container: guard, identity: `${info.Id}:${proof.identity}`, namespace: proof.namespace, legacyIdentity: info.Id + ':' + started + ':' + raw };

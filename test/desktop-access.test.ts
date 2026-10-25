@@ -103,3 +103,44 @@ test('real HTTP assets and websocket prefix work with session; expiry closes act
     assert.equal((await get(port,page,cookie)).status,403);
   }finally{g.close();backend.close();}
 });
+
+test('a page load shares one slow target lookup and says why a link is refused', async t => {
+  // 2026-10-25: every noVNC asset re-ran the full box check one after another; 20 icons took 10 s.
+  const ip = Object.values(networkInterfaces()).flat().find(a => { if (!a || a.family !== 'IPv4') return false; try { validateDesktopTarget(a.address); return true; } catch { return false; } })?.address;
+  if (!ip) { t.skip('No private test interface'); return; }
+  const backend = createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/plain' }); res.end(req.url); });
+  try { await new Promise<void>((r, j) => { backend.once('error', j); backend.listen(6080, ip, r); }); } catch (e) { if ((e as NodeJS.ErrnoException).code === 'EADDRINUSE') { t.skip('Fixture port busy'); return; } throw e; }
+  let lookups = 0;
+  const g = make({ resolveTarget: async () => { lookups++; await new Promise(r => setTimeout(r, 200)); return { ip, authorization: 'Basic Zml4dHVyZQ==' }; } });
+  const port = await listen(g);
+  try {
+    const { link, cookie } = await bootstrap(g, port);
+    assert.equal(lookups, 1);
+    const started = Date.now();
+    const pages = await Promise.all(Array.from({ length: 30 }, (_, i) => get(port, `${link.pathname}/app/m${i}.js`, cookie)));
+    assert.deepEqual(pages.map(r => r.status), Array(30).fill(200));
+    assert.equal(pages[7]!.body, '/app/m7.js');
+    assert.equal(lookups, 1, 'the page shares the lookup made moments ago');
+    assert.ok(Date.now() - started < 3000, 'thirty assets do not queue behind thirty lookups');
+    const again = await get(port, link.pathname);
+    assert.equal(again.status, 403); assert.match(again.body, /already opened in another browser or tab/);
+    const noCookie = await get(port, `${link.pathname}/vnc.html`);
+    assert.match(noCookie.body, /no session for this link/);
+    const unknown = await get(port, '/' + 'b'.repeat(64));
+    assert.match(unknown.body, /expired or is no longer valid/);
+  } finally { g.close(); backend.close(); }
+});
+
+test('a failed box lookup is reported as the box, not cached, and the next request retries', async () => {
+  let calls = 0;
+  const g = make({ resolveTarget: async () => { calls++; if (calls === 1) throw new Error('Existing owner box retained'); return { ip: '172.18.0.2', authorization: 'Basic Zml4dHVyZQ==' }; } });
+  const port = await listen(g);
+  try {
+    const link = new URL(g.issue('owner', container));
+    const first = await get(port, link.pathname);
+    assert.equal(first.status, 403); assert.match(first.body, /box is not ready right now/);
+    const second = await get(port, link.pathname);
+    assert.equal(second.status, 303, 'a failed lookup neither redeems the link nor sticks');
+    assert.equal(calls, 2);
+  } finally { g.close(); }
+});

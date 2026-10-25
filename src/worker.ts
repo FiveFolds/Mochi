@@ -237,7 +237,7 @@ export function startWorkers(deliver: (job: WorkJob, text: string) => Promise<vo
   if (jobs) throw new Error('Workers already initialized');
   jobs = new BackgroundJobs(runWorker, async (job, text) => { await deliver(job, text); noteWorkerDelivery(job.incoming, text); }, canWork,
     { concurrency: config.workerConcurrency, timeoutMs: config.workerTimeoutMs, perOwner: config.workerPerOwner, progressHoldMs: 45000, autoContinue: config.workerSupervisor ? config.workerAutoContinue : 0, supervise: superviseEarlyStop, ledger, activity: activityLog },
-    error => logger.error({ err: errorType(error) }, 'worker delivery failed'), incoming => {
+    error => logger.error({ err: errorType(error), detail: redactCredentials(String((error as Error)?.message ?? error)).slice(0, 200) }, 'worker delivery failed'), incoming => {
       const release=sandboxes.retainWork(incoming.senderId!);
       const stopActivity=activity?.(incoming);
       return ()=>{try{stopActivity?.();}finally{release();}};
