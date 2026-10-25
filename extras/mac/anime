@@ -1,0 +1,171 @@
+#!/bin/bash
+# anime: a non-interactive front end for ani-cli (https://github.com/pystardust/ani-cli), so a remote
+# agent can search and download into a Jellyfin-style library (<Series>/Season N/Episode N.mp4)
+# without fzf menus or a terminal. Downloads run in the background with a log.
+set -u
+ANI="${ANIME_ANI_CLI:-$(command -v ani-cli || true)}"
+LIBRARY="${ANIME_LIBRARY:-/Volumes/Anime/Anime}"
+LOGS="$HOME/Library/Logs/anime"
+JOBS="$LOGS/jobs"
+
+usage() {
+  cat <<'EOF'
+anime: download anime with ani-cli, without menus
+
+  anime search "<title>" [--dub]
+      List matching shows, numbered, with episode counts. Use the number as --pick.
+
+  anime get "<title>" --pick N --episodes RANGE (--series NAME --season N | --to DIR) [--dub] [--quality Q]
+      Start a background download with ani-cli -d. RANGE is ani-cli's: "1-12", "5" or "1 3 5".
+      --series/--season file it under the library ($ANIME_LIBRARY, default /Volumes/Anime/Anime)
+      as "<Series>/Season N/Episode N.mp4"; --to uses any folder as-is. --quality is best|worst|1080|720...
+      Prints the job id and log path, then returns at once.
+
+  anime status [JOB]   Running and finished jobs, their last log lines and files so far.
+  anime stop JOB       Stop a running job.
+EOF
+}
+
+die() { echo "anime: $*" >&2; exit 1; }
+need_ani() { [ -n "$ANI" ] && [ -x "$ANI" ] || die "ani-cli not found (brew install ani-cli)"; }
+
+# ani-cli calls ANI_CLI_MENU as: menu [flags] "<prompt>" with the choices on stdin. This one records
+# the prompt and choices and selects nothing, so search lists results and nothing ever waits on a menu.
+capture_menu() {
+  local dir="$1"
+  cat >"$dir/menu" <<'EOF'
+#!/bin/sh
+for last; do :; done
+{ printf 'PROMPT:%s\n' "${last:-}"; cat; } >>"$ANIME_CAPTURE"
+exit 1
+EOF
+  chmod +x "$dir/menu"
+}
+
+cmd_search() {
+  need_ani
+  local query="" mode=sub
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --dub) mode=dub ;;
+      -h|--help) usage; exit 0 ;;
+      *) query="${query:+$query }$1" ;;
+    esac; shift
+  done
+  [ -n "$query" ] || die 'search needs a title'
+  local tmp; tmp=$(mktemp -d); trap 'rm -rf "$tmp"' RETURN
+  capture_menu "$tmp"
+  ANIME_CAPTURE="$tmp/capture" ANI_CLI_MENU="$tmp/menu" ANI_CLI_MODE="$mode" TERM=dumb \
+    "$ANI" "$query" </dev/null >/dev/null 2>"$tmp/err"
+  if [ ! -s "$tmp/capture" ]; then
+    grep -q 'No results' "$tmp/err" && { echo "no matches for \"$query\" ($mode)"; return 0; }
+    die "search failed: $(tr -d '\033' <"$tmp/err" | tail -c 300)"
+  fi
+  if grep -q '^PROMPT:Select anime' "$tmp/capture"; then
+    echo "matches for \"$query\" ($mode); pass the number as --pick:"
+    sed -n '/^PROMPT:Select anime/,/^PROMPT:/p' "$tmp/capture" | grep -v '^PROMPT:'
+  else
+    # ani-cli skips the menu when there is a single match and goes straight to episodes.
+    local eps; eps=$(sed -n '/^PROMPT:Select episode/,$p' "$tmp/capture" | grep -v '^PROMPT:' | tr '\n' ' ')
+    echo "one match for \"$query\" ($mode): use --pick 1. episodes available: $eps"
+  fi
+}
+
+cmd_get() {
+  need_ani
+  local query="" pick="" range="" mode=sub quality=best series="" season="" to=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --pick) pick="${2:-}"; shift ;;
+      --episodes|-e) range="${2:-}"; shift ;;
+      --dub) mode=dub ;;
+      --quality|-q) quality="${2:-}"; shift ;;
+      --series) series="${2:-}"; shift ;;
+      --season) season="${2:-}"; shift ;;
+      --to) to="${2:-}"; shift ;;
+      -h|--help) usage; exit 0 ;;
+      *) query="${query:+$query }$1" ;;
+    esac; shift
+  done
+  [ -n "$query" ] || die 'get needs a title'
+  [[ "$pick" =~ ^[0-9]+$ ]] || die '--pick N is required (the number from anime search)'
+  [[ "$range" =~ ^[0-9][0-9\ -]*$ ]] || die '--episodes is required, e.g. 1-12, 5 or "1 3 5"'
+  local dest rename=0
+  if [ -n "$to" ]; then dest="$to"
+  else
+    [ -n "$series" ] && [[ "$season" =~ ^[0-9]+$ ]] || die 'give --series NAME --season N, or --to DIR'
+    [[ "$series" != */* && "$series" != .* ]] || die '--series is a folder name, not a path'
+    [ -d "$LIBRARY" ] || die "library $LIBRARY is not mounted"
+    dest="$LIBRARY/$series/Season $season"; rename=1
+  fi
+  mkdir -p "$dest" || die "cannot create $dest"
+  mkdir -p "$JOBS"
+  local id; id="$(date +%Y%m%d-%H%M%S)-$$"
+  local log="$LOGS/$id.log" work; work=$(mktemp -d)
+  capture_menu "$work"
+  printf 'query=%s\npick=%s\nepisodes=%s\nmode=%s\nquality=%s\ndest=%s\nlog=%s\n' "$query" "$pick" "$range" "$mode" "$quality" "$dest" "$log" >"$JOBS/$id"
+  (
+    cd "$dest" || exit 1
+    echo "[$(date '+%F %T')] ani-cli -d -S $pick -e \"$range\" -q $quality ($mode) \"$query\" -> $dest"
+    ANIME_CAPTURE="$work/capture" ANI_CLI_MENU="$work/menu" ANI_CLI_MODE="$mode" ANI_CLI_DOWNLOAD_DIR="$dest" TERM=dumb \
+      "$ANI" -d -S "$pick" -e "$range" -q "$quality" "$query" </dev/null
+    code=$?
+    [ -s "$work/capture" ] && echo "ani-cli wanted a menu choice it was not given (check --pick/--episodes):" && grep -v '^PROMPT:' "$work/capture" | head -20
+    if [ "$rename" = 1 ]; then
+      # "<Title> Episode N.mp4" -> "Episode N.mp4", to match the rest of the library.
+      for f in *" Episode "*.mp4 *" Episode "*.vtt; do
+        [ -e "$f" ] || continue
+        n="Episode ${f##* Episode }"
+        [ -e "$n" ] || mv -n -- "$f" "$n"
+      done
+    fi
+    rm -rf "$work"
+    echo "[$(date '+%F %T')] ANIME_DONE exit=$code files=$(ls -1 *.mp4 2>/dev/null | wc -l | tr -d ' ')"
+  ) >>"$log" 2>&1 </dev/null &
+  local pid=$!
+  echo "pid=$pid" >>"$JOBS/$id"
+  disown "$pid" 2>/dev/null || true
+  echo "started job $id (pid $pid): \"$query\" pick $pick episodes $range ($mode) -> $dest"
+  echo "log: $log"
+  echo "check with: anime status $id"
+}
+
+# ani-cli runs yt-dlp/ffmpeg under the job's shell; stop the whole tree, children first.
+kill_tree() { local child; for child in $(pgrep -P "$1" 2>/dev/null); do kill_tree "$child"; done; kill -TERM "$1" 2>/dev/null; }
+job_running() { local pid; pid=$(sed -n 's/^pid=//p' "$1"); [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; }
+
+cmd_status() {
+  [ -d "$JOBS" ] || { echo "no jobs yet"; return 0; }
+  local files
+  if [ $# -gt 0 ]; then files="$JOBS/$1"; [ -f "$files" ] || die "no job $1"
+  else files=$(ls -1t "$JOBS"/* 2>/dev/null | head -5); fi
+  [ -n "$files" ] || { echo "no jobs yet"; return 0; }
+  for f in $files; do
+    local id dest log state
+    id=$(basename "$f"); dest=$(sed -n 's/^dest=//p' "$f"); log=$(sed -n 's/^log=//p' "$f")
+    if job_running "$f"; then state=running
+    elif grep -q 'ANIME_DONE exit=0' "$log" 2>/dev/null; then state=finished
+    else state="stopped or failed"; fi
+    echo "== $id: $state"
+    sed -nE 's/^(query|pick|episodes|mode)=/  \1: /p' "$f"
+    echo "  folder: $dest ($(ls -1 "$dest"/*.mp4 2>/dev/null | wc -l | tr -d ' ') mp4, $(du -sh "$dest" 2>/dev/null | cut -f1))"
+    echo "  log tail:"; tr '\r' '\n' <"$log" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -4 | sed 's/^/    /'
+  done
+}
+
+cmd_stop() {
+  [ $# -eq 1 ] && [ -f "$JOBS/$1" ] || die 'stop needs a job id from anime status'
+  local pid; pid=$(sed -n 's/^pid=//p' "$JOBS/$1")
+  job_running "$JOBS/$1" || { echo "job $1 is not running"; return 0; }
+  kill_tree "$pid"
+  echo "stopped job $1"
+}
+
+case "${1:-}" in
+  search) shift; cmd_search "$@" ;;
+  get) shift; cmd_get "$@" ;;
+  status) shift; cmd_status "$@" ;;
+  stop) shift; cmd_stop "$@" ;;
+  ""|-h|--help|help) usage ;;
+  *) usage; exit 1 ;;
+esac
