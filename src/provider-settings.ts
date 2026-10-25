@@ -7,7 +7,7 @@ export const providerNames={chat:'OPENAI',fast:'FAST',worker:'OPENAI_WORKER',sum
 export type ProviderPart=keyof typeof providerNames;
 export function readProvider(part:ProviderPart,env:NodeJS.ProcessEnv=process.env):ProviderSettings {
  const prefix=providerNames[part],apiStyle=env[prefix+'_API_STYLE']?.trim();
- // Optional wire API: responses (default) or chat, for providers whose Responses API mishandles multi-step tool calls.
+ // Optional wire API: responses (default), chat (for providers whose Responses API mishandles multi-step tool calls) or anthropic (Claude models on a Messages endpoint).
  return {baseUrl:env[prefix+'_BASE_URL']??'',apiKey:env[prefix+'_API_KEY']??'',model:env[prefix+'_MODEL']??'',...(apiStyle?{apiStyle}:{})};
 }
 export function providerUrl(value:string,field:string,websocket=false):string {
@@ -22,7 +22,7 @@ export function validateProvider(part:ProviderPart,settings:ProviderSettings):Pr
  const baseUrl=providerUrl(settings.baseUrl,prefix+'_BASE_URL');
  if(/[\x00-\x1f\x7f]/.test(settings.apiKey)||settings.apiKey!==settings.apiKey.trim())throw new ProviderConfigError(prefix+'_API_KEY');
  if(settings.model.length>200||/[\x00-\x20\x7f]/.test(settings.model))throw new ProviderConfigError(prefix+'_MODEL');
- if(settings.apiStyle!==undefined&&settings.apiStyle!=='responses'&&settings.apiStyle!=='chat')throw new ProviderConfigError(prefix+'_API_STYLE');
+ if(settings.apiStyle!==undefined&&!['responses','chat','anthropic'].includes(settings.apiStyle))throw new ProviderConfigError(prefix+'_API_STYLE');
  return {...settings,baseUrl};
 }
 export function providerConfigured(settings:ProviderSettings):boolean {return Object.values(settings).some(value=>Boolean(value.trim()));}

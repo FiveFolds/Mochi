@@ -12,6 +12,7 @@
     "test": "node --import tsx --import ./test/bootstrap.ts --test test/*.test.ts"
   },
   "dependencies": {
+    "@ai-sdk/anthropic": "4.0.71",
     "@ai-sdk/openai": "^4.0.0",
     "ai": "^7.0.0",
     "ai-sdk-provider-builder": "github:koboshchan/aisdk-builderio#9db52b984d235df0d9828db6a358bbb55005e8f7",

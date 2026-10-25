@@ -1,5 +1,7 @@
 import {cachedGenerationFetch} from './cost-cache.js';
 import {createOpenAI} from '@ai-sdk/openai';
+import {createAnthropic} from '@ai-sdk/anthropic';
+import {anthropicMiddleware} from './anthropic-model.js';
 import {wrapLanguageModel} from 'ai';
 import {toolImagesMiddleware} from './tool-images.js';
 import {config} from './config.js';
@@ -19,10 +21,13 @@ export function isolatedProvider(settings:ProviderSettings,part?:GenerationPart)
  return createOpenAI({baseURL:settings.baseUrl,apiKey:settings.apiKey,fetch:cachedGenerationFetch(settings,part,providerFetch)});
 }
 /** Chat-completions models get tool-result images as real images (see tool-images.ts); Responses carries them natively. */
-function chatOrResponses(settings:ProviderSettings,part:GenerationPart){const provider=isolatedProvider(settings,part);return settings.apiStyle==='chat'?wrapLanguageModel({model:provider.chat(settings.model),middleware:toolImagesMiddleware}):provider.responses(settings.model);}
+function chatOrResponses(settings:ProviderSettings,part:GenerationPart){
+ // Claude via an Anthropic-compatible /messages endpoint (commandcode: same base URL, x-api-key auth).
+ if(settings.apiStyle==='anthropic')return wrapLanguageModel({model:createAnthropic({baseURL:settings.baseUrl,apiKey:settings.apiKey,fetch:cachedGenerationFetch(settings,part,providerFetch)})(settings.model),middleware:anthropicMiddleware});
+ const provider=isolatedProvider(settings,part);return settings.apiStyle==='chat'?wrapLanguageModel({model:provider.chat(settings.model),middleware:toolImagesMiddleware}):provider.responses(settings.model);}
 export function modelFor(part:GenerationPart){if(usesBuilder(part))return builderModel(part,config.generation[part]);return chatOrResponses(generationSettings(part),part);}
 /** textVerbosity is an OpenAI Responses setting; OpenAI-compatible chat APIs may reject `verbosity` (Azure GLM does). */
-export function lowVerbosity(part:GenerationPart):{textVerbosity?:'low'}{return usesBuilder(part)||generationSettings(part).apiStyle!=='chat'?{textVerbosity:'low'}:{};}
+export function lowVerbosity(part:GenerationPart):{textVerbosity?:'low'}{if(usesBuilder(part))return {textVerbosity:'low'};const style=generationSettings(part).apiStyle;return style==='chat'||style==='anthropic'?{}:{textVerbosity:'low'};}
 export type WorkerTier='quick'|'deep';
 /** Deep uses the configured worker model; quick swaps in WORKER_QUICK_MODEL on the same provider, key and wire API. */
 export function workerModelFor(tier:WorkerTier){
