@@ -79,3 +79,36 @@ export function videoRequestGate(urls:string[],toolName='inspect_video_url',alte
   step(){return pending.size?{activeTools:[toolName,...alternatives],toolChoice:alternatives.length?'required' as const:{type:'tool' as const,toolName}}:{};},
  };
 }
+
+/**
+ * yt-dlp names downloads "Title [id].ext", and an Instagram shortcode is 11 characters like a YouTube
+ * video ID, so a model once "watched" youtube.com/watch?v=<reel shortcode>. Returns the Instagram link
+ * that ID really belongs to when the context never showed it as a YouTube video.
+ */
+export function misattributedYouTubeId(url:string,context:readonly string[]):string|undefined {
+ const id=youtubeId(url);
+ if(!id)return undefined;
+ const text=context.join('\n');
+ if(new RegExp(`(?:youtube\\.com/(?:watch\\?(?:\\S*&)?v=|shorts/|live/|embed/)|youtu\\.be/)${id}(?![A-Za-z0-9_-])`).test(text))return undefined;
+ const post=text.match(new RegExp(`instagram\\.com/(reels?|p)/${id}(?![A-Za-z0-9_-])`));
+ return post?`https://www.instagram.com/${post[1]==='p'?'p':'reel'}/${id}/`:undefined;
+}
+function youtubeId(url:string):string|undefined {
+ try{const canonical=youtubeVideoURI(url.trim());return canonical?new URL(canonical).searchParams.get('v')??undefined:undefined;}catch{return undefined;}
+}
+
+type GuardedTool={execute?:(input:never,options:never)=>unknown};
+/** Rejects a made-up YouTube link built from an Instagram shortcode before any video tool spends time on it. */
+export function guardVideoSources<T extends Record<string,unknown>>(tools:T,context:()=>readonly string[]):T {
+ for(const name of ['watch_video','inspect_video_url','identify_song']){
+  const original=tools[name] as GuardedTool|undefined;
+  if(!original?.execute)continue;
+  const execute=original.execute as (input:{url?:string},options:unknown)=>unknown;
+  (tools as Record<string,unknown>)[name]={...original,execute:async(input:{url?:string},options:unknown)=>{
+   const real=input?.url?misattributedYouTubeId(input.url,context()):undefined;
+   if(real)throw new Error(`That is not a YouTube video: ${youtubeId(input.url!)} is the ID of the Instagram post ${real} (yt-dlp puts the source ID in file names). Use ${real} instead.`);
+   return await execute(input,options);
+  }};
+ }
+ return tools;
+}

@@ -57,3 +57,21 @@ test('song questions are recognised, plain links are not', async () => {
     assert.equal(asksAboutMusic(text), true, text);
   for (const text of ['https://youtu.be/dQw4w9WgXcQ', 'watch this', 'is she sounding sick']) assert.equal(asksAboutMusic(text), false, text);
 });
+
+test('an Instagram shortcode passed off as a YouTube video is turned back into the reel link', async () => {
+  const { misattributedYouTubeId, guardVideoSources } = await import('../src/video-url.js');
+  const context = ['Identify the original song in /work/reel_audio.mp3 (audio downloaded from Instagram reel https://www.instagram.com/reel/DbPGObmx8bA/ by itsuki.18.oficial)', 'Video by itsuki.18.oficial [DbPGObmx8bA].mp3'];
+  // The 2026-10-24 09:54 call.
+  assert.equal(misattributedYouTubeId('https://www.youtube.com/watch?v=DbPGObmx8bA', context), 'https://www.instagram.com/reel/DbPGObmx8bA/');
+  assert.equal(misattributedYouTubeId('https://youtu.be/DbPGObmx8bA', context), 'https://www.instagram.com/reel/DbPGObmx8bA/');
+  assert.equal(misattributedYouTubeId('https://www.youtube.com/watch?v=DbPGObmx8bA', [...context, 'also https://youtu.be/DbPGObmx8bA']), undefined, 'a real YouTube link in context wins');
+  assert.equal(misattributedYouTubeId('https://www.youtube.com/watch?v=dQw4w9WgXcQ', context), undefined, 'unrelated videos pass');
+  assert.equal(misattributedYouTubeId('https://www.instagram.com/reel/DbPGObmx8bA/', context), undefined, 'the reel itself passes');
+  assert.equal(misattributedYouTubeId('https://www.youtube.com/watch?v=DbPGObmx8bAx', context), undefined, 'not a valid YouTube ID');
+  let calls = 0;
+  const tools = guardVideoSources({ watch_video: { execute: async () => { calls++; return 'watched'; } }, other: { execute: async () => 'x' } }, () => context);
+  const watch = (tools.watch_video as { execute: (input: { url: string }, options: unknown) => Promise<unknown> }).execute;
+  await assert.rejects(watch({ url: 'https://www.youtube.com/watch?v=DbPGObmx8bA' }, {}), /not a YouTube video: DbPGObmx8bA is the ID of the Instagram post https:\/\/www\.instagram\.com\/reel\/DbPGObmx8bA\//);
+  assert.equal(calls, 0);
+  assert.equal(await watch({ url: 'https://www.instagram.com/reel/DbPGObmx8bA/' }, {}), 'watched');
+});

@@ -7,7 +7,7 @@ import {cacheIncoming} from './cost-cache.js';
 import {habitLocalTools} from './habit-runtime.js';
 import {historyLabel} from './owner-history.js';
 import {actionSafetyInstruction} from './action-safety.js';
-import {newVideoURLs,videoRequestGate} from './video-url.js';
+import {newVideoURLs,videoRequestGate,guardVideoSources} from './video-url.js';
 import {traceTurn,contentHash,errorCode} from './turn-trace.js';
 import {unsupportedVision,withoutImages} from './vision.js';
 import { fastRoute, casualTools } from './fast-route.js';
@@ -35,7 +35,7 @@ import { learnedContext, learningTools, learningObserver } from './learning-runt
 import { chatStyle, recentChatStyle } from './chat-style.js';
 import { FactsStore, factContext } from './facts.js';
 import { workTools } from './work-tools.js';
-import { workerTool } from './worker.js';
+import { workerTool, activityLog } from './worker.js';
 import type { StoredMessage } from './history.js';
 import type { PreparedMedia } from './media.js';
 import {ownerFactKey} from './owner-context.js';
@@ -179,6 +179,7 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   // A successful handoff answers a task request; the turn may end after a short note.
   const generationWorkers:ToolSet=workerTool(incoming);
   if(generationWorkers.start_worker?.execute){const execute=generationWorkers.start_worker.execute;generationWorkers.start_worker={...generationWorkers.start_worker,execute:async(args,opts)=>{const result=await execute(args,opts);work.handedOff();videoGate.satisfy();conversation?.onHandoff?.();return result;}};}
+  guardVideoSources(generationWork,()=>[incoming.text,incoming.replyContext?.text??'',...history.map(row=>row.text),...(canWork(incoming)?activityLog.recent(owner,incoming.transport,incoming.chatId,10).map(entry=>entry.task):[])]);
   if(generationWork.identify_song?.execute){const execute=generationWork.identify_song.execute;generationWork.identify_song={...generationWork.identify_song,execute:async(args,opts)=>{const result=await execute(args,opts);videoGate.satisfy();return result;}};}
   if(generationWork.inspect_video_url?.execute){const execute=generationWork.inspect_video_url.execute;generationWork.inspect_video_url={...generationWork.inspect_video_url,execute:(args,opts)=>videoGate.inspect((args as {url?:string}).url,async()=>await execute(args,opts))};}
   if(generationWork.watch_video?.execute){const execute=generationWork.watch_video.execute;generationWork.watch_video={...generationWork.watch_video,execute:(args,opts)=>videoGate.inspect((args as {url?:string}).url,async()=>await execute(args,opts))};}

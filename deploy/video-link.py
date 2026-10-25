@@ -722,9 +722,19 @@ def native_clip(data,root,bounds,deadline):
     if local:args+=['-ss',str(offset)]
     args+=['-i',source]
     if not local:args+=['-ss',str(offset)]
-    args+=['-t',str(seconds),'-map','0:v:0','-map','0:a:0?','-vf',
-        'fps='+str(cfg['fps'])+',scale='+str(cfg['dimension'])+':'+str(cfg['dimension'])+':force_original_aspect_ratio=decrease:force_divisible_by=2',
-        '-c:v','libx264','-preset','ultrafast','-crf','30','-pix_fmt','yuv420p',
+    scale='scale='+str(cfg['dimension'])+':'+str(cfg['dimension'])+':force_original_aspect_ratio=decrease:force_divisible_by=2'
+    if local:
+        # The 1 FPS sampler only emits second N once input reaches N+0.5, so cutting at a fractional
+        # end (59.33 s) lost the last frame the coverage check requires: about half of all reels failed.
+        # Run the video to the next whole frame (tpad holds the last picture if the video track ends a
+        # little before the audio), cap it at exactly the expected frames, and trim audio to the range.
+        frames=math.ceil(seconds*cfg['fps']-0.00001)
+        args+=['-t',str(frames/cfg['fps']),'-map','0:v:0','-map','0:a:0?','-vf','tpad=stop_mode=clone:stop_duration=2,fps='+str(cfg['fps'])+','+scale,
+            '-frames:v',str(frames),'-af','atrim=end='+str(seconds)]
+    else:
+        # Piped input seeks on the output side, where atrim would see uncut timestamps.
+        args+=['-t',str(seconds),'-map','0:v:0','-map','0:a:0?','-vf','fps='+str(cfg['fps'])+','+scale]
+    args+=['-c:v','libx264','-preset','ultrafast','-crf','30','-pix_fmt','yuv420p',
         '-c:a','aac','-ac','1','-ar','16000','-b:a','32k','-movflags','+faststart','-fs',str(cap),root+'/native.mp4']
     command(args,payload,deadline)
     raw=bounded_file(root,'native.mp4',cap)

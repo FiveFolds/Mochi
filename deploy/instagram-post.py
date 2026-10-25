@@ -143,9 +143,15 @@ def extract(url,caps):
                     row.update(status='processed',mime='image/jpeg',data=base64.b64encode(raw).decode(),sha256=digest,width=w,height=h,sourcePixels=cost)
                 elif kind=='video':
                     versions=node.get('video_versions') or []
-                    options=[c for c in versions if isinstance(c,dict) and type(c.get('width')) is int and type(c.get('height')) is int and 0<c['width']*c['height']<=v.MAX_PIXELS]
+                    # Instagram stopped sending per-version sizes (width/height null); the original size bounds every version.
+                    original=(node.get('original_width'),node.get('original_height'))
+                    def size(c):
+                        own=(c.get('width'),c.get('height'))
+                        return own if all(type(n) is int for n in own) else original if all(type(n) is int for n in original) else None
+                    options=[(c,size(c)) for c in versions if isinstance(c,dict) and isinstance(c.get('url'),str)]
+                    options=[(c,d) for c,d in options if d and 0<d[0]*d[1]<=v.MAX_PIXELS]
                     if not options:raise v.LimitError('video_format_unsupported')
-                    candidate=min(options,key=lambda c:c['width']*c['height']);media=cdn(candidate['url'])
+                    candidate=min(options,key=lambda o:o[1][0]*o[1][1])[0];media=cdn(candidate['url'])
                     path=os.path.join(root,'slide-'+str(index)+'.mp4')
                     with dl.urlopen(Request(media)) as response,open(path,'wb') as f:
                         while True:

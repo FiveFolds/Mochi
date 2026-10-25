@@ -46,6 +46,17 @@ class Tests(unittest.TestCase):
   clip={'clip':__import__('base64').b64encode(b'0000ftypvideo').decode(),'start':0,'end':11,'fullSource':True,'mode':'static','fps':1,'width':100,'height':100,'frameCount':11}
   with patch.object(p.v,'probe_local_duration',return_value=11),patch.object(p.v,'plan_native'),patch.object(p.v,'native_clip',side_effect=lambda *a:dict(clip)):
    r=self.run_post([node(),video,video],{**caps,'videoSeconds':15});self.assertEqual(r['slides'][1]['mode'],'static');self.assertEqual(r['slides'][2]['reason'],'shared_video_duration_cap');self.assertEqual(r['videoSeconds'],11);self.assertGreater(r['transferBytes'],len(image()))
+ def test_video_versions_without_sizes_use_the_original_size(self):
+  # Instagram reels since 2026-10: video_versions carry width/height null, only the node has original_*.
+  clip={'clip':__import__('base64').b64encode(b'0000ftypvideo').decode(),'start':0,'end':11,'fullSource':True,'mode':'static','fps':1,'width':100,'height':100,'frameCount':11}
+  sizeless=[{'url':'https://safe.cdninstagram.com/v'+str(t)+'.mp4','width':None,'height':None,'type':t} for t in (101,102,103)]
+  with patch.object(p.v,'probe_local_duration',return_value=11),patch.object(p.v,'plan_native'),patch.object(p.v,'native_clip',side_effect=lambda *a:dict(clip)):
+   r=self.run_post([{'media_type':2,'original_width':720,'original_height':1280,'video_versions':sizeless}])
+   self.assertEqual(r['slides'][0]['status'],'processed')
+   r=self.run_post([{'media_type':2,'video_versions':sizeless}])
+   self.assertEqual(r['slides'][0]['reason'],'video_format_unsupported','no size anywhere still fails closed')
+   r=self.run_post([{'media_type':2,'original_width':4000,'original_height':3000,'video_versions':sizeless}])
+   self.assertEqual(r['slides'][0]['reason'],'video_format_unsupported','an oversized original still fails closed')
  def test_errors_do_not_leak_urls(self):
   r=self.run_post([node('https://evil.example/a?token=secret')]);self.assertEqual(r['slides'][0]['reason'],'unsafe_media_url');self.assertNotIn('secret',json.dumps(r))
 class CommunityTests(unittest.TestCase):

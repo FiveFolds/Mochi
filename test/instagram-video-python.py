@@ -1,4 +1,4 @@
-import importlib.util,json,os,tempfile,time,subprocess,unittest,types,sys
+import importlib.util,json,math,os,tempfile,time,subprocess,unittest,types,sys
 from unittest.mock import patch
 from pathlib import Path
 spec=importlib.util.spec_from_file_location('video','deploy/video-link.py');v=importlib.util.module_from_spec(spec);spec.loader.exec_module(v)
@@ -59,6 +59,17 @@ class Tests(unittest.TestCase):
    result=v.native_clip(path,root,bounds,time.monotonic()+15)
    self.assertTrue(result['fullSource']);self.assertEqual(result['frameCount'],3)
    self.assertEqual(result['downloadMode'],'instagram-bounded-whole-local-duration')
+ def test_fractional_durations_keep_the_last_frame(self):
+  # Whole-clip coverage needs ceil(duration) frames; a 2.2 s or 12.37 s source used to come up one short.
+  for seconds,audio_tail in [(2.2,0),(2.6,0),(3.0,0),(2.3,.3)]:
+   with tempfile.TemporaryDirectory() as root:
+    path=root+'/source.mp4'
+    # audio_tail: the audio track outlasts the video, as in many reels.
+    subprocess.run(['ffmpeg','-nostdin','-v','error','-f','lavfi','-i','testsrc2=size=64x64:rate=24:duration='+str(seconds-audio_tail),'-f','lavfi','-i','sine=frequency=440:sample_rate=16000:duration='+str(seconds),'-c:v','libx264','-threads','1','-c:a','aac','-y',path],check=True)
+    bounds=self.bounds();duration=v.probe_local_duration(path,time.monotonic()+15)
+    v.plan_native(bounds,duration,['fixture'])
+    result=v.native_clip(path,root,bounds,time.monotonic()+15)
+    self.assertTrue(result['fullSource']);self.assertEqual(result['frameCount'],math.ceil(duration-0.00001),(seconds,audio_tail))
  def test_separate_progressive_streams_verified_once(self):
   with tempfile.TemporaryDirectory() as root:
    source=self.fixture(root);video=root+'/v.mp4';audio=root+'/a.m4a'
