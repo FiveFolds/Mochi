@@ -8,6 +8,8 @@ type ProviderOptions = NonNullable<Message['providerOptions']>;
 const withCache = <T extends { providerOptions?: ProviderOptions }>(item: T): T => ({ ...item, providerOptions: { ...item.providerOptions, anthropic: { ...item.providerOptions?.anthropic, cacheControl: { type: 'ephemeral' } } } });
 const efforts: Record<string, 'low' | 'medium' | 'high' | 'xhigh' | 'max'> = { none: 'low', minimal: 'low', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' };
 
+/** Anthropic rejects empty text blocks ("text content blocks must be non-empty"); tools can return empty output. */
+const nonEmpty = <T extends { type: string; text?: string }>(part: T): T => part.type === 'text' && !part.text?.trim() ? { ...part, text: '(empty)' } : part;
 /** Commandcode's /v1/messages rejects file and document parts; only images pass. */
 const supportedPart = (part: { type: string; mediaType?: string }) => part.type !== 'file' || Boolean(part.mediaType?.startsWith('image/'));
 const omitted = (part: { type: string; mediaType?: string }) => ({ type: 'text' as const, text: `[a ${part.mediaType ?? 'file'} attachment was omitted: this model accepts images only]` });
@@ -20,6 +22,7 @@ const omitted = (part: { type: string; mediaType?: string }) => ({ type: 'text' 
  *   last conversation message, so each step of a turn re-reads the shared prefix from cache.
  * - Non-image file parts become a short text note instead of failing the whole request.
  * - The OpenAI reasoningEffort Mochi already sets per role becomes Anthropic's effort.
+ * - Earlier steps' thinking blocks are left out: their signatures would no longer match.
  */
 export function anthropicPrompt(prompt: Prompt): Prompt {
   let leading = true;
@@ -32,13 +35,19 @@ export function anthropicPrompt(prompt: Prompt): Prompt {
     }
     leading = false;
     if (message.role === 'user') {
-      out.push({ ...message, content: message.content.map(part => supportedPart(part) ? part : omitted(part)) } as Message);
+      out.push({ ...message, content: message.content.map(part => nonEmpty(supportedPart(part) ? part : omitted(part))) } as Message);
     } else if (message.role === 'tool') {
       out.push({ ...message, content: message.content.map(part => {
         const output = (part as { output?: { type?: string; value?: unknown } }).output;
         if (part.type !== 'tool-result' || output?.type !== 'content' || !Array.isArray(output.value)) return part;
-        return { ...part, output: { ...output, value: output.value.map((item: { type: string; mediaType?: string }) => supportedPart(item) ? item : omitted(item)) } } as typeof part;
+        return { ...part, output: { ...output, value: output.value.map((item: { type: string; mediaType?: string; text?: string }) => nonEmpty(supportedPart(item) ? item : omitted(item))) } } as typeof part;
       }) } as Message);
+    } else if (message.role === 'assistant') {
+      // Claude signs each thinking block against everything before it, and the per-step note above
+      // changes every step, so a kept block fails ("Invalid `signature` in `thinking` block. The block is
+      // bound to a different conversation") and killed every worker that had thought once. The API
+      // accepts history without them (verified live; commandcode does not pass the drop_block beta).
+      out.push({ ...message, content: message.content.filter(part => part.type !== 'reasoning') } as Message);
     } else out.push(message);
   }
   const firstSystem = out.findIndex(message => message.role === 'system');
@@ -60,3 +69,4 @@ export const anthropicMiddleware: LanguageModelMiddleware = {
     };
   },
 };
+

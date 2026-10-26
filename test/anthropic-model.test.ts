@@ -54,3 +54,16 @@ test('anthropic is an accepted wire API, other values still fail', () => {
   assert.equal(validateProvider('chat', { ...base, apiStyle: 'anthropic' }).apiStyle, 'anthropic');
   assert.throws(() => validateProvider('chat', { ...base, apiStyle: 'messages' }), /OPENAI_API_STYLE/);
 });
+
+test('earlier thinking blocks are left out, since the changing step note would break their signatures', () => {
+  // 2026-10-26: every worker that had thought once died on its next step with "Invalid `signature` in `thinking` block".
+  const out = anthropicPrompt([
+    { role: 'system', content: 'rules' },
+    { role: 'user', content: [{ type: 'text', text: 'task' }] },
+    { role: 'assistant', content: [{ type: 'reasoning', text: '', providerOptions: { anthropic: { signature: 'sig' } } }, { type: 'tool-call', toolCallId: 'c1', toolName: 'run', input: {} }] },
+    { role: 'tool', content: [{ type: 'tool-result', toolCallId: 'c1', toolName: 'run', output: { type: 'text', value: 'ok' } }] },
+    { role: 'system', content: 'Current time: 10:01' },
+  ] as Prompt);
+  const assistant = out.find(m => m.role === 'assistant')!;
+  assert.deepEqual((assistant.content as { type: string }[]).map(p => p.type), ['tool-call']);
+});

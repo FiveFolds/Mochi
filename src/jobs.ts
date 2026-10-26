@@ -1,6 +1,8 @@
 import {copyDiscordDM} from './discord-dm-context.js';
 import {ProviderConfigError} from './provider-settings.js';
 import { randomUUID } from 'node:crypto';
+import { logger, errorType } from './logger.js';
+import { redactCredentials } from './credentials.js';
 import type { IncomingMessage } from './types.js';
 import type { ActivityEntry, ActivityOutcome } from './activity-log.js';
 
@@ -116,6 +118,8 @@ export class BackgroundJobs {
         outcome = entry.flagged ?? 'done';
       } catch(error) {
         if(error instanceof ProviderConfigError)this.reportDeliveryFailure(error);
+        // The owner only gets a generic notice; the operator log keeps the cause (redacted, bounded).
+        if (!controller.signal.aborted) logger.warn({ event: 'worker_failed', job: job.id.slice(0, 8), steps: entry.steps, err: errorType(error), detail: redactCredentials(String((error as Error)?.message ?? error)).replace(/\s+/g, ' ').slice(0, 300) }, 'Worker failed');
         // Never send provider/tool error bodies, which may contain secrets.
         outcome = controller.signal.aborted ? entry.abortReason ?? 'cancelled' : 'failed';
         const minutes = Math.max(1, Math.round((Date.now() - entry.startedAt) / 60000));
