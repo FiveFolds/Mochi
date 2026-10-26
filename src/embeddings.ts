@@ -53,3 +53,22 @@ export async function embedText(text:string,config=embeddingConfig(),owner?:stri
  const validated=validateProvider('embedding',{baseUrl:config.baseURL,apiKey:config.apiKey,model:config.model});
  return embeddingReuse.get(owner,[config.profile,validated.baseUrl,cacheDigest(validated.apiKey),config.model,config.dimensions,'full-text-mean-unit-v1'],text,()=>embedTextUncached(text,config),v=>{validatedVector(v,text,config);});
 }
+
+/**
+ * Ollama unloads an idle model after 5 minutes, so most chat turns paid a ~1.7 s cold load just to
+ * embed the new message. Its OpenAI-style /v1 endpoint has no keep-alive, the native /api/embed does:
+ * with EMBEDDING_KEEP_ALIVE (e.g. 2h) set, pin the model at startup and refresh every 30 minutes.
+ */
+export function keepEmbeddingWarm(env: NodeJS.ProcessEnv = process.env, send: typeof fetch = providerFetch): (() => void) | undefined {
+ const keepAlive = env.EMBEDDING_KEEP_ALIVE?.trim();
+ if (!keepAlive || !/^(?:-1|\d+[smh]?)$/.test(keepAlive)) return undefined;
+ let config: EmbeddingConfig;
+ try { config = embeddingConfig(); } catch { return undefined; }
+ const url = new URL(config.baseURL);
+ if (!url.pathname.replace(/\/$/, '').endsWith('/v1')) return undefined;
+ url.pathname = url.pathname.replace(/\/v1\/?$/, '/api/embed');
+ const warm = () => { void send(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: config.model, input: 'warm', keep_alive: /^\d+$/.test(keepAlive) ? Number(keepAlive) : keepAlive }), signal: AbortSignal.timeout(30000) }).then(r => r.arrayBuffer()).catch(() => {}); };
+ warm();
+ const timer = setInterval(warm, 30 * 60000); timer.unref();
+ return () => clearInterval(timer);
+}

@@ -1,5 +1,6 @@
+import './http-dispatcher.js';
 import {handleConfirmation} from './confirmation-router.js';
-import {EmbeddingUnavailable} from './embeddings.js';
+import {EmbeddingUnavailable,keepEmbeddingWarm} from './embeddings.js';
 import {splitMessage,stripHistoryLabels} from './outgoing-text.js';
 import {dangerousConfirmations} from './dangerous-confirmations.js';
 import {localDMControl} from './local-device-dm.js';
@@ -69,6 +70,7 @@ registerWhatsApp(transports,process.env,event=>logger.error({event},'WhatsApp op
 registerDiscord(transports);
 const interrupted=takeInterruptedJobs();
 for(const job of interrupted)activityLog.record({id:job.id,owner:job.owner,transport:job.transport,chat:job.chat,task:job.task,startedAt:job.startedAt,endedAt:Date.now(),outcome:'interrupted',summary:'interrupted by a restart before finishing'});
+keepEmbeddingWarm();
 startWorkers(async(job,text)=>{
  const transport=transports.get(job.incoming.transport);if(!transport)throw new Error('Worker transport unavailable');
  const cleaned=stripHistoryLabels(text).replace(/<react:[^>\n]*>|<skip>/gi,'').trim();const size=Math.max(config.maxReplyChars,1200);const messages=splitMessage(cleaned,size);if(!messages.length)messages.push('the worker finished without a written result.');

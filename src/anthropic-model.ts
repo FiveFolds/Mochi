@@ -5,6 +5,12 @@ type Prompt = CallOptions['prompt'];
 type Message = Prompt[number];
 type ProviderOptions = NonNullable<Message['providerOptions']>;
 
+/**
+ * Where the per-turn part of the chat instructions starts. Everything before it (safety rules,
+ * persona, standing rules) is identical every turn, so it is cached as its own system block and
+ * each new message skips reprocessing it; text after it changes per message.
+ */
+export const TURN_CONTEXT_MARKER = '\nTURN CONTEXT (changes with every message):\n';
 const withCache = <T extends { providerOptions?: ProviderOptions }>(item: T): T => ({ ...item, providerOptions: { ...item.providerOptions, anthropic: { ...item.providerOptions?.anthropic, cacheControl: { type: 'ephemeral' } } } });
 const efforts: Record<string, 'low' | 'medium' | 'high' | 'xhigh' | 'max'> = { none: 'low', minimal: 'low', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' };
 
@@ -50,8 +56,14 @@ export function anthropicPrompt(prompt: Prompt): Prompt {
       out.push({ ...message, content: message.content.filter(part => part.type !== 'reasoning') } as Message);
     } else out.push(message);
   }
-  const firstSystem = out.findIndex(message => message.role === 'system');
-  if (firstSystem >= 0) out[firstSystem] = withCache(out[firstSystem]!);
+  let firstSystem = out.findIndex(message => message.role === 'system');
+  const leadingText = firstSystem >= 0 ? (out[firstSystem] as { content: string }).content : '';
+  const split = leadingText.indexOf(TURN_CONTEXT_MARKER);
+  if (split > 0) {
+    out.splice(firstSystem, 1, withCache({ role: 'system', content: leadingText.slice(0, split) } as Message), { role: 'system', content: leadingText.slice(split) } as Message);
+    // The turn context is the second block; the last-message breakpoint below still covers it within a turn.
+    firstSystem += 1;
+  } else if (firstSystem >= 0) out[firstSystem] = withCache(out[firstSystem]!);
   // The last message before any trailing runtime note: everything up to it repeats on the next step.
   let last = out.length - 1;
   while (last > firstSystem && out[last]!.role === 'user' && (out[last]!.content as { type: string; text?: string }[]).every(part => part.type === 'text' && part.text?.startsWith('<runtime_instructions>'))) last--;

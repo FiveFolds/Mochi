@@ -67,3 +67,17 @@ test('earlier thinking blocks are left out, since the changing step note would b
   const assistant = out.find(m => m.role === 'assistant')!;
   assert.deepEqual((assistant.content as { type: string }[]).map(p => p.type), ['tool-call']);
 });
+
+test('the fixed part of the chat instructions is cached on its own, ahead of the per-turn part', async () => {
+  const { TURN_CONTEXT_MARKER } = await import('../src/anthropic-model.js');
+  const out = anthropicPrompt([
+    { role: 'system', content: `safety, persona, rules${TURN_CONTEXT_MARKER}recent style: lowercase. reply length: short` },
+    { role: 'user', content: [{ type: 'text', text: 'hey' }] },
+  ] as Prompt);
+  assert.equal(out[0]!.role, 'system'); assert.equal(out[1]!.role, 'system');
+  assert.equal((out[0] as { content: string }).content, 'safety, persona, rules');
+  assert.deepEqual(cache(out[0]!), { type: 'ephemeral' }, 'fixed block cached across turns');
+  assert.equal(cache(out[1]!), undefined);
+  assert.ok((out[1] as { content: string }).content.startsWith(TURN_CONTEXT_MARKER), 'nothing is lost at the split');
+  assert.deepEqual(cache(out[2]!), { type: 'ephemeral' }, 'the last message is still a breakpoint');
+});
