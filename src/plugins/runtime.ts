@@ -1,0 +1,58 @@
+import type { ToolSet } from 'ai';
+import { logger, errorType } from '../logger.js';
+import { activePlugins } from './index.js';
+import type { IncomingMessage } from '../types.js';
+import type { MochiPlugin } from './types.js';
+
+function hookFailed(name: string, hook: string, error: unknown): void {
+  logger.warn({ event: 'plugin_hook_failed', plugin: name, hook, err: errorType(error) }, 'Plugin hook failed');
+}
+
+/** Build the per-turn surfaces for a set of plugins. Every call is isolated from plugin errors. */
+export function pluginRuntime(plugins: readonly MochiPlugin[]) {
+  // Chat turns skip workerOnly plugins; worker turns include everything.
+  const visible = (worker: boolean) => plugins.filter(plugin => worker || !plugin.workerOnly);
+
+  const tools = (incoming: IncomingMessage, worker = false): ToolSet => {
+    const merged: ToolSet = {};
+    for (const plugin of visible(worker)) {
+      if (!plugin.permissions.includes('tools') || !plugin.tools) continue;
+      try { Object.assign(merged, plugin.tools(incoming)); }
+      catch (error) { hookFailed(plugin.name, 'tools', error); }
+    }
+    return merged;
+  };
+
+  const context = async (incoming: IncomingMessage, worker = false): Promise<string> => {
+    const parts = await Promise.all(visible(worker).map(async plugin => {
+      if (!plugin.permissions.includes('context') || !plugin.context) return '';
+      try { return await plugin.context(incoming); }
+      catch (error) { hookFailed(plugin.name, 'context', error); return ''; }
+    }));
+    return parts.filter(Boolean).join('\n');
+  };
+
+  const each = (hook: string, run: (plugin: MochiPlugin) => void) => {
+    for (const plugin of plugins) { try { run(plugin); } catch (error) { hookFailed(plugin.name, hook, error); } }
+  };
+
+  const hooks = {
+    message: (message: IncomingMessage): void => each('onMessage', plugin => plugin.hooks?.onMessage?.(message)),
+    toolStart: (name: string, callId: string): void => each('onToolStart', plugin => plugin.hooks?.onToolStart?.(name, callId)),
+    toolEnd: (name: string, callId: string, ok: boolean): void => each('onToolEnd', plugin => plugin.hooks?.onToolEnd?.(name, callId, ok)),
+    step: (info: { tools: string[] }): void => each('onTurnStep', plugin => plugin.hooks?.onTurnStep?.(info)),
+    startup: async (): Promise<void> => { for (const plugin of plugins) { try { await plugin.hooks?.onStartup?.(); } catch (error) { hookFailed(plugin.name, 'onStartup', error); } } },
+    shutdown: async (): Promise<void> => { for (const plugin of plugins) { try { await plugin.hooks?.onShutdown?.(); } catch (error) { hookFailed(plugin.name, 'onShutdown', error); } } },
+  };
+
+  return { tools, context, hooks };
+}
+
+const runtime = pluginRuntime(activePlugins);
+
+/** Tools contributed by active plugins, merged in registry order. Guards are applied by the caller. */
+export const pluginTools = runtime.tools;
+/** Advisory context contributed by active plugins, joined in registry order. */
+export const pluginContext = runtime.context;
+/** Lifecycle hooks for active plugins; a throwing plugin cannot break a turn or boot. */
+export const pluginHooks = runtime.hooks;

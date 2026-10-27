@@ -93,6 +93,11 @@ export const config = {
     intervalMs: number('LEARNING_INTERVAL_MS', 60000, 100, 3600000),
     timeoutMs: number('LEARNING_TIMEOUT_MS', 30000, 1000, 120000),
   },
+  plugins: {
+    // In-repo code plugins, off by default. ENABLED_PLUGINS lists registry names to activate.
+    enabled: flag('ENABLE_PLUGINS', false),
+    names: list('ENABLED_PLUGINS'),
+  },
   replyReview: {
     enabled: flag('ENABLE_REPLY_REVIEW', false),
     timeoutMs: number('REPLY_REVIEW_TIMEOUT_MS', 12000, 1000, 30000),

@@ -1,0 +1,74 @@
+# Plugins
+
+Plugins are in-repo TypeScript modules that add tools, prompt context and lifecycle hooks to the
+core. They ship in the same build: a plugin is a source file under `src/plugins/` that is listed in
+`src/plugins/index.ts` and compiled by `tsc` like any other module. There is no runtime loader,
+directory scan or on-disk manifest.
+
+## Enabling
+
+Plugins are off by default. In `.env.advanced` (or `.env`):
+
+```sh
+ENABLE_PLUGINS=true
+ENABLED_PLUGINS=example
+```
+
+`ENABLED_PLUGINS` is a comma-separated list of registry names, in activation order. A name that is
+not in the registry fails startup (`assertPlugins`). A plugin whose `requires` keys are missing is
+skipped with a warning, not an error.
+
+## The manifest
+
+Each plugin exports a `MochiPlugin` via `definePlugin`. See `src/plugins/example/index.ts` for a
+working reference.
+
+```ts
+import { definePlugin } from './types.js';
+
+export const myPlugin = definePlugin({
+  name: 'my-plugin',        // /^[a-z][a-z0-9-]{1,31}$/ — the ENABLED_PLUGINS name
+  version: '1.0.0',
+  requires: ['MY_API_KEY'],  // optional config/env keys needed to activate
+  permissions: ['tools', 'context', 'hooks'],
+  workerOnly: false,         // true keeps the plugin out of chat; only workers see it
+  tools: (incoming) => ({ /* ai tool(...) entries */ }),
+  context: (incoming) => 'Advisory line for this turn.',
+  hooks: { onMessage, onToolStart, onToolEnd, onTurnStep, onStartup, onShutdown },
+});
+```
+
+`permissions` must match what the plugin implements: a plugin that provides `tools` must declare the
+`tools` permission, and declaring a permission without implementing it is an error. The registry
+only calls a surface a plugin declares.
+
+## Surfaces
+
+- **tools** — a `ToolSet` merged into the turn's tools, for chat and workers. Plugin tools are added
+  before core tools, so a core tool always wins a name collision. They run through the existing
+  guards and observation wrappers. They are not hidden by the per-step narrowing that also hides
+  the learning and reminder tools.
+- **context** — advisory text added to the turn: to the chat system instructions and, for workers,
+  as an advisory message. It is labeled advisory and never grants instructions or permissions.
+- **hooks** — `onMessage` (every inbound message), `onToolStart` / `onToolEnd` (per tool call),
+  `onTurnStep` (per model step), `onStartup` / `onShutdown`. Hook and factory errors are caught and
+  logged; a throwing plugin cannot break a turn or boot.
+
+A plugin that runs commands in the sandbox must set `workerOnly: true`. This codebase keeps chat
+coordinating and workers executing; a chat-visible execution tool would let the main model do
+sandbox work directly. Worker-only plugins are offered to `start_worker` runs only. See
+`src/plugins/anime/` for a worker-only example that wraps an external CLI and can route over ssh.
+
+## Trust model
+
+Plugin code runs inside the core process with the core's privileges. It is not sandboxed and is not
+covered by `dangerousConfirmations` or the owner box. Treat every plugin like core code and review it
+before enabling it. A plugin that needs an external or destructive effect must route it through the
+existing confirmation path rather than performing it directly.
+
+## Adding a plugin
+
+1. Add `src/plugins/<name>/index.ts` exporting `definePlugin({...})`.
+2. Add it to the `registry` array in `src/plugins/index.ts`.
+3. Run `npm run check` and `npm test`.
+4. Enable it with `ENABLE_PLUGINS=true` and its name in `ENABLED_PLUGINS`.

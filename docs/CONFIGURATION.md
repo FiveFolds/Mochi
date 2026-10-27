@@ -36,6 +36,8 @@ Official OpenAI Responses generation requests use opaque owner/chat/role/model/p
 
 Exact-text embeddings reuse up to 128 process-local entries for five minutes, with profile/model/dimension/provider/auth-tenant/owner isolation, in-flight deduplication and failure eviction. Unknown owners bypass reuse. No semantic text normalization or cached answers. Existing bounded owner-scoped video/link source caches are unchanged.
 
+In-repo code plugins are off by default. Set `ENABLE_PLUGINS=true` and list registry names in `ENABLED_PLUGINS` to add tools, prompt context and lifecycle hooks. A plugin manifest declares the surfaces it contributes and any config keys it requires; a missing requirement warns and skips it, while an unknown name fails startup. Plugins run in the core process and are not covered by the sandbox or action confirmations, so review them like core code. See [Plugins](PLUGINS.md).
+
 ## Optional Builder generation
 
 OpenAI remains the default. See [Builder setup and limitations](BUILDER.md) for per-role selectors and blank credential fields.

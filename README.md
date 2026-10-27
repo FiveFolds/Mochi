@@ -8,6 +8,7 @@ A self-hosted AI cat for Telegram, with optional WhatsApp and Discord owner DMs.
 - Images, voice notes and bounded video inspection with separately configured providers.
 - Optional Discord DM voice with GPT Live or xAI Grok Voice 3.0, configured separately. See [voice setup](docs/DISCORD-VOICE.md).
 - Private Linux boxes and an optional paired computer-use CLI.
+- Optional in-repo code plugins that add tools, prompt context and lifecycle hooks. See [plugins](docs/PLUGINS.md).
 - Mongo storage by default, or SQLite without Mongo.
 
 ## Prerequisites
@@ -60,5 +61,6 @@ Wait for the chosen commit's CI to publish its GHCR image and CLI release before
 - [Discord owner DMs](docs/DISCORD.md)
 - [Images](docs/VISION.md) and [media settings](docs/MEDIA-SETTINGS.md)
 - [Computer-use CLI](cli/README.md)
+- [Plugins](docs/PLUGINS.md)
 
 Optional Bing and Mojeek search works with every LLM provider. See [search setup](docs/web-search.md).
