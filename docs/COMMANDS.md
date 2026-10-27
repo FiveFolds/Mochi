@@ -1,0 +1,56 @@
+# Commands
+
+Owner-only chat commands. Send them from your own private DM. A group, a forward, a quote, a stale
+replay or a message from anyone else is ignored, and a command never reaches the model.
+
+## Sessions
+
+`/new` starts a fresh conversation: the context the bot holds for you resets, and the earlier one is
+kept.
+
+`/resume` lists the conversations it still holds, newest first, with a short title and message count:
+
+```
+Sessions (newest first):
+1. kaguya download — 12 messages  ← current
+2. shelf plans — 4 messages
+
+Send /resume <number> to switch.
+```
+
+`/resume <n>` switches back to one and restores its context.
+
+A session belongs to **you across every channel**, so `/new` in Discord also resets what it uses when
+you message it on Telegram. A group has no authenticated owner, so each group chat keeps its own
+sessions.
+
+Explicit recall is the exception: `search_history` still spans every session, so `/new` clears the
+running context without hiding the record. "What did I say earlier" can still find older
+conversations.
+
+## Memories
+
+`/memories` lists what it stores for you — facts and learned lessons:
+
+```
+Things I remember (1 fact, 1 lesson):
+F1  you prefer metric units
+L1  (preference) call it the shrine, not the office
+
+Usage: /memories · /memories forget <F1|L1> · /memories edit <F1|L1> <new text>
+```
+
+- `/memories forget F1` deletes one.
+- `/memories edit L1 call it the temple` rewrites one, keeping its kind.
+
+Facts are numbered `F…` and lessons `L…`.
+
+A fact the model saves during chat must be an exact excerpt of your message. Editing one here is your
+own direct edit, so that rule does not apply — you are correcting your own memory, not teaching
+through the model. Credentials, unsafe text and over-long entries are still rejected.
+
+## Notes
+
+- No configuration is required; the commands are always available to the authenticated owner.
+- `/new` deletes nothing. Use `/resume` to return to an earlier conversation.
+- Sessions and the memory list are per owner, not global: one owner never sees another's.

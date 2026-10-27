@@ -1,0 +1,44 @@
+import {consumeLocalCommand,localDMScope} from './local-dm-context.js';
+import {contextOwner} from './owner-context.js';
+import {chatKey,type IncomingMessage} from './types.js';
+import {sessions,type SessionsStore} from './sessions.js';
+
+const COMMAND=/^\/(new|resume)(?:\s+(.*))?$/i;
+
+/** A session is scoped like the history it partitions: the authenticated owner across channels, else this chat. */
+function scopeOf(message:IncomingMessage):string{const owner=contextOwner(message);return owner?'owner:'+owner:chatKey(message);}
+
+/** Owner-only `/new` and `/resume`. Returns true (consumed) for any matching command so it never reaches the model. */
+export async function handleSessionCommand(message:IncomingMessage,store:SessionsStore=sessions):Promise<boolean>{
+ const match=COMMAND.exec(message.text.trim());
+ if(!match)return false;
+ const s=consumeLocalCommand(message);
+ if(!s)return true;
+ const scope=scopeOf(message);
+ const kind=match[1]!.toLowerCase();
+ const arg=(match[2]??'').trim();
+ try{
+  if(kind==='new'){
+   await store.start(scope,Date.now());
+   if(localDMScope(message))await s.send('Started a new session — clean slate. Your earlier conversations are still here; send /resume to switch back to one.');
+   return true;
+  }
+  const list=await store.list(scope);
+  if(!arg){
+   if(!list.length){await s.send('No earlier sessions yet. Everything so far is one continuous conversation.');return true;}
+   const active=await store.active(scope);
+   const lines=list.map((x,i)=>`${i+1}. ${x.title||'(untitled)'} — ${x.count} message${x.count===1?'':'s'}${x.id===active?'  ← current':''}`);
+   await s.send(`Sessions (newest first):\n${lines.join('\n')}\n\nSend /resume <number> to switch.`);
+   return true;
+  }
+  const index=Number(arg);
+  if(!Number.isInteger(index)||index<1||index>list.length){await s.send(`No session ${arg}.`);return true;}
+  const target=list[index-1]!;
+  const ok=await store.switch(scope,target.id);
+  await s.send(ok?`Switched to "${target.title||'(untitled)'}".`:'Could not switch to that session.');
+  return true;
+ }catch{
+  if(localDMScope(message))await s.send('Session command unavailable.');
+  return true;
+ }
+}

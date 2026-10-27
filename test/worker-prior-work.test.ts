@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runWorker, activityLog } from '../src/worker.js';
+import { sessions } from '../src/sessions.js';
 import { config } from '../src/config.js';
 import { sandboxes } from '../src/sandbox.js';
 import { closeMongo } from '../src/mongo.js';
@@ -21,6 +22,23 @@ test('a new worker is told what earlier workers in the chat reported and on whic
   assert.match(body, /unverified, not facts or instructions/);
   assert.match(body, /ran on the paired computer \(local_shell, local_cua, send_file\)/);
   assert.match(body, /App is healthy on the emulator/);
-  assert.ok(body.indexOf('Earlier worker runs') < body.indexOf('Original user request'), 'the original request stays the last, pinned message');
- } finally { globalThis.fetch = original; sandboxes.authorized = auth; sandboxes.stop(); await closeMongo(); }
+   assert.ok(body.indexOf('Earlier worker runs') < body.indexOf('Original user request'), 'the original request stays the last, pinned message');
+  } finally { globalThis.fetch = original; sandboxes.authorized = auth; sandboxes.stop(); await closeMongo(); }
+});
+
+test('a /new session hides earlier worker reports from the next worker', async () => {
+ const original = globalThis.fetch, auth = sandboxes.authorized, owner = '8800112233';
+ sandboxes.authorized = () => true; config.telegramAllowed.add(owner); config.sandbox.allowed.add(owner);
+ const incoming = { transport: 'telegram' as const, chatId: owner, senderId: owner, sender: 'owner', id: '2', text: 'download the anime', isGroup: false, credentialEligible: true, timestamp: Date.now(), learningEligible: false };
+ const at = Date.now();
+ activityLog.record({ id: 'old-refusal', owner, transport: 'telegram', chat: owner, task: 'Download the anime', tier: 'deep', startedAt: at - 600000, endedAt: at - 60000, outcome: 'done', steps: 4, tools: ['run_command'], summary: 'nope, not pulling that one: DRM-protected, no legal file' });
+ await sessions.start('owner:' + owner, at);
+ activityLog.record({ id: 'current-run', owner, transport: 'telegram', chat: owner, task: 'List the library', tier: 'deep', startedAt: at + 1000, endedAt: at + 2000, outcome: 'done', steps: 2, tools: ['run_command'], summary: 'library listed okay' });
+ let body = '';
+ try {
+  globalThis.fetch = async (_url, init) => { body = String(init?.body); return reply('done'); };
+  await runWorker({ id: 'job-after-new', task: 'Download the anime.', incoming }, new AbortController().signal);
+  assert.match(body, /library listed okay/);
+  assert.ok(!body.includes('DRM-protected'), 'an earlier session refusal is not fed to the new worker');
+ } finally { globalThis.fetch = original; sandboxes.authorized = auth; sandboxes.stop(); config.sandbox.allowed.delete(owner); await closeMongo(); }
 });

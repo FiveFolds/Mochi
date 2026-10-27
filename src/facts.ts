@@ -40,6 +40,39 @@ export class FactsStore {
   for(const source of this.userSources(incoming))await this.mutate(source,user,fact,true,confirmation);
   return this.readUser(incoming);
  }
+ /** Owner-authored delete from an authenticated /memories command. Same trust model as replace(). */
+ async forget(fact:string,incoming:IncomingMessage):Promise<string[]>{
+  if(!contextOwner(incoming)||incoming.media?.length||incoming.replyContext)throw new Error('Memory edits require the authenticated owner DM');
+  const user=incoming.senderId;const confirmation={owner:user!,message:incoming.id,at:incoming.timestamp,excerpt:fact};
+  await this.ready();
+  const targets:[string,string|undefined][]=[[chatKey(incoming),undefined],...this.userSources(incoming).map(source=>[source,user] as [string,string|undefined])];
+  let changed=false;
+  for(const [source,scopeUser] of targets){if(!(await this.read(source,scopeUser)).includes(fact))continue;await this.mutate(source,scopeUser,fact,true,confirmation);changed=true;}
+  if(!changed)throw new Error('Fact not found');
+  return this.readUser(incoming);
+ }
+ /**
+  * Owner-authored edit from an authenticated /memories command. The excerpt rule guards against
+  * model-injected facts, not the owner rewriting their own memory, so it is intentionally not applied
+  * here; the credential, length and safety filters still run.
+  */
+ async replace(oldFact:string,newFact:string,incoming:IncomingMessage):Promise<string[]>{
+  if(!contextOwner(incoming)||incoming.media?.length||incoming.replyContext)throw new Error('Memory edits require the authenticated owner DM');
+  this.validateFact(newFact);
+  if(unsafeLesson(newFact))throw new Error('Fact rejected');
+  const user=incoming.senderId;const confirmation={owner:user!,message:incoming.id,at:incoming.timestamp,excerpt:newFact};
+  await this.ready();
+  const targets:[string,string|undefined][]=[[chatKey(incoming),undefined],...this.userSources(incoming).map(source=>[source,user] as [string,string|undefined])];
+  let changed=false;
+  for(const [source,scopeUser] of targets){
+   if(!(await this.read(source,scopeUser)).includes(oldFact))continue;
+   await this.mutate(source,scopeUser,oldFact,true,confirmation);
+   await this.mutate(source,scopeUser,newFact,false,confirmation);
+   changed=true;
+  }
+  if(!changed)throw new Error('Fact not found');
+  return this.readUser(incoming);
+ }
  private validateFact(fact:string):void{if(!fact.trim()||fact.length>500)throw new Error('Fact must be 1-500 characters');preventCredentialStorage(fact);}
  async read(chat:string,user?:string):Promise<string[]>{const key=this.scope(chat,user);try{await this.ready();const facts=(await this.repository.get(`${this.ns}:${key}`))?.facts??[];this.cacheFacts(key,facts);return [...facts];}catch{return [...(this.cache.get(key)??[])];}}
  async update(chat:string,user:string|undefined,fact:string,remove=false,incoming?:IncomingMessage):Promise<string[]>{

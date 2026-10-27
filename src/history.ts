@@ -4,21 +4,28 @@ import { embedText, embeddingConfig, validatedVector, cosine, EmbeddingUnavailab
 import { config } from './config.js';
 import { randomUUID } from 'node:crypto';
 import {historyRepository,type HistorySelection,type HistoryRow} from './history-storage.js';
+import type {SessionsStore} from './sessions.js';
 import {storageBackend,sqlite} from './sqlite.js';
 import { captureCredentials, redactStoredCredentials as redactCredentials } from './credentials.js';
 import {isStorageUnavailable} from './storage.js';
 import { hash, namespace } from './mongo.js';
 export interface StoredMessage {provenance?:HistoryProvenance;voiceCall?:string;voiceCoverage?:string;voiceStartMs?:number;voiceEndMs?:number;sourceChat?:string;role:'user'|'assistant';sender?:string;senderId?:string;id?:string;credentialEligible?:boolean;text:string;at:number;}
-export interface HistoryQuery {query?:string;limit?:number;order?:'earliest'|'latest';role?:'user'|'assistant'|'all';afterId?:string;beforeId?:string;from?:number;to?:number;exact?:boolean;}
+export interface HistoryQuery {query?:string;limit?:number;order?:'earliest'|'latest';role?:'user'|'assistant'|'all';afterId?:string;beforeId?:string;from?:number;to?:number;exact?:boolean;session?:string;}
 import {contextOwner} from './owner-context.js';
 import {chatKey,type IncomingMessage} from './types.js';
 type Row=HistoryRow;
 const clean=(m:StoredMessage):StoredMessage=>{captureCredentials(m.text);return {...m,text:redactCredentials(m.text),credentialEligible:false};};
-const message=(r:Row):StoredMessage=>{const {_id,ns,chat,owner,sequence,embedding,...m}=r;return clean({...m,sourceChat:chat});};
+const message=(r:Row):StoredMessage=>{const {_id,ns,chat,owner,sequence,embedding,session,...m}=r;return clean({...m,sourceChat:chat});};
 /** Exactly one active store owns each DATA_DIR journal. Stop it before constructing its recovery replacement. */
 export class HistoryStore {
  private readonly repository=historyRepository(); private readonly ns:string; private readonly buffer:DurableBuffer<Row>;private recent=new Map<string,StoredMessage[]>();private sequence=0;
- constructor(private readonly dir:string,private readonly limit:number){if(storageBackend()==='sqlite')sqlite();this.ns=namespace(dir);this.buffer=new DurableBuffer<Row>(dir,undefined,storageBackend()==='sqlite'?'history-pending-sqlite.json':'history-pending.json');this.sequence=this.buffer.pending().reduce((max,r)=>Math.max(max,r.sequence),0);}
+ constructor(private readonly dir:string,private readonly limit:number,private readonly sessions?:SessionsStore){if(storageBackend()==='sqlite')sqlite();this.ns=namespace(dir);this.buffer=new DurableBuffer<Row>(dir,undefined,storageBackend()==='sqlite'?'history-pending-sqlite.json':'history-pending.json');this.sequence=this.buffer.pending().reduce((max,r)=>Math.max(max,r.sequence),0);}
+ /** A session is scoped like the history it partitions: the authenticated owner across channels, else the chat. */
+ private scopeOf(m:IncomingMessage):string{const owner=contextOwner(m);return owner?'owner:'+owner:chatKey(m);}
+ private async activeSession(scope:string):Promise<string>{return (await this.sessions?.active(scope))??'';}
+ /** Active session id for this message's scope. The empty string is the conversation held before the first /new. */
+ async sessionFor(incoming:IncomingMessage):Promise<string>{return this.activeSession(this.scopeOf(incoming));}
+ private cacheKey(key:string,session:string):string{return session+'\u0000'+key;}
  async recover():Promise<void>{await this.ready();await this.buffer.flush(async doc=>{
   const config=embeddingConfig();
   const embedding=await embedText(doc.text,config,doc.provenance?.owner);
@@ -27,23 +34,24 @@ export class HistoryStore {
   if(!stored||stored.ns!==doc.ns||stored.chat!==doc.chat||stored.owner!==doc.owner||stored.text!==doc.text||stored.role!==doc.role||stored.id!==doc.id)throw new Error('History idempotency conflict');
   validatedVector(stored.embedding,stored.text,config);
  });}
- private snapshot(key:string):StoredMessage[]{const pending=this.buffer.pending().filter(r=>r.chat===key&&r.ns===this.ns).map(message);return [...(this.recent.get(key)??[]),...pending].slice(-this.limit);}
+ private snapshot(key:string,session:string):StoredMessage[]{const pending=this.buffer.pending().filter(r=>r.chat===key&&r.ns===this.ns&&(r.session??'')===session).map(message);return [...(this.recent.get(this.cacheKey(key,session))??[]),...pending].slice(-this.limit);}
  // No history migration or backfill. Existing unvectorized history requires the approved beta-only wipe.
  async ready():Promise<void>{await this.repository.ready();}
  async get(key:string):Promise<StoredMessage[]>{
+  const session=await this.activeSession(key);
   // An embedding outage only delays saving pending rows: the committed rows are still readable, so keep the chat's context.
-  try{await this.recover();}catch(error){if(isStorageUnavailable(error))return this.snapshot(key);if(!(error instanceof EmbeddingUnavailable))throw error;}
-  try{const rows=(await this.repository.select({ns:this.ns,chat:key},'newest',this.limit)).reverse().map(message);this.recent.set(key,rows);while(this.recent.size>64)this.recent.delete(this.recent.keys().next().value!);
-   const pending=this.buffer.pending().filter(r=>r.chat===key&&r.ns===this.ns).map(message);return [...rows,...pending].slice(-this.limit);
-  }catch(error){if(!isStorageUnavailable(error))throw error;return this.snapshot(key);}
+  try{await this.recover();}catch(error){if(isStorageUnavailable(error))return this.snapshot(key,session);if(!(error instanceof EmbeddingUnavailable))throw error;}
+  try{const rows=(await this.repository.select({ns:this.ns,chat:key,session},'newest',this.limit)).reverse().map(message);this.recent.set(this.cacheKey(key,session),rows);while(this.recent.size>64)this.recent.delete(this.recent.keys().next().value!);
+   const pending=this.buffer.pending().filter(r=>r.chat===key&&r.ns===this.ns&&(r.session??'')===session).map(message);return [...rows,...pending].slice(-this.limit);
+  }catch(error){if(!isStorageUnavailable(error))throw error;return this.snapshot(key,session);}
  }
- async add(key:string,m:StoredMessage,incoming?:IncomingMessage,captured?:HistoryProvenance):Promise<void>{const provenance=incoming&&chatKey(incoming)===key?historyProvenance(incoming):captured?.version===1&&captured.chat===key&&captured.owner===m.senderId&&captured.channel===key.split(':')[0]?captured:undefined;m={...m,provenance};const owner=provenance?.owner??m.senderId??(key.startsWith('telegram:')&&!key.startsWith('telegram:-')?key.slice(9):'');const doc:Row={...clean(m),_id:(m.role==='user'||m.voiceCall)&&m.id?hash(JSON.stringify([this.ns,key,owner,m.role,m.id])):randomUUID(),ns:this.ns,chat:key,owner,sequence:this.sequence=Math.max(this.sequence+1,Date.now()*1000)};this.buffer.append(doc);try{await this.recover();}catch(error){if(!isStorageUnavailable(error)&&!(error instanceof EmbeddingUnavailable))throw error;/* Accepted only after durable journal fsync; background recovery retries, so an embedding outage never costs a reply. */}}
+ async add(key:string,m:StoredMessage,incoming?:IncomingMessage,captured?:HistoryProvenance):Promise<void>{const provenance=incoming&&chatKey(incoming)===key?historyProvenance(incoming):captured?.version===1&&captured.chat===key&&captured.owner===m.senderId&&captured.channel===key.split(':')[0]?captured:undefined;m={...m,provenance};const scope=incoming&&chatKey(incoming)===key?this.scopeOf(incoming):key;const session=await this.activeSession(scope);const owner=provenance?.owner??m.senderId??(key.startsWith('telegram:')&&!key.startsWith('telegram:-')?key.slice(9):'');const doc:Row={...clean(m),session,_id:(m.role==='user'||m.voiceCall)&&m.id?hash(JSON.stringify([this.ns,key,owner,m.role,m.id])):randomUUID(),ns:this.ns,chat:key,owner,sequence:this.sequence=Math.max(this.sequence+1,Date.now()*1000)};this.buffer.append(doc);if(this.sessions)void this.sessions.touch(scope,session,m.at,m.role==='user'?m.text:undefined).catch(()=>{});try{await this.recover();}catch(error){if(!isStorageUnavailable(error)&&!(error instanceof EmbeddingUnavailable))throw error;/* Accepted only after durable journal fsync; background recovery retries, so an embedding outage never costs a reply. */}}
  async ownerLookup(incoming:IncomingMessage,options:HistoryQuery={}) {
   const owner=contextOwner(incoming);if(!owner)throw new Error("Authenticated private owner context required");
   return this.lookup(chatKey(incoming),owner,options,true);
  }
  async ownerRecent(incoming:IncomingMessage):Promise<StoredMessage[]> {
-  const result=await this.ownerLookup(incoming,{limit:Math.min(20,this.limit),role:"all"});return boundedOwnerMessages(result.messages).reverse();
+  const result=await this.ownerLookup(incoming,{limit:Math.min(20,this.limit),role:"all",session:await this.sessionFor(incoming)});return boundedOwnerMessages(result.messages).reverse();
  }
  async lookup(key:string,owner:string,options:HistoryQuery={},shared=false){
   try{return await this.lookupOnline(key,owner,options,shared);}catch(error){
@@ -53,7 +61,7 @@ export class HistoryStore {
  }
  private async lookupOnline(key:string,owner:string,options:HistoryQuery={},shared=false){
   if(options.query&&options.exact)throw new Error('Exact lexical search is unsupported; query search uses embeddings only');
-  await this.recover();const repo=this.repository;const scope:HistorySelection={ns:this.ns,...(shared?{verified:true}:{chat:key}),owner};
+  await this.recover();const repo=this.repository;const scope:HistorySelection={ns:this.ns,...(shared?{verified:true}:{chat:key}),owner,...(options.session===undefined?{}:{session:options.session})};
   const earliest=(await repo.select(scope,'oldest',1))[0],latest=(await repo.select(scope,'newest',1))[0];
   const base:HistorySelection={...scope};let missingAnchor=false;
   for(const [id,after]of [[options.afterId,true],[options.beforeId,false]] as const)if(id){
