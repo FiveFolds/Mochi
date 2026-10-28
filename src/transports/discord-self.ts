@@ -76,7 +76,7 @@ export class DiscordSelfTransport implements Transport {
   const direct=!!m.text&&!attachments.length&&m.reference===false&&m.embeds===false&&!/^\s*>/m.test(m.text);
   const message:IncomingMessage={transport:'discord',chatId:chat,id,sender:owner,senderId:owner,authenticatedOwner:true,authenticatedAccountId:account,isGroup:false,addressed:true,text:(m.text||'[media attachment]')+suffix,media,timestamp:m.at,learningEligible:direct,credentialEligible:direct};
   bindDiscordDM(message,account,owner,active);
-  if(direct&&m.snapshots===false)bindLocalDM(message,active,async text=>{if(!active())throw new Error("DM unavailable");await this.send(chat,text);},async file=>{if(!active())throw new Error("DM unavailable");const receipt=await this.uploadFile(chat,file);if(!active())throw new Error("Delivery unconfirmed, do not retry");return receipt;});
+  if(direct&&m.snapshots===false)bindLocalDM(message,active,async text=>{if(!active())throw new Error("DM unavailable");await this.send(chat,text);},async file=>{if(!active())throw new Error("DM unavailable");return this.uploadFile(chat,file);});
   this.callback?.(message);
  }
  /** Sidecar-reported owner DM channel from Discord's login payload, under the same owner checks as an inbound DM. */
@@ -94,7 +94,7 @@ export class DiscordSelfTransport implements Transport {
   if(!active())return undefined;
   const message:IncomingMessage={transport:'discord',chatId:chat,id,sender:owner,senderId:owner,authenticatedOwner:true,authenticatedAccountId:account,isGroup:false,addressed:true,text,timestamp:Date.now(),learningEligible:false,credentialEligible:false};
   bindDiscordDM(message,account,owner,active);
-  bindLocalDM(message,active,async t=>{if(!active())throw new Error('DM unavailable');await this.send(chat,t);},async file=>{if(!active())throw new Error('DM unavailable');const receipt=await this.uploadFile(chat,file);if(!active())throw new Error('Delivery unconfirmed, do not retry');return receipt;});
+  bindLocalDM(message,active,async t=>{if(!active())throw new Error('DM unavailable');await this.send(chat,t);},async file=>{if(!active())throw new Error('DM unavailable');return this.uploadFile(chat,file);});
   return message;
  }
  /** Configured, authorized owner DM chats, for notices that are not replies (outages). */

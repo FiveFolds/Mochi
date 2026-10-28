@@ -136,7 +136,7 @@ export class TelegramTransport implements Transport {
         timestamp: message.date * 1000 };
       if(trustedLocalOwner(message)&&!kind&&!message.reply_to_message&&!message.entities?.some(e=>['blockquote','expandable_blockquote'].includes(e.type))&&!/^\s*>/m.test(text)){
         incoming.authenticatedOwner=true;
-        bindLocalDM(incoming,()=>this.localSession===session&&config.telegramAllowed.has(chatId),async text=>{await this.bot.api.sendMessage(chatId,text,{link_preview_options:{is_disabled:true}});},async file=>{if(this.localSession!==session||!config.telegramAllowed.has(chatId))throw new Error('DM session expired');const receipt=await this.uploadFile(chatId,file);if(this.localSession!==session)throw new Error('Delivery unconfirmed after session change, do not retry');return receipt;});
+        bindLocalDM(incoming,()=>this.localSession===session&&config.telegramAllowed.has(chatId),async text=>{await this.bot.api.sendMessage(chatId,text,{link_preview_options:{is_disabled:true}});},async file=>{if(this.localSession!==session||!config.telegramAllowed.has(chatId))throw new Error('DM session expired');return this.uploadFile(chatId,file);});
       }
       if(await dangerousConfirmations.handle(incoming))return;
       onMessage(incoming);

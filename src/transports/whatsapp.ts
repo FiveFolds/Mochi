@@ -284,7 +284,7 @@ export class WhatsAppTransport implements Transport {
     };
     const generation=this.localGeneration;
     const active=()=>current()&&this.connected&&this.localGeneration===generation&&this.cfg.owners.get(pn)===owner&&config.sandbox.allowed.has(owner);
-    if(direct&&!/^\s*>/m.test(text)&&!m.messageContextInfo&&active())bindLocalDM(incoming,active,async text=>{if(!active())throw new Error("DM unavailable");await this.send(remote,text);},async file=>{if(!active())throw new Error("DM unavailable");const receipt=await this.uploadFile(remote,file);if(!active())throw new Error("Delivery unconfirmed after session change, do not retry");return receipt;});
+    if(direct&&!/^\s*>/m.test(text)&&!m.messageContextInfo&&active())bindLocalDM(incoming,active,async text=>{if(!active())throw new Error("DM unavailable");await this.send(remote,text);},async file=>{if(!active())throw new Error("DM unavailable");return this.uploadFile(remote,file);});
     this.onMessage?.(incoming);
   }
   private destination(chat: string) {

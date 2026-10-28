@@ -73,7 +73,7 @@ export class DiscordTransport implements Transport {
   const direct=Boolean(message.content&&!attachments.length&&!message.reference&&!message.embeds.length&&!/^\s*>/m.test(message.content));
   const incoming:IncomingMessage={transport:'discord',chatId:message.channelId,id:message.id,sender:owner,senderId:owner,authenticatedOwner:true,authenticatedAccountId:message.author.id,isGroup:false,addressed:true,text:(message.content||'[image attachment]')+suffix,media,timestamp:message.createdTimestamp,learningEligible:direct,credentialEligible:direct};
   const active=()=>current()&&this.cfg.owners.get(message.author.id)===owner&&config.sandbox.allowed.has(owner);
-  if(direct&&message.messageSnapshots?.size===0&&active())bindLocalDM(incoming,active,async text=>{if(!active())throw new Error("DM unavailable");await this.send(message.channelId,text);},async file=>{if(!active())throw new Error("DM unavailable");const receipt=await this.uploadFile(message.channelId,file);if(!active())throw new Error("Delivery unconfirmed after session change, do not retry");return receipt;});
+  if(direct&&message.messageSnapshots?.size===0&&active())bindLocalDM(incoming,active,async text=>{if(!active())throw new Error("DM unavailable");await this.send(message.channelId,text);},async file=>{if(!active())throw new Error("DM unavailable");return this.uploadFile(message.channelId,file);});
   onMessage(incoming);
  }
  private destination(chat:string):DMChannel{
