@@ -39,6 +39,7 @@ import { FactsStore, factContext } from './facts.js';
 import { workTools } from './work-tools.js';
 import { workerTool, activityLog, recentSessionRuns } from './worker.js';
 import { localDevices } from './local-device-service.js';
+import {checkClaims} from './claim-check.js';
 import type { StoredMessage } from './history.js';
 import type { PreparedMedia } from './media.js';
 import {ownerFactKey} from './owner-context.js';
@@ -125,7 +126,7 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   let searchedHistory=false;
   let deliverFallback:ChatFallbackDelivery|undefined;
   const historyQuestion=Boolean(conversation&&asksAboutHistory(incoming.text));
-  const messaging=conversation?chatTools(incoming,conversation.history,conversation.delivery,history,(text,purpose,finishTurn)=>{sentIntent=true;work.sent(text,purpose);casual.delivered(purpose,finishTurn);},()=>{searchedHistory=true;work.attempted();},()=>work.canEnd(),config.replyReview.enabled?(text,messages,signal)=>reviewChatReply(text,incoming.text,messages,signal):undefined,deliver=>{deliverFallback=deliver;}):{};
+  const messaging=conversation?chatTools(incoming,conversation.history,conversation.delivery,history,(text,purpose,finishTurn)=>{sentIntent=true;work.sent(text,purpose);casual.delivered(purpose,finishTurn);},()=>{searchedHistory=true;work.attempted();},()=>work.canEnd(),config.replyReview.enabled?(text,messages,signal)=>reviewChatReply(text,incoming.text,messages,signal):undefined,deliver=>{deliverFallback=deliver;},config.claimCheck.enabled?checkClaims:undefined):{};
   const availableWorkers = workerTool(incoming);
   // Whenever this chat can start a worker, chat coordinates and workers execute; chat never runs commands itself.
   const delegating = Object.hasOwn(availableWorkers,'start_worker');

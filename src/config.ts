@@ -98,6 +98,12 @@ export const config = {
     enabled: flag('ENABLE_PLUGINS', false),
     names: list('ENABLED_PLUGINS'),
   },
+  claimCheck: {
+    // One cheap model call per bubble: blocks an unsupported "I can't / no status / unavailable" claim
+    // and makes the model check its tools before delivering. Fails open.
+    enabled: flag('ENABLE_CLAIM_CHECK', false),
+    timeoutMs: number('CLAIM_CHECK_TIMEOUT_MS', 8000, 1000, 30000),
+  },
   replyReview: {
     enabled: flag('ENABLE_REPLY_REVIEW', false),
     timeoutMs: number('REPLY_REVIEW_TIMEOUT_MS', 12000, 1000, 30000),
