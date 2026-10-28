@@ -7,6 +7,11 @@ export interface RuntimeCapabilities {
   sandbox: { disk: number };
   desktopPublicBaseUrl: string;
   localDevices: { enabled: boolean; publicUrl: string };
+  /** Live state for this turn; facts the model should read instead of guessing. */
+  state?: {
+    pairedDevices?: { total: number; connected: number; paused: number };
+    recentRuns?: { task: string; outcome: string; minutesAgo: number }[];
+  };
 }
 
 /** Trusted per-turn deployment facts, not a prompt template for particular questions. */
@@ -41,5 +46,12 @@ export function runtimeCapabilities(runtime: RuntimeCapabilities): string {
   lines.push(runtime.localDevices.enabled && runtime.localDevices.publicUrl && has('start_worker')
     ? 'Optional kama CLI local-computer pairing is configured. Owners opt in via /pair, kama auth and kama start. Only workers can use paired local devices, never main chat. This is not evidence any device is paired, online or resumed. Exact local actions need trusted Telegram approval; startup is paused and owners can pause/revoke.'
     : 'Do not promise local-computer control in this turn; distinguish the owner sandbox from optionally configured local-device access.');
+  if (runtime.state?.pairedDevices) {
+    const d = runtime.state.pairedDevices;
+    lines.push(`Paired owner computers right now: ${d.total} total, ${d.connected} connected, ${d.paused} paused. Pausing stops the connector only, so ssh work through a worker is still available.`);
+  }
+  if (runtime.state?.recentRuns?.length) {
+    lines.push(`Worker runs in this session, newest first: ${runtime.state.recentRuns.map(r => `"${r.task}" ${r.outcome} ${r.minutesAgo} min ago`).join('; ')}. Live facts: do not say you have no status while one is listed.`);
+  }
   return lines.join('\n');
 }
