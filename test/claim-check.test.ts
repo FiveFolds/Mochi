@@ -16,3 +16,16 @@ test('only a negative capability/state phrase is worth a model check', async () 
   assert.deepEqual(await checkClaims('all good, see you later'), {ok: true});
   assert.deepEqual(await checkClaims('sounds fun, go for it'), {ok: true});
 });
+
+test('the check fires on first-person capability denials and state claims, not on casual "can\'t"', async () => {
+  const { needsClaimCheck } = await import('../src/claim-check.js');
+  for (const text of ["can't wait to see it", 'lol that cannot be right', "you can't be serious", 'ok gn'])
+    assert.equal(needsClaimCheck(text), false, text);
+  for (const text of ["I can't ssh into your mac right now", "i don't have access to that", 'the mac is unreachable', 'no status yet', 'the source got blocked'])
+    assert.equal(needsClaimCheck(text), true, text);
+});
+
+test('declining on legal or safety grounds is never treated as a false capability claim', async () => {
+  const { claimCheckInstructions } = await import('../src/claim-check.js');
+  assert.match(claimCheckInstructions, /legal, copyright, safety or policy grounds[^.]*is a judgement, not a capability claim: always unsupported=false/);
+});

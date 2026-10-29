@@ -84,3 +84,12 @@ test('a throwing plugin cannot break a turn and later plugins still run', async 
   assert.equal(seen, true);
   await runtime.hooks.startup();
 });
+
+test('a second plugin cannot silently replace a tool another plugin provides', async () => {
+  const { pluginRuntime } = await import('../src/plugins/runtime.js');
+  const { tool } = await import('ai');
+  const { z } = await import('zod');
+  const make = (name: string, result: string) => ({ name, version: '1.0.0', permissions: ['tools'] as const, tools: () => ({ shared: tool({ description: name, inputSchema: z.object({}), execute: async () => result }) }) });
+  const tools = pluginRuntime([make('first', 'one'), make('second', 'two')] as never).tools({} as never, true);
+  assert.equal((tools.shared as { description?: string }).description, 'first');
+});

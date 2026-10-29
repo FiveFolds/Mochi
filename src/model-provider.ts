@@ -34,6 +34,11 @@ export function workerModelFor(tier:WorkerTier){
  if(tier==='deep'||!config.workerQuickModel||usesBuilder('worker'))return modelFor('worker');
  return chatOrResponses(validateProvider('worker',{...generationSettings('worker'),model:config.workerQuickModel}),'worker');
 }
+/** A different model on the review provider (same base URL, key and wire API), e.g. a fast one for the claim check. */
+export function reviewModelWith(model:string){
+ if(!model||usesBuilder('review'))return modelFor('review');
+ return chatOrResponses(validateProvider('review',{...generationSettings('review'),model}),'review');
+}
 /** The supervisor runs on the worker's provider, key and wire API; WORKER_SUPERVISOR_MODEL picks a different model there. */
 export function supervisorModel(){
  if(!config.workerSupervisorModel||usesBuilder('worker'))return modelFor('worker');

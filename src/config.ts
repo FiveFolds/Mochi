@@ -103,6 +103,8 @@ export const config = {
     // and makes the model check its tools before delivering. Fails open.
     enabled: flag('ENABLE_CLAIM_CHECK', false),
     timeoutMs: number('CLAIM_CHECK_TIMEOUT_MS', 8000, 1000, 30000),
+    // A fast model on the review provider; the review model itself may be slow. Empty uses the review model.
+    model: (process.env.CLAIM_CHECK_MODEL ?? '').trim(),
   },
   replyReview: {
     enabled: flag('ENABLE_REPLY_REVIEW', false),

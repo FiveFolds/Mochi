@@ -15,11 +15,19 @@ export function pluginRuntime(plugins: readonly MochiPlugin[]) {
 
   const tools = (incoming: IncomingMessage, worker = false): ToolSet => {
     const merged: ToolSet = {};
+    const owners = new Map<string, string>();
     for (const plugin of visible(worker)) {
       if (!plugin.permissions.includes('tools') || !plugin.tools) continue;
-      try { Object.assign(merged, plugin.tools(incoming)); }
-      catch (error) { hookFailed(plugin.name, 'tools', error); }
+      try {
+        // A second plugin must not silently replace a tool another plugin already provides.
+        for (const [name, definition] of Object.entries(plugin.tools(incoming))) {
+          const holder = owners.get(name);
+          if (holder) { logger.warn({ event: 'plugin_tool_conflict', plugin: plugin.name, tool: name, keptFrom: holder }, 'Plugin tool name already taken; skipped'); continue; }
+          owners.set(name, plugin.name); merged[name] = definition;
+        }
+      } catch (error) { hookFailed(plugin.name, 'tools', error); }
     }
+    // Callers spread this FIRST, so a core tool with the same name always wins over a plugin.
     return merged;
   };
 
