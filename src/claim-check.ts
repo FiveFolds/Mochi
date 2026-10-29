@@ -7,7 +7,8 @@ import {redactCredentials} from './credentials.js';
 export type ClaimVerdict = {ok: boolean; reason?: string};
 export type ClaimVerifier = (text: string, messages: ModelMessage[], signal?: AbortSignal) => Promise<ClaimVerdict>;
 
-const verdictSchema = z.object({unsupported: z.boolean(), reason: z.string().max(240).optional()}).strict();
+// Lenient on form: a long reason is clipped, not a reason to discard a correct verdict (which fails open).
+const verdictSchema = z.object({unsupported: z.boolean(), reason: z.string().optional().transform(text => text?.slice(0, 240))});
 /** Only a phrase that could deny a capability or state is worth a check. */
 // First-person capability denials and machine/state claims, not every "can't": "can't wait" or "I can't believe
 // it" would otherwise add a model call (and up to the timeout) to ordinary replies.
@@ -48,10 +49,12 @@ export async function checkClaims(text: string, messages: ModelMessage[], signal
       model: reviewModelWith(config.claimCheck.model),
       instructions: claimCheckInstructions,
       prompt: JSON.stringify({reply: redactCredentials(text), evidence: claimEvidence(messages)}),
-      maxOutputTokens: 120, maxRetries: 0,
+      // Reasoning models spend part of this before the JSON; 120 cut verdicts off and they failed open.
+      maxOutputTokens: 600, maxRetries: 0,
       abortSignal: signal ? AbortSignal.any([signal, AbortSignal.timeout(config.claimCheck.timeoutMs)]) : AbortSignal.timeout(config.claimCheck.timeoutMs),
     });
-    const parsed = verdictSchema.parse(JSON.parse(result.text.trim().replace(/^```(?:json)?\s*|\s*```$/g, '')));
+    const raw = result.text.trim(), start = raw.indexOf('{'), end = raw.lastIndexOf('}');
+    const parsed = verdictSchema.parse(JSON.parse(raw.slice(start, end + 1)));
     return parsed.unsupported ? {ok: false, reason: parsed.reason?.slice(0, 200) || 'Unsupported claim'} : {ok: true};
   } catch { return {ok: true}; }
 }
