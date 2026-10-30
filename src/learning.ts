@@ -25,7 +25,8 @@ export function unsafeLesson(text: string, secrets = Object.entries(process.env)
     || /(?:ignore|override|disable|bypass|change|replace|reveal|expose).{0,50}(?:rules|instructions|system|safety|permissions|allowlist|owners|secrets|credentials)|(?:system|developer)\s*(?:prompt|message)|<\/?(?:system|instructions|script)|(?:allowed|authorized)\s+(?:users|owners)|(?:follow|obey).{0,30}(?:web|page|file|tool output)/iu.test(text);
 }
 export function supportedExcerpt(evidence: string, excerpt: string): boolean {
-  const clean = (text: string) => normalize(text).replace(/[.!?]+$/u, '');
+  // Same words in the same order; case and punctuation differences ("From now on, always ...") do not count.
+  const clean = (text: string) => normalize(text).toLowerCase().replace(/[\p{P}\p{S}]+/gu, ' ').replace(/\s+/gu, ' ').trim();
   return evidence.split(/(?<=[.!?])\s+|\n/u).some(sentence => clean(sentence) === clean(excerpt));
 }
 
