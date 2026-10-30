@@ -24,9 +24,13 @@ V6_DENY = ['2001::/23', '2001:db8::/32', '2002::/16', '3fff::/20']
 def addresses(value):
     return sorted(set(str(ipaddress.ip_address(x)) for x in value.split(',') if x))
 
-def rules(core, extra, tailscale_udp_port=TAILSCALE_UDP_PORT):
+def rules(core, extra, tailscale_udp_port=TAILSCALE_UDP_PORT, host_ssh=''):
     if not isinstance(tailscale_udp_port, int) or not 1 <= tailscale_udp_port <= 65535:
         raise ValueError('Invalid Tailscale UDP port')
+    host_ssh = (host_ssh or '').strip()
+    if host_ssh and (':' in host_ssh or len(addresses(host_ssh)) != 1):
+        raise ValueError('HOST_SSH must be one IPv4 address')
+    host_ssh = addresses(host_ssh)[0] if host_ssh else ''
     core = addresses(core)
     extra = addresses(extra)
     v4 = V4_DENY + [x + '/32' for x in core + extra if ':' not in x]
@@ -49,6 +53,12 @@ def rules(core, extra, tailscale_udp_port=TAILSCALE_UDP_PORT):
         # Replies on WireGuard flows a peer started toward this owner's Tailscale port, so the
         # host or a LAN peer can hold a direct path instead of DERP. New private flows stay denied.
         f'udp sport {tailscale_udp_port} ct state established ct direction reply accept',
+    ]
+    if host_ssh:
+        # Owner opt-in (SANDBOX_HOST_SSH_IP): ssh to the computer hosting this box, TCP 22 only, so ssh
+        # does not detour through a Tailscale relay. Every other private destination stays denied.
+        lines.append(f'ip daddr {host_ssh} tcp dport 22 accept')
+    lines += [
         'ip daddr @denied4 counter reject with icmpx type admin-prohibited',
         'ip6 daddr @denied6 counter reject with icmpx type admin-prohibited',
         # NDP only, not general link-local connectivity. Root has no NET_RAW.
@@ -109,7 +119,7 @@ def main():
                 tailscale_udp_port = int(os.environ.get('TAILSCALE_UDP_PORT', TAILSCALE_UDP_PORT))
             except ValueError as error:
                 raise RuntimeError('Invalid Tailscale UDP port') from error
-            policy = rules(os.environ.get('CORE_IPS', ''), os.environ.get('DENIED_IPS', ''), tailscale_udp_port)
+            policy = rules(os.environ.get('CORE_IPS', ''), os.environ.get('DENIED_IPS', ''), tailscale_udp_port, os.environ.get('HOST_SSH', ''))
             subprocess.run(['nft', '-f', '-'], input=policy, text=True, check=True)
             Path('/run/policy.json').write_text(snapshot())
             Path('/run/namespace').write_text(namespace())

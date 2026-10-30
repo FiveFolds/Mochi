@@ -56,13 +56,24 @@ function policyProof(proof: string): { identity: string; namespace: string } {
   const value = JSON.parse(proof) as { policy: string; namespace: string };
   return { identity: value.policy, namespace: value.namespace };
 }
-export function guardOptions(name: string, image: string, instance: string, user: string, coreIps: string[], denied: string[], tailscalePort = TAILSCALE_UDP_PORT): Docker.ContainerCreateOptions {
+/**
+ * SANDBOX_HOST_SSH_IP: owner opt-in for direct ssh (TCP 22 only) to the computer hosting the box,
+ * e.g. OrbStack's host.docker.internal 0.250.250.254, instead of a Tailscale relay. Unset changes nothing.
+ */
+export function hostSshAddress(): string {
+  const value = (process.env.SANDBOX_HOST_SSH_IP || '').trim();
+  if (value && isIP(value) !== 4) throw new Error('SANDBOX_HOST_SSH_IP must be one IPv4 address');
+  return value;
+}
+export function guardOptions(name: string, image: string, instance: string, user: string, coreIps: string[], denied: string[], tailscalePort = TAILSCALE_UDP_PORT, hostSsh = ''): Docker.ContainerCreateOptions {
   if ([...coreIps, ...denied].some(x => !isIP(x))) throw new Error('Invalid egress address');
   if (!Number.isInteger(tailscalePort) || tailscalePort < 1 || tailscalePort > 65535) throw new Error('Invalid Tailscale UDP port');
+  if (hostSsh && isIP(hostSsh) !== 4) throw new Error('Invalid host ssh address');
   return {
     name, Image: image, User: '0', Entrypoint: ['python3', '/opt/kamakura/egress-guard.py'], Cmd: [],
     ExposedPorts: { [`${tailscalePort}/udp`]: {} },
-    Env: [`CORE_IPS=${coreIps.sort().join(',')}`, `DENIED_IPS=${denied.join(',')}`, `TAILSCALE_UDP_PORT=${tailscalePort}`],
+    // HOST_SSH is only present when opted in, so guards without it keep their exact fingerprint.
+    Env: [`CORE_IPS=${coreIps.sort().join(',')}`, `DENIED_IPS=${denied.join(',')}`, `TAILSCALE_UDP_PORT=${tailscalePort}`, ...(hostSsh ? [`HOST_SSH=${hostSsh}`] : [])],
     Labels: { 'kamakura.egress': instance, 'kamakura.owner': user },
     HostConfig: {
       NetworkMode: networkName(instance), ReadonlyRootfs: true, Privileged: false,
@@ -104,7 +115,7 @@ export class EgressGuards {
   async ready(user: string, coreIps: string[], removeOwner: () => Promise<void>, tailscalePort = TAILSCALE_UDP_PORT): Promise<{ container: Docker.Container; identity: string; namespace: string; legacyIdentity: string }> {
     const name = `kamakura-${this.instance}-egress-u${user}`;
     const image = await this.docker.getImage(this.image).inspect();
-    const options = guardOptions(name, this.image, this.instance, user, coreIps, deniedAddresses(), tailscalePort);
+    const options = guardOptions(name, this.image, this.instance, user, coreIps, deniedAddresses(), tailscalePort, hostSshAddress());
     const fingerprint = createHash('sha256').update(JSON.stringify(options)).update(image.Id).digest('hex');
     options.Labels!['kamakura.config'] = fingerprint;
     let guard = this.docker.getContainer(name);
