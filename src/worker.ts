@@ -19,7 +19,7 @@ import { config } from './config.js';
 import { learnedContext, learningObserver } from './learning-runtime.js';
 import { pluginTools, pluginContext, pluginHooks } from './plugins/runtime.js';
 import { chatStyle } from './chat-style.js';
-import { BackgroundJobs, type EarlyStop, type SuperviseDecision, type WorkJob } from './jobs.js';
+import { BackgroundJobs, type EarlyStop, type ReportedFailure, type SuperviseDecision, type WorkJob } from './jobs.js';
 import { JobLedger, type LedgerEntry } from './job-ledger.js';
 import { ActivityLog, type ActivityEntry } from './activity-log.js';
 import { reminders } from './reminder-store.js';
@@ -116,6 +116,19 @@ export async function superviseEarlyStop(job: WorkJob, stop: EarlyStop): Promise
   const n = (job.continuation ?? 0) + 1;
   const task = `Continue an unfinished task (automatic continuation ${n} of ${config.workerAutoContinue}). The previous worker stopped at ${stoppedBy} after ${stop.steps} steps.\n\nOriginal handoff task:\n${clip(job.task, 3500)}\n\nIts last report (unverified; check before relying on it):\n${clip(stop.report, 2000)}\n\nSupervisor guidance: ${decision.instructions || 'continue from where it stopped'}\n\nCheck the current state first (running processes, logs under /work/.logs, files and builds it made). A command it started may still be running, so do not relaunch anything before checking. Then continue instead of redoing finished work.`.slice(0, 8000);
   return { continue: true, tier: 'deep', task, note: `[the worker hit ${stoppedBy} after ${stop.steps} steps; the supervisor is continuing it (${n} of ${config.workerAutoContinue})${job.tier === 'quick' ? ' on the deep tier' : ''}: ${decision.reason}]` };
+}
+/**
+ * A run that finished but says its approach failed ("no sources found", "couldn't download"): the
+ * supervisor decides whether a genuinely different approach is worth one more worker before the
+ * owner hears about it. Returns undefined to deliver the report as written.
+ */
+export async function superviseFailedReport(job: WorkJob, failure: ReportedFailure): Promise<SuperviseDecision | undefined> {
+  if (failure.errors.some(error => environmentBlocker.test(error))) return undefined;
+  const decision = await decideContinuation({ request: redactCredentials(job.incoming.text), task: job.task, stoppedBy: 'finishing with a report that says its approach failed', steps: failure.steps, minutes: failure.minutes, notes: failure.notes, tools: failure.tools, errors: failure.errors, report: failure.report, continuation: job.continuation ?? 0 });
+  if (!decision || decision.decision === 'stop') return undefined;
+  const n = (job.continuation ?? 0) + 1;
+  const task = `Retry a task whose first approach failed (automatic retry ${n} of ${config.workerAutoContinue}). Do not repeat what already failed: use a genuinely different approach (another source, tool, method, search or machine), and if that also fails, report plainly what you tried.\n\nOriginal handoff task:\n${clip(job.task, 3500)}\n\nThe previous worker's report (unverified; check before relying on it):\n${clip(failure.report, 2000)}\n\nSupervisor advice: ${decision.instructions || decision.reason}`;
+  return { continue: true, tier: 'deep', task, note: `first try didn't work (${decision.reason.replace(/\.$/, '')}), so I'm trying a different way.` };
 }
 const toolErrorText = (error: unknown) => redactCredentials(String((error as Error)?.message ?? error)).replace(/\s+/g, ' ').slice(0, 200);
 /** The error text when each of the last three steps hit the same tool error, else undefined. */
@@ -273,7 +286,7 @@ export function takeInterruptedJobs(): LedgerEntry[] { return ledger.take(); }
 export function startWorkers(deliver: (job: WorkJob, text: string) => Promise<void>, activity?: (incoming: IncomingMessage) => (() => void)): void {
   if (jobs) throw new Error('Workers already initialized');
   jobs = new BackgroundJobs(runWorker, async (job, text) => { await deliver(job, text); noteWorkerDelivery(job.incoming, text); }, canWork,
-    { concurrency: config.workerConcurrency, timeoutMs: config.workerTimeoutMs, perOwner: config.workerPerOwner, progressHoldMs: 45000, autoContinue: config.workerSupervisor ? config.workerAutoContinue : 0, supervise: superviseEarlyStop, ledger, activity: activityLog },
+    { concurrency: config.workerConcurrency, timeoutMs: config.workerTimeoutMs, perOwner: config.workerPerOwner, progressHoldMs: 45000, autoContinue: config.workerSupervisor ? config.workerAutoContinue : 0, supervise: superviseEarlyStop, recover: superviseFailedReport, ledger, activity: activityLog },
     error => logger.error({ err: errorType(error), detail: redactCredentials(String((error as Error)?.message ?? error)).slice(0, 200) }, 'worker delivery failed'), incoming => {
       const release=sandboxes.retainWork(incoming.senderId!);
       const stopActivity=activity?.(incoming);

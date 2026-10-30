@@ -28,8 +28,10 @@ type Runner = (job: WorkJob, signal: AbortSignal) => Promise<string>;
 type Deliver = (job: WorkJob, text: string) => Promise<void>;
 /** A run cut off by a limit, as handed to the supervisor. */
 export type EarlyStop = { outcome: 'step-limited' | 'output-limited' | 'timed out'; steps: number; minutes: number; notes: string[]; tools: string[]; errors: string[]; report: string };
+/** A run that finished on its own but whose report says the task failed. */
+export type ReportedFailure = Omit<EarlyStop, 'outcome'>;
 export type SuperviseDecision = { continue: true; task: string; tier: 'quick' | 'deep'; note: string } | { continue: false; note: string };
-export interface JobSettings { concurrency: number; timeoutMs: number; perOwner?: number; /** How many times a cut-off run may be continued automatically. */ autoContinue?: number; /** Decides whether a cut-off run continues; undefined means "no decision", and the normal notice goes out. */ supervise?: (job: WorkJob, stop: EarlyStop) => Promise<SuperviseDecision | undefined>; /** Hold worker progress messages this long and drop them if the result arrives first; 0 sends at once. */ progressHoldMs?: number; activity?: { record(entry: ActivityEntry): void }; ledger?: { add(entry: { id: string; transport: string; chat: string; owner: string; task: string; request?: string; startedAt: number }): void; remove(id: string): void } }
+export interface JobSettings { concurrency: number; timeoutMs: number; perOwner?: number; /** How many times a cut-off run may be continued automatically. */ autoContinue?: number; /** Decides whether a cut-off run continues; undefined means "no decision", and the normal notice goes out. */ supervise?: (job: WorkJob, stop: EarlyStop) => Promise<SuperviseDecision | undefined>; /** Decides whether a finished run whose report says it failed is retried with a different approach (shares the autoContinue budget). */ recover?: (job: WorkJob, failure: ReportedFailure) => Promise<SuperviseDecision | undefined>; /** Hold worker progress messages this long and drop them if the result arrives first; 0 sends at once. */ progressHoldMs?: number; activity?: { record(entry: ActivityEntry): void }; ledger?: { add(entry: { id: string; transport: string; chat: string; owner: string; task: string; request?: string; startedAt: number }): void; remove(id: string): void } }
 export interface WorkerStatus { id: string; task: string; tier: 'quick' | 'deep'; status: 'running' | 'stopping' | 'finished, delivering its result'; elapsedSeconds: number; steps: number; recentTools: string[]; latestNote?: string; lastUpdate?: string; pendingMessages: number }
 
 /** What an unfinished worker had done, so its notice says where it got instead of only that it stopped. */
@@ -41,6 +43,11 @@ function progressReport(entry: ActiveJob): string {
   if (entry.recentTools.length) lines.push(`last tools: ${[...new Set(entry.recentTools)].join(', ')}`);
   lines.push("tell me to continue and a new worker will pick up from there.");
   return `\n\n${lines.join('\n')}`;
+}
+
+/** A finished report that says the work did not succeed: worth a supervisor look before it goes out. */
+export function reportsFailure(text: string): boolean {
+  return /\b(?:couldn'?t|could not|can'?t|cannot|failed|fails|unable to|wasn'?t able|was not able|didn'?t work|did not work|no sources?|not available|not found|errored|blocked|gave up)\b/i.test(text);
 }
 
 // Minimal in-process handoff. No unbounded queue; a few concurrent jobs per owner.
@@ -136,6 +143,12 @@ export class BackgroundJobs {
           if (plan.continue) { next = { task: plan.task, tier: plan.tier }; text = plan.note; }
           else text = `${text}\n\n${plan.note}`;
         }
+      }
+      // A run that finished but reports a failed approach gets one more try with a different one, within the same budget,
+      // before the failure reaches the owner. "No retry" leaves the report exactly as written.
+      else if (outcome === 'done' && this.settings.recover && reportsFailure(text) && (job.continuation ?? 0) < (this.settings.autoContinue ?? 0) && !this.stopped && !entry.cancelled && this.authorize(job.incoming)) {
+        const plan = await this.settings.recover(job, { steps: entry.steps, minutes: Math.max(1, Math.round((Date.now() - entry.startedAt) / 60000)), notes: [...entry.notes], tools: [...entry.toolsUsed], errors: [...entry.errors], report: text }).catch(() => undefined);
+        if (plan?.continue && !entry.cancelled && !this.stopped) { next = { task: plan.task, tier: plan.tier }; text = plan.note; }
       }
       try {
         // Every transport gets the result or failure; a finished worker is never silent.
