@@ -29,14 +29,14 @@ test('a scheduled task is deferred when it cannot start, never run twice after a
   // Lapsed lease mid-start: the worker may already be running.
   await repo.transition(bucket,{id,state:'pending'},{state:'sending',claim:'lost',leaseUntil:0,due:0});
   delivered.length=0;await r.tick(async item=>{delivered.push(item);});
-  assert.equal(delivered.length,1);assert.equal(delivered[0]!.kind,undefined);assert.match(delivered[0]!.text,/may not have run/);
+  assert.equal(delivered.length,1);assert.equal(delivered[0]!.kind,undefined);assert.match(delivered[0]!.text,/may not have run/);assert.doesNotMatch(delivered[0]!.text,/download/i,'the worker task is never read back');
   assert.deepEqual(await r.list('chat','alice'),[]);
   delivered.length=0;await r.tick(async item=>{delivered.push(item);});assert.equal(delivered.length,0,'never re-run');
   // Too many deferrals: report and stop.
   const second=await r.schedule('telegram','chat','alice','another check',Date.now()+60000,{kind:'task',depth:1});
   await repo.transition(bucket,{id:second,state:'pending'},{attempts:6,due:0});
   delivered.length=0;await r.tick(async item=>{delivered.push(item);if(item.kind==='task')throw new DeferDelivery();});
-  assert.equal(delivered.length,2);assert.match(delivered[1]!.text,/couldn't start after several tries/);assert.deepEqual(await r.list('chat','alice'),[]);
+  assert.equal(delivered.length,2);assert.match(delivered[1]!.text,/couldn't start after several tries/);assert.doesNotMatch(delivered[1]!.text,/download/i);assert.deepEqual(await r.list('chat','alice'),[]);
   // Plain text reminders keep their old shape.
   const text=await r.schedule('telegram','chat','alice','stretch',Date.now()+60000);
   assert.equal((await r.list('chat','alice')).find(x=>x.id===text)!.kind,undefined);

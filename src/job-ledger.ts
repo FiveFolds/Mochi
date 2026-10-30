@@ -2,7 +2,8 @@ import {readFileSync,writeFileSync,renameSync,rmSync} from 'node:fs';
 import {redactCredentials} from './credentials.js';
 import {errorType,logger} from './logger.js';
 
-export interface LedgerEntry {id:string;transport:string;chat:string;owner:string;task:string;startedAt:number}
+/** request: the owner's own message that started the job, used in notices; task is worker instructions, never shown. */
+export interface LedgerEntry {id:string;transport:string;chat:string;owner:string;task:string;request?:string;startedAt:number}
 const valid=(e:unknown):e is LedgerEntry=>{const v=e as LedgerEntry;return !!v&&typeof v==='object'&&['id','transport','chat','owner','task'].every(k=>typeof (v as unknown as Record<string,unknown>)[k]==='string')&&Number.isFinite(v.startedAt);};
 
 /** Running worker summaries on disk, so a restart can tell owners what it interrupted. Never replayed. */
@@ -22,6 +23,9 @@ export class JobLedger {
  take():LedgerEntry[]{const all=this.read();try{rmSync(this.path,{force:true});}catch{}return all;}
 }
 
-export function interruptedNotice(task:string):string{
- return `a restart interrupted a task before it finished: "${task.replace(/\s+/g,' ').trim().slice(0,200)}". some steps may already have run. tell me if you want me to start it again.`;
+// The task is written for the worker (commands, aliases, the owner in the third person) and must not be
+// read back to the owner; their own words identify the job instead.
+export function interruptedNotice(request?:string):string{
+ const asked=request?.replace(/\s+/g,' ').trim().slice(0,120);
+ return `a restart interrupted ${asked?`what you asked for ("${asked}")`:'a task'} before it finished. some steps may already have run. tell me if you want me to start it again.`;
 }

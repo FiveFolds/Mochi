@@ -11,10 +11,12 @@ export interface Reminder {id:number;transport:string;chat:string;owner:string;t
 /** Thrown by a task delivery that could not start yet (busy workers, destination not ready): retry later, never drop. */
 export class DeferDelivery extends Error {constructor(readonly delayMs=300000){super('Delivery deferred');this.name='DeferDelivery';}}
 const maxDeferrals=6;
-export const uncertainTaskNotice=(task:string)=>`a scheduled follow-up may not have run: "${task.replace(/\s+/g,' ').trim().slice(0,160)}". tell me if you want it run.`;
+// Follow-up text is worker instructions, never read back to the owner; the scheduled time identifies it.
+const scheduledAgo=(due:number)=>{const minutes=Math.max(0,Math.round((Date.now()-due)/60000));return minutes<2?'just now':minutes<120?`${minutes} minutes ago`:`${Math.round(minutes/60)} hours ago`;};
+export const uncertainTaskNotice=(due:number)=>`a scheduled check-back (due ${scheduledAgo(due)}) may not have run. tell me if you want it run.`;
 // The task is worker instructions (commands, aliases, job ids), not something to read back to the owner.
 export const followupStartNotice=(_task:string)=>`checking back on that now. I'll report when it's done.`;
-export const failedTaskNotice=(task:string)=>`a scheduled follow-up couldn't start after several tries: "${task.replace(/\s+/g,' ').trim().slice(0,160)}". tell me if you want it run.`;
+export const failedTaskNotice=(due:number)=>`a scheduled check-back (due ${scheduledAgo(due)}) couldn't start after several tries. tell me if you want it run.`;
 interface Bucket {_id:string;ns:string;chat:string;items:Reminder[];}
 // At most 100 pending and the 100 highest-ID non-pending records per chat are retained.
 // Terminal audit retention follows scheduling order, not completion time; legacy backups are untouched.
@@ -54,7 +56,7 @@ export class Reminders {
     const match={id:item.id,state:item.state,...(item.state==='sending'?{claim:item.claim,leaseUntil:item.leaseUntil}:{})};
     if(!authorized(item)){await repo.transition(bucket,match,{state:'revoked'});continue;}
     // A task whose lease lapsed mid-start may already have started a worker: report, never run it twice.
-    if(item.kind==='task'&&item.state==='sending'){if(await repo.transition(bucket,match,{state:'uncertain'},true))await deliver({...item,kind:undefined,text:uncertainTaskNotice(item.text)}).catch(()=>{});continue;}
+    if(item.kind==='task'&&item.state==='sending'){if(await repo.transition(bucket,match,{state:'uncertain'},true))await deliver({...item,kind:undefined,text:uncertainTaskNotice(item.due)}).catch(()=>{});continue;}
     const claim=randomUUID();if(!await repo.transition(bucket,match,{state:'sending',claim,leaseUntil:now+120000}))continue;
     const owned={id:item.id,state:'sending',claim};
     try{
@@ -65,7 +67,7 @@ export class Reminders {
     }catch(error){
      if(error instanceof DeferDelivery&&item.kind==='task'){
       const attempts=(item.attempts??0)+1;
-      if(attempts>maxDeferrals){await repo.transition(bucket,owned,{state:'failed'},true);await deliver({...item,kind:undefined,text:failedTaskNotice(item.text)}).catch(()=>{});}
+      if(attempts>maxDeferrals){await repo.transition(bucket,owned,{state:'failed'},true);await deliver({...item,kind:undefined,text:failedTaskNotice(item.due)}).catch(()=>{});}
       else await repo.transition(bucket,owned,{state:'pending',due:Date.now()+error.delayMs,attempts},true);
       continue;
      }

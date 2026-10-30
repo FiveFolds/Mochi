@@ -35,8 +35,10 @@ test('finished jobs leave the ledger; jobs aborted by shutdown stay for the next
  assert.ok(added.includes(b.id));assert.ok(!removed.includes(b.id),'interrupted by shutdown, kept for the next boot');
 });
 
-test('interruption notice quotes a bounded task and never offers an automatic replay',()=>{
- const text=interruptedNotice('install htop\n and report   the version');
- assert.match(text,/"install htop and report the version"/);assert.match(text,/tell me if you want me to start it again/);
- assert.ok(interruptedNotice('y'.repeat(900)).length<400);
+test('interruption notice quotes the owner request, never the worker task, and never offers an automatic replay',()=>{
+ // 2026-10-30 16:55 the notice read the worker instructions back ("the owner wants to know... ssh -F /work/.ssh/config mac").
+ const text=interruptedNotice('try doing\n ping   192.168.10.12?');
+ assert.equal(text,'a restart interrupted what you asked for ("try doing ping 192.168.10.12?") before it finished. some steps may already have run. tell me if you want me to start it again.');
+ assert.match(interruptedNotice(),/^a restart interrupted a task before it finished/,'entries written before this change carry no request');
+ assert.ok(interruptedNotice('y'.repeat(900)).length<300);
 });
