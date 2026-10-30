@@ -33,6 +33,7 @@ import { noteWorkerDelivery } from './worker-news.js';
 import { contextOwner } from './owner-context.js';
 import { sessions } from './sessions.js';
 import { guardVideoSources } from './video-url.js';
+import { condenseReport } from './report-style.js';
 import { errorType, logger } from './logger.js';
 import { chatKey, type IncomingMessage } from './types.js';
 
@@ -243,7 +244,8 @@ async function runWorkerUncached(job: WorkJob, signal: AbortSignal): Promise<str
   if (!body) return 'the worker finished without a written result.';
   // Only runs that finished on their own are checked; cut-off runs go to the continuation decision instead.
   const checked = await superviseResult(job, originalRequest, body, result, initial, round, signal);
-  return redactCredentials(withSources(checked.text, [...result.sources, ...checked.sources]));
+  const message = config.workerReportCondense ? await condenseReport(checked.text, originalRequest, { model: modelFor('chat'), signal }) : checked.text;
+  return redactCredentials(withSources(message, [...result.sources, ...checked.sources]));
   } finally { learning.finish(); }
 }
 

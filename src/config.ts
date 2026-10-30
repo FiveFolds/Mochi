@@ -128,6 +128,8 @@ export const config = {
   workerSupervisor: (process.env.WORKER_SUPERVISOR ?? 'on').trim().toLowerCase() !== 'off',
   workerSupervisorModel: process.env.WORKER_SUPERVISOR_MODEL?.trim() ?? '',
   workerAutoContinue: number('WORKER_AUTO_CONTINUE', 2, 0, 5),
+  /** Rewrite long or report-formatted worker results into a short chat message (WORKER_REPORT_CONDENSE=off disables). */
+  workerReportCondense: (process.env.WORKER_REPORT_CONDENSE ?? 'on').trim().toLowerCase() !== 'off',
   /** identify_song: Shazam recognition of clips and /work files (SONG_ID=off disables). */
   songId: (process.env.SONG_ID ?? 'on').trim().toLowerCase() !== 'off',
   workerTimeoutMs: number('WORKER_TIMEOUT_MS', 600000, 1000, 1800000),

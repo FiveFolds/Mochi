@@ -20,7 +20,7 @@ test('a fired follow-up starts its worker, then tells the owner it has begun, an
   const sent:string[]=[],remembered:string[]=[];let mintedText='';
   await fireFollowup(item,{scheduledOwnerMessage:(_c,_o,text,id)=>{mintedText=text;return minted(text,id);},send:async(_c,text)=>{sent.push(text);}},async text=>{remembered.push(text);});
   assert.match(mintedText,/^\[Scheduled follow-up #7 from earlier in this chat; not a new owner message\]/);
-  assert.equal(sent.length,1);assert.match(sent[0]!,/^starting the scheduled check now: "Check free space on the anime volume/);assert.match(sent[0]!,/report back when it's done/);
+  assert.equal(sent.length,1);assert.equal(sent[0],"checking back on that now. I'll report when it's done.",'the notice never reads the worker task back');
   assert.deepEqual(remembered,sent);
   // A failed heads-up never turns a started worker into a failed start.
   await fireFollowup({...item,id:8},{scheduledOwnerMessage:(_c,_o,text,id)=>minted(text,id),send:async()=>{throw new Error('send failed');}});
