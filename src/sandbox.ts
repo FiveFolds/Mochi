@@ -83,6 +83,16 @@ export function sandboxOptions(userId: string, settings: Settings, workspace: st
   };
 }
 
+/**
+ * macOS home folders are case-insensitive: /Users/x/projects/mochi and /Users/x/Projects/Mochi are one
+ * folder, but Docker records whichever spelling compose was started from. A plain string compare then
+ * refused the owner's existing box ("image, policy or namespace mismatch") after core was started via
+ * the lowercase path (2026-10-28). Other hosts keep the exact comparison.
+ */
+export function sameHostPath(a: string | undefined, b: string): boolean {
+  if (a === b) return true;
+  return typeof a === 'string' && a.startsWith('/Users/') && b.startsWith('/Users/') && a.toLowerCase() === b.toLowerCase();
+}
 /** How long a full box check vouches for inspect-only desktop resolution. */
 const DESKTOP_VERIFIED_MS = 30000;
 export class SandboxManager {
@@ -193,7 +203,7 @@ export class SandboxManager {
       try {
         const info = await existing.inspect();
         if (info.Config.Labels?.['kamakura.sandbox'] !== this.settings.instance || info.Config.Labels?.['kamakura.owner'] !== userId) throw new Error('Sandbox name collision');
-        if (info.Image === image.Id && accepted.has(info.Config.Labels?.['kamakura.config'] ?? '') && info.HostConfig.NetworkMode === `container:${guardId}` && info.Mounts?.some(m => m.Type === 'bind' && m.Source === workspace && m.Destination === '/work')) {
+        if (info.Image === image.Id && accepted.has(info.Config.Labels?.['kamakura.config'] ?? '') && info.HostConfig.NetworkMode === `container:${guardId}` && info.Mounts?.some(m => m.Type === 'bind' && sameHostPath(m.Source, workspace) && m.Destination === '/work')) {
           if (info.State.Paused) {
             await existing.unpause();
             info.State.Paused = false; info.State.Running = true;
