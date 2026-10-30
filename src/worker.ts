@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {webSearchTools,webToolNames} from './web-tools.js';
 import {sandboxes} from './sandbox.js';
 import {cacheIncoming} from './cost-cache.js';
@@ -24,6 +25,7 @@ import { JobLedger, type LedgerEntry } from './job-ledger.js';
 import { ActivityLog, type ActivityEntry } from './activity-log.js';
 import { reminders } from './reminder-store.js';
 import { DeferDelivery, followupStartNotice, type Reminder } from './reminders.js';
+import { MAX_ROUTINES, MIN_INTERVAL_MINUTES, WEEKDAYS, describeRoutine, nextRun, parseAt, routineTask, type Routine } from './routines.js';
 import type { Transport } from './types.js';
 import type { ModelMessage, StepResult, ToolSet } from 'ai';
 import { collectEvidence, decideContinuation, reviewReport, type Review } from './supervisor.js';
@@ -306,7 +308,7 @@ export function followupTool(incoming: IncomingMessage, depth: number): ToolSet 
       if (!canWork(incoming)) throw new Error('Follow-ups require an authenticated authorized owner and chat');
       if (depth > MAX_FOLLOWUP_DEPTH) throw new Error('Follow-up chain limit reached; report the current state to the owner instead');
       const owner = incoming.senderId!;
-      const pending = (await reminders.list(incoming.chatId, owner)).filter(r => r.kind === 'task').length;
+      const pending = (await reminders.list(incoming.chatId, owner)).filter(r => r.kind === 'task' && !r.routine).length;
       if (pending >= MAX_PENDING_FOLLOWUPS) throw new Error(`This owner already has ${pending} follow-ups pending`);
       const due = Date.now() + delay_minutes * 60000;
       const id = await reminders.schedule(incoming.transport, incoming.chatId, owner, task, due, { kind: 'task', depth, tier });
@@ -314,27 +316,94 @@ export function followupTool(incoming: IncomingMessage, depth: number): ToolSet 
     },
   }) };
 }
+/** Owner-requested recurring tasks and watches, for the chat (never created by workers on their own). */
+export function routineTools(incoming: IncomingMessage): ToolSet {
+  if (!['telegram', 'discord'].includes(incoming.transport) || isDiscordVoiceDM(incoming) || internalVoiceOwner(incoming) || !canWork(incoming)) return {};
+  const owner = incoming.senderId!;
+  const check = () => { if (!canWork(incoming)) throw new Error('Routines require an authenticated authorized owner and chat'); };
+  return {
+    schedule_routine: tool({
+      description: `Set up a recurring background task the owner asked for, run by a worker on a schedule in the owner's timezone and reported here. Use it for "every morning/day/week/N hours ..." requests, and with notify only_when_needed for watches ("keep an eye on X", "tell me when/if X"): those runs stay silent unless something needs the owner. Use stop_after_first_report for one-time events ("tell me when the download finishes"). Write task as a self-contained instruction for the worker (what to check, where, what counts as worth reporting). label is a short owner-facing name, e.g. "morning download check". At most ${MAX_ROUTINES} per owner; intervals are at least ${MIN_INTERVAL_MINUTES} minutes, and each run is a worker run, so prefer hourly or daily unless the owner wants faster. Only when the owner asked for it.`,
+      inputSchema: z.object({
+        task: z.string().trim().min(1).max(1000),
+        label: z.string().trim().min(1).max(60),
+        every: z.enum(['daily', 'weekly', 'interval']),
+        at: z.string().trim().regex(/^([01]?\d|2[0-3]):[0-5]\d$/).optional().describe('HH:MM in the owner timezone, for daily and weekly.'),
+        weekday: z.enum(WEEKDAYS).optional().describe('For weekly.'),
+        minutes: z.number().int().min(MIN_INTERVAL_MINUTES).max(10080).optional().describe('For interval.'),
+        notify: z.enum(['always', 'only_when_needed']).default('always'),
+        stop_after_first_report: z.boolean().default(false),
+        tier: z.enum(['quick', 'deep']).default('quick'),
+      }),
+      execute: async ({ task, label, every, at, weekday, minutes, notify, stop_after_first_report, tier }) => {
+        check();
+        if (every !== 'interval' && !parseAt(at)) throw new Error('daily and weekly routines need at, e.g. "09:00"');
+        if (every === 'weekly' && !weekday) throw new Error('weekly routines need a weekday');
+        if (every === 'interval' && !minutes) throw new Error('interval routines need minutes');
+        const keys = new Set((await routineRuns(incoming.chatId, owner)).map(r => r.routine!.key));
+        if (keys.size >= MAX_ROUTINES) throw new Error(`This owner already has ${keys.size} routines; cancel one first`);
+        const routine: Routine = { key: randomUUID(), label, every, ...(at ? { at } : {}), ...(weekday ? { weekday: WEEKDAYS.indexOf(weekday) } : {}), ...(minutes ? { minutes } : {}), tz: ownerTimeZone(owner, config.time), quiet: notify === 'only_when_needed', once: stop_after_first_report };
+        const due = nextRun(routine, Date.now());
+        await reminders.schedule(incoming.transport, incoming.chatId, owner, task, due, { kind: 'task', depth: 1, tier, routine });
+        return { routine: routine.key, label, schedule: describeRoutine(routine), firstRun: messageTimestamp(due, routine.tz) };
+      },
+    }),
+    list_routines: tool({
+      description: 'List the owner\'s routines in this chat: id, label, schedule, next run, and whether they stay silent unless needed.',
+      inputSchema: z.object({}),
+      execute: async () => { check(); return { routines: (await routineRuns(incoming.chatId, owner)).map(r => ({ id: r.routine!.key, label: r.routine!.label, schedule: describeRoutine(r.routine!), nextRun: messageTimestamp(r.due, r.routine!.tz) })) }; },
+    }),
+    cancel_routine: tool({
+      description: 'Stop one of the owner\'s routines by the id from list_routines. Only when the owner asks.',
+      inputSchema: z.object({ id: z.string().uuid() }),
+      execute: async ({ id }) => {
+        check();
+        const runs = await routineRuns(incoming.chatId, owner, id);
+        for (const run of runs) await reminders.cancel(incoming.chatId, owner, run.id);
+        return { cancelled: runs.length > 0 };
+      },
+    }),
+  };
+}
 /** Fire a due follow-up: start its worker under an adapter-minted owner message, then tell the owner it has begun. */
-export async function fireFollowup(item: Pick<Reminder, 'id' | 'chat' | 'owner' | 'text' | 'depth' | 'tier'>, transport: Pick<Transport, 'send' | 'scheduledOwnerMessage'>, remember?: (text: string) => Promise<void>): Promise<void> {
-  const message = transport.scheduledOwnerMessage?.(item.chat, item.owner, `[Scheduled follow-up #${item.id} from earlier in this chat; not a new owner message]\n${item.text}`, 'followup:' + item.id);
+export async function fireFollowup(item: Pick<Reminder, 'id' | 'chat' | 'owner' | 'text' | 'depth' | 'tier'> & Partial<Pick<Reminder, 'transport' | 'routine' | 'due'>>, transport: Pick<Transport, 'send' | 'scheduledOwnerMessage'>, remember?: (text: string) => Promise<void>): Promise<void> {
+  const message = transport.scheduledOwnerMessage?.(item.chat, item.owner, `[Scheduled ${item.routine ? 'routine' : 'follow-up'} #${item.id} from earlier in this chat; not a new owner message]\n${item.text}`, 'followup:' + item.id);
   if (!message) throw new DeferDelivery();
+  if (item.routine) { await fireRoutine({ ...item, routine: item.routine, transport: item.transport ?? message.transport }, message); return; }
   startFollowup(message, item.text, item.depth ?? 1, item.tier ?? 'quick');
   // The worker owns the task now: a failed heads-up must never make the scheduler think the start failed.
   const notice = followupStartNotice(item.text);
   try { await transport.send(item.chat, notice); await remember?.(notice); }
   catch (error) { logger.warn({ err: errorType(error) }, 'Follow-up start notice unavailable'); }
 }
+/** Pending reminders that belong to one routine (each run is its own reminder, tied by routine.key). */
+async function routineRuns(chat: string, owner: string, key?: string): Promise<Reminder[]> {
+  return (await reminders.list(chat, owner)).filter(r => r.kind === 'task' && r.routine && (key === undefined || r.routine.key === key));
+}
+/**
+ * A routine run: the worker starts first (busy workers defer the whole run), then the next run is
+ * booked, so a deferred or crashed start never leaves two copies. No start notice: the result is the
+ * message, and a quiet routine with nothing to say sends nothing at all.
+ */
+async function fireRoutine(item: Pick<Reminder, 'id' | 'chat' | 'owner' | 'text' | 'tier' | 'transport'> & { due?: number; routine: Routine }, message: IncomingMessage): Promise<void> {
+  const { routine } = item;
+  const onReported = routine.once ? async () => { for (const run of await routineRuns(item.chat, item.owner, routine.key)) await reminders.cancel(item.chat, item.owner, run.id); } : undefined;
+  startFollowup(message, routineTask(item.text, routine), 1, item.tier ?? 'quick', { quiet: routine.quiet, onReported });
+  try { await reminders.schedule(item.transport, item.chat, item.owner, item.text, nextRun(routine, Math.max(Date.now(), item.due ?? 0)), { kind: 'task', depth: 1, tier: item.tier ?? 'quick', routine }); }
+  catch (error) { logger.warn({ event: 'routine_reschedule_failed', err: errorType(error) }, 'Routine next run could not be booked'); }
+}
+
 /** Fire a due follow-up as a worker. DeferDelivery when workers are busy, so the scheduler retries instead of dropping it. */
-export function startFollowup(message: IncomingMessage, task: string, depth: number, tier: 'quick' | 'deep' = 'quick'): void {
+export function startFollowup(message: IncomingMessage, task: string, depth: number, tier: 'quick' | 'deep' = 'quick', options: { quiet?: boolean; onReported?: () => unknown } = {}): void {
   if (!jobs) throw new DeferDelivery();
-  try { jobs.start(message, task, { depth, tier }); }
+  try { jobs.start(message, task, { depth, tier, ...options }); }
   catch (error) { if (/busy|already have|shutting down/i.test((error as Error).message)) throw new DeferDelivery(); throw error; }
 }
 const STATUS_CHECKS_PER_REPLY = 2;
 export function workerTool(incoming: IncomingMessage) {
   if (isDiscordVoiceDM(incoming) || internalVoiceOwner(incoming) || !jobs || !canWork(incoming)) return {} as Record<string, never>;
   let statusChecks = 0;
-  return { ...followupTool(incoming, 1), start_worker: tool({
+  return { ...followupTool(incoming, 1), ...routineTools(incoming), start_worker: tool({
     description: 'Hand off any sandbox, desktop, computer or in-depth research task this user asks you to do. Returns immediately with a job ID; the worker messages this chat with progress and always with its result or failure. Several jobs may run at once. Do not delegate ambient conversation or risky actions lacking user approval. Supply a short, literal, self-contained task without credentials: the goal, the details from the chat it needs, and what to report back. Never add steps, checks or deliverables the owner did not ask for. The worker has sandbox tools and optionally web search but cannot create other workers.',
     inputSchema: z.object({ task: z.string().trim().min(1).max(8000), reply: z.string().trim().min(1).max(600).optional().describe('Your short note to the owner that the work is underway, in your usual voice. It is sent as soon as the worker starts and ends your turn, so do not also call send_message for it.'), tier: z.enum(['quick', 'deep']).default('quick').describe('quick: fast and cheap, for well-defined work (convert or send a file, check or install something, a known sequence of commands). deep: slower and stronger, for research, debugging, unfamiliar websites, clicking through apps on a paired computer, multi-stage builds, or anything a quick worker already failed at.') }),
     execute: async ({ task, tier }) => jobs!.start(incoming, task, { tier }),

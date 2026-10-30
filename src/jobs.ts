@@ -2,12 +2,17 @@ import {copyDiscordDM} from './discord-dm-context.js';
 import {ProviderConfigError} from './provider-settings.js';
 import { randomUUID } from 'node:crypto';
 import { logger, errorType } from './logger.js';
+import { isQuietReply } from './routines.js';
 import { redactCredentials } from './credentials.js';
 import type { IncomingMessage } from './types.js';
 import type { ActivityEntry, ActivityOutcome } from './activity-log.js';
 
 export interface WorkJob {
   id: string; task: string; incoming: IncomingMessage;
+  /** A quiet routine run: a QUIET_REPLY result is recorded, not delivered. */
+  quiet?: boolean;
+  /** Called once after a real result was delivered (one-time watches end themselves here). */
+  onReported?: () => unknown;
   /** Follow-up chain depth: 0 for owner-requested work, n for the nth scheduled follow-up. */
   depth?: number;
   /** quick: fast cheaper model for well-defined work; deep: the strongest worker model. */
@@ -63,7 +68,7 @@ export class BackgroundJobs {
 
   private ownerJobs(owner: string): ActiveJob[] { return [...this.active.values()].filter(entry => entry.owner === owner); }
 
-  start(incoming: IncomingMessage, task: string, options: { depth?: number; tier?: 'quick' | 'deep'; continuation?: number } = {}): { id: string; status: 'started'; tier: 'quick' | 'deep' } {
+  start(incoming: IncomingMessage, task: string, options: { depth?: number; tier?: 'quick' | 'deep'; continuation?: number; quiet?: boolean; onReported?: () => unknown } = {}): { id: string; status: 'started'; tier: 'quick' | 'deep' } {
     if (this.stopped) throw new Error('Workers are shutting down');
     if (!this.authorize(incoming)) throw new Error('Background work requires an authenticated authorized owner and chat');
     if (!task.trim() || task.length > 8000) throw new Error('Worker task must be 1-8000 characters');
@@ -73,7 +78,7 @@ export class BackgroundJobs {
     if (running >= perOwner) throw new Error(perOwner === 1 ? 'You already have a worker running' : `You already have ${running} workers running; wait for one or cancel one first`);
     if (this.active.size >= this.settings.concurrency) throw new Error('Workers are busy, try again later');
     // Copy trusted routing fields. The model never chooses another owner/chat.
-    const job: WorkJob = { id: randomUUID(), task, incoming: copyDiscordDM(incoming,{ ...incoming, media: undefined }), depth: options.depth ?? 0, tier: options.tier ?? 'deep', continuation: options.continuation ?? 0 };
+    const job: WorkJob = { id: randomUUID(), task, incoming: copyDiscordDM(incoming,{ ...incoming, media: undefined }), depth: options.depth ?? 0, tier: options.tier ?? 'deep', continuation: options.continuation ?? 0, ...(options.quiet ? { quiet: true } : {}), ...(options.onReported ? { onReported: options.onReported } : {}) };
     const controller = new AbortController();
     const entry: ActiveJob = { id: job.id, owner, task: task.trim(), tier: job.tier!, incoming: job.incoming, inbox: [], sent: 0, notes: [], held: [], toolsUsed: new Set(), errors: [], startedAt: Date.now(), steps: 0, recentTools: [], controller, done: Promise.resolve() };
     this.active.set(job.id, entry);
@@ -150,9 +155,15 @@ export class BackgroundJobs {
         const plan = await this.settings.recover(job, { steps: entry.steps, minutes: Math.max(1, Math.round((Date.now() - entry.startedAt) / 60000)), notes: [...entry.notes], tools: [...entry.toolsUsed], errors: [...entry.errors], report: text }).catch(() => undefined);
         if (plan?.continue && !entry.cancelled && !this.stopped) { next = { task: plan.task, tier: plan.tier }; text = plan.note; }
       }
+      // A quiet routine with nothing to say stays silent; every other result reaches the owner.
+      const silent = job.quiet === true && outcome === 'done' && !next && isQuietReply(text);
+      if (silent) outcome = 'quiet';
       try {
-        // Every transport gets the result or failure; a finished worker is never silent.
-        if (!this.stopped && this.authorize(job.incoming)) await this.deliver(job, text.slice(0, 12000));
+        // Every transport gets the result or failure; a finished worker is never silent unless it is a quiet routine.
+        if (!silent && !this.stopped && this.authorize(job.incoming)) {
+          await this.deliver(job, text.slice(0, 12000));
+          if (outcome === 'done' && !next) { try { await job.onReported?.(); } catch (error) { logger.warn({ event: 'routine_end_failed', err: errorType(error) }, 'Could not end a one-time routine'); } }
+        }
       } catch (error) { this.reportDeliveryFailure(error); }
       // A shutdown abort leaves the ledger entry so the next boot reports the interruption.
       finally {

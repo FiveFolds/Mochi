@@ -1,0 +1,84 @@
+// Recurring owner tasks ("every morning check my downloads") and opt-in watches ("tell me when the
+// download finishes"). A routine is a scheduled follow-up that books its next run when it fires, so
+// the reminder store's at-most-once firing applies to every occurrence.
+
+export type RoutineEvery = 'daily' | 'weekly' | 'interval';
+export interface Routine {
+  /** Stable across occurrences: each run is a new reminder, the key ties them together. */
+  key: string;
+  label: string;
+  every: RoutineEvery;
+  /** HH:MM in tz, for daily and weekly. */
+  at?: string;
+  /** 0 = Sunday ... 6 = Saturday, for weekly. */
+  weekday?: number;
+  /** For interval. */
+  minutes?: number;
+  tz: string;
+  /** Only message the owner when something needs their attention. */
+  quiet: boolean;
+  /** End the routine after its first report (a one-time watch). */
+  once: boolean;
+}
+
+export const MAX_ROUTINES = 10;
+export const MIN_INTERVAL_MINUTES = 15;
+export const QUIET_REPLY = 'NOTHING_TO_REPORT';
+export const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const;
+
+function zoned(epoch: number, tz: string) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', weekday: 'short' })
+    .formatToParts(epoch).map(p => [p.type, p.value]));
+  return { y: Number(parts.year), m: Number(parts.month), d: Number(parts.day), h: Number(parts.hour), mi: Number(parts.minute), s: Number(parts.second), weekday: WEEKDAYS.indexOf(String(parts.weekday).toLowerCase().slice(0, 3) as typeof WEEKDAYS[number]) };
+}
+
+/** Epoch for a wall-clock time in tz; re-checks the offset so DST changes land on the right hour. */
+export function wallClock(y: number, m: number, d: number, h: number, mi: number, tz: string): number {
+  let guess = Date.UTC(y, m - 1, d, h, mi);
+  for (let i = 0; i < 2; i++) {
+    const z = zoned(guess, tz);
+    const shown = Date.UTC(z.y, z.m - 1, z.d, z.h, z.mi, z.s);
+    guess += Date.UTC(y, m - 1, d, h, mi) - shown;
+  }
+  return guess;
+}
+
+export function parseAt(at: string | undefined): { h: number; mi: number } | undefined {
+  const match = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(at?.trim() ?? '');
+  return match ? { h: Number(match[1]), mi: Number(match[2]) } : undefined;
+}
+
+/** The next run strictly after `after` (at least a minute later, so a run never books itself again). */
+export function nextRun(routine: Routine, after: number): number {
+  if (routine.every === 'interval') return after + Math.max(MIN_INTERVAL_MINUTES, routine.minutes ?? 60) * 60000;
+  const at = parseAt(routine.at);
+  if (!at) throw new Error('A daily or weekly routine needs a time like 09:00');
+  const today = zoned(after, routine.tz);
+  for (let k = 0; k <= 8; k++) {
+    const day = new Date(Date.UTC(today.y, today.m - 1, today.d + k));
+    const candidate = wallClock(day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate(), at.h, at.mi, routine.tz);
+    if (candidate <= after + 60000) continue;
+    if (routine.every === 'weekly' && zoned(candidate, routine.tz).weekday !== routine.weekday) continue;
+    return candidate;
+  }
+  throw new Error('Could not find the next run for this routine');
+}
+
+export function describeRoutine(routine: Routine): string {
+  const when = routine.every === 'interval' ? `every ${routine.minutes} minutes`
+    : routine.every === 'daily' ? `every day at ${routine.at}`
+    : `every ${['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][routine.weekday ?? 0]} at ${routine.at}`;
+  return `${when} (${routine.tz})${routine.quiet ? ', only messages you when something needs attention' : ''}${routine.once ? ', ends after its first report' : ''}`;
+}
+
+/** The worker's task for one run: the routine's task plus how to stay silent when there is nothing to say. */
+export function routineTask(task: string, routine: Routine): string {
+  const header = `Scheduled routine "${routine.label}" (${describeRoutine(routine)}). Do the task below as one complete run and report the result to the owner.`;
+  const quiet = routine.quiet ? `\nThe owner asked to hear from this routine only when something needs their attention. If nothing does right now, your whole final reply must be exactly ${QUIET_REPLY} and nothing else; it is not shown to the owner.` : '';
+  return `${header}${quiet}\n\nTask:\n${task}`;
+}
+
+/** A quiet routine's "nothing to say" reply, tolerating stray punctuation or a short trailing remark. */
+export function isQuietReply(text: string): boolean {
+  return new RegExp(`^\\W*${QUIET_REPLY}\\W*$`).test(text.trim().split('\n')[0] ?? '') && text.trim().length < QUIET_REPLY.length + 80;
+}

@@ -1,3 +1,4 @@
+import type {Routine} from './routines.js';
 import {reminderRepository} from './reminder-storage.js';
 import {storageBackend,sqlite} from './sqlite.js';
 import {randomUUID} from 'node:crypto';
@@ -7,7 +8,7 @@ import { existsSync, lstatSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { errorType, logger } from './logger.js';
 import { collection,hash,namespace,migrate,nextSequence } from './mongo.js';
-export interface Reminder {id:number;transport:string;chat:string;owner:string;text:string;due:number;state:string;leaseUntil?:number;claim?:string;kind?:'task';depth?:number;attempts?:number;tier?:'quick'|'deep';}
+export interface Reminder {id:number;transport:string;chat:string;owner:string;text:string;due:number;state:string;leaseUntil?:number;claim?:string;kind?:'task';depth?:number;attempts?:number;tier?:'quick'|'deep';routine?:Routine;}
 /** Thrown by a task delivery that could not start yet (busy workers, destination not ready): retry later, never drop. */
 export class DeferDelivery extends Error {constructor(readonly delayMs=300000){super('Delivery deferred');this.name='DeferDelivery';}}
 const maxDeferrals=6;
@@ -37,10 +38,10 @@ export class Reminders {
   for(const row of rows){preventCredentialStorage(row.text);if(!Number.isSafeInteger(row.id)||!Number.isFinite(row.due))throw new Error('Invalid legacy reminder');maximum=Math.max(maximum,row.id);const _id=`${this.ns}:${hash(row.chat)}`;await coll.updateOne({_id},{$setOnInsert:{ns:this.ns,chat:row.chat,items:[]}},{upsert:true});await coll.updateOne({_id,'items.id':{$ne:row.id}},{$push:{items:row}});await coll.updateOne({_id},retention);}
   await(await collection<{_id:string;value:number}>('counters')).updateOne({_id:`${this.ns}:reminders`},{$max:{value:maximum}},{upsert:true});
  });}
- async schedule(transport:string,chat:string,owner:string,text:string,due:number,options:{kind?:'task';depth?:number;tier?:'quick'|'deep'}={}):Promise<number>{
+ async schedule(transport:string,chat:string,owner:string,text:string,due:number,options:{kind?:'task';depth?:number;tier?:'quick'|'deep';routine?:Routine}={}):Promise<number>{
   if(!Number.isSafeInteger(due)||due<Date.now()+1000||due>Date.now()+366*86400000)throw new Error('Due time must be within the next year');if(!text.trim()||text.length>1200)throw new Error('Reminder must be 1-1200 characters');preventCredentialStorage(text);await this.ready();
   await this.repository.initialize(this.ns,chat);const id=await this.repository.next(this.ns);
-  await this.repository.schedule(this.ns,chat,{id,transport,chat,owner,text,due,state:'pending',...(options.kind==='task'?{kind:'task' as const,depth:options.depth??1,tier:options.tier??'quick'}:{})});return id;
+  await this.repository.schedule(this.ns,chat,{id,transport,chat,owner,text,due,state:'pending',...(options.kind==='task'?{kind:'task' as const,depth:options.depth??1,tier:options.tier??'quick',...(options.routine?{routine:options.routine}:{})}:{})});return id;
  }
  async list(chat:string,owner:string):Promise<Reminder[]>{await this.ready();return (await this.repository.list(this.ns,chat)).filter(r=>r.owner===owner&&(r.state==='pending'||r.state==='sending')).sort((a,b)=>a.due-b.due);}
  async cancel(chat:string,owner:string,id:number):Promise<boolean>{
