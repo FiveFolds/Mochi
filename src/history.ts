@@ -103,5 +103,7 @@ export class HistoryStore {
   const context=[...contextRows.values()].sort((a,b)=>a.at-b.at||a.sequence-b.sequence).map(row=>({...timestamp(row),matched:hitIds.has(row._id)}));
   return {messages:shared?boundedOwnerMessages(selected.map(timestamp)):selected.map(timestamp),context:shared?boundedOwnerMessages(context):context,matched,retrieval,semanticCoverage,degraded:false,missingAnchor,earliestAvailable:earliest?.at??null,latestAvailable:latest?.at??null,coverage:'Retained messages only. Legacy recent-window caps may have discarded older messages. Earliest available is not proof of first-ever. Text is exact except credential redaction; never infer missing messages.'};
  }
+ /** The owner's own verified messages across their chats since `from`, oldest first; for the owner profile only. */
+ async ownerMessages(owner:string,from:number,limit=600):Promise<{text:string;at:number;chat:string}[]>{await this.ready();return (await this.repository.select({ns:this.ns,owner,role:'user',verified:true,from},'newest',limit)).reverse().map(r=>({text:redactCredentials(r.text),at:r.at,chat:r.chat}));}
  async search(key:string,owner:string,query:string,limit=8):Promise<StoredMessage[]>{return (await this.lookup(key,owner,{query,limit})).messages;}
 }

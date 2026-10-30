@@ -25,6 +25,7 @@ import {errorType,logger} from './logger.js';
 import {chatKey,type Transport} from './types.js';
 import {sandboxes} from './sandbox.js';
 import {startWorkers,stopWorkers,takeInterruptedJobs,activityLog,fireFollowup} from './worker.js';
+import {startProfiler} from './owner-profile.js';
 import {interruptedNotice} from './job-ledger.js';
 import {ReplyBatches} from './batching.js';
 import {replyFailureGate,failureNotice} from './reply-failure.js';
@@ -101,8 +102,9 @@ reminders.start(async item=>{if(!reminderAuthorized(item))throw new Error('Remin
  if(item.kind==='task'){await fireFollowup(item,transport,text=>history.add(`${item.transport}:${item.chat}`,{role:'assistant',senderId:item.owner,text,at:Date.now()}));return;}
  await transport.send(item.chat,item.text);try{await history.add(`${item.transport}:${item.chat}`,{role:'assistant',senderId:item.owner,text:item.text,at:Date.now()});}catch(error){logger.error({err:errorType(error),reminderId:item.id},'Reminder sent; history persistence unavailable');}},reminderAuthorized);
 // Durable, authorized, retried delivery; Discord waits for the sidecar to restore the owner DM.
+const stopProfiler=startProfiler({messages:(owner,from)=>history.ownerMessages(owner,from),work:owner=>activityLog.forOwner(owner)});
 for(const job of interrupted){try{if(reminderAuthorized(job))await reminders.schedule(job.transport,job.chat,job.owner,interruptedNotice(job.request),Date.now()+30000);}catch(error){logger.warn({err:errorType(error)},'Interrupted task notice unavailable');}}
-const shutdown=async(code=0)=>{rmSync('/tmp/kamakura-ready',{force:true});clearInterval(storageRetry);await stopDiscordVoice();dangerousConfirmations.close();batches.stop();stopWorkers();stopLearning();await pluginHooks.shutdown();reminders.stop();sandboxes.stop();desktopAccess?.close();groundingPages?.close();await stopLocalDevices();for(const transport of transports.values())await transport.stop().catch(()=>undefined);await reminders.close();await closeStorage();process.exit(code);};
+const shutdown=async(code=0)=>{rmSync('/tmp/kamakura-ready',{force:true});clearInterval(storageRetry);await stopDiscordVoice();dangerousConfirmations.close();batches.stop();stopWorkers();stopLearning();stopProfiler();await pluginHooks.shutdown();reminders.stop();sandboxes.stop();desktopAccess?.close();groundingPages?.close();await stopLocalDevices();for(const transport of transports.values())await transport.stop().catch(()=>undefined);await reminders.close();await closeStorage();process.exit(code);};
 process.once('SIGINT',()=>void shutdown());process.once('SIGTERM',()=>void shutdown());logger.info({transports:[...transports.keys()],model:config.model,voiceEnabled},config.botName + ' awake');
 
 // Readiness is set only after existing startup gates, without provider probes.

@@ -98,6 +98,11 @@ export const config = {
     enabled: flag('ENABLE_PLUGINS', false),
     names: list('ENABLED_PLUGINS'),
   },
+  profile: {
+    enabled: flag('OWNER_PROFILE', true),
+    initiative: flag('OWNER_PROFILE_INITIATIVE', true),
+    model: process.env.OWNER_PROFILE_MODEL ?? '',
+  },
   claimCheck: {
     // One cheap model call per bubble: blocks an unsupported "I can't / no status / unavailable" claim
     // and makes the model check its tools before delivering. Fails open.

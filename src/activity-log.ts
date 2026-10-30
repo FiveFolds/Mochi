@@ -24,6 +24,7 @@ export class ActivityLog {
    this.write(all.filter(e=>!drop.has(e.id)).slice(-TOTAL));
   }catch(error){logger.warn({err:errorType(error)},'Activity log unavailable');}
  }
+ forOwner(owner:string):ActivityEntry[]{return this.read().filter(e=>e.owner===owner).sort((a,b)=>a.startedAt-b.startedAt);}
  recent(owner:string,transport:string,chat:string,limit=10):ActivityEntry[]{
   return this.read().filter(e=>e.owner===owner&&e.transport===transport&&e.chat===chat).sort((a,b)=>b.endedAt-a.endedAt).slice(0,Math.max(1,Math.min(limit,20)));
  }

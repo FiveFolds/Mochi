@@ -19,6 +19,10 @@ export interface Routine {
   quiet: boolean;
   /** End the routine after its first report (a one-time watch). */
   once: boolean;
+  /** Set up by her from the owner profile, not asked for; cancelling one tells her not to again. */
+  auto?: boolean;
+  /** No runs after this time (watches on unfinished work expire). */
+  until?: number;
 }
 
 export const MAX_ROUTINES = 10;
@@ -68,7 +72,7 @@ export function describeRoutine(routine: Routine): string {
   const when = routine.every === 'interval' ? `every ${routine.minutes} minutes`
     : routine.every === 'daily' ? `every day at ${routine.at}`
     : `every ${['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][routine.weekday ?? 0]} at ${routine.at}`;
-  return `${when} (${routine.tz})${routine.quiet ? ', only messages you when something needs attention' : ''}${routine.once ? ', ends after its first report' : ''}`;
+  return `${when} (${routine.tz})${routine.auto ? ', set up by you from a pattern you noticed' : ''}${routine.quiet ? ', only messages you when something needs attention' : ''}${routine.once ? ', ends after its first report' : ''}`;
 }
 
 /** The worker's task for one run: the routine's task plus how to stay silent when there is nothing to say. */
