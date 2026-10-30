@@ -32,6 +32,12 @@ func main() {
 // Server selection applies at pairing time. Existing tokens stay bound to the
 // stored origin, so changing an environment variable cannot redirect credentials.
 func serverArgs(args []string) ([]string, string, error) {
+	remaining, core, _, e := serverChoice(args)
+	return remaining, core, e
+}
+
+// serverChoice also reports whether the origin came from --server or KAMAKURA_SERVER rather than the default.
+func serverChoice(args []string) ([]string, string, bool, error) {
 	core := strings.TrimSpace(os.Getenv("KAMAKURA_SERVER"))
 	remaining := make([]string, 0, len(args))
 	for i := 0; i < len(args); i++ {
@@ -39,28 +45,49 @@ func serverArgs(args []string) ([]string, string, error) {
 		if arg == "--server" {
 			i++
 			if i == len(args) || strings.TrimSpace(args[i]) == "" || strings.HasPrefix(args[i], "--") {
-				return nil, "", errors.New("--server requires an HTTPS or WSS origin")
+				return nil, "", false, errors.New("--server requires an HTTPS or WSS origin")
 			}
 			core = args[i]
 		} else if strings.HasPrefix(arg, "--server=") {
 			core = strings.TrimPrefix(arg, "--server=")
 			if strings.TrimSpace(core) == "" {
-				return nil, "", errors.New("--server requires an HTTPS or WSS origin")
+				return nil, "", false, errors.New("--server requires an HTTPS or WSS origin")
 			}
 		} else {
 			remaining = append(remaining, arg)
 		}
 	}
+	explicit := core != ""
 	if core == "" {
 		core = "https://kamakura.kobosh.com"
 	}
 	if _, e := coreEndpoint(core, "/", false); e != nil {
-		return nil, "", e
+		return nil, "", false, e
 	}
-	return remaining, core, nil
+	return remaining, core, explicit, nil
 }
 
+const usageText = `kama connects this computer to your assistant so it can run commands here.
+
+Getting started (one time):
+  1. Send /pair in your owner DM and copy the code it gives you.
+  2. kama setup CODE [--server https://your-server] [--auto-resume]
+     Pairs, remembers the server, and starts kama now and at every login.
+
+Everyday:
+  kama status              Is it connected, and is it paused?
+  kama resume              Let the assistant run commands here.
+  kama pause               Stop new work and cancel what is running.
+  kama auto-resume on|off  Start resumed after login and restarts (off: always start paused).
+
+More:
+  kama start [--foreground] | stop | auth | install-driver | update [TAG] | version
+`
+
 func command(args []string) error {
+	if len(args) > 0 && args[0] == "setup" {
+		return setup(args[1:])
+	}
 	if len(args) > 0 && args[0] == "update" {
 		return cliUpdate(args[1:])
 	}
@@ -74,8 +101,9 @@ func command(args []string) error {
 	if e != nil {
 		return e
 	}
-	if len(args) == 0 {
-		return errors.New("usage kama [--server HTTPS_OR_WSS_ORIGIN] auth | start [--foreground] | pause | resume | stop | status | install-driver | update [TAG] | version")
+	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
+		fmt.Print(usageText)
+		return nil
 	}
 	switch args[0] {
 	case "auth":
@@ -120,7 +148,9 @@ func command(args []string) error {
 			return errors.New("connector already running")
 		}
 		runID := randomID()
-		if e := writeJSON("control.json", Control{RunID: runID, Paused: true}); e != nil {
+		foreground := len(args) > 1 && args[1] == "--foreground"
+		startPaused := startsPaused(c, foreground)
+		if e := writeJSON("control.json", Control{RunID: runID, Paused: startPaused}); e != nil {
 			return e
 		}
 		if len(args) > 1 && args[1] == "--foreground" {
@@ -147,7 +177,11 @@ func command(args []string) error {
 			time.Sleep(100 * time.Millisecond)
 			_ = readJSON("state.json", &s)
 			if s.RunID == runID && fresh(s) {
-				fmt.Println("Connector started paused. Use kama resume to allow approved core requests, kama pause to take over.")
+				if startPaused {
+					fmt.Println("Connector started paused. Use kama resume to allow approved core requests, kama pause to take over.")
+				} else {
+					fmt.Println("Connector started resumed (auto-resume is on). Use kama pause to take over.")
+				}
 				return nil
 			}
 		}
@@ -190,7 +224,31 @@ func command(args []string) error {
 			fmt.Println("Stopped")
 			return nil
 		}
-		fmt.Printf("Running, connected=%t, paused=%t\n", s.Connected, s.Paused)
+		var c Config
+		_ = readJSON("config.json", &c)
+		fmt.Printf("Running, connected=%t, paused=%t, auto-resume=%t\n", s.Connected, s.Paused, c.AutoResume)
+		if s.Paused {
+			fmt.Println("Paused: the assistant cannot run commands here. Run kama resume when you want it to.")
+		}
+		return nil
+	case "auto-resume":
+		if len(args) != 2 || (args[1] != "on" && args[1] != "off") {
+			return errors.New("usage: kama auto-resume on|off")
+		}
+		var c Config
+		if e := readJSON("config.json", &c); e != nil {
+			return errors.New("not paired yet: run kama setup CODE")
+		}
+		c.AutoResume = args[1] == "on"
+		if e := writeJSON("config.json", c); e != nil {
+			return e
+		}
+		if c.AutoResume {
+			fmt.Println(autoResumeWarning)
+			fmt.Println("Auto-resume on: from the next start or login, kama starts resumed. Run kama resume to resume now.")
+		} else {
+			fmt.Println("Auto-resume off: kama starts paused; run kama resume each time you want it to work.")
+		}
 		return nil
 	}
 	return errors.New("unknown kama command")

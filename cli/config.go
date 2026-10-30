@@ -19,6 +19,8 @@ type Config struct {
 	DeviceID string `json:"deviceId"`
 	Token    string `json:"token"`
 	OwnerID  string `json:"ownerId"`
+	// AutoResume starts each run resumed (kama setup --auto-resume / kama auto-resume on).
+	AutoResume bool `json:"autoResume,omitempty"`
 }
 type Control struct {
 	RunID  string `json:"runId"`

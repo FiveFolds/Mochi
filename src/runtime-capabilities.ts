@@ -44,7 +44,7 @@ export function runtimeCapabilities(runtime: RuntimeCapabilities): string {
     ? 'Background workers do all sandbox, desktop and computer work through start_worker; several can run at once, with status, follow-up messaging and cancellation tools. Kittens is a friendly name for workers, not a prohibited feature. Delegate every requested task immediately, with no intent message first. No strict no-kittens policy exists. Workers cannot recursively delegate.'
     : 'Starting a background worker is not available in this turn. Report that actual limitation only; do not invent a general no-kittens policy.');
   lines.push(runtime.localDevices.enabled && runtime.localDevices.publicUrl && has('start_worker')
-    ? 'Optional kama CLI local-computer pairing is configured. Owners opt in via /pair, kama auth and kama start. Only workers can use paired local devices, never main chat. This is not evidence any device is paired, online or resumed. Exact local actions need trusted Telegram approval; startup is paused and owners can pause/revoke.'
+    ? 'Optional kama CLI local-computer pairing is configured. Owners opt in via /pair and kama setup CODE (kama auth and kama start still work). Only workers can use paired local devices, never main chat. This is not evidence any device is paired, online or resumed. Exact local actions need trusted Telegram approval; startup is paused and owners can pause/revoke.'
     : 'Do not promise local-computer control in this turn; distinguish the owner sandbox from optionally configured local-device access.');
   if (runtime.state?.pairedDevices) {
     const d = runtime.state.pairedDevices;

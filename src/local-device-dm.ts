@@ -40,7 +40,9 @@ export class LocalDMControl {
     if(arg)throw new Error('No arguments');
     const pair=await devices.issuePairCode(s.owner);
     if(!localDMScope(message))throw new Error('Session changed');
-    await s.send(['One-time local device pairing code',pair.code,'Expires '+new Date(pair.expiresAt).toISOString(),'Run kamakura-cli auth on your own computer. Never share this code.',...(config.localDevices.publicUrl?['KAMAKURA_SERVER='+config.localDevices.publicUrl]:[])].join('\n'));
+    // One copyable command: kama setup pairs, remembers the server and starts at every login.
+    const minutes=Math.max(1,Math.round((pair.expiresAt-Date.now())/60000));
+    await s.send([`One-time pairing code (expires in ${minutes} min): ${pair.code}`,'On your own computer, run:',`kama setup ${pair.code}${config.localDevices.publicUrl?' --server '+config.localDevices.publicUrl:''}`,'Add --auto-resume to have it start resumed after reboots. Never share this code.'].join('\n'));
    }else if(kind==='devices'){
     if(arg)throw new Error('No arguments');
     const list=await devices.list(s.owner);
