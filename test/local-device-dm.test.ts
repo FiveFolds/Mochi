@@ -102,7 +102,7 @@ test('WhatsApp arbitrary explicitly allowlisted owners; adapter rejects quote/fo
  try{
  const clean=await send({conversation:'/pair'});assert.equal(localDMOwner(clean!),owner);
  // Real phones attach routine context (device list, message secret): still the owner's own DM.
- const phone=await send({conversation:'/pair',messageContextInfo:{deviceListMetadata:{senderTimestamp:1},deviceListMetadataVersion:2,messageSecret:'x'}});assert.equal(localDMOwner(phone!),owner);
+ const phone=await send({conversation:'/pair',messageContextInfo:{deviceListMetadata:{senderTimestamp:1},deviceListMetadataVersion:2,messageSecret:'x',threadId:[]}});assert.equal(localDMOwner(phone!),owner);
  for(const content of [{extendedTextMessage:{text:'/pair',contextInfo:{isForwarded:true}}},{extendedTextMessage:{text:'/pair',contextInfo:{quotedMessage:{conversation:'task'},stanzaId:'x'}}},{conversation:'> /pair'},{conversation:'/pair',messageContextInfo:{botMetadata:{}}},{ephemeralMessage:{message:{conversation:'/pair'}}}]){
  const before=got.length;await send(content);if(got.length>before)assert.equal(localDMOwner(got.at(-1)!),undefined);
  }
