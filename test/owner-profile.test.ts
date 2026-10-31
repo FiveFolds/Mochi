@@ -116,7 +116,8 @@ test('a reflection reads new messages, updates the profile and books its checks 
 
 test('her own daily checks follow the owner when their rhythm shifts, and a sleep shift of hours asks about timezone', async () => {
   const owner = '7000000032', chat = `telegram:${owner}`; config.telegramAllowed.add(owner); config.sandbox.allowed.add(owner);
-  const s = store(); const now = Date.now();
+  // A fixed clock (tomorrow 14:00 in the owner's zone): built from Date.now() this test depended on the time of day it ran.
+  const today = new Date(Date.now() + 86400000); const s = store(); const now = wallClock(today.getUTCFullYear(), today.getUTCMonth() + 1, today.getUTCDate(), 14, 0, tz);
   // Three weeks: asleep 01-05 and active 05-01 for 17 days, then up until 04 and asleep 04-10 for the last 4 days.
   const messages: { text: string; at: number; chat: string }[] = [];
   for (let d = 21; d >= 1; d--) {
