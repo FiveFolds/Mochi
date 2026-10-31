@@ -418,6 +418,7 @@ export function captureObservation(owner: string, text: string, now = Date.now()
 }
 /** At most one "couldn't look" notice a day, whatever the number of checks that hit it. */
 export async function unavailableNotice(owner: string, transport: string, chat: string, label: string, reason: string, now = Date.now()): Promise<void> {
+  logger.info({ event: 'owner_check_unavailable', label, reason: clean(reason).slice(0, 160) }, 'A check could not look at the owner\'s computer');
   const p = profileStore().get(owner); if (!p || now - (p.lastUnavailable ?? 0) < 20 * 3600000) return;
   profileStore().update(owner, x => { x.lastUnavailable = now; });
   await reminders.schedule(transport, chat, owner, `couldn't look at your computer for "${label}" (${clean(reason).slice(0, 100)}). i'll try again next time.`, awakeAt(p.rhythm, now + 15000));
