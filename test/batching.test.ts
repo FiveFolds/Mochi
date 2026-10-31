@@ -72,3 +72,41 @@ test('stop invalidates in-flight reply', async () => {
   const queue = new ReplyBatches(10, 1000, async (_m, current) => { started(); await gate; sent = current(); }, () => {}, error => { throw error; });
   queue.receive(message('1', 'hi')); await ready; queue.stop(); release(); await pause(20); assert.equal(sent, false);
 });
+
+test('a turn doing quick computer work finishes; a message sent meanwhile becomes the next turn', async () => {
+  const turns: { text: string; stillCurrent?: boolean }[] = [];
+  let release!: () => void;
+  const queue = new ReplyBatches(5, 1000, async (m, current, delivered, hold) => {
+    const turn = { text: m.text } as { text: string; stillCurrent?: boolean }; turns.push(turn);
+    if (m.text === 'open spotify') { hold?.(); await new Promise<void>(r => { release = r; }); }
+    turn.stillCurrent = current(); delivered?.();
+  }, () => {}, error => { throw error; });
+  const msg = (id: string, text: string) => ({ transport: 'telegram' as const, chatId: '1', senderId: '1', sender: 'o', id, text, isGroup: false, timestamp: Date.now() });
+  queue.receive(msg('1', 'open spotify'));
+  await new Promise(r => setTimeout(r, 30));
+  queue.receive(msg('2', 'and play my liked songs'));
+  await new Promise(r => setTimeout(r, 30));
+  assert.equal(turns.length, 1, 'the new message waits');
+  release();
+  await new Promise(r => setTimeout(r, 60));
+  assert.deepEqual(turns, [{ text: 'open spotify', stillCurrent: true }, { text: 'and play my liked songs', stillCurrent: true }], 'not interrupted, and the next turn has only the new message');
+});
+
+test('a hold that runs too long lets the waiting message interrupt as usual', async () => {
+  const turns: { text: string; stillCurrent?: boolean }[] = [];
+  let release!: () => void;
+  const queue = new ReplyBatches(5, 1000, async (m, current, delivered, hold) => {
+    const turn = { text: m.text } as { text: string; stillCurrent?: boolean }; turns.push(turn);
+    if (m.text === 'stuck command') { hold?.(); await new Promise<void>(r => { release = r; }); }
+    turn.stillCurrent = current(); if (current()) delivered?.();
+  }, () => {}, error => { throw error; }, 40);
+  const msg = (id: string, text: string) => ({ transport: 'telegram' as const, chatId: '1', senderId: '1', sender: 'o', id, text, isGroup: false, timestamp: Date.now() });
+  queue.receive(msg('1', 'stuck command'));
+  await new Promise(r => setTimeout(r, 20));
+  queue.receive(msg('2', 'never mind'));
+  await new Promise(r => setTimeout(r, 70));
+  release();
+  await new Promise(r => setTimeout(r, 60));
+  assert.equal(turns[0]!.stillCurrent, false, 'after the hold ran out the stuck turn was superseded');
+  assert.match(turns.at(-1)!.text, /never mind/);
+});
