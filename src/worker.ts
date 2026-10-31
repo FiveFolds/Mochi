@@ -410,7 +410,8 @@ async function fireRoutine(item: Pick<Reminder, 'id' | 'chat' | 'owner' | 'text'
   else startFollowup(message, routineTask(item.text, routine), 1, item.tier ?? 'quick', { quiet: routine.quiet, onReported, onUnavailable, ...(track ? { onQuiet: () => track(true) } : {}) });
   // Watches on unfinished work check less often as time passes.
   const following = routine.backoff ? { ...routine, minutes: Math.min(720, (routine.minutes ?? 60) * 2) } : routine;
-  const next = nextRun(following, Math.max(Date.now(), item.due ?? 0));
+  // An early first look at the chats must not be followed by the regular slot the same day.
+  const next = nextRun(following, Math.max(Date.now(), item.due ?? 0) + (routine.observe ? 12 * 3600000 : 0));
   if (routine.until && next > routine.until) return;
   try { await reminders.schedule(item.transport, item.chat, item.owner, item.text, next, { kind: 'task', depth: 1, tier: item.tier ?? 'quick', routine: following }); }
   catch (error) { logger.warn({ event: 'routine_reschedule_failed', err: errorType(error) }, 'Routine next run could not be booked'); }
