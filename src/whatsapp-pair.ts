@@ -120,7 +120,7 @@ export async function pair(
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const at = process.argv.indexOf("--code");
-  void pair(at > 0 ? { pairingPhone: process.argv[at + 1] ?? "" } : {}).then(() => { process.stdout.write("WhatsApp linked.\n"); }).catch(() => {
+  void pair(at > 0 ? { pairingPhone: process.argv[at + 1] ?? "" } : {}).then(() => { process.stdout.write("WhatsApp linked.\n"); process.exit(0); }).catch(() => {
     process.stderr.write(
       "WhatsApp pairing failed. Check private volume and authorization configuration.",
     );
