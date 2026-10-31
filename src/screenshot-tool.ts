@@ -57,7 +57,7 @@ export function screenshotTools(incoming: IncomingMessage, devices: LocalDevices
         if (window) {
           const target = pickWindow(windowsIn(await run('cua', { tool: 'list_windows', args: {}, risk: 'normal', purpose: 'find the window to screenshot' })), window);
           if (!target) throw new Error(`No open window matches "${window}"`);
-          image = localModelOutput(await run('cua', { tool: 'get_window_state', args: { pid: target.pid, window_id: target.window_id, max_elements: 1 }, risk: 'normal', purpose: 'screenshot one window' })).images[0];
+          image = localModelOutput(await run('cua', { tool: 'get_window_state', args: { pid: target.pid, window_id: target.window_id, include_accessibility_tree: false, display_only: true }, risk: 'normal', purpose: 'screenshot one window' })).images[0];
           shown = target.title || target.app;
         }
         image ??= localModelOutput(await run('snapshot', {})).images[0];

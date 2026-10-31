@@ -150,3 +150,22 @@ test('unified bare consent counts real cloud plus CLI pending actions, ignores s
  await rejected;assert.equal(received.length,0);
  }finally{cloud.close();await service.close();config.sandbox.allowed.delete(owner)}
 });
+
+test('with one connected computer the model can leave deviceId out, and operation works as tool', async () => {
+ config.sandbox.allowed.add(owner);
+ const calls: { deviceId: string; action: string; args: unknown }[] = [];
+ let devicesList = [{ deviceId: '11111111-1111-4111-8111-111111111111', name: 'mac', platform: 'darwin', createdAt: 0, connected: true }];
+ const devices = { list: async () => devicesList, execute: async (_o: string, deviceId: string, action: string, args: unknown) => { calls.push({ deviceId, action, args }); return { content: [{ type: 'text', text: 'ok' }] }; } } as unknown as LocalDevices;
+ try {
+  const tools = localDeviceTools(trusted('look'), devices, () => true) as Record<string, { execute: (input: unknown, o: unknown) => Promise<unknown> }>;
+  const o = { toolCallId: 't', messages: [] };
+  await tools.local_snapshot!.execute({}, o);
+  await tools.local_cua!.execute({ operation: 'list_windows', args: {}, risk: 'normal', purpose: 'find a window' }, o);
+  assert.deepEqual(calls.map(c => [c.deviceId.slice(0, 8), c.action, (c.args as { tool?: string }).tool]), [['11111111', 'snapshot', undefined], ['11111111', 'cua', 'list_windows']]);
+  await assert.rejects(tools.local_cua!.execute({ args: {}, risk: 'normal', purpose: 'x' }, o), /Pass tool/);
+  devicesList = [...devicesList, { ...devicesList[0]!, deviceId: '22222222-2222-4222-8222-222222222222' }];
+  await assert.rejects(tools.local_snapshot!.execute({}, o), /Several computers/);
+  devicesList = [];
+  await assert.rejects(tools.local_snapshot!.execute({}, o), /No computer is paired/);
+ } finally { config.sandbox.allowed.delete(owner); }
+});
