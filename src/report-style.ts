@@ -6,7 +6,7 @@ import { logger, errorType } from './logger.js';
 // structured one is rewritten into a chat message before delivery. Fails open to the original.
 
 const STRUCTURED = /^\s*(?:#{1,6}\s|[-*•]\s|\d+[.)]\s|\*\*[^*\n]{2,80}\*\*)/m;
-export const CONDENSE_CHARS = 700;
+export const CONDENSE_CHARS = 220;
 
 /** Long or formatted like a document rather than a chat message. */
 export function needsCondense(text: string): boolean {
@@ -24,7 +24,7 @@ export function splitNotes(text: string): { body: string; notes: string } {
 const instructions = `Rewrite a background worker's report as one short chat message from the assistant to the owner. The worker's report is the only source of facts: never add, guess or soften anything, and never drop a failure.
 Lead with the answer. Keep every concrete outcome (what was done, found, deleted, changed, failed or is still running), the numbers that matter, and anything the owner must decide or do, including any question the report asks.
 Drop how it was worked out, commands, job ids, PIDs, exit codes, process names, settings, timestamps, file paths and caveats that change nothing, unless the owner needs one to act.
-Plain text, no headings, bold, tables or bullet lists. Aim for under 350 characters in two to four short sentences; go longer only when there are several separate results the owner asked for. First person, address the owner as you, casual tone.
+Plain text, no headings, bold, tables or bullet lists. One or two short sentences, under 200 characters, like a text from a friend ("done, both seasons are in the library. s1 is missing episode 13."); go longer only when there are several separate results the owner explicitly asked for. Leave out sizes, counts and locations unless they are the answer. First person, address the owner as you, casual lowercase tone.
 Reply with the message only.`;
 
 export async function condenseReport(text: string, request: string, options: { model: LanguageModel; signal?: AbortSignal; timeoutMs?: number }): Promise<string> {
@@ -36,7 +36,7 @@ export async function condenseReport(text: string, request: string, options: { m
       model: options.model, instructions, maxOutputTokens: 800, maxRetries: 1,
       prompt: `What the owner asked (context only): ${request.slice(0, 1500)}\n\nWorker report:\n${body}`,
       abortSignal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
-      providerOptions: { openai: { store: false, reasoningEffort: 'low' } },
+      providerOptions: { openai: { store: false, reasoningEffort: 'none' } },
     });
     const short = result.text.trim();
     // A rewrite that came back empty or no shorter is not an improvement.
