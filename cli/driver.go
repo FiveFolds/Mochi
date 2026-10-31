@@ -117,3 +117,14 @@ func selectDriver() (Driver, error) {
 	}
 	return Driver{Path: p, Version: driverVersion, Source: "bundled"}, nil
 }
+
+// driverArgs: on macOS the installed app's plain "mcp" proxies to CuaDriver.app, so Screen
+// Recording and Accessibility stay with Cua's signed app identity. With --direct the MCP process
+// owns them and macOS attributes them to kama, whose home-built signature changes on every
+// rebuild, so the owner is asked again each time. The bundled copy is not an app: it stays direct.
+func driverArgs(d Driver) []string {
+	if d.Source == "installed" && runtime.GOOS == "darwin" {
+		return []string{"mcp"}
+	}
+	return []string{"mcp", "--direct"}
+}

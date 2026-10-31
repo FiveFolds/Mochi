@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -64,6 +65,18 @@ func TestCompareVersions(t *testing.T) {
 	}{{"0.38.0", "0.34.0", 1}, {"cua-driver 0.34.0", "0.34.0", 0}, {"0.9.0", "0.10.0", -1}, {"", "0.1.0", -1}} {
 		if got := compareVersions(c.a, c.b); got != c.want {
 			t.Errorf("compare(%q,%q)=%d want %d", c.a, c.b, got, c.want)
+		}
+	}
+}
+
+func TestDriverArgsKeepPermissionsWithCuaApp(t *testing.T) {
+	bundled := driverArgs(Driver{Source: "bundled"})
+	if len(bundled) != 2 || bundled[1] != "--direct" {
+		t.Fatalf("bundled driver must own its runtime, got %v", bundled)
+	}
+	if runtime.GOOS == "darwin" {
+		if got := driverArgs(Driver{Source: "installed"}); len(got) != 1 || got[0] != "mcp" {
+			t.Fatalf("installed app must proxy so macOS attributes access to CuaDriver, got %v", got)
 		}
 	}
 }

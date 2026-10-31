@@ -115,7 +115,7 @@ func (m *MCP) start() error {
 	if e != nil {
 		return e
 	}
-	c := exec.Command(d.Path, "mcp", "--direct")
+	c := exec.Command(d.Path, driverArgs(d)...)
 	c.Env = cleanDriverEnv()
 	input, e := c.StdinPipe()
 	if e != nil {
