@@ -28,4 +28,9 @@ export function validateProvider(part:ProviderPart,settings:ProviderSettings):Pr
 export function providerConfigured(settings:ProviderSettings):boolean {return Object.values(settings).some(value=>Boolean(value.trim()));}
 export function rejectLegacyProviderKey(env:NodeJS.ProcessEnv=process.env):void {if(env.PROVIDER_API_KEY?.trim())throw new ProviderConfigError('PROVIDER_API_KEY');}
 /** Never follow redirects carrying a part's credential, including same-origin redirects. */
-export const providerFetch:typeof fetch=(input,init)=>globalThis.fetch(input,{...init,redirect:'error'});
+/** commandcode spells "no thinking" as off; the SDK sends none. Measured on deepseek-v4.1-flash: 0 reasoning tokens, about a second faster. */
+export function providerBody(url:string,body:unknown):unknown{
+ if(typeof body!=='string'||!body.includes('"reasoning_effort":"none"'))return body;
+ try{return new URL(url).hostname==='api.commandcode.ai'?body.replace('"reasoning_effort":"none"','"reasoning_effort":"off"'):body;}catch{return body;}
+}
+export const providerFetch:typeof fetch=(input,init)=>globalThis.fetch(input,{...init,...(init?.body!==undefined?{body:providerBody(String(input instanceof Request?input.url:input),init.body) as BodyInit}:{}),redirect:'error'});

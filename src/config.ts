@@ -124,6 +124,8 @@ export const config = {
   elideToolOutputs: flag('ELIDE_TOOL_OUTPUTS', true),
   latencyMetrics: flag('LATENCY_METRICS', false),
   reasoningEffort: parseReasoningEffort(process.env.OPENAI_REASONING_EFFORT ?? 'low'),
+  /** Plain conversation turns (no request in them): thinking off by default for speed. */
+  casualReasoningEffort: parseReasoningEffort(process.env.CHAT_CASUAL_REASONING_EFFORT ?? 'none', 'CHAT_CASUAL_REASONING_EFFORT'),
   chatMaxSteps: number('CHAT_MAX_STEPS', 12, 2, 30),
   chatContextTokens: number('CHAT_CONTEXT_TOKENS', generation.chat.provider==='builder'?200000:256000, 4096, 2000000),
   workerContextTokens: number('WORKER_CONTEXT_TOKENS', generation.worker.provider==='builder'?200000:256000, 4096, 2000000),

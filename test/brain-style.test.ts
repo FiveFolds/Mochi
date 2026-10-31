@@ -10,7 +10,7 @@ test('each real SDK request ends with style reminder and low text verbosity incl
   globalThis.fetch = async (_url, init) => {
     const body = JSON.parse(String(init?.body));
     assert.equal(body.text.verbosity, 'low');
-    assert.equal(body.reasoning.effort, config.reasoningEffort);
+    assert.equal(body.reasoning.effort, config.casualReasoningEffort, 'a plain "hey" skips thinking');
     const last = body.input.at(-1);
     assert.ok(['system','developer'].includes(last.role));
     assert.match(JSON.stringify(last), /No em dashes/);

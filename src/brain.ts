@@ -117,6 +117,8 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   const request = trustedCredentials ? incoming.text : redactCredentials(incoming.text);
   let sentIntent=false;
   let toolStarted=false;
+  // Plain conversation skips the model's thinking (about a second per call); anything that looks like a request keeps it.
+  const quickReply=conversationalOnly(incoming,Boolean(media&&(media.images.length||media.text)));
   const useFast=Boolean(!newVideoURLs(incoming.text).length&&conversation&&fastRoute(history,incoming,Boolean(media&&(media.images.length||media.text))));
   const part=useFast?'fast':'chat';
   const turnModel=modelFor(part);
@@ -276,7 +278,7 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
     stopWhen: [isStepCount(config.chatMaxSteps), ()=>Boolean(conversation&&!conversation.delivery.current()), ()=>casual.canStop(work.pending), ({steps}:{steps:import('ai').StepResult<ToolSet>[]})=>!work.pending&&steps.at(-1)!.toolResults.some(result=>result.toolName==='end_turn'&&(result.output as {finished?:boolean})?.finished===true)],
     maxOutputTokens: outputLimitFor(part,config.maxOutputTokens),
     abortSignal: conversation?.signal?AbortSignal.any([conversation.signal,AbortSignal.timeout(config.timeoutMs)]):AbortSignal.timeout(config.timeoutMs),
-    providerOptions: { openai: { store: false, reasoningEffort: config.reasoningEffort, ...(deepseekProvider?{forceReasoning:true}:{}), textVerbosity: 'low' } },
+    providerOptions: { openai: { store: false, reasoningEffort: quickReply ? config.casualReasoningEffort : config.reasoningEffort, ...(deepseekProvider?{forceReasoning:true}:{}), textVerbosity: 'low' } },
     maxRetries: generationRetries(part,useFast?0:2),
   }, contextLimitFor(part,config.chatContextTokens), {scope:summaryScope('chat',key,owner,sessionScope),model:()=>modelFor('summary')});
   promptBuilt(promptStart);
@@ -311,6 +313,13 @@ export function recordMacWork(tools:ToolSet,done:string[],started?:()=>void):Too
     try{const out=await entry.execute!(input as never,options);if(done.length<8)done.push(what(name,input));return out;}
     catch(error){if(done.length<8)done.push(`${what(name,input)} (failed or interrupted; it may have run)`);throw error;}
   }}])) as ToolSet;
+}
+
+const requestWords=/\b(?:open|close|launch|quit|send|show|check|find|search|look|download|install|run|start|stop|cancel|set|make|fix|build|play|pause|skim|screenshot|remind|schedule|every|watch|tell me when|what(?:'s| is) (?:on|my|the)|how (?:much|many|long)|can you|could you|please|pls|do it|try|continue|again|status|progress|forget|remember|move|delete|rename|copy|upload|convert|summari[sz]e|translate|write|draft|explain|why|how do)\b/i;
+/** A short message with no link, attachment, quote or request words: chat, not work. */
+export function conversationalOnly(incoming:IncomingMessage,hasMedia=false):boolean{
+ const text=incoming.text.trim();
+ return !hasMedia&&!incoming.media?.length&&!incoming.replyContext&&text.length>0&&text.length<=160&&!/https?:\/\//i.test(text)&&!requestWords.test(text);
 }
 
 export function think(...args:Parameters<typeof thinkUncached>):ReturnType<typeof thinkUncached> {const release=canWork(args[1])?sandboxes.retainWork(args[1].senderId!):()=>{}; try{return cacheIncoming(args[1],'chat',()=>thinkUncached(...args)).finally(release);}catch(error){release();throw error;}}
