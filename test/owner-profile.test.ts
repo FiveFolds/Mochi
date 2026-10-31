@@ -10,7 +10,7 @@ import { wallClock, nextRun, routineTask, QUIET_REPLY } from '../src/routines.js
 import { BackgroundJobs } from '../src/jobs.js';
 import {
   ProfileStore, profileStore, awakeAt, describeRhythm, parseReflection, planInitiative, profileContext, profileTools, reflectOn, rhythmOf,
-  samePattern, suppressPattern, startDeviceWatch, parseObservation, captureObservation, observationStore, observeTask, OBSERVE_LABEL, takeInitiative, vetReflection, MAX_AUTO_ROUTINES, AUTO_RETIRE, noteRoutineResult, retiredRoutine, retune, type OwnerProfile, type Reflection,
+  samePattern, suppressPattern, startDeviceWatch, judgeProactive, fadeStale, endOfToday, parseObservation, captureObservation, observationStore, observeTask, OBSERVE_LABEL, takeInitiative, vetReflection, MAX_AUTO_ROUTINES, AUTO_RETIRE, noteRoutineResult, retiredRoutine, retune, type OwnerProfile, type Reflection,
 } from '../src/owner-profile.js';
 import type { IncomingMessage } from '../src/types.js';
 
@@ -255,4 +255,34 @@ test('an unreachable computer is reported once per outage, after 10 minutes, out
     now = at(31, 6); await watch.tick();
     assert.equal(sent.length, 2, 'a new outage is reported once the owner is up');
   } finally { watch.stop(); }
+});
+
+test('her unprompted messages learn from the owner: ignored suggestions pause, ignored check reports retire the check', () => {
+  const t0 = at(30, 12), chat = 'discord:dm:1';
+  const p = profile({ proactive: [
+    { kind: 'suggest', key: 's1', text: 'want me to fill the empty shana seasons? say go', at: t0 },
+    { kind: 'report', key: 'chk', text: 'evening download check', at: t0 },
+    { kind: 'suggest', key: 's2', text: 'want me to set up a library audit?', at: t0 + 60000 },
+  ], ignored: { suggest: 1, 'report:chk': 2 } });
+  // An unrelated chat message within the window is not engagement; nothing related within 6 hours.
+  const judged = judgeProactive(p, [{ text: 'lol my cat just knocked my cup over', at: t0 + 5 * 60000, chat }], t0 + 7 * 3600000);
+  assert.equal(judged.proactive!.length, 0);
+  assert.ok(judged.suggestPausedUntil! > t0 + 6 * 86400000, 'suggestions pause for a week');
+  assert.equal(judged.quietRuns!['chk'], AUTO_RETIRE * 2, 'an ignored check retires');
+  // A quick yes or a reply on the same subject counts as engaged and resets the streak.
+  const engaged = judgeProactive(profile({ proactive: [{ kind: 'suggest', key: 's3', text: 'want me to fill the empty shana seasons?', at: t0 }], ignored: { suggest: 1 } }), [{ text: 'yes do it', at: t0 + 60000, chat }], t0 + 120000);
+  assert.equal(engaged.ignored!.suggest, undefined); assert.equal(engaged.suggestPausedUntil, undefined);
+  const subject = judgeProactive(profile({ proactive: [{ kind: 'report', key: 'k', text: 'anime queue check', at: t0 }] }), [{ text: 'wait which anime finished?', at: t0 + 2 * 3600000, chat }], t0 + 3 * 3600000);
+  assert.deepEqual(subject.ignored, {});
+  assert.equal(judgeProactive(profile({ proactive: [{ kind: 'suggest', key: 'x', text: 'idea', at: t0 }] }), [], t0 + 3600000).proactive!.length, 1, 'still waiting before 6 hours');
+});
+
+test('profile items fade after two weeks without new support; quiet today lasts until the owner usually wakes', () => {
+  const now = at(30, 12), old = now - 20 * 86400000;
+  const previous = profile({ interests: [{ text: 'anime', evidence: 9, seen: old }, { text: 'minecraft servers', evidence: 4, seen: old }] });
+  const next = fadeStale(previous, reflection({ interests: [{ text: 'anime', evidence: 12 }, { text: 'minecraft servers', evidence: 4 }, { text: 'midi files', evidence: 3 }] }), now);
+  assert.deepEqual(next.interests.map(i => i.text), ['anime', 'midi files'], 'anime got new evidence, minecraft went stale, midi is new');
+  const until = endOfToday({ tz, quiet: [1, 6], busiest: [], topDays: [], perDay: 0 }, now);
+  assert.equal(until, at(31, 6));
+  assert.equal(endOfToday({ tz, quiet: [1, 6], busiest: [], topDays: [], perDay: 0 }, at(31, 3)), at(31, 6), 'after midnight but before waking: this morning');
 });

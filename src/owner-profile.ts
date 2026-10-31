@@ -14,7 +14,7 @@ import { reviewModelWith } from './model-provider.js';
 import { contextOwner } from './owner-context.js';
 import { ownerId } from './owner-id.js';
 import { reminders } from './reminder-store.js';
-import { MIN_INTERVAL_MINUTES, WEEKDAYS, nextRun, parseAt, type Routine } from './routines.js';
+import { MIN_INTERVAL_MINUTES, WEEKDAYS, nextRun, parseAt, wallClock, type Routine } from './routines.js';
 import { ownerTimeZone } from './time-context.js';
 import type { IncomingMessage } from './types.js';
 
@@ -32,7 +32,7 @@ const none = (v: unknown) => v === null ? undefined : v;
 const text = (max: number) => z.preprocess(v => typeof v === 'string' ? v.trim().slice(0, max) : v, z.string());
 const count = z.preprocess(v => Math.max(0, Math.min(999, Math.round(Number(v) || 0))), z.number());
 const minutes = (lo: number, hi: number) => z.preprocess(v => v === null || v === undefined ? undefined : Math.max(lo, Math.min(hi, Math.round(Number(v) || lo))), z.number().optional());
-const item = z.object({ text: text(200).pipe(z.string().min(1)), evidence: count });
+const item = z.object({ text: text(200).pipe(z.string().min(1)), evidence: count, seen: z.number().optional() });
 const recurring = z.object({
   need: text(200).pipe(z.string().min(1)), when: z.preprocess(none, text(120).default('')), evidence: count,
   readOnly: z.boolean().catch(false), label: text(60).pipe(z.string().min(1)),
@@ -40,6 +40,7 @@ const recurring = z.object({
   every: z.enum(['daily', 'weekly', 'interval', 'none']).catch('none'),
   at: z.preprocess(none, z.string().trim().optional()), weekday: z.preprocess(v => typeof v === 'string' ? v.toLowerCase().slice(0, 3) : undefined, z.enum(WEEKDAYS).optional()).catch(undefined), minutes: minutes(MIN_INTERVAL_MINUTES, 10080),
   announce: z.preprocess(none, text(300).default('')),
+  seen: z.number().optional(),
   source: z.enum(['owner', 'observed']).catch('owner'),
   chat: z.preprocess(none, text(80).optional()), poster: z.preprocess(none, text(80).optional()), linkDomain: z.preprocess(none, text(80).optional()),
   days: z.preprocess(v => Array.isArray(v) ? v.map(d => typeof d === 'string' ? d.toLowerCase().slice(0, 3) : d) : undefined, z.array(z.enum(WEEKDAYS)).optional()).catch(undefined),
@@ -67,6 +68,13 @@ export interface OwnerProfile extends Reflection {
   lastTuned?: number;
   tzAskedAt?: number;
   lastUnavailable?: number;
+  /** Her own messages (suggestions, announcements, reports of her checks) awaiting a verdict: answered or ignored. */
+  proactive?: { kind: 'suggest' | 'announce' | 'report'; key: string; text: string; at: number }[];
+  /** Ignored-in-a-row counts per kind ("suggest") or per check ("report:<key>"). */
+  ignored?: Record<string, number>;
+  suggestPausedUntil?: number;
+  /** "Quiet today": nothing proactive until then. */
+  quietUntil?: number;
   /** Set by the owner ("I'm in Delhi now"); wins over the configured timezone. */
   timezone?: string;
 }
@@ -219,7 +227,7 @@ export function planInitiative(profile: OwnerProfile, autoRoutines: Routine[], n
     out.push({ kind: 'loop', key, task: l.task, routine: { key: newKey(), label: l.what.slice(0, 60), every: 'interval', minutes: Math.max(120, l.checkMinutes), tz: profile.rhythm.tz, quiet: true, once: true, auto: true, backoff: true, until: now + LOOP_HOURS * 3600000 } }); loops++;
   }
   const idea = profile.suggestions.find(s => !done.has(keyOf('suggest', s.idea)));
-  if (idea && now - (profile.lastSuggestion ?? 0) >= SUGGEST_EVERY_MS) out.push({ kind: 'suggest', key: keyOf('suggest', idea.idea), announce: clean(idea.announce) });
+  if (idea && now - (profile.lastSuggestion ?? 0) >= SUGGEST_EVERY_MS && now >= (profile.suggestPausedUntil ?? 0)) out.push({ kind: 'suggest', key: keyOf('suggest', idea.idea), announce: clean(idea.announce) });
   return out;
 }
 
@@ -282,7 +290,7 @@ export async function reflectOn(owner: string, deps: ProfilerDeps, signal = Abor
   profile.rhythm = currentRhythm(window, tz, now);
   const routines = (await autoRoutinesFor(owner, window.at(-1)?.chat)).map(r => r.label);
   const text = await (deps.generate ?? defaultGenerate)(profilePrompt(previous, previous ? fresh : window, deps.work(owner), profile.rhythm, now, routines, seen), signal);
-  Object.assign(profile, vetReflection(parseReflection(text), profile));
+  Object.assign(profile, fadeStale(previous, vetReflection(parseReflection(text), profile), now));
   profile.updatedAt = now; profile.through = window.at(-1)?.at ?? profile.through;
   const chat = window.at(-1)?.chat;
   const device = config.profile.observe && (await deps.hasDevice?.(owner).catch(() => false)) === true;
@@ -305,16 +313,17 @@ const splitChat = (chat: string): [string, string] => { const i = chat.indexOf('
 export async function takeInitiative(owner: string, chat: string, plan: Initiative[], store: ProfileStore, now = Date.now()): Promise<void> {
   const [transport, id] = splitChat(chat);
   const profile = store.get(owner); if (!profile) return;
-  const speakAt = awakeAt(profile.rhythm, now + 15000);
+  const speakAt = Math.max(awakeAt(profile.rhythm, now + 15000), profile.quietUntil ?? 0);
   for (const step of plan) {
     try {
       if (step.kind === 'routine' || step.kind === 'loop') {
         // The first look at the chats happens soon, so learning starts today; later ones keep the daily slot.
         await reminders.schedule(transport, id, owner, step.task, step.routine.observe ? now + 5 * 60000 : nextRun(step.routine, now), { kind: 'task', depth: 1, tier: 'quick', routine: step.routine });
-        if (step.kind === 'routine' && step.announce) await reminders.schedule(transport, id, owner, step.announce, speakAt);
+        if (step.kind === 'routine' && step.announce) { await reminders.schedule(transport, id, owner, step.announce, speakAt); recordProactive(owner, { kind: 'announce', key: step.routine.key, text: `${step.routine.label} ${step.announce}`, at: speakAt }); }
       } else {
         await reminders.schedule(transport, id, owner, step.announce, speakAt);
         store.update(owner, p => { p.lastSuggestion = now; });
+        recordProactive(owner, { kind: 'suggest', key: step.key, text: step.announce, at: speakAt });
       }
       store.update(owner, p => { p.acted = [...p.acted, { key: step.key, at: now }].slice(-60); });
       logger.info({ event: 'owner_initiative', kind: step.kind }, 'Took initiative from the owner profile');
@@ -419,7 +428,7 @@ export function captureObservation(owner: string, text: string, now = Date.now()
 /** At most one "couldn't look" notice a day, whatever the number of checks that hit it. */
 export async function unavailableNotice(owner: string, transport: string, chat: string, label: string, reason: string, now = Date.now()): Promise<void> {
   logger.info({ event: 'owner_check_unavailable', label, reason: clean(reason).slice(0, 160) }, 'A check could not look at the owner\'s computer');
-  const p = profileStore().get(owner); if (!p || now - (p.lastUnavailable ?? 0) < 20 * 3600000) return;
+  const p = profileStore().get(owner); if (!p || now - (p.lastUnavailable ?? 0) < 20 * 3600000 || quietNow(owner, now)) return;
   profileStore().update(owner, x => { x.lastUnavailable = now; });
   await reminders.schedule(transport, chat, owner, `couldn't look at your computer for "${label}" (${clean(reason).slice(0, 100)}). i'll try again next time.`, awakeAt(p.rhythm, now + 15000));
 }
@@ -427,6 +436,57 @@ export async function unavailableNotice(owner: string, transport: string, chat: 
 /** The owner's own word on their timezone, kept across restarts. */
 export function applyTimezones(store = profileStore()): void {
   for (const p of store.owners()) if (p.timezone) config.time.ownerTimeZones[p.owner] = p.timezone;
+}
+
+const FADE_DAYS = 14;
+/** Items keep the time their evidence last grew; ones with no new support for two weeks fade out. */
+export function fadeStale(previous: OwnerProfile | undefined, next: Reflection, now: number): Reflection {
+  const stamp = <T extends { evidence: number; seen?: number }>(items: T[], old: T[], label: (t: T) => string): T[] => items.map(item => {
+    const before = old.find(o => samePattern(label(o), label(item)));
+    return { ...item, seen: !before || item.evidence > before.evidence ? now : before.seen ?? now };
+  }).filter(item => now - (item.seen ?? now) <= FADE_DAYS * DAY);
+  return { ...next,
+    interests: stamp(next.interests, previous?.interests ?? [], i => i.text), projects: stamp(next.projects, previous?.projects ?? [], i => i.text),
+    preferences: stamp(next.preferences, previous?.preferences ?? [], i => i.text), recurring: stamp(next.recurring, previous?.recurring ?? [], r => r.need) };
+}
+
+/** Remember one of her own unprompted messages, to see later whether the owner engaged with it. */
+export function recordProactive(owner: string, item: NonNullable<OwnerProfile['proactive']>[number]): void {
+  profileStore().update(owner, p => { p.proactive = [...(p.proactive ?? []), { ...item, text: clean(item.text).slice(0, 300) }].slice(-20); });
+}
+const yes = /^\W*(?:y(?:es|eah|ep|up)?|sure|ok(?:ay)?|go|do it|please|pls|sounds good|bet|alright|thanks?|ty)\b/i;
+const filler = new Set(['the', 'and', 'you', 'your', 'for', 'that', 'this', 'with', 'just', 'say', 'stop', 'not', 'will', 'i\'ll', 'can', 'have', 'from', 'are', 'was', 'its', 'any', 'all']);
+/**
+ * Her unprompted messages get a verdict: engaged when the owner answers soon (a yes, or a reply
+ * that shares its subject), ignored after six hours of nothing related. Two ignored suggestions in
+ * a row pause suggestions for a week; three ignored reports from one of her checks retire it.
+ */
+export function judgeProactive(profile: OwnerProfile, messages: OwnerMessage[], now: number): OwnerProfile {
+  const keep: NonNullable<OwnerProfile['proactive']> = [], ignored = { ...(profile.ignored ?? {}) };
+  const subject = (t: string) => new Set([...words(t)].filter(w => !filler.has(w)));
+  for (const item of profile.proactive ?? []) {
+    const after = messages.filter(m => m.at > item.at && m.at <= item.at + 6 * 3600000);
+    const topic = subject(item.text);
+    const engaged = after.some(m => (m.at <= item.at + 20 * 60000 && yes.test(m.text)) || [...subject(m.text)].some(w => topic.has(w)));
+    const counter = item.kind === 'report' ? `report:${item.key}` : item.kind;
+    if (engaged) delete ignored[counter];
+    else if (now > item.at + 6 * 3600000) ignored[counter] = (ignored[counter] ?? 0) + 1;
+    else { keep.push(item); continue; }
+  }
+  const next = { ...profile, proactive: keep, ignored };
+  if ((ignored.suggest ?? 0) >= 2) { next.suggestPausedUntil = now + 7 * DAY; delete ignored.suggest; logger.info({ event: 'owner_suggestions_paused' }, 'Suggestions ignored twice in a row; pausing them for a week'); }
+  for (const [counter, n] of Object.entries(ignored)) if (counter.startsWith('report:') && n >= 3) {
+    next.quietRuns = { ...(next.quietRuns ?? {}), [counter.slice(7)]: AUTO_RETIRE * 2 }; delete ignored[counter];
+    logger.info({ event: 'owner_check_retired_ignored' }, 'Reports of a self-made check were ignored three times; retiring it');
+  }
+  return next;
+}
+export const quietNow = (owner: string, now = Date.now()) => (profileStore().get(owner)?.quietUntil ?? 0) > now;
+/** End of "today" for the owner: the next time they usually wake up (or 08:00), after midnight. */
+export function endOfToday(rhythm: Rhythm, now: number): number {
+  const wake = rhythm.quiet?.[1] ?? 8, p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: rhythm.tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' }).formatToParts(now).map(x => [x.type, x.value]));
+  const day = Number(p.hour) < wake ? 0 : 1, d = new Date(Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day) + day));
+  return wallClock(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate(), wake, 0, rhythm.tz);
 }
 
 let profiles: ProfileStore | undefined;
@@ -477,6 +537,17 @@ export function profileTools(incoming: IncomingMessage): ToolSet {
         return { started: true, note: 'runs in about 20 seconds in the background; the daily slot continues after it' };
       },
     }),
+    quiet_today: tool({
+      description: 'When the owner wants a break from you being proactive ("leave me alone today", "no suggestions today", "quiet mode"): no suggestions, announcements, check reports or notices until they usually wake tomorrow (or for hours, if given). off: true ends it early. Nothing is deleted; replies to the owner are unaffected.',
+      inputSchema: z.object({ hours: z.number().min(1).max(72).optional(), off: z.boolean().default(false) }),
+      execute: async ({ hours, off }) => {
+        const store = profileStore();
+        if (!store.get(owner)) store.put(emptyProfile(owner, ownerTimeZone(owner, config.time)));
+        const p = store.get(owner)!, until = off ? 0 : hours ? Date.now() + hours * 3600000 : endOfToday(p.rhythm, Date.now());
+        store.update(owner, x => { x.quietUntil = until || undefined; });
+        return off ? { quiet: false } : { quiet: true, until: new Date(until).toISOString() };
+      },
+    }),
     forget_about_me: tool({
       description: 'Forget something you learned about the owner, or stop a kind of thing you do by yourself, when the owner asks ("forget that I...", "stop checking X", "don\'t do that"). text names it in a few words. It is never inferred again.',
       inputSchema: z.object({ text: z.string().trim().min(2).max(200), stop_doing: z.boolean().describe('true when it is something you do by yourself (a check, a suggestion) rather than a fact about them') }),
@@ -514,6 +585,9 @@ export function startProfiler(deps: Omit<ProfilerDeps, 'store'>): () => void {
         try {
           if (p && now - (p.lastTuned ?? 0) >= TUNE_EVERY) await retune(owner, { ...deps, store: profileStore() }, now);
         } catch (error) { logger.warn({ event: 'owner_profile_retune_failed', err: errorType(error) }, 'Owner rhythm check failed'); }
+        try {
+          if (p?.proactive?.length) { const oldest = Math.min(...p.proactive.map(x => x.at)); const judged = judgeProactive(p, await deps.messages(owner, oldest), now); profileStore().update(owner, x => { x.proactive = judged.proactive; x.ignored = judged.ignored; x.suggestPausedUntil = judged.suggestPausedUntil; x.quietRuns = judged.quietRuns; }); }
+        } catch (error) { logger.warn({ event: 'owner_feedback_failed', err: errorType(error) }, 'Could not judge feedback on proactive messages'); }
         try {
           // The daily look at the chats needs no model pass to start: only a paired computer.
           if (p && config.profile.initiative && config.profile.observe && await deps.hasDevice?.(owner)) {
@@ -554,7 +628,7 @@ export function startDeviceWatch(deps: { owners: () => string[]; devices: (owner
         if (list.some(d => d.connected)) { state.wasOnline = true; state.offlineSince = undefined; state.told = false; continue; }
         if (!state.wasOnline) continue;
         state.offlineSince ??= now;
-        if (state.told || now - state.offlineSince < 10 * 60000) continue;
+        if (state.told || now - state.offlineSince < 10 * 60000 || quietNow(owner, now)) continue;
         const rhythm = profileStore().get(owner)?.rhythm;
         if (rhythm && awakeAt(rhythm, now) > now) continue;
         const chat = await deps.chatOf(owner); if (!chat) continue;

@@ -25,7 +25,7 @@ import { JobLedger, type LedgerEntry } from './job-ledger.js';
 import { ActivityLog, type ActivityEntry } from './activity-log.js';
 import { reminders } from './reminder-store.js';
 import { DeferDelivery, followupStartNotice, type Reminder } from './reminders.js';
-import { AUTO_RETIRE, awakeAt, captureObservation, noteRoutineResult, observeTask, unavailableNotice, profileContext, profileStore, profileTools, retiredRoutine, suppressPattern } from './owner-profile.js';
+import { AUTO_RETIRE, awakeAt, captureObservation, noteRoutineResult, recordProactive, observeTask, unavailableNotice, profileContext, profileStore, profileTools, retiredRoutine, suppressPattern } from './owner-profile.js';
 import { MAX_ROUTINES, MIN_INTERVAL_MINUTES, WEEKDAYS, describeRoutine, nextRun, parseAt, routineTask, type Routine } from './routines.js';
 import type { Transport } from './types.js';
 import type { ModelMessage, StepResult, ToolSet } from 'ai';
@@ -394,8 +394,9 @@ async function fireRoutine(item: Pick<Reminder, 'id' | 'chat' | 'owner' | 'text'
   const { routine } = item;
   // A self-made check that keeps finding nothing stops costing worker runs.
   if (routine.auto && !routine.until && !routine.observe && retiredRoutine(item.owner, routine)) { logger.info({ event: 'owner_routine_retired', quietRuns: AUTO_RETIRE }, 'Self-made check found nothing for a while; stopped'); return; }
-  // Her own checks wait out the owner's quiet hours: no worker runs and no 3am reports.
-  const rhythm = routine.auto ? profileStore().get(item.owner)?.rhythm : undefined, awake = rhythm ? awakeAt(rhythm, Date.now()) : Date.now();
+  // Her own checks wait out the owner's quiet hours (and "quiet today"): no worker runs and no 3am reports.
+  const own = routine.auto ? profileStore().get(item.owner) : undefined, rhythm = own?.rhythm;
+  const awake = Math.max(rhythm ? awakeAt(rhythm, Date.now()) : Date.now(), routine.auto && !routine.observe ? own?.quietUntil ?? 0 : 0);
   if (awake > Date.now() + 60000) {
     try { await reminders.schedule(item.transport, item.chat, item.owner, item.text, awake, { kind: 'task', depth: 1, tier: item.tier ?? 'quick', routine }); } catch (error) { logger.warn({ event: 'routine_reschedule_failed', err: errorType(error) }, 'Routine next run could not be booked'); }
     return;
@@ -403,6 +404,7 @@ async function fireRoutine(item: Pick<Reminder, 'id' | 'chat' | 'owner' | 'text'
   const track = routine.auto ? (quiet: boolean) => noteRoutineResult(item.owner, routine.key, quiet) : undefined;
   const onReported = async () => {
     track?.(false);
+    if (routine.auto && !routine.observe) recordProactive(item.owner, { kind: 'report', key: routine.key, text: routine.label, at: Date.now() });
     if (routine.once) for (const run of await routineRuns(item.chat, item.owner, routine.key)) await reminders.cancel(item.chat, item.owner, run.id);
   };
   const onUnavailable = (reason: string) => unavailableNotice(item.owner, item.transport, item.chat, routine.label, reason);
