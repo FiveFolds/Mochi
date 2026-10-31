@@ -310,7 +310,7 @@ export async function takeInitiative(owner: string, chat: string, plan: Initiati
     try {
       if (step.kind === 'routine' || step.kind === 'loop') {
         // The first look at the chats happens soon, so learning starts today; later ones keep the daily slot.
-        await reminders.schedule(transport, id, owner, step.task, step.routine.observe ? now + 10 * 60000 : nextRun(step.routine, now), { kind: 'task', depth: 1, tier: 'quick', routine: step.routine });
+        await reminders.schedule(transport, id, owner, step.task, step.routine.observe ? now + 5 * 60000 : nextRun(step.routine, now), { kind: 'task', depth: 1, tier: 'quick', routine: step.routine });
         if (step.kind === 'routine' && step.announce) await reminders.schedule(transport, id, owner, step.announce, speakAt);
       } else {
         await reminders.schedule(transport, id, owner, step.announce, speakAt);
