@@ -101,7 +101,9 @@ test('WhatsApp arbitrary explicitly allowlisted owners; adapter rejects quote/fo
  const send=async(message:any,extra:any={})=>{const id=randomUUID();await tr.receive({key:{remoteJid:'15551234567@s.whatsapp.net',id,...extra.key},messageTimestamp:Date.now()/1000,message,...extra},tr.socket);return got.at(-1);};
  try{
  const clean=await send({conversation:'/pair'});assert.equal(localDMOwner(clean!),owner);
- for(const content of [{extendedTextMessage:{text:'/pair',contextInfo:{isForwarded:true}}},{extendedTextMessage:{text:'/pair',contextInfo:{quotedMessage:{conversation:'task'},stanzaId:'x'}}},{conversation:'> /pair'},{conversation:'/pair',messageContextInfo:{}},{ephemeralMessage:{message:{conversation:'/pair'}}}]){
+ // Real phones attach routine context (device list, message secret): still the owner's own DM.
+ const phone=await send({conversation:'/pair',messageContextInfo:{deviceListMetadata:{senderTimestamp:1},deviceListMetadataVersion:2,messageSecret:'x'}});assert.equal(localDMOwner(phone!),owner);
+ for(const content of [{extendedTextMessage:{text:'/pair',contextInfo:{isForwarded:true}}},{extendedTextMessage:{text:'/pair',contextInfo:{quotedMessage:{conversation:'task'},stanzaId:'x'}}},{conversation:'> /pair'},{conversation:'/pair',messageContextInfo:{botMetadata:{}}},{ephemeralMessage:{message:{conversation:'/pair'}}}]){
  const before=got.length;await send(content);if(got.length>before)assert.equal(localDMOwner(got.at(-1)!),undefined);
  }
  const count=got.length;await tr.receive({key:{remoteJid:'15551234567@s.whatsapp.net',id:clean!.id},messageTimestamp:Date.now()/1000,message:{conversation:'/pair'}},tr.socket);assert.equal(got.length,count);

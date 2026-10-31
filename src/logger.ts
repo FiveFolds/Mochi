@@ -12,7 +12,7 @@ const scrub = (value: unknown): unknown => {
   return value;
 };
 /** Events worth keeping across deploys (a new container starts a new stdout log). */
-const kept = /"level":(?:[4-6]\d)|"latency":|"event":"(?:worker_(?:started|finished|failed|tool_error)|owner_[a-z_]+|local_device_(?:connected|disconnected)|model_text_only|screenshot_sent|turn_queued_behind_hold|routine_[a-z_]+|supervisor_[a-z_]+)"/;
+const kept = /"level":(?:[4-6]\d)|"latency":|"event":"(?:worker_(?:started|finished|failed|tool_error)|owner_[a-z_]+|local_device_(?:connected|disconnected)|model_text_only|screenshot_sent|turn_queued_behind_hold|routine_[a-z_]+|supervisor_[a-z_]+|self_[a-z_]+|whatsapp_[a-z_]+|agent_session_[a-z_]+|web_search_failed)"/;
 /**
  * Copies warnings, errors, latency and key events (already scrubbed) to DATA_DIR/logs/events.log,
  * rotating at 5 MB and keeping three old files, so a deploy does not erase what went wrong.

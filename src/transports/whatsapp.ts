@@ -19,6 +19,7 @@ import { privateAuth } from "../whatsapp-auth.js";
 import { whatsappConfig, type WhatsAppConfig } from "../whatsapp-config.js";
 import type { IncomingMessage, Transport, MediaInput } from "../types.js";
 import { atomic, insert, remove, rows, storageBackend } from "../sqlite.js";
+import { logger } from "../logger.js";
 export interface ClaimStore {
   claim(id: string): Promise<boolean>;
 }
@@ -43,6 +44,21 @@ export class MongoWhatsAppClaims implements ClaimStore {
       throw e;
     }
   }
+}
+/**
+ * Phones attach messageContextInfo to almost every message (device list, a per-message secret), so
+ * refusing any of it meant no message ever counted as the owner's own DM. Only these routine keys
+ * are accepted; anything else (bot, support, association metadata) keeps the message untrusted,
+ * and the unknown key names (never values) are logged. Forwarding and quotes live in contextInfo,
+ * which is checked separately.
+ */
+const ROUTINE_CONTEXT_KEYS = new Set(["deviceListMetadata", "deviceListMetadataVersion", "messageSecret", "paddingBytes", "reportingTokenVersion", "messageAddOnDurationInSecs"]);
+export function routineContextInfo(info: unknown): boolean {
+  if (info === undefined || info === null) return true;
+  if (typeof info !== "object") return false;
+  const unknown = Object.keys(info).filter(k => (info as Record<string, unknown>)[k] !== undefined && (info as Record<string, unknown>)[k] !== null && !ROUTINE_CONTEXT_KEYS.has(k));
+  if (unknown.length) logger.info({ event: "whatsapp_context_untrusted", keys: unknown.slice(0, 8).map(k => k.slice(0, 40)) }, "WhatsApp message kept untrusted");
+  return unknown.length === 0;
 }
 export const reconnectDelay = (attempt: number) =>
   Math.min(30000, 1000 * 2 ** Math.min(attempt, 5));
@@ -293,7 +309,7 @@ export class WhatsAppTransport implements Transport {
     };
     const generation=this.localGeneration;
     const active=()=>current()&&this.connected&&this.localGeneration===generation&&this.cfg.owners.get(pn)===owner&&config.sandbox.allowed.has(owner);
-    if(direct&&!/^\s*>/m.test(text)&&!m.messageContextInfo&&active())bindLocalDM(incoming,active,async text=>{if(!active())throw new Error("DM unavailable");await this.send(remote,text);},async file=>{if(!active())throw new Error("DM unavailable");return this.uploadFile(remote,file);});
+    if(direct&&!/^\s*>/m.test(text)&&routineContextInfo(m.messageContextInfo)&&active())bindLocalDM(incoming,active,async text=>{if(!active())throw new Error("DM unavailable");await this.send(remote,text);},async file=>{if(!active())throw new Error("DM unavailable");return this.uploadFile(remote,file);});
     this.onMessage?.(incoming);
   }
   private destination(chat: string) {
