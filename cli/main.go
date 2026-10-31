@@ -227,6 +227,9 @@ func command(args []string) error {
 		var c Config
 		_ = readJSON("config.json", &c)
 		fmt.Printf("Running, connected=%t, paused=%t, auto-resume=%t\n", s.Connected, s.Paused, c.AutoResume)
+		if d, e := selectDriver(); e == nil {
+			fmt.Printf("Driver: %s %s (%s)\n", d.Source, d.Version, d.Path)
+		}
 		if s.Paused {
 			fmt.Println("Paused: the assistant cannot run commands here. Run kama resume when you want it to.")
 		}

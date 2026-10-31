@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"sync"
 	"time"
@@ -112,14 +111,11 @@ func (m *MCP) close() {
 	}
 }
 func (m *MCP) start() error {
-	p, e := path(filepath.Join("driver", "cua-driver"+exeSuffix()))
+	d, e := selectDriver()
 	if e != nil {
 		return e
 	}
-	if _, e = os.Stat(p); e != nil {
-		return errors.New("install verified driver with kama install-driver first")
-	}
-	c := exec.Command(p, "mcp", "--direct")
+	c := exec.Command(d.Path, "mcp", "--direct")
 	c.Env = cleanDriverEnv()
 	input, e := c.StdinPipe()
 	if e != nil {
