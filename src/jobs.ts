@@ -164,12 +164,14 @@ export class BackgroundJobs {
       }
       // A quiet routine with nothing to say stays silent; every other result reaches the owner.
       const unavailable = (job.quiet || job.capture) && outcome === 'done' ? unavailableReason(text) : undefined;
+      // What a silent run actually did, for the work log: she answers "how did it go" from this.
+      let captured: string | undefined;
       const silent = !!job.capture || (job.quiet === true && outcome === 'done' && !next && (isQuietReply(text) || unavailable !== undefined));
       if (silent) {
         if (!job.capture || unavailable !== undefined) outcome = 'quiet';
         try {
-          if (unavailable !== undefined) await job.onUnavailable?.(unavailable);
-          else if (job.capture) { if (outcome === 'done') await job.capture(text); }
+          if (unavailable !== undefined) { captured = `could not look: ${unavailable}`; await job.onUnavailable?.(unavailable); }
+          else if (job.capture) { if (outcome === 'done') { const said = await job.capture(text); captured = typeof said === 'string' ? said : 'finished; result kept, not reported'; } }
           else await job.onQuiet?.();
         } catch (error) { logger.warn({ event: 'routine_note_failed', err: errorType(error) }, 'Could not record a quiet routine run'); }
       }
@@ -183,7 +185,7 @@ export class BackgroundJobs {
       // A shutdown abort leaves the ledger entry so the next boot reports the interruption.
       finally {
         stopActivity(); this.active.delete(job.id); if (!this.stopped) this.settings.ledger?.remove(job.id);
-        this.settings.activity?.record({ id: job.id, owner, transport: job.incoming.transport, chat: job.incoming.chatId, task: entry.task, tier: entry.tier, startedAt: entry.startedAt, endedAt: Date.now(), outcome, steps: entry.steps, tools: [...entry.toolsUsed], summary: outcome === 'interrupted' ? 'interrupted by a restart before finishing' : job.capture ? 'looked at the owner\'s chats; kept as observations, not reported' : notice });
+        this.settings.activity?.record({ id: job.id, owner, transport: job.incoming.transport, chat: job.incoming.chatId, task: entry.task, tier: entry.tier, startedAt: entry.startedAt, endedAt: Date.now(), outcome, steps: entry.steps, tools: [...entry.toolsUsed], summary: outcome === 'interrupted' ? 'interrupted by a restart before finishing' : job.capture ? (captured ?? `did not finish (${outcome})`) : captured ?? notice });
         // Started only after this job left the active set, so it counts against no limits twice.
         if (next && !entry.cancelled && !this.stopped) {
           try { this.start(job.incoming, next.task, { depth: job.depth, tier: next.tier, continuation: (job.continuation ?? 0) + 1 }); }

@@ -406,7 +406,7 @@ async function fireRoutine(item: Pick<Reminder, 'id' | 'chat' | 'owner' | 'text'
     if (routine.once) for (const run of await routineRuns(item.chat, item.owner, routine.key)) await reminders.cancel(item.chat, item.owner, run.id);
   };
   const onUnavailable = (reason: string) => unavailableNotice(item.owner, item.transport, item.chat, routine.label, reason);
-  if (routine.observe) startFollowup(message, observeTask(profileStore().get(item.owner)), 1, 'quick', { capture: async text => { const seen = captureObservation(item.owner, text); if (seen.unavailable) await onUnavailable(seen.unavailable); }, onUnavailable });
+  if (routine.observe) startFollowup(message, observeTask(profileStore().get(item.owner)), 1, 'quick', { capture: async text => { const seen = captureObservation(item.owner, text); if (seen.unavailable) await onUnavailable(seen.unavailable); return seen.summary; }, onUnavailable });
   else startFollowup(message, routineTask(item.text, routine), 1, item.tier ?? 'quick', { quiet: routine.quiet, onReported, onUnavailable, ...(track ? { onQuiet: () => track(true) } : {}) });
   // Watches on unfinished work check less often as time passes.
   const following = routine.backoff ? { ...routine, minutes: Math.min(720, (routine.minutes ?? 60) * 2) } : routine;

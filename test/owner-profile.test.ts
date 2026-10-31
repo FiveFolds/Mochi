@@ -180,9 +180,9 @@ test('a look at the chats keeps schedule details only: no secrets, no message bo
   assert.doesNotMatch(JSON.stringify(seen), /pwd=abc|hunter2/);
   assert.equal(parseObservation(JSON.stringify({ status: 'unavailable', reason: 'whatsapp web asks for a QR code' }), now).unavailable, 'whatsapp web asks for a QR code');
   const owner = 'observe-owner';
-  assert.deepEqual(captureObservation(owner, raw, now), { stored: 1 });
+  assert.equal(captureObservation(owner, raw, now).stored, 1);
   assert.equal(observationStore().list(owner).length, 1);
-  assert.deepEqual(captureObservation(owner, 'not json at all', now), { stored: 0 }, 'a bad result stores nothing');
+  assert.match(captureObservation(owner, 'not json at all', now).summary, /nothing kept/, 'a bad result stores nothing and says so');
 });
 
 test('with a paired computer she sets up one daily read-only skim; observed classes become weekday link relays', () => {
@@ -200,6 +200,17 @@ test('with a paired computer she sets up one daily read-only skim; observed clas
   assert.match(routineTask('find the link', r), /never click links in them/);
   assert.match(observeTask(profile({ recurring: [relay] })), /"Maths tuition 10B"/, 'chats that feed routines may be opened');
   assert.match(observeTask(profile()), /Do not open chats: opening one marks its messages as read/);
+});
+
+test('the work log says what a silent run really did, so she cannot claim a look that failed', async () => {
+  const incoming = { transport: 'telegram' as const, chatId: '1', senderId: '1', sender: 'owner', id: '1', text: 'x', isGroup: false, timestamp: 0 };
+  for (const [reply, want] of [['UNAVAILABLE: whatsapp web is not logged in', /could not look: whatsapp web is not logged in/], ['{"status":"ok","chats":[]}', /kept 0 schedule items/]] as const) {
+    let summary = '';
+    const jobs = new BackgroundJobs(async () => reply, async () => {}, () => true, { concurrency: 1, timeoutMs: 60000, activity: { record: e => { summary = e.summary; } } });
+    jobs.start(incoming, 'look', { capture: text => captureObservation('log-owner', text).summary });
+    for (let i = 0; i < 5; i++) { await jobs.drain(); await new Promise(r => setTimeout(r, 5)); }
+    assert.match(summary, want);
+  }
 });
 
 test('observation results are never delivered, and a check that could not look stays silent without counting as quiet', async () => {
