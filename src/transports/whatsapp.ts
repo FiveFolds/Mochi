@@ -18,12 +18,21 @@ import { redactCredentials } from "../credentials.js";
 import { privateAuth } from "../whatsapp-auth.js";
 import { whatsappConfig, type WhatsAppConfig } from "../whatsapp-config.js";
 import type { IncomingMessage, Transport, MediaInput } from "../types.js";
+import { atomic, insert, remove, rows, storageBackend } from "../sqlite.js";
 export interface ClaimStore {
   claim(id: string): Promise<boolean>;
 }
 export class MongoWhatsAppClaims implements ClaimStore {
   constructor(private session: string) {}
   async claim(id: string) {
+    // SQLite installs: the strict schema has no WhatsApp table, so claims share the claims table
+    // under their own namespace (Discord prunes only its own namespace). Kept 30 days: long enough
+    // to suppress restart echoes and duplicate PN/LID deliveries.
+    if (storageBackend() === "sqlite") return atomic(() => {
+      const ns = hash("whatsapp-claims:" + this.session), now = Date.now(), key = hash(this.session + ":" + id);
+      for (const old of rows<{ _id: string; at: number }>("discord_claims", ns)) if (old.at + 30 * 86400000 <= now) remove("discord_claims", old._id);
+      return insert("discord_claims", key, ns, { _id: key, at: now });
+    });
     try {
       await (
         await collection<{ _id: string; at: Date }>("whatsapp_claims")
