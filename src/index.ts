@@ -1,3 +1,4 @@
+import {redactCredentials} from './credentials.js';
 import './http-dispatcher.js';
 import {handleConfirmation} from './confirmation-router.js';
 import {EmbeddingUnavailable,keepEmbeddingWarm} from './embeddings.js';
@@ -67,7 +68,7 @@ const batches=new ReplyBatches(config.debounceMs,config.maxInputChars,async(mess
   const notice=failure.noticeKind(error);
   if(!notice)throw error;
   if(notice==='timeout')logger.warn({err:errorType(error)},'Reply deadline expired before delivery');
-  else logger.error({err:errorType(error)},'reply failed');
+  else logger.error({err:errorType(error),...providerFailure(error)},'reply failed');
   // No retry if this notice itself has an uncertain result.
   if(current()){failure.noticeStarted();const text=failureNotice(notice,handedOff);await transport.send(message.chatId,text);markDelivered?.();await history.add(key,{role:'assistant',senderId:message.senderId,text,at:Date.now()},message);}
  }finally{failure.close();stopTyping?.();}
@@ -95,6 +96,12 @@ async function discordOutageNotice(since:number,until:number){
   try{await reminders.schedule('discord',chat,owner,`heads up: I was disconnected from Discord from about ${at(since)} to ${at(until)}. if you messaged me in that window I never got it, so resend anything that matters.`,Date.now()+15000);}
   catch(error){logger.warn({err:errorType(error)},'Discord outage notice unavailable');}
  }
+}
+/** Status and a short, redacted provider message, so a rejected request can be diagnosed from the log. */
+function providerFailure(error:unknown):{status?:number;provider?:string}{
+ const e=error as {statusCode?:unknown;responseBody?:unknown;lastError?:unknown};const inner=(e?.lastError??e) as {statusCode?:unknown;responseBody?:unknown};
+ const status=typeof inner?.statusCode==='number'?inner.statusCode:undefined,body=typeof inner?.responseBody==='string'?redactCredentials(inner.responseBody).replace(/\s+/g,' ').slice(0,300):undefined;
+ return {...(status?{status}:{}),...(body?{provider:body}:{})};
 }
 const reminderAuthorized=(item:{transport:string;chat:string;owner:string})=>{const discord=transports.get('discord');return item.transport==='telegram'?config.telegramAllowed.has(item.chat):item.transport==='discord'&&discord instanceof DiscordSelfTransport&&discord.ownerChat(item.chat,item.owner);};
 reminders.start(async item=>{if(!reminderAuthorized(item))throw new Error('Reminder destination revoked');const transport=transports.get(item.transport);if(!transport)throw new Error('transport unavailable');
