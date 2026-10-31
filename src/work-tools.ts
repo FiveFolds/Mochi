@@ -1,5 +1,6 @@
 import {sendFileTools,executionArtifacts,consumeArtifact} from './send-file.js';
 import {screenshotTools} from './screenshot-tool.js';
+import {agentSessionTools} from './agent-sessions.js';
 import {localDevices} from './local-device-service.js';
 import {actionSafetyInstruction} from './action-safety.js';
 import {consequenceSchema,externalConsequence} from './external-policy.js';
@@ -44,6 +45,7 @@ export function workTools(incoming: IncomingMessage, signal?: AbortSignal) {
   return {
     ...sendFileTools(incoming,signal),
     ...screenshotTools(incoming, localDevices, owner => config.sandbox.allowed.has(owner), signal),
+    ...agentSessionTools(incoming, localDevices, owner => config.sandbox.allowed.has(owner), signal),
     ...videoLinkTools(incoming, signal),
     ...identifySongTool(owner, check, signal),
     watch_desktop: tool({
