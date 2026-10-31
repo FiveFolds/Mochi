@@ -22,7 +22,7 @@ export interface ChatDelivery {
 export type ChatFallbackDelivery=(text:string,messages:ModelMessage[],signal?:AbortSignal)=>Promise<boolean>;
 /** Model chooses delivery explicitly; provider fallbacks use the same guarded send path. */
 /** Replies are texts, not reports: over this many characters, unless the owner asked for detail, she rewrites it once. */
-export const CHAT_REPLY_CHARS=420;
+export const CHAT_REPLY_CHARS=260;
 const detailAsked=/\b(?:full|whole|entire|everything|all of it|details?|detailed|in depth|explain|walk me through|step by step|list|show me|paste|verbatim|exact(?:ly)? what|word for word|script|write|draft|essay|summary of everything|long)\b/i;
 export function tooLongForChat(reply:string,ownerText:string):boolean{return reply.trim().length>CHAT_REPLY_CHARS&&!detailAsked.test(ownerText);}
 
