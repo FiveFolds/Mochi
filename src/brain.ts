@@ -66,7 +66,10 @@ const glmProvider = (() => {
 // Providers whose chat model ignores an enforced toolChoice and answers in text instead
 // of calling the tool: the SDK raises AI_ToolChoiceViolationError for that. Ask them for
 // 'auto' and deliver the turn's final text through the guarded fallback instead.
-const ignoresForcedToolChoice = deepseekThinking || mimoProvider || glmProvider;
+const ignoresForcedToolChoiceAlways = deepseekThinking || mimoProvider || glmProvider;
+// DeepSeek through any gateway (e.g. commandcode) rejects a forced tool_choice while thinking:
+// "Thinking mode does not support this tool_choice" (the "something broke on my end" replies).
+const deepseekModel = (() => { try { return !usesBuilder('chat') && /deepseek/i.test(config.model); } catch { return false; } })();
 export const facts = new FactsStore(join(config.dataDir, 'facts'));
 export { reminders } from './reminder-store.js';
 import { reminders } from './reminder-store.js';
@@ -119,6 +122,7 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   let toolStarted=false;
   // Plain conversation skips the model's thinking (about a second per call); anything that looks like a request keeps it.
   const quickReply=conversationalOnly(incoming,Boolean(media&&(media.images.length||media.text)));
+  const ignoresForcedToolChoice = ignoresForcedToolChoiceAlways || (deepseekModel && !(quickReply && config.casualReasoningEffort === 'none'));
   const useFast=Boolean(!newVideoURLs(incoming.text).length&&conversation&&fastRoute(history,incoming,Boolean(media&&(media.images.length||media.text))));
   const part=useFast?'fast':'chat';
   const turnModel=modelFor(part);
@@ -253,7 +257,7 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
       })),
     }),
     onToolExecutionStart: (event:import('ai').ToolExecutionStartEvent<ToolSet>)=>{pluginHooks.toolStart(event.toolCall.toolName,event.toolCall.toolCallId);traceTurn(incoming,'turn_tool_start',{tool:event.toolCall.toolName,callHash:contentHash(event.toolCall.toolCallId)});conversation?.signal?.throwIfAborted();if(conversation&&!conversation.delivery.current())throw new Error('Turn superseded');toolStarted=true;},
-    onToolExecutionEnd: (event:import('ai').ToolExecutionEndEvent<ToolSet>)=>{pluginHooks.toolEnd(event.toolCall.toolName,event.toolCall.toolCallId,event.toolOutput.type!=='tool-error');toolMeasured(event.toolExecutionMs);traceTurn(incoming,'turn_tool_end',{tool:event.toolCall.toolName,callHash:contentHash(event.toolCall.toolCallId),outcome:event.toolOutput.type,elapsedMs:event.toolExecutionMs,...(event.toolOutput.type==='tool-error'?{error:errorCode(event.toolOutput.error)}:{})});},
+    onToolExecutionEnd: (event:import('ai').ToolExecutionEndEvent<ToolSet>)=>{pluginHooks.toolEnd(event.toolCall.toolName,event.toolCall.toolCallId,event.toolOutput.type!=='tool-error');toolMeasured(event.toolExecutionMs,event.toolCall.toolName);traceTurn(incoming,'turn_tool_end',{tool:event.toolCall.toolName,callHash:contentHash(event.toolCall.toolCallId),outcome:event.toolOutput.type,elapsedMs:event.toolExecutionMs,...(event.toolOutput.type==='tool-error'?{error:errorCode(event.toolOutput.error)}:{})});},
     onStepFinish: (step: import('ai').StepResult<ToolSet>) => {
       pluginHooks.step({tools:step.toolCalls.map(x=>x.toolName)});
       traceTurn(incoming,'turn_model_step',{finishReason:step.finishReason,outputHash:contentHash(step.text),tools:step.toolCalls.map(x=>x.toolName),sends:step.toolCalls.filter(x=>x.toolName==='send_message').map(x=>{const t=(x.input as {text?:string}).text??'';return {textHash:contentHash(t),matchesPriorAssistant:history.some(h=>h.role==='assistant'&&h.text.trim()===t.trim())};})});

@@ -14,6 +14,21 @@ export function historyLabel(m:StoredMessage):string {
 }
 export const ownerHistoryLimit=20;
 export const ownerHistoryBytes=24000;
+/**
+ * Recent owner history for the chat prompt, newest first in, oldest first out. A plain "last 20"
+ * window drops its oldest message every turn, which changes the prompt right where history starts
+ * and wastes the provider's prompt cache from there on (measured: 4-6k of 25k tokens cached). This
+ * window starts at a fixed 12-hour boundary at or before the 20th-newest message and only moves
+ * a whole block at a time, so most turns just append and the whole history stays cached.
+ */
+export function stableOwnerWindow<T extends StoredMessage>(newestFirst:T[],min=ownerHistoryLimit,max=ownerHistoryLimit*2,maxBytes=ownerHistoryBytes*2,blockMs=12*3600000):T[]{
+ const rows=newestFirst.slice(0,max).map(m=>({...m,text:m.text.slice(0,6000)}));
+ const size=(list:T[])=>list.reduce((n,m)=>n+Buffer.byteLength(m.text),0);
+ if(!rows.length)return [];
+ let start=Math.floor(rows[Math.min(min,rows.length)-1]!.at/blockMs)*blockMs,kept=rows.filter(m=>m.at>=start);
+ while(kept.length>1&&size(kept)>maxBytes){start+=blockMs;const next=rows.filter(m=>m.at>=start);kept=next.length?next:rows.slice(0,1);}
+ return kept;
+}
 export function boundedOwnerMessages<T extends StoredMessage>(messages:T[]):T[]{
  let bytes=0;return messages.slice(0,ownerHistoryLimit).map(m=>{const text=m.text.slice(0,6000),size=Buffer.byteLength(text);if(bytes+size>ownerHistoryBytes)return undefined;bytes+=size;return {...m,text};}).filter((m):m is T=>Boolean(m));
 }

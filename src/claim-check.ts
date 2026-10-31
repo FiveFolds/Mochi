@@ -51,6 +51,8 @@ export async function checkClaims(text: string, messages: ModelMessage[], signal
       prompt: JSON.stringify({reply: redactCredentials(text), evidence: claimEvidence(messages)}),
       // Reasoning models spend part of this before the JSON; 120 cut verdicts off and they failed open.
       maxOutputTokens: 600, maxRetries: 0,
+      // A yes/no check: thinking adds about a second and did not change verdicts in tests.
+      providerOptions: { openai: { reasoningEffort: 'none' } },
       abortSignal: signal ? AbortSignal.any([signal, AbortSignal.timeout(config.claimCheck.timeoutMs)]) : AbortSignal.timeout(config.claimCheck.timeoutMs),
     });
     const raw = result.text.trim(), start = raw.indexOf('{'), end = raw.lastIndexOf('}');

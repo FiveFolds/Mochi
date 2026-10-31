@@ -6,7 +6,7 @@ import { config } from './config.js';
 import { logger } from './logger.js';
 
 export type ModelTiming = { mode:'generate'|'stream'; totalMs:number; firstProviderEventMs:number|null; firstContentMs:number|null; inputTokens?:number; outputTokens?:number; cacheReadTokens:number|null; failed:boolean };
-export type TurnTiming = { turn:string; batchingWaitMs:number; promptBuildMs:number; model:ModelTiming[]; toolMs:number[]; sendMs:number[]; totalMs:number; failed:boolean };
+export type TurnTiming = { turn:string; batchingWaitMs:number; promptBuildMs:number; model:ModelTiming[]; toolMs:number[]; tools?:string[]; sendMs:number[]; totalMs:number; failed:boolean };
 const turns = new AsyncLocalStorage<TurnTiming>();
 export const monotonicNow = () => performance.now();
 /** OpenAI SDK normalizes absent cached_tokens to zero. Use raw usage when
@@ -29,7 +29,7 @@ export async function measureTurn<T>(batchingWaitMs:number, fn:()=>Promise<T>, e
   return turns.run(timing,async()=>{try{return await fn();}catch(error){timing.failed=true;throw error;}finally{timing.totalMs=monotonicNow()-start+batchingWaitMs;try{emit(timing);}catch{/* metrics must not break delivery */}}});
 }
 export function promptBuilt(start:number):void { const timing=turns.getStore();if(timing)timing.promptBuildMs+=monotonicNow()-start; }
-export function toolMeasured(ms:number):void { turns.getStore()?.toolMs.push(ms); }
+export function toolMeasured(ms:number,name?:string):void { const timing=turns.getStore();if(!timing)return;timing.toolMs.push(ms);if(name)(timing.tools??=[]).push(name); }
 export async function measureSend<T>(fn:()=>Promise<T>):Promise<T> {const start=monotonicNow();try{return await fn();}finally{turns.getStore()?.sendMs.push(monotonicNow()-start);}}
 /** Provider-normalized stream events, not HTTP bytes. Metadata is not content TTFT.
  * No prompt, output, tool arguments, owner/chat IDs, model IDs or provider metadata are recorded.

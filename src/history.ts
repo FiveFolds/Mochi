@@ -1,4 +1,4 @@
-import {historyProvenance,boundedOwnerMessages,type HistoryProvenance} from './owner-history.js';
+import {historyProvenance,boundedOwnerMessages,stableOwnerWindow,ownerHistoryLimit,type HistoryProvenance} from './owner-history.js';
 import { DurableBuffer } from './storage-buffer.js';
 import { embedText, embeddingConfig, validatedVector, cosine, EmbeddingUnavailable, type StoredEmbedding } from './embeddings.js';
 import { config } from './config.js';
@@ -51,7 +51,7 @@ export class HistoryStore {
   return this.lookup(chatKey(incoming),owner,options,true);
  }
  async ownerRecent(incoming:IncomingMessage):Promise<StoredMessage[]> {
-  const result=await this.ownerLookup(incoming,{limit:Math.min(20,this.limit),role:"all",session:await this.sessionFor(incoming)});return boundedOwnerMessages(result.messages).reverse();
+  const result=await this.ownerLookup(incoming,{limit:Math.min(ownerHistoryLimit*2,this.limit),role:"all",session:await this.sessionFor(incoming)});return stableOwnerWindow(result.messages).reverse();
  }
  async lookup(key:string,owner:string,options:HistoryQuery={},shared=false){
   try{return await this.lookupOnline(key,owner,options,shared);}catch(error){
