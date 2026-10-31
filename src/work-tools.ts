@@ -1,4 +1,6 @@
 import {sendFileTools,executionArtifacts,consumeArtifact} from './send-file.js';
+import {screenshotTools} from './screenshot-tool.js';
+import {localDevices} from './local-device-service.js';
 import {actionSafetyInstruction} from './action-safety.js';
 import {consequenceSchema,externalConsequence} from './external-policy.js';
 import {dangerousConfirmations} from './dangerous-confirmations.js';
@@ -41,6 +43,7 @@ export function workTools(incoming: IncomingMessage, signal?: AbortSignal) {
   const confirm=async(action:string,args:unknown,semantic=false)=>{check();if(semantic)await dangerousConfirmations.require(incoming,action,args,signal);check();};
   return {
     ...sendFileTools(incoming,signal),
+    ...screenshotTools(incoming, localDevices, owner => config.sandbox.allowed.has(owner), signal),
     ...videoLinkTools(incoming, signal),
     ...identifySongTool(owner, check, signal),
     watch_desktop: tool({

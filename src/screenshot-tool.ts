@@ -1,0 +1,72 @@
+// "Send me a screenshot of WhatsApp": one tool call from the chat, no worker. It finds the window on
+// the owner's paired computer, captures it (read-only: the window is not raised or clicked) and
+// uploads it to this DM. The picture goes straight to the owner; no model has to look at it.
+import { tool, type ToolSet } from 'ai';
+import { z } from 'zod';
+import { localDMScope } from './local-dm-context.js';
+import { localDMControl } from './local-device-dm.js';
+import { localModelOutput } from './local-device-output.js';
+import type { LocalDevices } from './local-devices.js';
+import { logger } from './logger.js';
+import type { IncomingMessage } from './types.js';
+
+export interface WindowInfo { pid: number; window_id: number; title: string; app: string; onScreen: boolean; area: number }
+
+/** Windows from a list_windows result, wherever the driver nests them (structured or JSON in text). */
+export function windowsIn(output: unknown): WindowInfo[] {
+  const found: WindowInfo[] = [];
+  const walk = (v: unknown, depth = 0): void => {
+    if (depth > 12 || !v) return;
+    if (typeof v === 'string') { const t = v.trim(); if (t.startsWith('{') || t.startsWith('[')) { try { walk(JSON.parse(t), depth + 1); } catch { /* not JSON */ } } return; }
+    if (Array.isArray(v)) { for (const x of v) walk(x, depth + 1); return; }
+    if (typeof v !== 'object') return;
+    const o = v as Record<string, unknown>;
+    if (typeof o.pid === 'number' && typeof o.window_id === 'number') {
+      const b = (o.bounds ?? {}) as { width?: number; height?: number };
+      found.push({ pid: o.pid, window_id: o.window_id, title: String(o.title ?? ''), app: String(o.app_name ?? ''), onScreen: o.is_on_screen !== false, area: (b.width ?? 0) * (b.height ?? 0) });
+      return;
+    }
+    for (const x of Object.values(o)) walk(x, depth + 1);
+  };
+  walk(output);
+  return found;
+}
+
+/** The window the owner means: title or app name match, real windows (not menu-bar slivers) first, then visible and largest. */
+export function pickWindow(windows: WindowInfo[], name: string): WindowInfo | undefined {
+  const q = name.trim().toLowerCase();
+  const score = (w: WindowInfo) => (w.title.toLowerCase() === q || w.app.toLowerCase() === q ? 4 : 0) + (w.title.toLowerCase().includes(q) ? 2 : 0) + (w.app.toLowerCase().includes(q) ? 1 : 0);
+  return windows.filter(w => score(w) > 0 && w.area >= 200 * 150).sort((a, b) => score(b) - score(a) || Number(b.onScreen) - Number(a.onScreen) || b.area - a.area)[0];
+}
+
+export function screenshotTools(incoming: IncomingMessage, devices: LocalDevices | undefined, authorized: (owner: string) => boolean, signal?: AbortSignal): ToolSet {
+  const scope = localDMScope(incoming), owner = incoming.senderId;
+  if (!devices || !scope?.upload || !owner || !authorized(owner) || scope.owner !== owner) return {};
+  return {
+    send_screenshot: tool({
+      description: 'Screenshot the owner\'s paired computer and send it to this chat in one step: the whole screen, or one window when window names an app or title (e.g. "WhatsApp", "Chrome"). Use it whenever the owner wants to see their screen or a window, including a login QR code; never start a worker for it. Read-only: nothing is clicked or raised.',
+      inputSchema: z.object({ window: z.string().trim().max(80).optional().describe('App or window title to capture; leave out for the whole screen.') }),
+      execute: async ({ window }) => {
+        const started = Date.now();
+        signal?.throwIfAborted();
+        const device = (await devices.list(owner)).find(d => d.connected);
+        if (!device) throw new Error('No paired computer is connected (kama may be stopped or paused)');
+        const approval = localDMControl.approvalContext(incoming);
+        const run = (action: 'cua' | 'snapshot', args: unknown) => devices.execute(owner, device.deviceId, action, args, signal, approval);
+        let image: string | undefined, shown = 'the whole screen';
+        if (window) {
+          const target = pickWindow(windowsIn(await run('cua', { tool: 'list_windows', args: {}, risk: 'normal', purpose: 'find the window to screenshot' })), window);
+          if (!target) throw new Error(`No open window matches "${window}"`);
+          image = localModelOutput(await run('cua', { tool: 'get_window_state', args: { pid: target.pid, window_id: target.window_id, max_elements: 1 }, risk: 'normal', purpose: 'screenshot one window' })).images[0];
+          shown = target.title || target.app;
+        }
+        image ??= localModelOutput(await run('snapshot', {})).images[0];
+        if (!image) throw new Error('The computer returned no picture (screen recording may be off for CuaDriver)');
+        signal?.throwIfAborted();
+        const sent = await scope.upload!({ data: Buffer.from(image, 'base64'), filename: 'screenshot.png' });
+        logger.info({ event: 'screenshot_sent', window: Boolean(window), ms: Date.now() - started }, 'Sent a screenshot of the owner computer');
+        return { sent: true, showing: shown, receipt: sent.receipt, seconds: Math.round((Date.now() - started) / 100) / 10 };
+      },
+    }),
+  };
+}

@@ -1,4 +1,5 @@
 import type { LanguageModelMiddleware } from 'ai';
+import type { LanguageModelV4 } from '@ai-sdk/provider';
 import { unsupportedVision } from './vision.js';
 
 type CallOptions = Parameters<NonNullable<LanguageModelMiddleware['transformParams']>>[0]['params'];
@@ -75,19 +76,28 @@ export function withoutPromptImages(prompt: Prompt): Prompt {
   });
 }
 /**
- * Tool images for one model: when the provider says the model takes no images, retry that same step
- * without them and stop sending it images from then on, instead of failing the whole run.
+ * Tool images for one model: when the provider says the model takes no images, that step and every
+ * later one that carries images goes to the vision model when there is one (e.g. a flash model of
+ * the same family on the same provider), and otherwise is retried with the images replaced by notes.
  */
-export function toolImagesFor(model: string, onTextOnly?: (model: string) => void): LanguageModelMiddleware {
-  const prepare = (prompt: Prompt) => textOnlyModels.has(model) ? withoutPromptImages(relocateToolImages(prompt)) : relocateToolImages(prompt);
-  const retry = <T>(error: unknown, params: CallOptions, again: (params: CallOptions) => PromiseLike<T>): PromiseLike<T> => {
+export function toolImagesFor(model: string, onTextOnly?: (model: string) => void, vision?: LanguageModelV4): LanguageModelMiddleware {
+  // Images stay in the prompt when a vision model can take the step; they are only stripped without one.
+  const prepare = (prompt: Prompt) => textOnlyModels.has(model) && !vision ? withoutPromptImages(relocateToolImages(prompt)) : relocateToolImages(prompt);
+  const toVision = (params: CallOptions) => !!vision && textOnlyModels.has(model) && hasImages(params.prompt);
+  const retry = <T>(error: unknown, params: CallOptions, again: (params: CallOptions) => PromiseLike<T>, onVision: (params: CallOptions) => PromiseLike<T>): PromiseLike<T> => {
     if (textOnlyModels.has(model) || !hasImages(params.prompt) || !unsupportedVision(error)) throw error;
     textOnlyModels.add(model); onTextOnly?.(model);
-    return again({ ...params, prompt: withoutPromptImages(params.prompt) });
+    return vision ? onVision(params) : again({ ...params, prompt: withoutPromptImages(params.prompt) });
   };
   return {
     transformParams: async ({ params }) => ({ ...params, prompt: prepare(params.prompt) }),
-    wrapGenerate: async ({ doGenerate, params, model: m }) => { try { return await doGenerate(); } catch (error) { return retry(error, params, p => m.doGenerate(p)); } },
-    wrapStream: async ({ doStream, params, model: m }) => { try { return await doStream(); } catch (error) { return retry(error, params, p => m.doStream(p)); } },
+    wrapGenerate: async ({ doGenerate, params, model: m }) => {
+      if (toVision(params)) return vision!.doGenerate(params);
+      try { return await doGenerate(); } catch (error) { return retry(error, params, p => m.doGenerate(p), p => vision!.doGenerate(p)); }
+    },
+    wrapStream: async ({ doStream, params, model: m }) => {
+      if (toVision(params)) return vision!.doStream(params);
+      try { return await doStream(); } catch (error) { return retry(error, params, p => m.doStream(p), p => vision!.doStream(p)); }
+    },
   };
 }

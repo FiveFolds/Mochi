@@ -139,6 +139,8 @@ export const config = {
   workerReportCondense: (process.env.WORKER_REPORT_CONDENSE ?? 'on').trim().toLowerCase() !== 'off',
   /** identify_song: Shazam recognition of clips and /work files (SONG_ID=off disables). */
   songId: (process.env.SONG_ID ?? 'on').trim().toLowerCase() !== 'off',
+  /** Takes image steps when the worker model is text-only; defaults to the quick model. */
+  workerVisionModel: process.env.WORKER_VISION_MODEL?.trim() ?? '',
   workerTimeoutMs: number('WORKER_TIMEOUT_MS', 600000, 1000, 1800000),
   // Reasoning models count thinking toward this per-step cap; a step that hits it ends the job without a result.
   workerMaxOutputTokens: generationOutputConfig(generation.worker.provider,process.env.WORKER_MAX_OUTPUT_TOKENS,4096,512,65536,'WORKER_MAX_OUTPUT_TOKENS'),

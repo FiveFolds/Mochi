@@ -56,3 +56,26 @@ test('a model that rejects images gets the same step again without them, and no 
   await generateText({ model, messages, maxRetries: 0 });
   assert.deepEqual(seen, ['image', 'text', 'text'], 'no image is sent to it again');
 });
+
+test('a text-only model hands image steps to the vision model, and keeps text-only steps', async () => {
+  const { MockLanguageModelV4 } = await import('ai/test');
+  const { APICallError, generateText, wrapLanguageModel } = await import('ai');
+  const { toolImagesFor } = await import('../src/tool-images.js');
+  const usage = { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } };
+  const done = (text: string) => ({ content: [{ type: 'text' as const, text }], finishReason: { unified: 'stop' as const, raw: 'stop' }, usage, warnings: [] });
+  const images = (prompt: unknown) => JSON.stringify(prompt).includes('"mediaType":"image/png"');
+  const calls: string[] = [];
+  const deep = new MockLanguageModelV4({ doGenerate: async ({ prompt }) => {
+    calls.push(images(prompt) ? 'deep+image' : 'deep');
+    if (images(prompt)) throw new APICallError({ message: 'GLM 5.3 serves text only. Images are not accepted.', url: 'x', requestBodyValues: {}, statusCode: 400, isRetryable: false });
+    return done('deep');
+  } });
+  const flash = new MockLanguageModelV4({ doGenerate: async ({ prompt }) => { calls.push(images(prompt) ? 'flash+image' : 'flash'); return done('flash saw it'); } });
+  const model = wrapLanguageModel({ model: deep, middleware: toolImagesFor('deep-vision-test', undefined, flash) });
+  const png = { type: 'file' as const, mediaType: 'image/png', data: { type: 'data' as const, data: 'iVBORw0KGgo=' } };
+  const withImage = [{ role: 'user' as const, content: 'look' }, call('1'), result('1', png)];
+  assert.equal((await generateText({ model, messages: withImage, maxRetries: 0 })).text, 'flash saw it');
+  assert.equal((await generateText({ model, messages: withImage, maxRetries: 0 })).text, 'flash saw it');
+  assert.equal((await generateText({ model, prompt: 'plain text step', maxRetries: 0 })).text, 'deep');
+  assert.deepEqual(calls, ['deep+image', 'flash+image', 'flash+image', 'deep'], 'one rejection, then image steps go straight to flash with the image intact');
+});

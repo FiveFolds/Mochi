@@ -22,11 +22,13 @@ export function isolatedProvider(settings:ProviderSettings,part?:GenerationPart)
  return createOpenAI({baseURL:settings.baseUrl,apiKey:settings.apiKey,fetch:cachedGenerationFetch(settings,part,providerFetch)});
 }
 /** Chat-completions models get tool-result images as real images (see tool-images.ts); Responses carries them natively. */
-function chatOrResponses(settings:ProviderSettings,part:GenerationPart){
+function chatOrResponses(settings:ProviderSettings,part:GenerationPart,visionModel?:string){
  // Claude via an Anthropic-compatible /messages endpoint (commandcode: same base URL, x-api-key auth).
  if(settings.apiStyle==='anthropic')return wrapLanguageModel({model:createAnthropic({baseURL:settings.baseUrl,apiKey:settings.apiKey,fetch:cachedGenerationFetch(settings,part,providerFetch)})(settings.model),middleware:anthropicMiddleware});
- const provider=isolatedProvider(settings,part);return settings.apiStyle==='chat'?wrapLanguageModel({model:provider.chat(settings.model),middleware:toolImagesFor(settings.model,model=>logger.warn({event:'model_text_only',part,model},'Model rejected images; sending it text only from now on'))}):provider.responses(settings.model);}
-export function modelFor(part:GenerationPart){if(usesBuilder(part))return builderModel(part,config.generation[part]);return chatOrResponses(generationSettings(part),part);}
+ const provider=isolatedProvider(settings,part);return settings.apiStyle==='chat'?wrapLanguageModel({model:provider.chat(settings.model),middleware:toolImagesFor(settings.model,model=>logger.warn({event:'model_text_only',part,model,vision:visionModel??null},'Model rejected images; image steps go to the vision model or lose their images'),visionModel&&visionModel!==settings.model?provider.chat(visionModel):undefined)}):provider.responses(settings.model);}
+/** A model that takes images, on the same provider, for steps a text-only model cannot read (workers: the quick model unless WORKER_VISION_MODEL says otherwise). */
+const visionFor=(part:GenerationPart)=>part==='worker'?(config.workerVisionModel||config.workerQuickModel||undefined):undefined;
+export function modelFor(part:GenerationPart){if(usesBuilder(part))return builderModel(part,config.generation[part]);return chatOrResponses(generationSettings(part),part,visionFor(part));}
 /** textVerbosity is an OpenAI Responses setting; OpenAI-compatible chat APIs may reject `verbosity` (Azure GLM does). */
 export function lowVerbosity(part:GenerationPart):{textVerbosity?:'low'}{if(usesBuilder(part))return {textVerbosity:'low'};const style=generationSettings(part).apiStyle;return style==='chat'||style==='anthropic'?{}:{textVerbosity:'low'};}
 export type WorkerTier='quick'|'deep';
