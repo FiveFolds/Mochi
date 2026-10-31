@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type {ModelMessage} from 'ai';
 import {config} from '../src/config.js';
-import {searchDeepSeek,readDeepSeek,unescapeMarkdown,cleanResultUrl} from '../src/deepseek-web.js';
+import {searchDeepSeek,readDeepSeek,unescapeMarkdown,cleanResultUrl,NOT_CHECKED} from '../src/deepseek-web.js';
 import {webSearchTools,webToolNames} from '../src/web-tools.js';
 import {withoutRawFetch} from '../src/worker.js';
 import {elideOldToolOutputs} from '../src/tool-elision.js';
@@ -34,7 +34,7 @@ test('search sends only to the configured base URL with the web key, asks for su
 
 test('provider failures never surface provider bodies',async()=>{
  const {send}=fake(()=>new Response('{"error":{"message":"secret internal detail"}}',{status:500}));
- await assert.rejects(searchDeepSeek('q',3,undefined,send),(error:Error)=>error.message==='Web search unavailable; try again later'&&!error.message.includes('secret'));
+ await assert.rejects(searchDeepSeek('q',3,undefined,send),(error:Error)=>error.message===NOT_CHECKED&&/NOT checked/.test(error.message)&&!error.message.includes('secret'));
  await assert.rejects(readDeepSeek('https://example.com/500',0,undefined,send),/Web read unavailable/);
 });
 

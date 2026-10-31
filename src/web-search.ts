@@ -1,3 +1,4 @@
+import { NOT_CHECKED } from './deepseek-web.js';
 import {tool,type ToolSet} from 'ai';
 import {z} from 'zod';
 import {config} from './config.js';
@@ -14,7 +15,7 @@ export async function searchWeb(query:string,limit=5,send:typeof fetch=fetch,sig
  try{
   const timeout=AbortSignal.timeout(config.webSearchTimeoutMs);
   const r=await send(url,{headers:{Accept:'application/json'},redirect:'error',signal:signal?AbortSignal.any([signal,timeout]):timeout});
-  if(!r.ok)throw new Error('Search unavailable');
+  if(!r.ok)throw new Error(NOT_CHECKED);
   if(!r.body)throw new Error('Missing search response');
   const reader=r.body.getReader();const chunks:Uint8Array[]=[];let bytes=0;
   try{for(;;){const {done,value}=await reader.read();if(done)break;bytes+=value.length;if(bytes>1048576)throw new Error('Search response too large');chunks.push(value);}}
@@ -30,7 +31,7 @@ export async function searchWeb(query:string,limit=5,send:typeof fetch=fetch,sig
   }
   if(!results.length&&body.unresponsive_engines?.length)throw new Error('Search engine unavailable');
   return {results};
- }catch{throw new Error('Web search unavailable; try again later');}
+ }catch{throw new Error(NOT_CHECKED);}
 }
 export function webSearchTools(signal?:AbortSignal):ToolSet{
  return config.webSearch?{web_search:tool({

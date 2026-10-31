@@ -24,7 +24,7 @@ test('search distinguishes empty results from errors and hides backend details',
   async()=>{throw new Error('private secret');},
   async()=>new Response('x'.repeat(1048577)),
  ]){
-  await assert.rejects(searchWeb('cats',5,send),/^Error: Web search unavailable; try again later$/);
+  await assert.rejects(searchWeb('cats',5,send),/you have NOT checked anything/);
  }
 });
 test('search validates bounds and configured endpoint before transport',async()=>{

@@ -1,3 +1,4 @@
+import { logger, errorType } from './logger.js';
 import {tool,type ToolSet} from 'ai';
 import {z} from 'zod';
 import {config} from './config.js';
@@ -29,12 +30,14 @@ async function call(path:string,body:unknown,timeoutMs:number,signal?:AbortSigna
  return {status:r.status,json:JSON.parse(Buffer.concat(chunks).toString('utf8'))};
 }
 
+/** What the model sees when a lookup fails: it has not checked, so it must not answer as if it had. */
+export const NOT_CHECKED='Web search is unavailable right now, so you have NOT checked anything. Do not state current facts (releases, announcements, news, prices, schedules, scores) as if verified, and do not deny them from memory: say you could not look it up and give what you remember only as possibly outdated, or start a worker to research it.';
 export async function searchDeepSeek(query:string,limit=5,signal?:AbortSignal,send:typeof fetch=fetch){
  const args=searchInput.parse({query,limit});
  let response;
  try{response=await call('/v1/tools/search',{query:args.query,count:args.limit,need_content:false},config.webSearchTimeoutMs,signal,send);}
- catch{throw new Error('Web search unavailable; try again later');}
- if(response.status!==200)throw new Error('Web search unavailable; try again later');
+ catch(error){logger.warn({event:'web_search_failed',err:errorType(error)},'Web search request failed');throw new Error(NOT_CHECKED);}
+ if(response.status!==200){logger.warn({event:'web_search_failed',status:response.status,...(response.status===402?{reason:'provider balance is empty'}:{})},'Web search provider refused');throw new Error(NOT_CHECKED);}
  const results:{title:string;url:string;site?:string;date?:string;snippet:string}[]=[];const seen=new Set<string>();
  for(const raw of searchResponse.parse(response.json).results){
   const item=searchResult.safeParse(raw);if(!item.success)continue;
