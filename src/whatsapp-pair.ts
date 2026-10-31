@@ -12,9 +12,15 @@ export async function pair(
     auth?: Awaited<ReturnType<typeof privateAuth>>;
     authFactory?: typeof privateAuth;
     renderQR?: (value: string) => void;
+    /** Link by code instead of QR: the bot account's number (digits, with country code). The code is typed on that phone under Linked devices > Link with phone number. */
+    pairingPhone?: string;
+    renderCode?: (code: string) => void;
   } = {},
 ) {
-  if (!(options.interactive ?? (process.stdin.isTTY && process.stdout.isTTY)))
+  const phone = options.pairingPhone?.replace(/\D/g, '');
+  if (phone !== undefined && !/^[1-9][0-9]{7,14}$/.test(phone)) throw new Error("Invalid pairing phone");
+  // A QR needs a terminal to show it; a pairing code is just printed once.
+  if (!phone && !(options.interactive ?? (process.stdin.isTTY && process.stdout.isTTY)))
     throw new Error("Interactive terminal required");
   const cfg = whatsappConfig();
   if (!cfg.enabled) throw new Error("Enable WhatsApp explicitly");
@@ -22,6 +28,7 @@ export async function pair(
   let socket: ReturnType<typeof makeWASocket> | undefined;
   let ended = false;
   let restarts = 0;
+  let codeRequested = false;
   let settled = false;
   let settle!: (e?: Error) => void;
   const done = new Promise<void>((resolve, reject) => {
@@ -53,7 +60,17 @@ export async function pair(
     });
     current.ev.on("connection.update", (u) => {
       if (ended || settled || socket !== current) return;
-      if (u.qr) {
+      if (u.qr && phone) {
+        // The socket is ready for linking: ask once for a code instead of showing the QR.
+        if (!codeRequested) {
+          codeRequested = true;
+          void current.requestPairingCode(phone).then(code => {
+            const shown = code.replace(/^(.{4})(.{4})$/, "$1-$2");
+            if (options.renderCode) options.renderCode(shown);
+            else process.stdout.write(`WhatsApp pairing code: ${shown}\nOn the phone with that number: WhatsApp > Linked devices > Link a device > Link with phone number instead, then enter the code.\n`);
+          }).catch(() => settle(new Error("Pairing code request failed")));
+        }
+      } else if (u.qr) {
         if (options.renderQR) options.renderQR(u.qr);
         else qr.generate(u.qr, { small: true });
       }
@@ -75,7 +92,7 @@ export async function pair(
   const stop = () => settle(new Error("Pairing cancelled"));
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
-  const timer = setTimeout(stop, 180000);
+  const timer = setTimeout(stop, phone ? 300000 : 180000);
   try {
     try {
       connect();
@@ -101,10 +118,12 @@ export async function pair(
     }
   }
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
-  void pair().catch(() => {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const at = process.argv.indexOf("--code");
+  void pair(at > 0 ? { pairingPhone: process.argv[at + 1] ?? "" } : {}).then(() => { process.stdout.write("WhatsApp linked.\n"); }).catch(() => {
     process.stderr.write(
       "WhatsApp pairing failed. Check private volume and authorization configuration.",
     );
     process.exitCode = 1;
   });
+}

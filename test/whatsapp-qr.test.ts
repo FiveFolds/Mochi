@@ -727,3 +727,31 @@ test("fatal observers are independently exception isolated", async () => {
     await rm(root, { recursive: true, force: true });
   }
 });
+test("pairing by code asks once for a code on the bot's number, needs no terminal, and finishes on open", async () => {
+  const { pair } = await import("../src/whatsapp-pair.js");
+  const before = { ...process.env };
+  Object.assign(process.env, env);
+  try {
+    let asked: string[] = [], shown: string[] = [], closes = 0;
+    const auth: any = { state: {}, saveCreds: async () => {}, close: async () => { closes++; } };
+    const factory: any = () => {
+      const handlers = new Map();
+      const socket: any = { ev: { on: (k: any, v: any) => handlers.set(k, v) }, end: () => {}, requestPairingCode: async (p: string) => { asked.push(p); return "ABCD1234"; } };
+      setImmediate(async () => {
+        handlers.get("connection.update")({ qr: "qr-1" });
+        handlers.get("connection.update")({ qr: "qr-2" });
+        await new Promise((r) => setTimeout(r, 5));
+        handlers.get("connection.update")({ connection: "open" });
+      });
+      return socket;
+    };
+    await pair({ interactive: false, auth, factory, pairingPhone: "+91 95608 23553", renderCode: (c) => shown.push(c), renderQR: () => { throw new Error("no QR in code mode"); } });
+    assert.deepEqual(asked, ["15550001111"], "one code request, digits only");
+    assert.deepEqual(shown, ["ABCD-1234"]);
+    assert.equal(closes, 1);
+    await assert.rejects(pair({ interactive: false, auth, factory, pairingPhone: "12" }), /Invalid pairing phone/);
+  } finally {
+    for (const key of Object.keys(process.env)) if (!(key in before)) delete process.env[key];
+    Object.assign(process.env, before);
+  }
+});
