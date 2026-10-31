@@ -25,7 +25,7 @@ import { JobLedger, type LedgerEntry } from './job-ledger.js';
 import { ActivityLog, type ActivityEntry } from './activity-log.js';
 import { reminders } from './reminder-store.js';
 import { DeferDelivery, followupStartNotice, type Reminder } from './reminders.js';
-import { AUTO_RETIRE, noteRoutineResult, profileContext, profileStore, profileTools, retiredRoutine, suppressPattern } from './owner-profile.js';
+import { AUTO_RETIRE, awakeAt, noteRoutineResult, profileContext, profileStore, profileTools, retiredRoutine, suppressPattern } from './owner-profile.js';
 import { MAX_ROUTINES, MIN_INTERVAL_MINUTES, WEEKDAYS, describeRoutine, nextRun, parseAt, routineTask, type Routine } from './routines.js';
 import type { Transport } from './types.js';
 import type { ModelMessage, StepResult, ToolSet } from 'ai';
@@ -394,6 +394,12 @@ async function fireRoutine(item: Pick<Reminder, 'id' | 'chat' | 'owner' | 'text'
   const { routine } = item;
   // A self-made check that keeps finding nothing stops costing worker runs.
   if (routine.auto && !routine.until && retiredRoutine(item.owner, routine.key)) { logger.info({ event: 'owner_routine_retired', quietRuns: AUTO_RETIRE }, 'Self-made check found nothing for a while; stopped'); return; }
+  // Her own checks wait out the owner's quiet hours: no worker runs and no 3am reports.
+  const rhythm = routine.auto ? profileStore().get(item.owner)?.rhythm : undefined, awake = rhythm ? awakeAt(rhythm, Date.now()) : Date.now();
+  if (awake > Date.now() + 60000) {
+    try { await reminders.schedule(item.transport, item.chat, item.owner, item.text, awake, { kind: 'task', depth: 1, tier: item.tier ?? 'quick', routine }); } catch (error) { logger.warn({ event: 'routine_reschedule_failed', err: errorType(error) }, 'Routine next run could not be booked'); }
+    return;
+  }
   const track = routine.auto ? (quiet: boolean) => noteRoutineResult(item.owner, routine.key, quiet) : undefined;
   const onReported = async () => {
     track?.(false);

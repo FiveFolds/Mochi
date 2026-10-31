@@ -307,13 +307,22 @@ export async function retune(owner: string, deps: Pick<ProfilerDeps, 'store' | '
   deps.store.update(owner, x => { x.rhythm = rhythm; x.lastTuned = now; });
   const moved: string[] = [];
   if (rhythm.quiet) {
-    const runs = (await reminders.list(id, owner).catch(() => [])).filter(r => r.kind === 'task' && r.routine?.auto && r.routine.every !== 'interval' && r.routine.anchor !== undefined);
+    const runs = (await reminders.list(id, owner).catch(() => [])).filter(r => r.kind === 'task' && r.routine?.auto && r.routine.every !== 'interval');
     for (const run of runs) {
       const routine = run.routine!, at = parseAt(routine.at); if (!at) continue;
-      const want = (rhythm.quiet[1] + routine.anchor!) % 24;
+      // Checks booked before anchors existed take their offset from the rhythm they were made in.
+      const anchor = routine.anchor ?? (at.h - (p.rhythm.quiet ?? rhythm.quiet)[1] + 24) % 24;
+      const want = (rhythm.quiet[1] + anchor) % 24;
+      if (routine.anchor === undefined) {
+        const next: Routine = { ...routine, anchor };
+        await reminders.cancel(id, owner, run.id);
+        await reminders.schedule(transport, id, owner, run.text, run.due, { kind: 'task', depth: 1, tier: run.tier ?? 'quick', routine: next });
+        if (Math.abs(circular(at.h, want)) < 2) continue;
+        run.routine = next;
+      }
       if (Math.abs(circular(at.h, want)) < 2) continue;
-      const next: Routine = { ...routine, at: `${String(want).padStart(2, '0')}:${String(at.mi).padStart(2, '0')}`, tz };
-      await reminders.cancel(id, owner, run.id);
+      const next: Routine = { ...routine, anchor, at: `${String(want).padStart(2, '0')}:${String(at.mi).padStart(2, '0')}`, tz };
+      for (const r of (await reminders.list(id, owner)).filter(r => r.routine?.key === routine.key)) await reminders.cancel(id, owner, r.id);
       await reminders.schedule(transport, id, owner, run.text, nextRun(next, now), { kind: 'task', depth: 1, tier: run.tier ?? 'quick', routine: next });
       moved.push(`${routine.label}: ${routine.at} -> ${next.at}`);
     }

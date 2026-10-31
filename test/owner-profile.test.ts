@@ -125,10 +125,14 @@ test('her own daily checks follow the owner when their rhythm shifts, and a slee
   messages.sort((a, b) => a.at - b.at);
   s.put(profile({ owner, rhythm: { tz, quiet: [1, 5], busiest: [20], topDays: [], perDay: 12 } }));
   try {
-    // Booked when they woke at 05: anchored 14 hours after waking, at 19:00.
+    // Booked when they woke at 05: anchored 14 hours after waking, at 19:00. A0 predates anchors.
+    await reminders.schedule('telegram', owner, owner, 'morning check', now + 3600000, { kind: 'task', depth: 1, tier: 'quick', routine: { key: 'a0', label: 'morning check', every: 'daily', at: '07:00', tz, quiet: true, once: false, auto: true } });
     await reminders.schedule('telegram', owner, owner, 'evening check', now + 3600000, { kind: 'task', depth: 1, tier: 'quick', routine: { key: 'a1', label: 'evening check', every: 'daily', at: '19:00', tz, quiet: true, once: false, auto: true, anchor: 14 } });
     const done = await retune(owner, { store: s, messages: async (_o, from) => messages.filter(m => m.at >= from) }, now);
     assert.ok(done);
+    const legacy = (await reminders.list(owner, owner)).filter(r => r.routine?.key === 'a0');
+    assert.equal(legacy.length, 1, 'moved, not duplicated');
+    assert.equal(legacy[0]!.routine!.anchor, 2, '07:00 was 2 hours after waking at 05:00');
     const wake = s.get(owner)!.rhythm.quiet![1];
     const run = (await reminders.list(owner, owner)).find(r => r.routine?.key === 'a1')!;
     assert.equal(run.routine!.at, `${String((wake + 14) % 24).padStart(2, '0')}:00`, 'the check keeps its place in the owner day');
@@ -140,7 +144,7 @@ test('her own daily checks follow the owner when their rhythm shifts, and a slee
     const tools = profileTools({ transport: 'telegram', chatId: owner, senderId: owner, sender: 'owner', id: '5', text: "i'm in delhi now", isGroup: false, timestamp: now });
     await assert.rejects(Promise.resolve(tools.set_timezone!.execute!({ timezone: 'Mars/Olympus' }, { toolCallId: 't', messages: [] })), /Unknown timezone/);
     const set = await tools.set_timezone!.execute!({ timezone: 'Asia/Kolkata' }, { toolCallId: 't', messages: [] }) as { routinesMoved: number };
-    assert.equal(set.routinesMoved, 1);
+    assert.equal(set.routinesMoved, 2);
     assert.equal(config.time.ownerTimeZones[owner], 'Asia/Kolkata');
     assert.equal((await reminders.list(owner, owner)).find(r => r.routine?.key === 'a1')!.routine!.tz, 'Asia/Kolkata');
   } finally { delete config.time.ownerTimeZones[owner]; await reminders.close(); await closeMongo(); }
