@@ -1,9 +1,10 @@
+import {logger} from './logger.js';
 import {cachedGenerationFetch} from './cost-cache.js';
 import {createOpenAI} from '@ai-sdk/openai';
 import {createAnthropic} from '@ai-sdk/anthropic';
 import {anthropicMiddleware} from './anthropic-model.js';
 import {wrapLanguageModel} from 'ai';
-import {toolImagesMiddleware} from './tool-images.js';
+import {toolImagesFor} from './tool-images.js';
 import {config} from './config.js';
 import {providerFetch,validateProvider,rejectLegacyProviderKey,type ProviderSettings} from './provider-settings.js';
 import {builderModel} from './builder-model.js';
@@ -24,7 +25,7 @@ export function isolatedProvider(settings:ProviderSettings,part?:GenerationPart)
 function chatOrResponses(settings:ProviderSettings,part:GenerationPart){
  // Claude via an Anthropic-compatible /messages endpoint (commandcode: same base URL, x-api-key auth).
  if(settings.apiStyle==='anthropic')return wrapLanguageModel({model:createAnthropic({baseURL:settings.baseUrl,apiKey:settings.apiKey,fetch:cachedGenerationFetch(settings,part,providerFetch)})(settings.model),middleware:anthropicMiddleware});
- const provider=isolatedProvider(settings,part);return settings.apiStyle==='chat'?wrapLanguageModel({model:provider.chat(settings.model),middleware:toolImagesMiddleware}):provider.responses(settings.model);}
+ const provider=isolatedProvider(settings,part);return settings.apiStyle==='chat'?wrapLanguageModel({model:provider.chat(settings.model),middleware:toolImagesFor(settings.model,model=>logger.warn({event:'model_text_only',part,model},'Model rejected images; sending it text only from now on'))}):provider.responses(settings.model);}
 export function modelFor(part:GenerationPart){if(usesBuilder(part))return builderModel(part,config.generation[part]);return chatOrResponses(generationSettings(part),part);}
 /** textVerbosity is an OpenAI Responses setting; OpenAI-compatible chat APIs may reject `verbosity` (Azure GLM does). */
 export function lowVerbosity(part:GenerationPart):{textVerbosity?:'low'}{if(usesBuilder(part))return {textVerbosity:'low'};const style=generationSettings(part).apiStyle;return style==='chat'||style==='anthropic'?{}:{textVerbosity:'low'};}

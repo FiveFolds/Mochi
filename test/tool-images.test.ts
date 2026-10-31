@@ -33,3 +33,26 @@ test('the budget counts a tool image at a fixed cost instead of tokenizing its b
   const tokens = messageTokens(result('a', big) as never);
   assert.ok(tokens >= toolImageTokens && tokens < toolImageTokens + 500, `counted ${tokens}`);
 });
+
+test('a model that rejects images gets the same step again without them, and no images afterwards', async () => {
+  const { MockLanguageModelV4 } = await import('ai/test');
+  const { APICallError, generateText, wrapLanguageModel } = await import('ai');
+  const { toolImagesFor, isTextOnly } = await import('../src/tool-images.js');
+  const usage = { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } };
+  const seen: string[] = []; let learned = '';
+  const images = (prompt: unknown) => JSON.stringify(prompt).includes('"mediaType":"image/png"');
+  const base = new MockLanguageModelV4({ doGenerate: async ({ prompt }) => {
+    seen.push(images(prompt) ? 'image' : 'text');
+    if (images(prompt)) throw new APICallError({ message: 'GLM 5.3 serves text only. Images, audio and video are not accepted on this deployment.', url: 'x', requestBodyValues: {}, statusCode: 400, responseBody: '{"error":{"code":"hosted_parameter_not_supported"}}', isRetryable: false });
+    return { content: [{ type: 'text', text: 'read the element tree instead' }], finishReason: { unified: 'stop', raw: 'stop' }, usage, warnings: [] };
+  } });
+  const model = wrapLanguageModel({ model: base, middleware: toolImagesFor('text-only-test-model', m => { learned = m; }) });
+  const png = { type: 'file' as const, mediaType: 'image/png', data: { type: 'data' as const, data: 'iVBORw0KGgo=' } };
+  const messages = [{ role: 'user' as const, content: 'look' }, call('1'), result('1', png)];
+  const first = await generateText({ model, messages, maxRetries: 0 });
+  assert.equal(first.text, 'read the element tree instead');
+  assert.deepEqual(seen, ['image', 'text'], 'rejected once, then the same step without the image');
+  assert.equal(learned, 'text-only-test-model'); assert.equal(isTextOnly('text-only-test-model'), true);
+  await generateText({ model, messages, maxRetries: 0 });
+  assert.deepEqual(seen, ['image', 'text', 'text'], 'no image is sent to it again');
+});

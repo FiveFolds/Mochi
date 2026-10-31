@@ -1,4 +1,5 @@
 import type { LanguageModelMiddleware } from 'ai';
+import { unsupportedVision } from './vision.js';
 
 type CallOptions = Parameters<NonNullable<LanguageModelMiddleware['transformParams']>>[0]['params'];
 type Prompt = CallOptions['prompt'];
@@ -59,3 +60,34 @@ export function relocateToolImages(prompt: Prompt, keep = toolImagesKept): Promp
 export const toolImagesMiddleware: LanguageModelMiddleware = {
   transformParams: async ({ params }) => ({ ...params, prompt: relocateToolImages(params.prompt) }),
 };
+
+/** Models that rejected an image request in this process (some deployments serve text only). */
+const textOnlyModels = new Set<string>();
+export const isTextOnly = (model: string) => textOnlyModels.has(model);
+const hasImages = (prompt: Prompt) => prompt.some(m => Array.isArray(m.content) && (m.content as unknown[]).some(p => isToolImage(p) || (contentValue(p)?.some(isToolImage) ?? false)));
+/** Every image becomes a short note: tool screenshots, and images already moved into user messages. */
+export function withoutPromptImages(prompt: Prompt): Prompt {
+  const note = (tool: string) => ({ type: 'text' as const, text: `[an image from ${tool} is not shown: this model reads text only, so use the text the tool returned (for windows, the element tree)]` });
+  return prompt.map(message => {
+    if (message.role === 'tool') return { ...message, content: message.content.map(part => { const value = contentValue(part); return value ? { ...part, output: { type: 'content' as const, value: value.map(item => isToolImage(item) ? note((part as { toolName: string }).toolName) : item) } } as typeof part : part; }) };
+    if (message.role === 'user') return { ...message, content: message.content.map(part => isToolImage(part) ? note('a tool or attachment') : part) as typeof message.content };
+    return message;
+  });
+}
+/**
+ * Tool images for one model: when the provider says the model takes no images, retry that same step
+ * without them and stop sending it images from then on, instead of failing the whole run.
+ */
+export function toolImagesFor(model: string, onTextOnly?: (model: string) => void): LanguageModelMiddleware {
+  const prepare = (prompt: Prompt) => textOnlyModels.has(model) ? withoutPromptImages(relocateToolImages(prompt)) : relocateToolImages(prompt);
+  const retry = <T>(error: unknown, params: CallOptions, again: (params: CallOptions) => PromiseLike<T>): PromiseLike<T> => {
+    if (textOnlyModels.has(model) || !hasImages(params.prompt) || !unsupportedVision(error)) throw error;
+    textOnlyModels.add(model); onTextOnly?.(model);
+    return again({ ...params, prompt: withoutPromptImages(params.prompt) });
+  };
+  return {
+    transformParams: async ({ params }) => ({ ...params, prompt: prepare(params.prompt) }),
+    wrapGenerate: async ({ doGenerate, params, model: m }) => { try { return await doGenerate(); } catch (error) { return retry(error, params, p => m.doGenerate(p)); } },
+    wrapStream: async ({ doStream, params, model: m }) => { try { return await doStream(); } catch (error) { return retry(error, params, p => m.doStream(p)); } },
+  };
+}
