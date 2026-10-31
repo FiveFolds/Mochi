@@ -10,7 +10,7 @@ import { wallClock, nextRun, routineTask, QUIET_REPLY } from '../src/routines.js
 import { BackgroundJobs } from '../src/jobs.js';
 import {
   ProfileStore, profileStore, awakeAt, describeRhythm, parseReflection, planInitiative, profileContext, profileTools, reflectOn, rhythmOf,
-  samePattern, suppressPattern, parseObservation, captureObservation, observationStore, observeTask, OBSERVE_LABEL, takeInitiative, vetReflection, MAX_AUTO_ROUTINES, AUTO_RETIRE, noteRoutineResult, retiredRoutine, retune, type OwnerProfile, type Reflection,
+  samePattern, suppressPattern, startDeviceWatch, parseObservation, captureObservation, observationStore, observeTask, OBSERVE_LABEL, takeInitiative, vetReflection, MAX_AUTO_ROUTINES, AUTO_RETIRE, noteRoutineResult, retiredRoutine, retune, type OwnerProfile, type Reflection,
 } from '../src/owner-profile.js';
 import type { IncomingMessage } from '../src/types.js';
 
@@ -237,4 +237,22 @@ test('"stop looking at my whatsapp" stops the skim and keeps it stopped', async 
     assert.equal(r.stoppedChecks, 1);
     assert.equal(planInitiative(profileStore().get(owner)!, [], Date.now(), () => 'k', true).length, 0);
   } finally { await reminders.close(); await closeMongo(); }
+});
+
+test('an unreachable computer is reported once per outage, after 10 minutes, outside quiet hours', async () => {
+  const owner = 'watch-owner'; profileStore().put(profile({ owner, rhythm: { tz, quiet: [1, 5], busiest: [], topDays: [], perDay: 0 } }));
+  let connected = true, now = at(30, 14); const sent: string[] = [];
+  const watch = startDeviceWatch({ owners: () => [owner], devices: async () => [{ connected }], chatOf: async () => 'discord:dm:1', now: () => now, schedule: (async (_t: string, _c: string, _o: string, text: string) => { sent.push(text); return 1; }) as never }, 1e9);
+  try {
+    await watch.tick();
+    connected = false; await watch.tick();
+    now += 5 * 60000; await watch.tick();
+    assert.equal(sent.length, 0, 'a short blip says nothing');
+    now += 6 * 60000; await watch.tick(); now += 30 * 60000; await watch.tick();
+    assert.equal(sent.length, 1, 'once per outage'); assert.match(sent[0]!, /can't reach your computer since about 14:00.*kama status/);
+    connected = true; await watch.tick(); connected = false; now = at(31, 2); await watch.tick(); now += 20 * 60000; await watch.tick();
+    assert.equal(sent.length, 1, 'quiet hours: waits');
+    now = at(31, 6); await watch.tick();
+    assert.equal(sent.length, 2, 'a new outage is reported once the owner is up');
+  } finally { watch.stop(); }
 });
