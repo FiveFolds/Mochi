@@ -13,6 +13,8 @@ export interface WorkJob {
   quiet?: boolean;
   /** Called once after a real result was delivered (one-time watches end themselves here). */
   onReported?: () => unknown;
+  /** Called when a quiet routine run had nothing to report. */
+  onQuiet?: () => unknown;
   /** Follow-up chain depth: 0 for owner-requested work, n for the nth scheduled follow-up. */
   depth?: number;
   /** quick: fast cheaper model for well-defined work; deep: the strongest worker model. */
@@ -68,7 +70,7 @@ export class BackgroundJobs {
 
   private ownerJobs(owner: string): ActiveJob[] { return [...this.active.values()].filter(entry => entry.owner === owner); }
 
-  start(incoming: IncomingMessage, task: string, options: { depth?: number; tier?: 'quick' | 'deep'; continuation?: number; quiet?: boolean; onReported?: () => unknown } = {}): { id: string; status: 'started'; tier: 'quick' | 'deep' } {
+  start(incoming: IncomingMessage, task: string, options: { depth?: number; tier?: 'quick' | 'deep'; continuation?: number; quiet?: boolean; onReported?: () => unknown; onQuiet?: () => unknown } = {}): { id: string; status: 'started'; tier: 'quick' | 'deep' } {
     if (this.stopped) throw new Error('Workers are shutting down');
     if (!this.authorize(incoming)) throw new Error('Background work requires an authenticated authorized owner and chat');
     if (!task.trim() || task.length > 8000) throw new Error('Worker task must be 1-8000 characters');
@@ -78,7 +80,7 @@ export class BackgroundJobs {
     if (running >= perOwner) throw new Error(perOwner === 1 ? 'You already have a worker running' : `You already have ${running} workers running; wait for one or cancel one first`);
     if (this.active.size >= this.settings.concurrency) throw new Error('Workers are busy, try again later');
     // Copy trusted routing fields. The model never chooses another owner/chat.
-    const job: WorkJob = { id: randomUUID(), task, incoming: copyDiscordDM(incoming,{ ...incoming, media: undefined }), depth: options.depth ?? 0, tier: options.tier ?? 'deep', continuation: options.continuation ?? 0, ...(options.quiet ? { quiet: true } : {}), ...(options.onReported ? { onReported: options.onReported } : {}) };
+    const job: WorkJob = { id: randomUUID(), task, incoming: copyDiscordDM(incoming,{ ...incoming, media: undefined }), depth: options.depth ?? 0, tier: options.tier ?? 'deep', continuation: options.continuation ?? 0, ...(options.quiet ? { quiet: true } : {}), ...(options.onReported ? { onReported: options.onReported } : {}), ...(options.onQuiet ? { onQuiet: options.onQuiet } : {}) };
     const controller = new AbortController();
     const entry: ActiveJob = { id: job.id, owner, task: task.trim(), tier: job.tier!, incoming: job.incoming, inbox: [], sent: 0, notes: [], held: [], toolsUsed: new Set(), errors: [], startedAt: Date.now(), steps: 0, recentTools: [], controller, done: Promise.resolve() };
     this.active.set(job.id, entry);
@@ -157,7 +159,7 @@ export class BackgroundJobs {
       }
       // A quiet routine with nothing to say stays silent; every other result reaches the owner.
       const silent = job.quiet === true && outcome === 'done' && !next && isQuietReply(text);
-      if (silent) outcome = 'quiet';
+      if (silent) { outcome = 'quiet'; try { await job.onQuiet?.(); } catch (error) { logger.warn({ event: 'routine_note_failed', err: errorType(error) }, 'Could not record a quiet routine run'); } }
       try {
         // Every transport gets the result or failure; a finished worker is never silent unless it is a quiet routine.
         if (!silent && !this.stopped && this.authorize(job.incoming)) {

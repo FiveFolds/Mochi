@@ -9,7 +9,7 @@ import { closeMongo } from '../src/mongo.js';
 import { wallClock } from '../src/routines.js';
 import {
   ProfileStore, profileStore, awakeAt, describeRhythm, parseReflection, planInitiative, profileContext, profileTools, reflectOn, rhythmOf,
-  samePattern, suppressPattern, takeInitiative, vetReflection, MAX_AUTO_ROUTINES, type OwnerProfile, type Reflection,
+  samePattern, suppressPattern, takeInitiative, vetReflection, MAX_AUTO_ROUTINES, AUTO_RETIRE, noteRoutineResult, retiredRoutine, retune, type OwnerProfile, type Reflection,
 } from '../src/owner-profile.js';
 import type { IncomingMessage } from '../src/types.js';
 
@@ -61,7 +61,9 @@ test('initiative: quiet read-only checks only, capped, once each, and suggestion
   assert.deepEqual(plan.map(p => p.kind), ['routine', 'routine', 'loop', 'suggest']);
   const [first, second, loop] = plan as Extract<typeof plan[number], { routine: unknown }>[];
   assert.equal(first!.routine.quiet, true); assert.equal(first!.routine.auto, true);
-  assert.equal(second!.routine.minutes, 360, 'self-made checks run at most every 6 hours');
+  assert.equal(second!.routine.minutes, 720, 'self-made checks run at most twice a day');
+  assert.equal(first!.routine.anchor, 14, '19:00 is 14 hours after the owner usually wakes at 05:00');
+  assert.equal(loop!.routine.backoff, true); assert.equal(loop!.routine.minutes, 120);
   assert.equal(loop!.routine.once, true); assert.ok(loop!.routine.until! - at(30, 12) <= 48 * 3600000, 'watches on unfinished work expire');
   const acted = profile({ recurring, acted: plan.map(p => ({ key: p.key, at: 0 })), lastSuggestion: at(30, 2), suggestions: [{ idea: 'another idea', evidence: 5, announce: 'x' }] });
   assert.deepEqual(planInitiative(acted, [], at(30, 12), key), [], 'nothing is done twice, and one suggestion a day at most');
@@ -109,4 +111,47 @@ test('a reflection reads new messages, updates the profile and books its checks 
     assert.equal((await reminders.list(owner, owner)).filter(r => r.routine?.auto).length, 0);
     assert.equal(profileStore().get(owner)!.suppressed.length, 1, 'the tool records the no in the live profile');
   } finally { await reminders.close(); await closeMongo(); }
+});
+
+test('her own daily checks follow the owner when their rhythm shifts, and a sleep shift of hours asks about timezone', async () => {
+  const owner = '7000000032', chat = `telegram:${owner}`; config.telegramAllowed.add(owner); config.sandbox.allowed.add(owner);
+  const s = store(); const now = Date.now();
+  // Three weeks: asleep 01-05 and active 05-01 for 17 days, then up until 04 and asleep 04-10 for the last 4 days.
+  const messages: { text: string; at: number; chat: string }[] = [];
+  for (let d = 21; d >= 1; d--) {
+    const late = d <= 4, hours = late ? [10, 12, 15, 18, 20, 22, 23, 0, 1, 2, 3, 3] : [5, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23];
+    for (const h of hours) { const base = new Date(now - d * 86400000); messages.push({ text: 'hi', at: wallClock(base.getUTCFullYear(), base.getUTCMonth() + 1, base.getUTCDate(), h, 10, tz), chat }); }
+  }
+  messages.sort((a, b) => a.at - b.at);
+  s.put(profile({ owner, rhythm: { tz, quiet: [1, 5], busiest: [20], topDays: [], perDay: 12 } }));
+  try {
+    // Booked when they woke at 05: anchored 14 hours after waking, at 19:00.
+    await reminders.schedule('telegram', owner, owner, 'evening check', now + 3600000, { kind: 'task', depth: 1, tier: 'quick', routine: { key: 'a1', label: 'evening check', every: 'daily', at: '19:00', tz, quiet: true, once: false, auto: true, anchor: 14 } });
+    const done = await retune(owner, { store: s, messages: async (_o, from) => messages.filter(m => m.at >= from) }, now);
+    assert.ok(done);
+    const wake = s.get(owner)!.rhythm.quiet![1];
+    const run = (await reminders.list(owner, owner)).find(r => r.routine?.key === 'a1')!;
+    assert.equal(run.routine!.at, `${String((wake + 14) % 24).padStart(2, '0')}:00`, 'the check keeps its place in the owner day');
+    assert.equal(done.asked, true);
+    assert.ok((await reminders.list(owner, owner)).some(r => !r.kind && /sleep moved about \d+ hours later/.test(r.text)));
+    const again = await retune(owner, { store: s, messages: async (_o, from) => messages.filter(m => m.at >= from) }, now + 1000);
+    assert.equal(again!.asked, false, 'asked at most once a week');
+    // The owner answers: routines keep their local time in the new zone.
+    const tools = profileTools({ transport: 'telegram', chatId: owner, senderId: owner, sender: 'owner', id: '5', text: "i'm in delhi now", isGroup: false, timestamp: now });
+    await assert.rejects(Promise.resolve(tools.set_timezone!.execute!({ timezone: 'Mars/Olympus' }, { toolCallId: 't', messages: [] })), /Unknown timezone/);
+    const set = await tools.set_timezone!.execute!({ timezone: 'Asia/Kolkata' }, { toolCallId: 't', messages: [] }) as { routinesMoved: number };
+    assert.equal(set.routinesMoved, 1);
+    assert.equal(config.time.ownerTimeZones[owner], 'Asia/Kolkata');
+    assert.equal((await reminders.list(owner, owner)).find(r => r.routine?.key === 'a1')!.routine!.tz, 'Asia/Kolkata');
+  } finally { delete config.time.ownerTimeZones[owner]; await reminders.close(); await closeMongo(); }
+});
+
+test('self-made checks that keep finding nothing retire, and a real report resets the count', () => {
+  const owner = 'retire-owner'; profileStore().put(profile({ owner }));
+  for (let i = 0; i < AUTO_RETIRE - 1; i++) noteRoutineResult(owner, 'k', true);
+  assert.equal(retiredRoutine(owner, 'k'), false);
+  noteRoutineResult(owner, 'k', false); noteRoutineResult(owner, 'k', true);
+  assert.equal(retiredRoutine(owner, 'k'), false, 'a real report resets it');
+  for (let i = 0; i < AUTO_RETIRE; i++) noteRoutineResult(owner, 'k', true);
+  assert.equal(retiredRoutine(owner, 'k'), true);
 });

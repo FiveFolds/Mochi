@@ -55,6 +55,8 @@ const reflectionSchema = z.object({ lessons: z.array(z.object({ kind: z.enum(['s
 async function reflectOwnerUncached(incoming: IncomingMessage, observations: ToolObservation[] = [], signal?: AbortSignal): Promise<void> {
   const evidence = config.learning.enabled ? ownerEvidence(incoming, learningOwners()) : undefined;
   if (!evidence) return;
+  // Only messages that teach or correct can yield a lesson worth a model call; the owner profile covers the rest.
+  if (!/\b(?:remember|learn|prefer|correction|correct|instead|stop|don't|do not|teach|means|always|never|from now on|call me|i like|i hate)\b/i.test(evidence)) return;
   const learningModel=modelFor('learning');
   const scope = learningScope(incoming);
   // Successful receipt extraction is handled by the authenticated executor wrapper.

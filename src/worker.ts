@@ -25,7 +25,7 @@ import { JobLedger, type LedgerEntry } from './job-ledger.js';
 import { ActivityLog, type ActivityEntry } from './activity-log.js';
 import { reminders } from './reminder-store.js';
 import { DeferDelivery, followupStartNotice, type Reminder } from './reminders.js';
-import { profileContext, profileStore, profileTools, suppressPattern } from './owner-profile.js';
+import { AUTO_RETIRE, noteRoutineResult, profileContext, profileStore, profileTools, retiredRoutine, suppressPattern } from './owner-profile.js';
 import { MAX_ROUTINES, MIN_INTERVAL_MINUTES, WEEKDAYS, describeRoutine, nextRun, parseAt, routineTask, type Routine } from './routines.js';
 import type { Transport } from './types.js';
 import type { ModelMessage, StepResult, ToolSet } from 'ai';
@@ -392,16 +392,24 @@ async function routineRuns(chat: string, owner: string, key?: string): Promise<R
  */
 async function fireRoutine(item: Pick<Reminder, 'id' | 'chat' | 'owner' | 'text' | 'tier' | 'transport'> & { due?: number; routine: Routine }, message: IncomingMessage): Promise<void> {
   const { routine } = item;
-  const onReported = routine.once ? async () => { for (const run of await routineRuns(item.chat, item.owner, routine.key)) await reminders.cancel(item.chat, item.owner, run.id); } : undefined;
-  startFollowup(message, routineTask(item.text, routine), 1, item.tier ?? 'quick', { quiet: routine.quiet, onReported });
-  const next = nextRun(routine, Math.max(Date.now(), item.due ?? 0));
+  // A self-made check that keeps finding nothing stops costing worker runs.
+  if (routine.auto && !routine.until && retiredRoutine(item.owner, routine.key)) { logger.info({ event: 'owner_routine_retired', quietRuns: AUTO_RETIRE }, 'Self-made check found nothing for a while; stopped'); return; }
+  const track = routine.auto ? (quiet: boolean) => noteRoutineResult(item.owner, routine.key, quiet) : undefined;
+  const onReported = async () => {
+    track?.(false);
+    if (routine.once) for (const run of await routineRuns(item.chat, item.owner, routine.key)) await reminders.cancel(item.chat, item.owner, run.id);
+  };
+  startFollowup(message, routineTask(item.text, routine), 1, item.tier ?? 'quick', { quiet: routine.quiet, onReported, ...(track ? { onQuiet: () => track(true) } : {}) });
+  // Watches on unfinished work check less often as time passes.
+  const following = routine.backoff ? { ...routine, minutes: Math.min(720, (routine.minutes ?? 60) * 2) } : routine;
+  const next = nextRun(following, Math.max(Date.now(), item.due ?? 0));
   if (routine.until && next > routine.until) return;
-  try { await reminders.schedule(item.transport, item.chat, item.owner, item.text, next, { kind: 'task', depth: 1, tier: item.tier ?? 'quick', routine }); }
+  try { await reminders.schedule(item.transport, item.chat, item.owner, item.text, next, { kind: 'task', depth: 1, tier: item.tier ?? 'quick', routine: following }); }
   catch (error) { logger.warn({ event: 'routine_reschedule_failed', err: errorType(error) }, 'Routine next run could not be booked'); }
 }
 
 /** Fire a due follow-up as a worker. DeferDelivery when workers are busy, so the scheduler retries instead of dropping it. */
-export function startFollowup(message: IncomingMessage, task: string, depth: number, tier: 'quick' | 'deep' = 'quick', options: { quiet?: boolean; onReported?: () => unknown } = {}): void {
+export function startFollowup(message: IncomingMessage, task: string, depth: number, tier: 'quick' | 'deep' = 'quick', options: { quiet?: boolean; onReported?: () => unknown; onQuiet?: () => unknown } = {}): void {
   if (!jobs) throw new DeferDelivery();
   try { jobs.start(message, task, { depth, tier, ...options }); }
   catch (error) { if (/busy|already have|shutting down/i.test((error as Error).message)) throw new DeferDelivery(); throw error; }

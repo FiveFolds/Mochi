@@ -19,9 +19,12 @@ import { ownerTimeZone } from './time-context.js';
 import type { IncomingMessage } from './types.js';
 
 export const MAX_AUTO_ROUTINES = 3;
-/** Checks she sets up herself run at most every 6 hours; each run is a worker. */
-const AUTO_MIN_INTERVAL = 360;
+/** Checks she sets up herself run at most twice a day; each run is a worker. */
+const AUTO_MIN_INTERVAL = 720;
 const MAX_LOOPS = 2, LOOP_HOURS = 48, SUGGEST_EVERY_MS = 20 * 3600000;
+/** A self-made check that found nothing this many runs in a row is not worth its tokens: it stops. */
+export const AUTO_RETIRE = 5;
+const DAY = 86400000, TUNE_EVERY = 6 * 3600000, TZ_ASK_EVERY = 7 * DAY;
 const ACT_EVIDENCE = 3, KEEP_EVIDENCE = 2;
 
 // Lenient on shape (models write null for "none" and stray numbers), strict on what is kept: see vetReflection.
@@ -56,6 +59,12 @@ export interface OwnerProfile extends Reflection {
   /** Initiative already taken, so a later reflection does not repeat it. */
   acted: { key: string; at: number }[];
   lastSuggestion?: number;
+  /** Consecutive runs of each self-made check that had nothing to report. */
+  quietRuns?: Record<string, number>;
+  lastTuned?: number;
+  tzAskedAt?: number;
+  /** Set by the owner ("I'm in Delhi now"); wins over the configured timezone. */
+  timezone?: string;
 }
 export interface OwnerMessage { text: string; at: number; chat: string }
 export interface WorkRecord { task: string; startedAt: number; outcome: string; summary: string }
@@ -113,7 +122,7 @@ Never use the owner's name or gendered pronouns: write "the owner" or "they". Ne
 Only claim what the messages show. evidence is how many separate messages or work-log entries support an item (count them; one long message is 1). Do not include anything from forgotten, and never re-propose anything matching suppressed.
 - summary: two or three plain sentences on how they work and what they mostly use the assistant for.
 - interests, projects (things they are building or doing now), preferences (how they like things done, said or shown repeatedly).
-- recurring: things they ask for again and again, with when (e.g. "most evenings", "after a new episode", "every Sunday"). readOnly is true only if doing it means checking, reading, searching or reporting, with no downloads, installs, purchases, messages to others or file changes. If a schedule fits, set every (prefer daily at an hour they are usually around, or weekly; interval only when it is truly continuous, at least 360 minutes) with at "HH:MM" in their timezone, weekday (sun..sat) for weekly, or minutes for interval; else every "none". task is a self-contained instruction for a background worker that would do the check and report what changed. label is a short name. announce is one short casual lowercase line to the owner, in the voice of a dry, teasing friend, saying what you noticed and that you'll just keep an eye on it, ending with how to stop it ("say stop if not").
+- recurring: things they ask for again and again, with when (e.g. "most evenings", "after a new episode", "every Sunday"). readOnly is true only if doing it means checking, reading, searching or reporting, with no downloads, installs, purchases, messages to others or file changes. If a schedule fits, set every (prefer daily at an hour they are usually around, or weekly; interval only when it is truly continuous, at least 720 minutes) with at "HH:MM" in their timezone, weekday (sun..sat) for weekly, or minutes for interval; else every "none". task is a self-contained instruction for a background worker that would do the check and report what changed. label is a short name. announce is one short casual lowercase line to the owner, in the voice of a dry, teasing friend, saying what you noticed and that you'll just keep an eye on it, ending with how to stop it ("say stop if not").
 - openLoops: only things from the last 24 hours that were started but never finished or confirmed (a download still running, a fix they were waiting on, something they said they'd check later). task tells a worker what to check; checkMinutes how often; readOnly as above.
 - suggestions: at most one or two ideas that would actually save them effort, based on strong patterns, where acting would change something (downloads, installs, organizing files). announce is a casual one-line offer that asks before doing anything.
 Reply with JSON only: {"summary","interests":[{"text","evidence"}],"projects":[...],"preferences":[...],"recurring":[{"need","when","evidence","readOnly","label","task","every","at","weekday","minutes","announce"}],"openLoops":[{"what","task","checkMinutes","readOnly"}],"suggestions":[{"idea","evidence","announce"}]}`;
@@ -163,13 +172,13 @@ export function planInitiative(profile: OwnerProfile, autoRoutines: Routine[], n
     if (r.every !== 'interval' && !parseAt(r.at)) continue;
     if (r.every === 'weekly' && !r.weekday) continue;
     if (r.every === 'interval' && !r.minutes) continue;
-    const routine: Routine = { key: newKey(), label: r.label, every: r.every, ...(r.at ? { at: r.at } : {}), ...(r.weekday ? { weekday: WEEKDAYS.indexOf(r.weekday) } : {}), ...(r.minutes ? { minutes: Math.max(AUTO_MIN_INTERVAL, r.minutes) } : {}), tz: profile.rhythm.tz, quiet: true, once: false, auto: true };
+    const routine: Routine = { key: newKey(), label: r.label, every: r.every, ...(r.at ? { at: r.at } : {}), ...(r.weekday ? { weekday: WEEKDAYS.indexOf(r.weekday) } : {}), ...(r.minutes ? { minutes: Math.max(AUTO_MIN_INTERVAL, r.minutes) } : {}), tz: profile.rhythm.tz, quiet: true, once: false, auto: true, ...(r.every !== 'interval' && profile.rhythm.quiet ? { anchor: (parseAt(r.at)!.h - profile.rhythm.quiet[1] + 24) % 24 } : {}) };
     out.push({ kind: 'routine', key, task: r.task, routine, announce: clean(r.announce) }); routines++;
   }
   for (const l of profile.openLoops) {
     const key = keyOf('loop', l.what);
     if (loops >= MAX_LOOPS || done.has(key) || !l.readOnly || covered(l.what)) continue;
-    out.push({ kind: 'loop', key, task: l.task, routine: { key: newKey(), label: l.what.slice(0, 60), every: 'interval', minutes: Math.max(60, l.checkMinutes), tz: profile.rhythm.tz, quiet: true, once: true, auto: true, until: now + LOOP_HOURS * 3600000 } }); loops++;
+    out.push({ kind: 'loop', key, task: l.task, routine: { key: newKey(), label: l.what.slice(0, 60), every: 'interval', minutes: Math.max(120, l.checkMinutes), tz: profile.rhythm.tz, quiet: true, once: true, auto: true, backoff: true, until: now + LOOP_HOURS * 3600000 } }); loops++;
   }
   const idea = profile.suggestions.find(s => !done.has(keyOf('suggest', s.idea)));
   if (idea && now - (profile.lastSuggestion ?? 0) >= SUGGEST_EVERY_MS) out.push({ kind: 'suggest', key: keyOf('suggest', idea.idea), announce: clean(idea.announce) });
@@ -196,6 +205,7 @@ export class ProfileStore {
   constructor(private readonly path: string) {}
   private all(): Record<string, OwnerProfile> { try { const v: unknown = JSON.parse(readFileSync(this.path, 'utf8')); return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, OwnerProfile> : {}; } catch { return {}; } }
   get(owner: string): OwnerProfile | undefined { return this.all()[owner]; }
+  owners(): OwnerProfile[] { return Object.values(this.all()); }
   put(profile: OwnerProfile): void { const all = this.all(); all[profile.owner] = profile; const tmp = this.path + '.tmp'; writeFileSync(tmp, JSON.stringify(all), { mode: 0o600 }); renameSync(tmp, this.path); }
   update(owner: string, change: (p: OwnerProfile) => void): OwnerProfile | undefined { const p = this.get(owner); if (!p) return; change(p); this.put(p); return p; }
 }
@@ -227,7 +237,7 @@ export async function reflectOn(owner: string, deps: ProfilerDeps, signal = Abor
   const window = await deps.messages(owner, now - 21 * 86400000);
   const fresh = window.filter(m => m.at > profile.through);
   if (!fresh.length && previous) return;
-  profile.rhythm = rhythmOf(window.map(m => m.at), tz);
+  profile.rhythm = currentRhythm(window, tz, now);
   const routines = (await autoRoutinesFor(owner, window.at(-1)?.chat)).map(r => r.label);
   const text = await (deps.generate ?? defaultGenerate)(profilePrompt(previous, previous ? fresh : window, deps.work(owner), profile.rhythm, now, routines), signal);
   Object.assign(profile, vetReflection(parseReflection(text), profile));
@@ -273,6 +283,67 @@ export function suppressPattern(store: ProfileStore, owner: string, text: string
   store.update(owner, p => { if (!p.suppressed.some(s => samePattern(s, text))) p.suppressed = [...p.suppressed, clean(text).slice(0, 200)].slice(-40); p.recurring = p.recurring.filter(r => !samePattern(r.need, text) && !samePattern(r.label, text)); p.suggestions = p.suggestions.filter(s => !samePattern(s.idea, text)); });
 }
 
+/** The most recent clear picture: three weeks blur a schedule that just changed, so prefer the last week or last few days when they show a quiet stretch. */
+export function currentRhythm(window: OwnerMessage[], tz: string, now: number): Rhythm {
+  for (const days of [7, 4]) {
+    const times = window.filter(m => m.at > now - days * DAY).map(m => m.at);
+    if (times.length >= 40) { const r = rhythmOf(times, tz); if (r.quiet) return r; }
+  }
+  return rhythmOf(window.map(m => m.at), tz);
+}
+const circular = (a: number, b: number) => ((b - a + 36) % 24) - 12;
+const quietMiddle = ([from, to]: [number, number]) => (from + ((to - from + 24) % 24) / 2) % 24;
+
+/**
+ * Cheap and model-free, every few hours: refresh the rhythm, move her own daily and weekly checks
+ * with it (they keep their offset from when the owner usually wakes), and ask once when the
+ * owner's sleep moved by hours in a few days, which is what a new timezone looks like.
+ */
+export async function retune(owner: string, deps: Pick<ProfilerDeps, 'store' | 'messages'>, now = Date.now()): Promise<{ moved: string[]; asked: boolean } | undefined> {
+  const p = deps.store.get(owner); if (!p) return;
+  const tz = ownerTimeZone(owner, config.time), window = await deps.messages(owner, now - 21 * DAY);
+  if (window.length < 30) return;
+  const chat = window.at(-1)!.chat, [transport, id] = splitChat(chat), rhythm = currentRhythm(window, tz, now);
+  deps.store.update(owner, x => { x.rhythm = rhythm; x.lastTuned = now; });
+  const moved: string[] = [];
+  if (rhythm.quiet) {
+    const runs = (await reminders.list(id, owner).catch(() => [])).filter(r => r.kind === 'task' && r.routine?.auto && r.routine.every !== 'interval' && r.routine.anchor !== undefined);
+    for (const run of runs) {
+      const routine = run.routine!, at = parseAt(routine.at); if (!at) continue;
+      const want = (rhythm.quiet[1] + routine.anchor!) % 24;
+      if (Math.abs(circular(at.h, want)) < 2) continue;
+      const next: Routine = { ...routine, at: `${String(want).padStart(2, '0')}:${String(at.mi).padStart(2, '0')}`, tz };
+      await reminders.cancel(id, owner, run.id);
+      await reminders.schedule(transport, id, owner, run.text, nextRun(next, now), { kind: 'task', depth: 1, tier: run.tier ?? 'quick', routine: next });
+      moved.push(`${routine.label}: ${routine.at} -> ${next.at}`);
+    }
+  }
+  let asked = false;
+  const recent = window.filter(m => m.at > now - 4 * DAY), older = window.filter(m => m.at <= now - 4 * DAY);
+  const before = recent.length >= 40 && older.length >= 100 ? rhythmOf(older.map(m => m.at), tz).quiet : undefined, after = before ? rhythmOf(recent.map(m => m.at), tz).quiet : undefined;
+  if (before && after && now - (p.tzAskedAt ?? 0) >= TZ_ASK_EVERY) {
+    const shift = circular(quietMiddle(before), quietMiddle(after));
+    if (Math.abs(shift) >= 4) {
+      const hours = Math.round(Math.abs(shift)), later = shift > 0;
+      await reminders.schedule(transport, id, owner, `your sleep moved about ${hours} hours ${later ? 'later' : 'earlier'} these last few days. new timezone, or just ${later ? 'late nights' : 'early mornings'}? if you moved, tell me where.`, awakeAt({ ...rhythm, quiet: after }, now + 15000));
+      deps.store.update(owner, x => { x.tzAskedAt = now; }); asked = true;
+    }
+  }
+  if (moved.length || asked) logger.info({ event: 'owner_profile_retuned', moved: moved.length, askedTimezone: asked }, 'Owner rhythm changed');
+  return { moved, asked };
+}
+
+/** Track whether a self-made check found anything; AUTO_RETIRE quiet runs in a row retire it. */
+export function noteRoutineResult(owner: string, key: string, quiet: boolean): void {
+  profileStore().update(owner, p => { const runs = { ...(p.quietRuns ?? {}) }; if (quiet) runs[key] = (runs[key] ?? 0) + 1; else delete runs[key]; p.quietRuns = Object.fromEntries(Object.entries(runs).slice(-30)); });
+}
+export const retiredRoutine = (owner: string, key: string) => (profileStore().get(owner)?.quietRuns?.[key] ?? 0) >= AUTO_RETIRE;
+
+/** The owner's own word on their timezone, kept across restarts. */
+export function applyTimezones(store = profileStore()): void {
+  for (const p of store.owners()) if (p.timezone) config.time.ownerTimeZones[p.owner] = p.timezone;
+}
+
 let profiles: ProfileStore | undefined;
 export const profileStore = () => profiles ??= new ProfileStore(config.dataDir + '/owner-profiles.json');
 
@@ -287,6 +358,26 @@ export function profileTools(incoming: IncomingMessage): ToolSet {
         const p = profileStore().get(owner);
         if (!p) return { profile: 'nothing learned yet' };
         return { updated: new Date(p.updatedAt).toISOString(), summary: p.summary, rhythm: describeRhythm(p.rhythm), projects: p.projects, interests: p.interests, preferences: p.preferences, recurring: p.recurring.map(r => ({ need: r.need, when: r.when, evidence: r.evidence })), turnedDown: p.suppressed, forgotten: p.forgotten };
+      },
+    }),
+    set_timezone: tool({
+      description: 'When the owner says they moved, are travelling, or are in another timezone or city now: save it so times, routines and quiet hours use it. timezone is the IANA name, e.g. Asia/Kolkata, Europe/London, America/New_York.',
+      inputSchema: z.object({ timezone: z.string().trim().min(3).max(64) }),
+      execute: async ({ timezone }) => {
+        try { new Intl.DateTimeFormat('en-US', { timeZone: timezone }); } catch { throw new Error('Unknown timezone; use an IANA name like Asia/Kolkata'); }
+        const store = profileStore();
+        if (!store.get(owner)) store.put(emptyProfile(owner, timezone));
+        store.update(owner, p => { p.timezone = timezone; p.rhythm = { ...p.rhythm, tz: timezone }; });
+        config.time.ownerTimeZones[owner] = timezone;
+        // Every routine in this chat keeps its local time in the new zone ("9am" stays 9am where they are now).
+        let moved = 0;
+        for (const r of await reminders.list(incoming.chatId, owner)) {
+          if (r.kind !== 'task' || !r.routine || r.routine.tz === timezone) continue;
+          const routine: Routine = { ...r.routine, tz: timezone };
+          await reminders.cancel(incoming.chatId, owner, r.id);
+          await reminders.schedule(incoming.transport, incoming.chatId, owner, r.text, nextRun(routine, Date.now()), { kind: 'task', depth: 1, tier: r.tier ?? 'quick', routine }); moved++;
+        }
+        return { timezone, routinesMoved: moved };
       },
     }),
     forget_about_me: tool({
@@ -313,16 +404,21 @@ export function profileTools(incoming: IncomingMessage): ToolSet {
 /** Background loop: reflect about once a day per owner, sooner after a burst of new messages. */
 export function startProfiler(deps: Omit<ProfilerDeps, 'store'>): () => void {
   if (!config.profile.enabled) return () => {};
+  applyTimezones();
   const controller = new AbortController(); let running = false;
   const tick = async () => {
     if (running || controller.signal.aborted) return; running = true;
     try {
       for (const owner of [...config.learning.owners].filter(id => ownerId(id))) {
         const p = profileStore().get(owner), now = Date.now();
-        if (p && now - p.updatedAt < 2 * 3600000) continue;
-        if (p && now - p.updatedAt < 20 * 3600000 && (await deps.messages(owner, p.through + 1)).length < 40) continue;
         try {
-          const done = await reflectOn(owner, { ...deps, store: profileStore() }, AbortSignal.any([controller.signal, AbortSignal.timeout(180000)]));
+          if (p && now - (p.lastTuned ?? 0) >= TUNE_EVERY) await retune(owner, { ...deps, store: profileStore() }, now);
+        } catch (error) { logger.warn({ event: 'owner_profile_retune_failed', err: errorType(error) }, 'Owner rhythm check failed'); }
+        // The model pass is the expensive part: only when there is enough new to learn from.
+        const fresh = p ? (await deps.messages(owner, p.through + 1)).length : Infinity;
+        if (p && (now - p.updatedAt < 2 * 3600000 || (fresh < 40 && (now - p.updatedAt < 20 * 3600000 || fresh < 15)))) continue;
+        try {
+          const done = await reflectOn(owner, { ...deps, store: profileStore() }, AbortSignal.any([controller.signal, AbortSignal.timeout(300000)]));
           if (done?.chat && done.initiative.length) await takeInitiative(owner, done.chat, done.initiative, profileStore());
           if (done) logger.info({ event: 'owner_profile_updated', recurring: done.profile.recurring.length, initiative: done.initiative.length }, 'Owner profile updated');
         } catch (error) { if (!controller.signal.aborted) logger.warn({ event: 'owner_profile_failed', err: errorType(error) }, 'Owner profile reflection failed'); }

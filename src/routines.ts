@@ -23,6 +23,10 @@ export interface Routine {
   auto?: boolean;
   /** No runs after this time (watches on unfinished work expire). */
   until?: number;
+  /** Double the interval after every run (watches on unfinished work check less as time passes). */
+  backoff?: boolean;
+  /** Hours after the owner usually wakes; her own daily checks follow the owner's rhythm. */
+  anchor?: number;
 }
 
 export const MAX_ROUTINES = 10;
