@@ -105,5 +105,7 @@ export class HistoryStore {
  }
  /** The owner's own verified messages across their chats since `from`, oldest first; for the owner profile only. */
  async ownerMessages(owner:string,from:number,limit=600):Promise<{text:string;at:number;chat:string}[]>{await this.ready();return (await this.repository.select({ns:this.ns,owner,role:'user',verified:true,from},'newest',limit)).reverse().map(r=>({text:redactCredentials(r.text),at:r.at,chat:r.chat}));}
+ /** Both sides of the owner's conversation since `from`, oldest first: owner rows only with verified provenance; for her self-review. */
+ async ownerConversation(owner:string,from:number,limit=200):Promise<StoredMessage[]>{await this.ready();return (await this.repository.select({ns:this.ns,owner,from},'newest',limit)).filter(r=>r.role==='assistant'||r.provenance?.owner===owner).reverse().map(r=>({role:r.role,text:redactCredentials(r.text),at:r.at}));}
  async search(key:string,owner:string,query:string,limit=8):Promise<StoredMessage[]>{return (await this.lookup(key,owner,{query,limit})).messages;}
 }

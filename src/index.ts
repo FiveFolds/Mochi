@@ -29,6 +29,7 @@ import {sandboxes} from './sandbox.js';
 import {startWorkers,stopWorkers,takeInterruptedJobs,activityLog,fireFollowup} from './worker.js';
 import {startDeviceWatch,startProfiler} from './owner-profile.js';
 import {startAgentWatch} from './agent-sessions.js';
+import {looksLikeRetraction,queueCorrection,startSelfAudit} from './self-improve.js';
 import {interruptedNotice} from './job-ledger.js';
 import {ReplyBatches} from './batching.js';
 import {replyFailureGate,failureNotice} from './reply-failure.js';
@@ -62,7 +63,7 @@ const batches=new ReplyBatches(config.debounceMs,config.maxInputChars,async(mess
   const recent=contextOwner(message)?await history.ownerRecent(message):await history.get(key);
   await think(recent,message,media,undefined,{history,onHandoff:()=>{handedOff=true;},...(hold?{hold}:{}),delivery:chatDelivery(transport,message,{
    current:()=>failure.current(),deliveryStarted:()=>failure.deliveryStarted(),pace,
-   delivered:async(text)=>{markDelivered?.();if(text)await history.add(key,{role:'assistant',senderId:message.senderId,text,at:Date.now()},message);},
+   delivered:async(text)=>{markDelivered?.();if(text){await history.add(key,{role:'assistant',senderId:message.senderId,text,at:Date.now()},message);selfCheck(contextOwner(message),text);}},
    ...(voiceEnabled?{voice:{synthesize:synthesizeVoice}}:{}),
   })});
  });}catch(error){
@@ -83,7 +84,7 @@ for(const job of interrupted)activityLog.record({id:job.id,owner:job.owner,trans
 keepEmbeddingWarm();
 startWorkers(async(job,text)=>{
  const transport=transports.get(job.incoming.transport);if(!transport)throw new Error('Worker transport unavailable');
- const cleaned=stripHistoryLabels(text).replace(/<react:[^>\n]*>|<skip>/gi,'').trim();const size=Math.max(config.maxReplyChars,1200);const messages=splitMessage(cleaned,size);if(!messages.length)messages.push('the worker finished without a written result.');
+ const cleaned=stripHistoryLabels(text).replace(/<react:[^>\n]*>|<skip>/gi,'').trim();selfCheck(contextOwner(job.incoming),cleaned);const size=Math.max(config.maxReplyChars,1200);const messages=splitMessage(cleaned,size);if(!messages.length)messages.push('the worker finished without a written result.');
  for(const [index,text]of messages.entries()){if(index)await pause(Math.min(2000,config.messageDelayMs+text.length*12));await transport.send(job.incoming.chatId,text);await history.add(chatKey(job.incoming),{role:'assistant',senderId:job.incoming.senderId,text,at:Date.now()},job.incoming);}
 },incoming=>transports.get(incoming.transport)?.startTyping?.(incoming.chatId)??(()=>{}));
 for(const transport of transports.values())await transport.start(message=>{pluginHooks.message(message);void handleConfirmation(message,localDevices).then(handled=>handled||localDMControl.handle(message,localDevices)).then(handled=>handled||handleSessionCommand(message)).then(handled=>handled||handleMemoryCommand(message)).then(handled=>{if(!handled)batches.receive(message);}).catch(()=>logger.warn('Local device control unavailable'));});sandboxes.start();await startDesktopAccess();await startLocalDevices();const stopDiscordVoice=await startDiscordVoice(startupVoice,{bridge:mainVoiceBridge,textEnv:transports.get('discord') instanceof DiscordSelfTransport?(transports.get('discord') as DiscordSelfTransport).sidecarEnv():undefined,
@@ -113,9 +114,12 @@ reminders.start(async item=>{if(!reminderAuthorized(item))throw new Error('Remin
 // Durable, authorized, retried delivery; Discord waits for the sidecar to restore the owner DM.
 const deviceWatch=localDevices?startDeviceWatch({owners:()=>[...config.sandbox.allowed].filter(id=>ownerId(id)),devices:owner=>localDevices!.list(owner),chatOf:async owner=>(await history.ownerMessages(owner,Date.now()-21*86400000,600)).at(-1)?.chat}):undefined;
 const agentWatch=localDevices?startAgentWatch(localDevices):undefined;
+// She catches her own mistakes: a retraction in what she just said starts a self-check; a daily review finds the quiet ones.
+function selfCheck(owner:string|undefined,text:string){if(owner&&config.learning.enabled&&looksLikeRetraction(text))queueCorrection(owner,text,()=>history.ownerConversation(owner,Date.now()-6*3600000,80),2*60000,'self');}
+const selfAudit=config.learning.enabled?startSelfAudit({owners:()=>[...config.learning.owners].filter(id=>ownerId(id)),conversation:(owner,from)=>history.ownerConversation(owner,from,200)}):undefined;
 const stopProfiler=startProfiler({messages:(owner,from)=>history.ownerMessages(owner,from),work:owner=>activityLog.forOwner(owner),hasDevice:async owner=>!!localDevices&&(await localDevices.list(owner)).length>0});
 for(const job of interrupted){try{if(reminderAuthorized(job))await reminders.schedule(job.transport,job.chat,job.owner,interruptedNotice(job.request),Date.now()+30000);}catch(error){logger.warn({err:errorType(error)},'Interrupted task notice unavailable');}}
-const shutdown=async(code=0)=>{rmSync('/tmp/kamakura-ready',{force:true});clearInterval(storageRetry);await stopDiscordVoice();dangerousConfirmations.close();batches.stop();stopWorkers();stopLearning();stopProfiler();deviceWatch?.stop();agentWatch?.stop();await pluginHooks.shutdown();reminders.stop();sandboxes.stop();desktopAccess?.close();groundingPages?.close();await stopLocalDevices();for(const transport of transports.values())await transport.stop().catch(()=>undefined);await reminders.close();await closeStorage();process.exit(code);};
+const shutdown=async(code=0)=>{rmSync('/tmp/kamakura-ready',{force:true});clearInterval(storageRetry);await stopDiscordVoice();dangerousConfirmations.close();batches.stop();stopWorkers();stopLearning();stopProfiler();deviceWatch?.stop();agentWatch?.stop();selfAudit?.stop();await pluginHooks.shutdown();reminders.stop();sandboxes.stop();desktopAccess?.close();groundingPages?.close();await stopLocalDevices();for(const transport of transports.values())await transport.stop().catch(()=>undefined);await reminders.close();await closeStorage();process.exit(code);};
 process.once('SIGINT',()=>void shutdown());process.once('SIGTERM',()=>void shutdown());logger.info({transports:[...transports.keys()],model:config.model,voiceEnabled},config.botName + ' awake');
 
 // Readiness is set only after existing startup gates, without provider probes.

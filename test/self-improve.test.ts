@@ -27,3 +27,27 @@ test('a reflection keeps a lesson only when the model finds a real mistake', asy
   assert.equal(saved?.text, 'Search before denying that something was announced.');
   assert.equal(saved?.evidence, 'LIAR');
 });
+
+test('her own retractions are noticed', async () => {
+  const { looksLikeRetraction } = await import('../src/self-improve.js');
+  for (const t of ['you were right, season 3 is officially announced', 'turns out it was the other folder', 'my bad, that was the wrong link', 'scratch that, it finished']) assert.equal(looksLikeRetraction(t), true, t);
+  for (const t of ['done, both seasons are in the library.', 'yo', 'right now it is downloading']) assert.equal(looksLikeRetraction(t), false, t);
+});
+
+test('the daily self-review runs once a day, only on busy days, and keeps up to two lessons', async () => {
+  const { startSelfAudit } = await import('../src/self-improve.js');
+  const owner = 'audit-owner'; let calls = 0, now = Date.now();
+  const day = Array.from({ length: 12 }, (_, i) => ({ role: (i % 2 ? 'assistant' : 'user') as 'user' | 'assistant', text: `m${i}`, at: now - i * 60000 }));
+  const audit = startSelfAudit({ owners: () => [owner, 'quiet-owner'], now: () => now,
+    conversation: async o => o === owner ? day : day.slice(0, 3),
+    generate: async (_prompt, mode) => { calls++; assert.equal(mode, 'audit'); return '{"lessons":[{"kind":"behavior","text":"Confirm an action ran before saying it is on its way."},{"kind":"fact","text":"Season 3 is announced for 2027."},{"kind":"fact","text":"third one is dropped"}]}'; } }, 1e9);
+  try {
+    await audit.tick();
+    assert.equal(calls, 1, 'the quiet owner with 3 messages costs nothing');
+    assert.equal(selfLessons().list(owner).length, 2, 'at most two lessons per review');
+    now += 3600000; await audit.tick();
+    assert.equal(calls, 1, 'not again within the day');
+    now += 23 * 3600000; await audit.tick();
+    assert.equal(calls, 2);
+  } finally { audit.stop(); }
+});
