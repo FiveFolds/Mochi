@@ -246,7 +246,7 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
         inputSchema: z.object({ scope: z.enum(['chat', 'user']), fact: z.string().min(1).max(500), remove: z.boolean() }),
         execute: async ({ scope, fact, remove }) => ({ facts: scope==='user'&&remove ? await facts.removeUser(fact,incoming) : await facts.update(scope === 'user' ? sharedFactKey??key : key, scope === 'user' ? owner : undefined, fact, remove, incoming) }),
       }),
-      ...(incoming.transport==='telegram'||discordDMOwner(incoming)?{schedule_reminder: tool({
+      ...(incoming.transport==='telegram'||discordDMOwner(incoming)||(incoming.transport==='whatsapp'&&contextOwner(incoming))?{schedule_reminder: tool({
         description: 'Schedule a one-time reminder in this chat for the current sender. Only when requested. ISO time must include timezone offset.',
         inputSchema: z.object({ at: z.string().datetime({ offset: true }), text: z.string().min(1).max(1200) }),
         execute: async ({ at, text }) => ({ id: await reminders.schedule(incoming.transport, incoming.chatId, owner, text, Date.parse(at)), at }),

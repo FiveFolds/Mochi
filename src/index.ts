@@ -10,6 +10,7 @@ import {localDevices} from './local-device-service.js';
 import {closeStorage,isStorageUnavailable,validateStorage} from './storage.js';
 import {writeFileSync,rmSync,readFileSync} from 'node:fs';
 import {DiscordSelfTransport} from './transports/discord-self.js';
+import {WhatsAppTransport} from './transports/whatsapp.js';
 import {validateStartupProviders} from './provider-startup.js';
 import {startDiscordVoice} from './discord-voice-service.js';
 import {VoiceBridge} from './discord-voice-bridge.js';
@@ -106,7 +107,7 @@ function providerFailure(error:unknown):{status?:number;provider?:string}{
  const status=typeof inner?.statusCode==='number'?inner.statusCode:undefined,body=typeof inner?.responseBody==='string'?redactCredentials(inner.responseBody).replace(/\s+/g,' ').slice(0,300):undefined;
  return {...(status?{status}:{}),...(body?{provider:body}:{})};
 }
-const reminderAuthorized=(item:{transport:string;chat:string;owner:string})=>{const discord=transports.get('discord');return item.transport==='telegram'?config.telegramAllowed.has(item.chat):item.transport==='discord'&&discord instanceof DiscordSelfTransport&&discord.ownerChat(item.chat,item.owner);};
+const reminderAuthorized=(item:{transport:string;chat:string;owner:string})=>{const discord=transports.get('discord'),whatsapp=transports.get('whatsapp');return item.transport==='telegram'?config.telegramAllowed.has(item.chat):item.transport==='whatsapp'?whatsapp instanceof WhatsAppTransport&&whatsapp.mayOwnChat(item.chat,item.owner):item.transport==='discord'&&discord instanceof DiscordSelfTransport&&discord.ownerChat(item.chat,item.owner);};
 reminders.start(async item=>{if(!reminderAuthorized(item))throw new Error('Reminder destination revoked');const transport=transports.get(item.transport);if(!transport)throw new Error('transport unavailable');
  // A follow-up starts a worker and announces it; the worker reports the result.
  if(item.kind==='task'){await fireFollowup(item,transport,text=>history.add(`${item.transport}:${item.chat}`,{role:'assistant',senderId:item.owner,text,at:Date.now()}));return;}

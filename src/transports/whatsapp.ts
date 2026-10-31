@@ -310,9 +310,40 @@ export class WhatsAppTransport implements Transport {
       throw new Error("WhatsApp destination unavailable");
     return this.socket;
   }
+  /**
+   * After a restart the chat-to-phone map is empty, so worker reports, reminders and her own
+   * messages could not reach a LID chat until the owner wrote first. Resolve it through the
+   * authenticated socket's own mapping store; only an allowlisted owner phone is accepted.
+   */
+  async ensureDestination(chat: string): Promise<void> {
+    if (this.destinations.has(chat) || !this.socket || !this.connected) return;
+    const pn = await this.phone(chat, this.socket).catch(() => null);
+    if (pn && this.cfg.owners.has(pn)) this.destinations.set(chat, pn);
+  }
+  /** Whether this chat belongs to this owner (by its resolved phone; unresolved chats are resolved in the background). */
+  ownerChat(chat: string, owner: string): boolean {
+    if (!/^[0-9]+(?::[0-9]+)?@(s[.]whatsapp[.]net|lid)$/.test(chat)) return false;
+    const pn = this.destinations.get(chat);
+    if (!pn) { void this.ensureDestination(chat); return false; }
+    return this.cfg.owners.get(pn) === owner && config.sandbox.allowed.has(owner);
+  }
+  /** For reminder authorization, before a restart's chat lookup has run: an allowlisted owner and a private chat. The send itself checks the resolved phone. */
+  mayOwnChat(chat: string, owner: string): boolean {
+    return /^[0-9]+(?::[0-9]+)?@(s[.]whatsapp[.]net|lid)$/.test(chat) && [...this.cfg.owners.values()].includes(owner) && config.sandbox.allowed.has(owner);
+  }
+  /** Private owner chat message for a scheduler-fired task (follow-ups, routines). No credentials or learning; tied to this connection. */
+  scheduledOwnerMessage(chat: string, owner: string, text: string, id: string): IncomingMessage | undefined {
+    if (this.stopped || !this.connected || !this.ownerChat(chat, owner)) return undefined;
+    const generation = this.localGeneration;
+    const active = () => !this.stopped && this.connected && this.localGeneration === generation && this.ownerChat(chat, owner);
+    const message: IncomingMessage = { transport: "whatsapp", chatId: chat, id, senderId: owner, sender: "owner", text, isGroup: false, addressed: true, authenticatedOwner: true, credentialEligible: false, learningEligible: false, timestamp: Date.now() };
+    bindLocalDM(message, active, async t => { if (!active()) throw new Error("DM unavailable"); await this.send(chat, t); }, async file => { if (!active()) throw new Error("DM unavailable"); return this.uploadFile(chat, file); });
+    return message;
+  }
   async send(chat: string, text: string, options?: { replyTo?: string }) {
     text = outgoingText(text);
     if (!text) return;
+    await this.ensureDestination(chat);
     this.preflight(chat,"send",options?.replyTo);
     const quoted = this.quote(chat, options?.replyTo);
     if (text.length > 16000) throw new Error("Outbound cap");
@@ -335,6 +366,7 @@ export class WhatsAppTransport implements Transport {
     return entry.message;
   }
   async uploadFile(chat:string,file:{data:Buffer;filename:string}){
+    await this.ensureDestination(chat);
     validateUpload(file);this.preflight(chat,'send');
     const socket=this.destination(chat),messageId=await this.outboundId(chat,socket);
     if(socket!==this.destination(chat))throw new Error('DM session changed');

@@ -34,7 +34,7 @@ export function canWork(incoming: IncomingMessage, authorized = (id: string) => 
 }
 
 export function workTools(incoming: IncomingMessage, signal?: AbortSignal) {
-  if(incoming.transport==='whatsapp')return sendFileTools(incoming,signal);
+  if(incoming.transport==='whatsapp'&&!canWork(incoming))return sendFileTools(incoming,signal);
   if ( incoming.transport==='discord'&&!discordDMOwner(incoming)&&localDMOwner(incoming) || !canWork(incoming)) return {} as Record<string, never>;
   const owner = incoming.senderId!;
   const check = () => {

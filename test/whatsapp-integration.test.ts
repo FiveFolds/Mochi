@@ -100,7 +100,8 @@ test('canonical owner shares facts but keeps channel history and privileged gate
  await store.update(ownerFactKey(direct)!,owner,'I like green tea',false,direct);
  assert.deepEqual(await store.read(ownerFactKey(tg)!,owner),['I like green tea']);assert.deepEqual(await store.read(ownerFactKey(direct)!,owner),['I like green tea']);assert.deepEqual(await store.read(ownerFactKey({...direct,senderId:'7000000031',chatId:'15557654321@s.whatsapp.net'})!,'7000000031'),[]);
  for(const change of [{authenticatedOwner:false},{learningEligible:false},{replyContext:{id:'forged',text:'green tea'}},{senderId:'not-owner'}])assert.throws(()=>factConfirmation(ownerFactKey(direct)!,owner,'green tea',{...direct,...change}));
- assert.equal(canWork(wa,()=>true),true);assert.deepEqual(Object.keys(workTools(wa)),['send_file']);assert.deepEqual(workTools({...wa}),{});assert.equal(contextOwner({...wa,authenticatedOwner:false}),undefined);
+ assert.equal(canWork(wa,()=>true),true);// Owner decision (2026-10-31): her own WhatsApp number gets the same owner tools as other channels.
+ const waTools=Object.keys(workTools(wa));assert.ok(waTools.includes('send_file')&&waTools.includes('watch_desktop'),waTools.join());assert.deepEqual(workTools({...wa}),{},'a copied message without the authenticated DM binding still gets nothing');assert.equal(contextOwner({...wa,authenticatedOwner:false}),undefined);
  assert.match(runtimeCapabilities({transport:'whatsapp',toolNames:[],isGroup:false,sandbox:config.sandbox,desktopPublicBaseUrl:'',localDevices:config.localDevices}),/Outgoing voice and inbound audio remain disabled/);
  }finally{await f.close();}
 });
@@ -127,15 +128,16 @@ test('registration default-off and validated explicit owner config; PN hints can
  }finally{await f.close();}
 });
 
-test('actual brain SDK exposes opaque text/reaction schemas but no WhatsApp privileged or voice tools',async()=>{
+test('actual brain SDK exposes opaque text/reaction schemas and no voice tools in the WhatsApp chat',async()=>{
  const {think}=await import('../src/brain.js');config.sandbox.allowed.add(owner);config.telegramAllowed.add(owner);
  const original=globalThis.fetch,key=process.env.OPENAI_API_KEY;process.env.OPENAI_API_KEY='test-key';const f=await fixture();
  try {
   const old=await f.accept('SDK-OLD');const incoming=await f.accept('SDK-NEW');const {gate}=makeTools(f,incoming,[]);let phase=0;
   globalThis.fetch=async(_url,init)=>{
    const body=JSON.parse(String(init?.body));const names=body.tools.map((t:any)=>t.name);
-   for(const forbidden of ['send_voice','run_command','exec_py','start_worker','learn_lesson','schedule_reminder','list_reminders','cancel_reminder'])assert.equal(names.includes(forbidden),false,forbidden);
-   assert.match(JSON.stringify(body),/WhatsApp owner-only transport/);
+   // Box tools follow the same rule as every owner channel (direct without workers, worker-only with them); WhatsApp still has no outgoing voice.
+   for(const forbidden of ['send_voice','learn_lesson'])assert.equal(names.includes(forbidden),false,forbidden);
+   assert.match(JSON.stringify(body),/WhatsApp owner-only private chat/);
    phase++;const calls=phase===1?[{name:'send_message',args:{text:'sdk answer',reply_to:old.id}},{name:'react',args:{emoji:'👍',message_id:old.id}}]:[{name:'end_turn',args:{}}];
    return new Response(JSON.stringify({id:'resp_test',created_at:1,model:config.model,status:'completed',output:calls.map((c,i)=>({type:'function_call',id:'fc_'+phase+'_'+i,call_id:'call_'+phase+'_'+i,name:c.name,arguments:JSON.stringify(c.args),status:'completed'})),usage:{input_tokens:10,output_tokens:10,total_tokens:20}}),{headers:{'content-type':'application/json'}});
   };

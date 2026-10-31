@@ -306,7 +306,7 @@ export function stopWorkers(): void { jobs?.stop(); }
 const MAX_FOLLOWUP_DEPTH = 3, MAX_PENDING_FOLLOWUPS = 5;
 /** Owner-chat check-backs: after a delay a new worker runs a self-contained task and reports here. */
 export function followupTool(incoming: IncomingMessage, depth: number): ToolSet {
-  if (!['telegram', 'discord'].includes(incoming.transport) || isDiscordVoiceDM(incoming) || internalVoiceOwner(incoming) || !canWork(incoming)) return {};
+  if (!['telegram', 'discord', 'whatsapp'].includes(incoming.transport) || isDiscordVoiceDM(incoming) || internalVoiceOwner(incoming) || !canWork(incoming)) return {};
   return { schedule_followup: tool({
     description: `Schedule a background check-back in this chat: after delay_minutes (3 to 1440) a new worker runs the task and reports here. Use it when work keeps going in the background (downloads, builds, waiting on a service) instead of ending with "it's still running", or when the owner asks you to check something later. The task must be self-contained: what to check, where, and what to report. It runs without a new owner message, so external actions still need the owner's /confirm at that time. At most ${MAX_PENDING_FOLLOWUPS} pending per owner; follow-ups chain at most ${MAX_FOLLOWUP_DEPTH} deep.`,
     inputSchema: z.object({ delay_minutes: z.number().int().min(3).max(1440), task: z.string().trim().min(1).max(1000), tier: z.enum(['quick', 'deep']).default('quick') }),
@@ -324,7 +324,7 @@ export function followupTool(incoming: IncomingMessage, depth: number): ToolSet 
 }
 /** Owner-requested recurring tasks and watches, for the chat (never created by workers on their own). */
 export function routineTools(incoming: IncomingMessage): ToolSet {
-  if (!['telegram', 'discord'].includes(incoming.transport) || isDiscordVoiceDM(incoming) || internalVoiceOwner(incoming) || !canWork(incoming)) return {};
+  if (!['telegram', 'discord', 'whatsapp'].includes(incoming.transport) || isDiscordVoiceDM(incoming) || internalVoiceOwner(incoming) || !canWork(incoming)) return {};
   const owner = incoming.senderId!;
   const check = () => { if (!canWork(incoming)) throw new Error('Routines require an authenticated authorized owner and chat'); };
   return {
