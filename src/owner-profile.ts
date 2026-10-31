@@ -464,6 +464,18 @@ export function profileTools(incoming: IncomingMessage): ToolSet {
         return { timezone, routinesMoved: moved };
       },
     }),
+    skim_chats_now: tool({
+      description: 'Run the background look at the owner\'s chats on their computer right away instead of at its daily time, when the owner asks ("check my chats now", "skim whatsapp now"). Results are learned from, not sent. Only when the owner asks.',
+      inputSchema: z.object({}),
+      execute: async () => {
+        const runs = (await reminders.list(incoming.chatId, owner)).filter(r => r.kind === 'task' && r.routine?.observe);
+        const skim = runs[0];
+        if (!skim) return { started: false, reason: 'no daily chat skim is set up (it needs a paired computer, and it may have been turned off)' };
+        for (const r of runs) await reminders.cancel(incoming.chatId, owner, r.id);
+        await reminders.schedule(incoming.transport, incoming.chatId, owner, skim.text, Date.now() + 20000, { kind: 'task', depth: 1, tier: 'quick', routine: skim.routine! });
+        return { started: true, note: 'runs in about 20 seconds in the background; the daily slot continues after it' };
+      },
+    }),
     forget_about_me: tool({
       description: 'Forget something you learned about the owner, or stop a kind of thing you do by yourself, when the owner asks ("forget that I...", "stop checking X", "don\'t do that"). text names it in a few words. It is never inferred again.',
       inputSchema: z.object({ text: z.string().trim().min(2).max(200), stop_doing: z.boolean().describe('true when it is something you do by yourself (a check, a suggestion) rather than a fact about them') }),
