@@ -101,6 +101,8 @@ export const config = {
   profile: {
     enabled: flag('OWNER_PROFILE', true),
     initiative: flag('OWNER_PROFILE_INITIATIVE', true),
+    /** Look at the owner's chats on their paired computer (read-only) to learn schedules. */
+    observe: flag('OWNER_OBSERVE', true),
     model: process.env.OWNER_PROFILE_MODEL ?? '',
   },
   claimCheck: {

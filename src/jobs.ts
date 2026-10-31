@@ -2,7 +2,7 @@ import {copyDiscordDM} from './discord-dm-context.js';
 import {ProviderConfigError} from './provider-settings.js';
 import { randomUUID } from 'node:crypto';
 import { logger, errorType } from './logger.js';
-import { isQuietReply } from './routines.js';
+import { isQuietReply, unavailableReason } from './routines.js';
 import { redactCredentials } from './credentials.js';
 import type { IncomingMessage } from './types.js';
 import type { ActivityEntry, ActivityOutcome } from './activity-log.js';
@@ -15,6 +15,10 @@ export interface WorkJob {
   onReported?: () => unknown;
   /** Called when a quiet routine run had nothing to report. */
   onQuiet?: () => unknown;
+  /** Called when a quiet routine could not look at all (computer paused, app logged out). */
+  onUnavailable?: (reason: string) => unknown;
+  /** Observation runs: the result is handed here and never delivered to the owner. */
+  capture?: (text: string) => unknown;
   /** Follow-up chain depth: 0 for owner-requested work, n for the nth scheduled follow-up. */
   depth?: number;
   /** quick: fast cheaper model for well-defined work; deep: the strongest worker model. */
@@ -70,7 +74,7 @@ export class BackgroundJobs {
 
   private ownerJobs(owner: string): ActiveJob[] { return [...this.active.values()].filter(entry => entry.owner === owner); }
 
-  start(incoming: IncomingMessage, task: string, options: { depth?: number; tier?: 'quick' | 'deep'; continuation?: number; quiet?: boolean; onReported?: () => unknown; onQuiet?: () => unknown } = {}): { id: string; status: 'started'; tier: 'quick' | 'deep' } {
+  start(incoming: IncomingMessage, task: string, options: { depth?: number; tier?: 'quick' | 'deep'; continuation?: number; quiet?: boolean; onReported?: () => unknown; onQuiet?: () => unknown; onUnavailable?: (reason: string) => unknown; capture?: (text: string) => unknown } = {}): { id: string; status: 'started'; tier: 'quick' | 'deep' } {
     if (this.stopped) throw new Error('Workers are shutting down');
     if (!this.authorize(incoming)) throw new Error('Background work requires an authenticated authorized owner and chat');
     if (!task.trim() || task.length > 8000) throw new Error('Worker task must be 1-8000 characters');
@@ -80,7 +84,7 @@ export class BackgroundJobs {
     if (running >= perOwner) throw new Error(perOwner === 1 ? 'You already have a worker running' : `You already have ${running} workers running; wait for one or cancel one first`);
     if (this.active.size >= this.settings.concurrency) throw new Error('Workers are busy, try again later');
     // Copy trusted routing fields. The model never chooses another owner/chat.
-    const job: WorkJob = { id: randomUUID(), task, incoming: copyDiscordDM(incoming,{ ...incoming, media: undefined }), depth: options.depth ?? 0, tier: options.tier ?? 'deep', continuation: options.continuation ?? 0, ...(options.quiet ? { quiet: true } : {}), ...(options.onReported ? { onReported: options.onReported } : {}), ...(options.onQuiet ? { onQuiet: options.onQuiet } : {}) };
+    const job: WorkJob = { id: randomUUID(), task, incoming: copyDiscordDM(incoming,{ ...incoming, media: undefined }), depth: options.depth ?? 0, tier: options.tier ?? 'deep', continuation: options.continuation ?? 0, ...(options.quiet ? { quiet: true } : {}), ...(options.onReported ? { onReported: options.onReported } : {}), ...(options.onQuiet ? { onQuiet: options.onQuiet } : {}), ...(options.onUnavailable ? { onUnavailable: options.onUnavailable } : {}), ...(options.capture ? { capture: options.capture } : {}) };
     const controller = new AbortController();
     const entry: ActiveJob = { id: job.id, owner, task: task.trim(), tier: job.tier!, incoming: job.incoming, inbox: [], sent: 0, notes: [], held: [], toolsUsed: new Set(), errors: [], startedAt: Date.now(), steps: 0, recentTools: [], controller, done: Promise.resolve() };
     this.active.set(job.id, entry);
@@ -144,7 +148,8 @@ export class BackgroundJobs {
       const notice = text;
       let next: { task: string; tier: 'quick' | 'deep' } | undefined;
       // A run cut off by a limit goes to the supervisor, which continues it (a bounded number of times) or says why not.
-      if ((outcome === 'step-limited' || outcome === 'output-limited' || outcome === 'timed out') && this.settings.supervise && (job.continuation ?? 0) < (this.settings.autoContinue ?? 0) && !this.stopped && !entry.cancelled && this.authorize(job.incoming)) {
+      // Quiet and captured runs are her own checks: no automatic continuations or retries, which would cost more than they find.
+      if (!job.quiet && !job.capture && (outcome === 'step-limited' || outcome === 'output-limited' || outcome === 'timed out') && this.settings.supervise && (job.continuation ?? 0) < (this.settings.autoContinue ?? 0) && !this.stopped && !entry.cancelled && this.authorize(job.incoming)) {
         const plan = await this.settings.supervise(job, { outcome, steps: entry.steps, minutes: Math.max(1, Math.round((Date.now() - entry.startedAt) / 60000)), notes: [...entry.notes], tools: [...entry.toolsUsed], errors: [...entry.errors], report: text }).catch(() => undefined);
         if (plan && !entry.cancelled && !this.stopped) {
           if (plan.continue) { next = { task: plan.task, tier: plan.tier }; text = plan.note; }
@@ -153,13 +158,21 @@ export class BackgroundJobs {
       }
       // A run that finished but reports a failed approach gets one more try with a different one, within the same budget,
       // before the failure reaches the owner. "No retry" leaves the report exactly as written.
-      else if (outcome === 'done' && this.settings.recover && reportsFailure(text) && (job.continuation ?? 0) < (this.settings.autoContinue ?? 0) && !this.stopped && !entry.cancelled && this.authorize(job.incoming)) {
+      else if (!job.quiet && !job.capture && outcome === 'done' && this.settings.recover && reportsFailure(text) && (job.continuation ?? 0) < (this.settings.autoContinue ?? 0) && !this.stopped && !entry.cancelled && this.authorize(job.incoming)) {
         const plan = await this.settings.recover(job, { steps: entry.steps, minutes: Math.max(1, Math.round((Date.now() - entry.startedAt) / 60000)), notes: [...entry.notes], tools: [...entry.toolsUsed], errors: [...entry.errors], report: text }).catch(() => undefined);
         if (plan?.continue && !entry.cancelled && !this.stopped) { next = { task: plan.task, tier: plan.tier }; text = plan.note; }
       }
       // A quiet routine with nothing to say stays silent; every other result reaches the owner.
-      const silent = job.quiet === true && outcome === 'done' && !next && isQuietReply(text);
-      if (silent) { outcome = 'quiet'; try { await job.onQuiet?.(); } catch (error) { logger.warn({ event: 'routine_note_failed', err: errorType(error) }, 'Could not record a quiet routine run'); } }
+      const unavailable = (job.quiet || job.capture) && outcome === 'done' ? unavailableReason(text) : undefined;
+      const silent = !!job.capture || (job.quiet === true && outcome === 'done' && !next && (isQuietReply(text) || unavailable !== undefined));
+      if (silent) {
+        if (!job.capture || unavailable !== undefined) outcome = 'quiet';
+        try {
+          if (unavailable !== undefined) await job.onUnavailable?.(unavailable);
+          else if (job.capture) { if (outcome === 'done') await job.capture(text); }
+          else await job.onQuiet?.();
+        } catch (error) { logger.warn({ event: 'routine_note_failed', err: errorType(error) }, 'Could not record a quiet routine run'); }
+      }
       try {
         // Every transport gets the result or failure; a finished worker is never silent unless it is a quiet routine.
         if (!silent && !this.stopped && this.authorize(job.incoming)) {
@@ -170,7 +183,7 @@ export class BackgroundJobs {
       // A shutdown abort leaves the ledger entry so the next boot reports the interruption.
       finally {
         stopActivity(); this.active.delete(job.id); if (!this.stopped) this.settings.ledger?.remove(job.id);
-        this.settings.activity?.record({ id: job.id, owner, transport: job.incoming.transport, chat: job.incoming.chatId, task: entry.task, tier: entry.tier, startedAt: entry.startedAt, endedAt: Date.now(), outcome, steps: entry.steps, tools: [...entry.toolsUsed], summary: outcome === 'interrupted' ? 'interrupted by a restart before finishing' : notice });
+        this.settings.activity?.record({ id: job.id, owner, transport: job.incoming.transport, chat: job.incoming.chatId, task: entry.task, tier: entry.tier, startedAt: entry.startedAt, endedAt: Date.now(), outcome, steps: entry.steps, tools: [...entry.toolsUsed], summary: outcome === 'interrupted' ? 'interrupted by a restart before finishing' : job.capture ? 'looked at the owner\'s chats; kept as observations, not reported' : notice });
         // Started only after this job left the active set, so it counts against no limits twice.
         if (next && !entry.cancelled && !this.stopped) {
           try { this.start(job.incoming, next.task, { depth: job.depth, tier: next.tier, continuation: (job.continuation ?? 0) + 1 }); }

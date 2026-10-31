@@ -25,7 +25,7 @@ import { JobLedger, type LedgerEntry } from './job-ledger.js';
 import { ActivityLog, type ActivityEntry } from './activity-log.js';
 import { reminders } from './reminder-store.js';
 import { DeferDelivery, followupStartNotice, type Reminder } from './reminders.js';
-import { AUTO_RETIRE, awakeAt, noteRoutineResult, profileContext, profileStore, profileTools, retiredRoutine, suppressPattern } from './owner-profile.js';
+import { AUTO_RETIRE, awakeAt, captureObservation, noteRoutineResult, observeTask, unavailableNotice, profileContext, profileStore, profileTools, retiredRoutine, suppressPattern } from './owner-profile.js';
 import { MAX_ROUTINES, MIN_INTERVAL_MINUTES, WEEKDAYS, describeRoutine, nextRun, parseAt, routineTask, type Routine } from './routines.js';
 import type { Transport } from './types.js';
 import type { ModelMessage, StepResult, ToolSet } from 'ai';
@@ -393,7 +393,7 @@ async function routineRuns(chat: string, owner: string, key?: string): Promise<R
 async function fireRoutine(item: Pick<Reminder, 'id' | 'chat' | 'owner' | 'text' | 'tier' | 'transport'> & { due?: number; routine: Routine }, message: IncomingMessage): Promise<void> {
   const { routine } = item;
   // A self-made check that keeps finding nothing stops costing worker runs.
-  if (routine.auto && !routine.until && retiredRoutine(item.owner, routine.key)) { logger.info({ event: 'owner_routine_retired', quietRuns: AUTO_RETIRE }, 'Self-made check found nothing for a while; stopped'); return; }
+  if (routine.auto && !routine.until && !routine.observe && retiredRoutine(item.owner, routine)) { logger.info({ event: 'owner_routine_retired', quietRuns: AUTO_RETIRE }, 'Self-made check found nothing for a while; stopped'); return; }
   // Her own checks wait out the owner's quiet hours: no worker runs and no 3am reports.
   const rhythm = routine.auto ? profileStore().get(item.owner)?.rhythm : undefined, awake = rhythm ? awakeAt(rhythm, Date.now()) : Date.now();
   if (awake > Date.now() + 60000) {
@@ -405,7 +405,9 @@ async function fireRoutine(item: Pick<Reminder, 'id' | 'chat' | 'owner' | 'text'
     track?.(false);
     if (routine.once) for (const run of await routineRuns(item.chat, item.owner, routine.key)) await reminders.cancel(item.chat, item.owner, run.id);
   };
-  startFollowup(message, routineTask(item.text, routine), 1, item.tier ?? 'quick', { quiet: routine.quiet, onReported, ...(track ? { onQuiet: () => track(true) } : {}) });
+  const onUnavailable = (reason: string) => unavailableNotice(item.owner, item.transport, item.chat, routine.label, reason);
+  if (routine.observe) startFollowup(message, observeTask(profileStore().get(item.owner)), 1, 'quick', { capture: async text => { const seen = captureObservation(item.owner, text); if (seen.unavailable) await onUnavailable(seen.unavailable); }, onUnavailable });
+  else startFollowup(message, routineTask(item.text, routine), 1, item.tier ?? 'quick', { quiet: routine.quiet, onReported, onUnavailable, ...(track ? { onQuiet: () => track(true) } : {}) });
   // Watches on unfinished work check less often as time passes.
   const following = routine.backoff ? { ...routine, minutes: Math.min(720, (routine.minutes ?? 60) * 2) } : routine;
   const next = nextRun(following, Math.max(Date.now(), item.due ?? 0));
@@ -415,7 +417,7 @@ async function fireRoutine(item: Pick<Reminder, 'id' | 'chat' | 'owner' | 'text'
 }
 
 /** Fire a due follow-up as a worker. DeferDelivery when workers are busy, so the scheduler retries instead of dropping it. */
-export function startFollowup(message: IncomingMessage, task: string, depth: number, tier: 'quick' | 'deep' = 'quick', options: { quiet?: boolean; onReported?: () => unknown; onQuiet?: () => unknown } = {}): void {
+export function startFollowup(message: IncomingMessage, task: string, depth: number, tier: 'quick' | 'deep' = 'quick', options: { quiet?: boolean; onReported?: () => unknown; onQuiet?: () => unknown; onUnavailable?: (reason: string) => unknown; capture?: (text: string) => unknown } = {}): void {
   if (!jobs) throw new DeferDelivery();
   try { jobs.start(message, task, { depth, tier, ...options }); }
   catch (error) { if (/busy|already have|shutting down/i.test((error as Error).message)) throw new DeferDelivery(); throw error; }
