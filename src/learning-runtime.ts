@@ -11,6 +11,7 @@ import { config } from './config.js';
 import { logger, errorType } from './logger.js';
 import { LessonsStore, executionLesson, learningScope, ownerEvidence, toolObservation, unsafeLesson, supportedExcerpt, reusableStyle, type ToolObservation } from './learning.js';
 import type { IncomingMessage } from './types.js';
+import { selfLessons } from './self-improve.js';
 
 export const lessons = new LessonsStore(join(config.dataDir, 'learned'), config.learning);
 // Empty owner IDs deliberately disable mutation. Never use a wildcard or infer identity from display names.
@@ -36,7 +37,9 @@ export function learningTools(incoming: IncomingMessage) {
       execute: async ({ kind, text }) => {
         check();
         if (!/\b(?:remember|learn|prefer|correction|correct|instead|stop|don't|do not|teach|means)\b/i.test(evidence) || !supportedExcerpt(evidence, text)) throw new Error('Lesson requires direct teaching evidence');
-        const saved=await lessons.add(scope, kind, text, 'teaching');await teachTypedNote(incoming,text);return saved;
+        const saved=await lessons.add(scope, kind, text, 'teaching');
+        // The old store is never read back; the lessons she actually applies live in self-lessons.
+        if(incoming.senderId)selfLessons().add(incoming.senderId,{kind:'behavior',text,evidence:text});await teachTypedNote(incoming,text);return saved;
       },
     }),
     list_lessons: tool({ description: 'List only this owner/chat learned lessons and bounded rollback revision IDs, never another owner.', inputSchema: z.object({}), execute: async () => { check(); return { lessons: await lessons.list(scope), versions: await lessons.versions(scope) }; } }),

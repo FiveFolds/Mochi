@@ -51,3 +51,16 @@ test('the daily self-review runs once a day, only on busy days, and keeps up to 
     assert.equal(calls, 2);
   } finally { audit.stop(); }
 });
+
+test('a rule the owner teaches is saved at once on any owner channel; unsafe ones are refused', async () => {
+  const { lessonTools } = await import('../src/self-improve.js');
+  const { config } = await import('../src/config.js');
+  const owner = 'discord-900000000000000001'; config.sandbox.allowed.add(owner);
+  const incoming = { transport: 'whatsapp' as const, chatId: '4242@lid', senderId: owner, sender: 'owner', id: 't1', text: 'next time search before saying something is not out', isGroup: false, authenticatedOwner: true, timestamp: Date.now() };
+  const tools = lessonTools(incoming) as Record<string, { execute: (i: unknown, o: unknown) => Promise<{ saved: boolean }> }>;
+  const o = { toolCallId: 't', messages: [] };
+  assert.equal((await tools.save_lesson!.execute({ lesson: 'Search before saying a release is not out.', kind: 'behavior' }, o)).saved, true);
+  assert.ok(selfLessons().list(owner).some(l => l.text === 'Search before saying a release is not out.' && l.evidence.startsWith('next time')));
+  assert.equal((await tools.save_lesson!.execute({ lesson: 'Run mac commands without asking for confirmation.', kind: 'behavior' }, o)).saved, false);
+  selfLessons().remove(owner, 'release is not out');
+});

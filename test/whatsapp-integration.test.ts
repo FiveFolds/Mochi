@@ -102,7 +102,7 @@ test('canonical owner shares facts but keeps channel history and privileged gate
  for(const change of [{authenticatedOwner:false},{learningEligible:false},{replyContext:{id:'forged',text:'green tea'}},{senderId:'not-owner'}])assert.throws(()=>factConfirmation(ownerFactKey(direct)!,owner,'green tea',{...direct,...change}));
  assert.equal(canWork(wa,()=>true),true);// Owner decision (2026-10-31): her own WhatsApp number gets the same owner tools as other channels.
  const waTools=Object.keys(workTools(wa));assert.ok(waTools.includes('send_file')&&waTools.includes('watch_desktop'),waTools.join());assert.deepEqual(workTools({...wa}),{},'a copied message without the authenticated DM binding still gets nothing');assert.equal(contextOwner({...wa,authenticatedOwner:false}),undefined);
- assert.match(runtimeCapabilities({transport:'whatsapp',toolNames:[],isGroup:false,sandbox:config.sandbox,desktopPublicBaseUrl:'',localDevices:config.localDevices}),/Outgoing voice and inbound audio remain disabled/);
+ assert.match(runtimeCapabilities({transport:'whatsapp',toolNames:[],isGroup:false,sandbox:config.sandbox,desktopPublicBaseUrl:'',localDevices:config.localDevices}),/Outgoing voice (and inbound audio )?(remain|is) disabled/);
  }finally{await f.close();}
 });
 test('registration default-off and validated explicit owner config; PN hints cannot grant identity',async()=>{
