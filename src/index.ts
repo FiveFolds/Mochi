@@ -25,7 +25,7 @@ import {prepareIncomingMedia} from './media.js';
 import {config} from './config.js';
 import {HistoryStore} from './history.js';
 import {errorType,logger} from './logger.js';
-import {chatKey,type Transport} from './types.js';
+import {chatKey,type IncomingMessage,type Transport} from './types.js';
 import {sandboxes} from './sandbox.js';
 import {startWorkers,stopWorkers,takeInterruptedJobs,activityLog,fireFollowup} from './worker.js';
 import {startDeviceWatch,startProfiler} from './owner-profile.js';
@@ -110,8 +110,10 @@ function providerFailure(error:unknown):{status?:number;provider?:string}{
 const reminderAuthorized=(item:{transport:string;chat:string;owner:string})=>{const discord=transports.get('discord'),whatsapp=transports.get('whatsapp');return item.transport==='telegram'?config.telegramAllowed.has(item.chat):item.transport==='whatsapp'?whatsapp instanceof WhatsAppTransport&&whatsapp.mayOwnChat(item.chat,item.owner):item.transport==='discord'&&discord instanceof DiscordSelfTransport&&discord.ownerChat(item.chat,item.owner);};
 reminders.start(async item=>{if(!reminderAuthorized(item))throw new Error('Reminder destination revoked');const transport=transports.get(item.transport);if(!transport)throw new Error('transport unavailable');
  // A follow-up starts a worker and announces it; the worker reports the result.
- if(item.kind==='task'){await fireFollowup(item,transport,text=>history.add(`${item.transport}:${item.chat}`,{role:'assistant',senderId:item.owner,text,at:Date.now()}));return;}
- await transport.send(item.chat,item.text);try{await history.add(`${item.transport}:${item.chat}`,{role:'assistant',senderId:item.owner,text:item.text,at:Date.now()});}catch(error){logger.error({err:errorType(error),reminderId:item.id},'Reminder sent; history persistence unavailable');}},reminderAuthorized);
+ // Her scheduled and unprompted messages join the owner's shared history, so a reply to them has context.
+ const key=`${item.transport}:${item.chat}`,owned={version:1 as const,owner:item.owner,channel:item.transport as IncomingMessage['transport'],chat:key,author:item.owner};
+ if(item.kind==='task'){await fireFollowup(item,transport,text=>history.add(key,{role:'assistant',senderId:item.owner,text,at:Date.now()},undefined,owned));return;}
+ await transport.send(item.chat,item.text);try{await history.add(key,{role:'assistant',senderId:item.owner,text:item.text,at:Date.now()},undefined,owned);}catch(error){logger.error({err:errorType(error),reminderId:item.id},'Reminder sent; history persistence unavailable');}},reminderAuthorized);
 // Durable, authorized, retried delivery; Discord waits for the sidecar to restore the owner DM.
 const deviceWatch=localDevices?startDeviceWatch({owners:()=>[...config.sandbox.allowed].filter(id=>ownerId(id)),devices:owner=>localDevices!.list(owner),chatOf:async owner=>(await history.ownerMessages(owner,Date.now()-21*86400000,600)).at(-1)?.chat}):undefined;
 const agentWatch=localDevices?startAgentWatch(localDevices):undefined;
