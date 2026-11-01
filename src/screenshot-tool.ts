@@ -44,7 +44,7 @@ export function screenshotTools(incoming: IncomingMessage, devices: LocalDevices
   if (!devices || !scope?.upload || !owner || !authorized(owner) || scope.owner !== owner) return {};
   return {
     send_screenshot: tool({
-      description: 'Screenshot the owner\'s paired computer and send it to this chat in one step: the whole screen, or one window when window names an app or title (e.g. "WhatsApp", "Chrome"). Use it whenever the owner wants to see their screen or a window, including a login QR code; never start a worker for it. Read-only: nothing is clicked or raised.',
+      description: 'Screenshot the owner\'s paired computer and send it to this chat in one step: the whole screen, or one window when window names an app or title (e.g. "WhatsApp", "Chrome"). Use it whenever the owner wants to see their screen or a window, including a login QR code; never start a worker for it. Read-only: nothing is clicked or raised. You do not see the picture yourself: the result lists the windows on screen; to describe a window\'s contents, read it with local_cua get_window_state (include_screenshot false).',
       inputSchema: z.object({ window: z.string().trim().max(80).optional().describe('App or window title to capture; leave out for the whole screen.'), deviceId: z.string().uuid().optional().describe('Required when more than one computer is connected: its deviceId from list_local_devices.') }),
       execute: async ({ window, deviceId }) => {
         const started = Date.now();
@@ -59,12 +59,17 @@ export function screenshotTools(incoming: IncomingMessage, devices: LocalDevices
           image = localModelOutput(await run('cua', { tool: 'get_window_state', args: { pid: target.pid, window_id: target.window_id, include_accessibility_tree: false, display_only: true }, risk: 'normal', purpose: 'screenshot one window' })).images[0];
           shown = target.title || target.app;
         }
-        image ??= localModelOutput(await run('snapshot', {})).images[0];
+        // The owner sees the picture; she gets the on-screen windows, so "what do you see" has an answer.
+        let onScreen: { app: string; title: string }[] = [];
+        if (!window) {
+          image = localModelOutput(await run('snapshot', {})).images[0];
+          try { onScreen = windowsIn(await run('cua', { tool: 'list_windows', args: {}, risk: 'normal', purpose: 'list the windows on screen' })).filter(w => w.onScreen && w.area >= 200 * 150).sort((a, b) => b.area - a.area).slice(0, 12).map(w => ({ app: w.app, title: w.title })); } catch { /* the screenshot still went out */ }
+        }
         if (!image) throw new Error('The computer returned no picture (screen recording may be off for CuaDriver)');
         signal?.throwIfAborted();
         const sent = await scope.upload!({ data: Buffer.from(image, 'base64'), filename: 'screenshot.png' });
         logger.info({ event: 'screenshot_sent', window: Boolean(window), ms: Date.now() - started }, 'Sent a screenshot of the owner computer');
-        return { sent: true, computer: device.name.replace(/\.local$/, ''), showing: shown, receipt: sent.receipt, seconds: Math.round((Date.now() - started) / 100) / 10 };
+        return { sent: true, computer: device.name.replace(/\.local$/, ''), showing: shown, ...(onScreen.length ? { windowsOnScreen: onScreen } : {}), receipt: sent.receipt, seconds: Math.round((Date.now() - started) / 100) / 10 };
       },
     }),
   };

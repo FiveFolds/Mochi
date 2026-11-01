@@ -33,7 +33,7 @@ import {startAgentWatch} from './agent-sessions.js';
 import {looksLikeRetraction,queueCorrection,startSelfAudit} from './self-improve.js';
 import {interruptedNotice} from './job-ledger.js';
 import {ReplyBatches} from './batching.js';
-import {replyFailureGate,failureNotice} from './reply-failure.js';
+import {outOfCredits,replyFailureGate,failureNotice} from './reply-failure.js';
 import {stopLearning,lessons} from './learning-runtime.js';
 import {sessions} from './sessions.js';
 import {handleSessionCommand} from './session-commands.js';
@@ -74,7 +74,7 @@ const batches=new ReplyBatches(config.debounceMs,config.maxInputChars,async(mess
   if(notice==='timeout')logger.warn({err:errorType(error)},'Reply deadline expired before delivery');
   else logger.error({err:errorType(error),...providerFailure(error)},'reply failed');
   // No retry if this notice itself has an uncertain result.
-  if(current()){failure.noticeStarted();const text=failureNotice(notice,handedOff);await transport.send(message.chatId,text);markDelivered?.();await history.add(key,{role:'assistant',senderId:message.senderId,text,at:Date.now()},message);}
+  if(current()){failure.noticeStarted();const text=failureNotice(notice,handedOff,outOfCredits(error));await transport.send(message.chatId,text);markDelivered?.();await history.add(key,{role:'assistant',senderId:message.senderId,text,at:Date.now()},message);}
  }finally{failure.close();stopTyping?.();}
 },message=>history.add(chatKey(message),{role:'user',sender:message.sender,senderId:message.senderId,id:message.id,credentialEligible:message.credentialEligible===true,text:message.text,at:message.timestamp},message),error=>logger.error({err:errorType(error)},'reply failed'));
 registerTelegram(transports);

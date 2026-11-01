@@ -3,6 +3,7 @@ import {ProviderConfigError} from './provider-settings.js';
 import { randomUUID } from 'node:crypto';
 import { logger, errorType } from './logger.js';
 import { isQuietReply, unavailableReason } from './routines.js';
+import { outOfCredits } from './reply-failure.js';
 import { redactCredentials } from './credentials.js';
 import type { IncomingMessage } from './types.js';
 import type { ActivityEntry, ActivityOutcome } from './activity-log.js';
@@ -141,7 +142,7 @@ export class BackgroundJobs {
         // Never send provider/tool error bodies, which may contain secrets.
         outcome = controller.signal.aborted ? entry.abortReason ?? 'cancelled' : 'failed';
         const minutes = Math.max(1, Math.round((Date.now() - entry.startedAt) / 60000));
-        text = (outcome === 'timed out' ? `the worker stopped at its ${Math.max(1, Math.round(this.settings.timeoutMs / 60000))}-minute time limit after ${entry.steps} steps, before finishing. a command already running may still finish.` : controller.signal.aborted ? `the worker stopped after ${entry.steps} steps (${minutes} min), before finishing. a command already running may still finish.` : `the worker failed after ${entry.steps} steps (${minutes} min). some actions may already have completed.`) + progressReport(entry);
+        text = (outcome === 'timed out' ? `the worker stopped at its ${Math.max(1, Math.round(this.settings.timeoutMs / 60000))}-minute time limit after ${entry.steps} steps, before finishing. a command already running may still finish.` : controller.signal.aborted ? `the worker stopped after ${entry.steps} steps (${minutes} min), before finishing. a command already running may still finish.` : outOfCredits(error) ? `the worker couldn't run: my model provider is out of credits. top up commandcode and tell me to continue.` : `the worker failed after ${entry.steps} steps (${minutes} min). some actions may already have completed.`) + progressReport(entry);
       } finally { clearTimeout(timer); clearTimeout(entry.holdTimer); entry.holdTimer = undefined; entry.finished = true; }
       // The result supersedes progress notes still on hold; failure notices above already carry them.
       entry.held.length = 0;
