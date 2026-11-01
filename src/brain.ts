@@ -330,7 +330,7 @@ const requestWords=/\b(?:open|close|launch|quit|send|show|check|find|search|look
 /** Casual messages get casual-sized replies: the general style rule alone did not stop "yo" -> a sentence. */
 export function brevityHint(text:string):string{
  const words=text.trim().split(/\s+/).filter(Boolean).length;
- if(words<=3)return 'LENGTH: the owner sent a tiny casual message. Reply with one to four words, the way a friend texts back: "yo" -> "yo", "hru" -> "good, you?", "gn" -> "night", "lol" -> "lmao" or just a reaction. These only show the length: vary the wording in your own voice. Nothing more: no comment on your day, callback, joke or question beyond that.';
+ if(words<=3)return 'LENGTH: the owner sent a tiny casual message. Reply with one to five words, the way you would text back; a quick dry jab is welcome if it fits ("yo" -> "yo. alive finally", "hru" -> "better than your sleep schedule", "gn" -> "at 4am. sure"). These only show the length and tone: vary the wording. Never a second sentence, no question, no comment on your own day.';
  return `LENGTH: casual message of ${words} words. Reply in about as many words as they sent, one short sentence at most. No extra commentary or follow-up question unless it is the point.`;
 }
 
