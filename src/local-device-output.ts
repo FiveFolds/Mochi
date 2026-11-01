@@ -19,3 +19,16 @@ export function localModelOutput(output: unknown): {text:string;images:string[]}
   };
   return {text:JSON.stringify(clean(output)).slice(0,16000),images};
 }
+
+export interface ListedDevice { deviceId: string; name: string; connected: boolean; createdAt: number }
+/**
+ * Which computer to act on: the one named by id (it must be connected), the only connected one, or
+ * with several connected the primary (first paired) one. Names are not matched: two Macs both
+ * called "...-MacBook-Air" made that ambiguous; the model picks an id from list_local_devices.
+ */
+export function pickDevice(list: ListedDevice[], deviceId?: string): ListedDevice {
+  if (deviceId) { const d = list.find(x => x.deviceId === deviceId); if (!d) throw new Error('Unknown computer: pick a deviceId from list_local_devices'); if (!d.connected) throw new Error(`${d.name} is not connected (kama stopped or paused)`); return d; }
+  const live = list.filter(d => d.connected);
+  if (!live.length) throw new Error(list.length ? 'No paired computer is connected (kama stopped or paused)' : 'No computer is paired');
+  return live.length === 1 ? live[0]! : [...live].sort((a, b) => a.createdAt - b.createdAt)[0]!;
+}

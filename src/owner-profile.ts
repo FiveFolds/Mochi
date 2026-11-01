@@ -617,26 +617,31 @@ export function startProfiler(deps: Omit<ProfilerDeps, 'store'>): () => void {
  * tools failing with nobody told. After 10 minutes offline, outside the owner's quiet hours, she
  * says so once per outage, with what to check. Only for computers that were connected before.
  */
-export function startDeviceWatch(deps: { owners: () => string[]; devices: (owner: string) => Promise<{ connected: boolean }[]>; chatOf: (owner: string) => Promise<string | undefined>; now?: () => number; schedule?: typeof reminders.schedule }, everyMs = 2 * 60000): { tick: () => Promise<void>; stop: () => void } {
+export function startDeviceWatch(deps: { owners: () => string[]; devices: (owner: string) => Promise<{ connected: boolean; deviceId?: string; name?: string }[]>; chatOf: (owner: string) => Promise<string | undefined>; now?: () => number; schedule?: typeof reminders.schedule }, everyMs = 2 * 60000): { tick: () => Promise<void>; stop: () => void } {
+  // Per computer: with two paired, one dropping off must not wait for the other.
   const seen = new Map<string, { offlineSince?: number; told?: boolean; wasOnline?: boolean }>();
   const tick = async () => {
     const now = deps.now?.() ?? Date.now();
     for (const owner of deps.owners()) {
       try {
         const list = await deps.devices(owner); if (!list.length) continue;
-        const state = seen.get(owner) ?? {}; seen.set(owner, state);
-        if (list.some(d => d.connected)) { state.wasOnline = true; state.offlineSince = undefined; state.told = false; continue; }
-        if (!state.wasOnline) continue;
-        state.offlineSince ??= now;
-        if (state.told || now - state.offlineSince < 10 * 60000 || quietNow(owner, now)) continue;
-        const rhythm = profileStore().get(owner)?.rhythm;
-        if (rhythm && awakeAt(rhythm, now) > now) continue;
-        const chat = await deps.chatOf(owner); if (!chat) continue;
-        const [transport, id] = splitChat(chat);
-        const since = new Intl.DateTimeFormat('en-GB', { timeZone: rhythm?.tz ?? ownerTimeZone(owner, config.time), hour: '2-digit', minute: '2-digit' }).format(state.offlineSince);
-        await (deps.schedule ?? reminders.schedule.bind(reminders))(transport, id, owner, `heads up: i can't reach your computer since about ${since}, so anything on it is off for me. on the mac, kama status should say running and connected; if it says stopped, run kama start (and if it's running but not connected, check tailscale).`, now + 5000);
-        state.told = true;
-        logger.info({ event: 'owner_device_offline_notice' }, 'Told the owner their computer is unreachable');
+        const several = list.length > 1;
+        for (const [i, device] of list.entries()) {
+          const key = `${owner}:${device.deviceId ?? i}`, state = seen.get(key) ?? {}; seen.set(key, state);
+          if (device.connected) { state.wasOnline = true; state.offlineSince = undefined; state.told = false; continue; }
+          if (!state.wasOnline) continue;
+          state.offlineSince ??= now;
+          if (state.told || now - state.offlineSince < 10 * 60000 || quietNow(owner, now)) continue;
+          const rhythm = profileStore().get(owner)?.rhythm;
+          if (rhythm && awakeAt(rhythm, now) > now) continue;
+          const chat = await deps.chatOf(owner); if (!chat) continue;
+          const [transport, id] = splitChat(chat);
+          const since = new Intl.DateTimeFormat('en-GB', { timeZone: rhythm?.tz ?? ownerTimeZone(owner, config.time), hour: '2-digit', minute: '2-digit' }).format(state.offlineSince);
+          const which = several && device.name ? device.name.replace(/\.local$/, '') : 'your computer';
+          await (deps.schedule ?? reminders.schedule.bind(reminders))(transport, id, owner, `heads up: i can't reach ${which} since about ${since}, so anything on it is off for me. on that mac, kama status should say running and connected; if it says stopped, run kama start (and if it's running but not connected, check tailscale).`, now + 5000);
+          state.told = true;
+          logger.info({ event: 'owner_device_offline_notice' }, 'Told the owner a computer is unreachable');
+        }
       } catch (error) { logger.warn({ event: 'owner_device_watch_failed', err: errorType(error) }, 'Device watch failed'); }
     }
   };

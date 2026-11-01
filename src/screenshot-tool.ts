@@ -5,7 +5,7 @@ import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 import { localDMScope } from './local-dm-context.js';
 import { localDMControl } from './local-device-dm.js';
-import { localModelOutput } from './local-device-output.js';
+import { localModelOutput, pickDevice } from './local-device-output.js';
 import type { LocalDevices } from './local-devices.js';
 import { logger } from './logger.js';
 import type { IncomingMessage } from './types.js';
@@ -45,12 +45,11 @@ export function screenshotTools(incoming: IncomingMessage, devices: LocalDevices
   return {
     send_screenshot: tool({
       description: 'Screenshot the owner\'s paired computer and send it to this chat in one step: the whole screen, or one window when window names an app or title (e.g. "WhatsApp", "Chrome"). Use it whenever the owner wants to see their screen or a window, including a login QR code; never start a worker for it. Read-only: nothing is clicked or raised.',
-      inputSchema: z.object({ window: z.string().trim().max(80).optional().describe('App or window title to capture; leave out for the whole screen.') }),
-      execute: async ({ window }) => {
+      inputSchema: z.object({ window: z.string().trim().max(80).optional().describe('App or window title to capture; leave out for the whole screen.'), deviceId: z.string().uuid().optional().describe('Another computer from list_local_devices; leave out for the primary one.') }),
+      execute: async ({ window, deviceId }) => {
         const started = Date.now();
         signal?.throwIfAborted();
-        const device = (await devices.list(owner)).find(d => d.connected);
-        if (!device) throw new Error('No paired computer is connected (kama may be stopped or paused)');
+        const device = pickDevice(await devices.list(owner), deviceId);
         const approval = localDMControl.approvalContext(incoming);
         const run = (action: 'cua' | 'snapshot', args: unknown) => devices.execute(owner, device.deviceId, action, args, signal, approval);
         let image: string | undefined, shown = 'the whole screen';

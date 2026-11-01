@@ -287,3 +287,13 @@ test('profile items fade after two weeks without new support; quiet today lasts 
   assert.equal(until, at(31, 6));
   assert.equal(endOfToday({ tz, quiet: [1, 6], busiest: [], topDays: [], perDay: 0 }, at(31, 3)), at(31, 6), 'after midnight but before waking: this morning');
 });
+
+test('with two computers, one going offline is reported by name while the other stays up', async () => {
+  const owner = 'two-macs'; profileStore().put(profile({ owner, rhythm: { tz, quiet: [1, 5], busiest: [], topDays: [], perDay: 0 } }));
+  let air = true, now = at(30, 14); const sent: string[] = [];
+  const watch = startDeviceWatch({ owners: () => [owner], devices: async () => [{ deviceId: 'a', name: 'Homes-MacBook-Air.local', connected: true }, { deviceId: 'b', name: 'Owners-MacBook-Air.local', connected: air }], chatOf: async () => 'discord:dm:1', now: () => now, schedule: (async (_t: string, _c: string, _o: string, text: string) => { sent.push(text); return 1; }) as never }, 1e9);
+  try {
+    await watch.tick(); air = false; await watch.tick(); now += 11 * 60000; await watch.tick();
+    assert.equal(sent.length, 1); assert.match(sent[0]!, /can't reach Owners-MacBook-Air since/);
+  } finally { watch.stop(); }
+});

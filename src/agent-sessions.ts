@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { config } from './config.js';
 import { redactCredentials } from './credentials.js';
 import { localDMControl } from './local-device-dm.js';
+import { pickDevice } from './local-device-output.js';
 import type { LocalDevices } from './local-devices.js';
 import { logger, errorType } from './logger.js';
 import { modelFor } from './model-provider.js';
@@ -89,7 +90,7 @@ export function agentSessionTools(incoming: IncomingMessage, devices: LocalDevic
   const owner = incoming.senderId;
   if (!devices || !owner || !authorized(owner) || incoming.isGroup) return {};
   const run = shellRunner(devices, signal);
-  const device = async () => { const live = (await devices.list(owner)).filter(d => d.connected); if (live.length !== 1) throw new Error(live.length ? 'Several computers are connected' : 'The paired computer is not connected (kama stopped or paused)'); return live[0]!.deviceId; };
+  const device = async (deviceId?: string) => pickDevice(await devices.list(owner), deviceId).deviceId;
   const mine = (name: string) => { const s = sessionStore().get(owner, name); if (!s) throw new Error(`No session ${name}; agent_session_list shows them`); return s; };
   return {
     agent_session_start: tool({
@@ -98,9 +99,10 @@ export function agentSessionTools(incoming: IncomingMessage, devices: LocalDevic
         agent: z.enum(AGENTS), dir: z.string().trim().min(1).max(300).default('~').describe('Project folder, e.g. ~/Projects/Mochi'),
         prompt: z.string().max(8000).optional(), resume: z.string().trim().max(120).optional(), mode: z.enum(['normal', 'auto_edits', 'plan']).default('normal'),
         command: z.string().max(400).optional().describe('Only for agent shell: the program to run'), name: z.string().regex(/^[a-z0-9-]{1,24}$/).optional(),
+        deviceId: z.string().uuid().optional().describe('Another computer from list_local_devices; leave out for the primary one.'),
       }),
-      execute: async ({ agent, dir, prompt, resume, mode, command, name }) => {
-        const deviceId = await device();
+      execute: async ({ agent, dir, prompt, resume, mode, command, name, deviceId: chosen }) => {
+        const deviceId = await device(chosen);
         const session = `mochi-${name ?? `${agent}-${Date.now().toString(36).slice(-4)}`}`;
         const cmd = agent === 'shell' ? (command ?? 'zsh -l') : agentCommand(agent, resume, mode);
         const folder = dir.startsWith('~') ? `"$HOME"${sq(dir.slice(1))}` : sq(dir);
