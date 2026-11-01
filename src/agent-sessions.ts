@@ -99,7 +99,7 @@ export function agentSessionTools(incoming: IncomingMessage, devices: LocalDevic
         agent: z.enum(AGENTS), dir: z.string().trim().min(1).max(300).default('~').describe('Project folder, e.g. ~/Projects/Mochi'),
         prompt: z.string().max(8000).optional(), resume: z.string().trim().max(120).optional(), mode: z.enum(['normal', 'auto_edits', 'plan']).default('normal'),
         command: z.string().max(400).optional().describe('Only for agent shell: the program to run'), name: z.string().regex(/^[a-z0-9-]{1,24}$/).optional(),
-        deviceId: z.string().uuid().optional().describe('Another computer from list_local_devices; leave out for the primary one.'),
+        deviceId: z.string().uuid().optional().describe('Required when more than one computer is connected: its deviceId from list_local_devices.'),
       }),
       execute: async ({ agent, dir, prompt, resume, mode, command, name, deviceId: chosen }) => {
         const deviceId = await device(chosen);

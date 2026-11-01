@@ -45,7 +45,7 @@ export function screenshotTools(incoming: IncomingMessage, devices: LocalDevices
   return {
     send_screenshot: tool({
       description: 'Screenshot the owner\'s paired computer and send it to this chat in one step: the whole screen, or one window when window names an app or title (e.g. "WhatsApp", "Chrome"). Use it whenever the owner wants to see their screen or a window, including a login QR code; never start a worker for it. Read-only: nothing is clicked or raised.',
-      inputSchema: z.object({ window: z.string().trim().max(80).optional().describe('App or window title to capture; leave out for the whole screen.'), deviceId: z.string().uuid().optional().describe('Another computer from list_local_devices; leave out for the primary one.') }),
+      inputSchema: z.object({ window: z.string().trim().max(80).optional().describe('App or window title to capture; leave out for the whole screen.'), deviceId: z.string().uuid().optional().describe('Required when more than one computer is connected: its deviceId from list_local_devices.') }),
       execute: async ({ window, deviceId }) => {
         const started = Date.now();
         signal?.throwIfAborted();
@@ -64,7 +64,7 @@ export function screenshotTools(incoming: IncomingMessage, devices: LocalDevices
         signal?.throwIfAborted();
         const sent = await scope.upload!({ data: Buffer.from(image, 'base64'), filename: 'screenshot.png' });
         logger.info({ event: 'screenshot_sent', window: Boolean(window), ms: Date.now() - started }, 'Sent a screenshot of the owner computer');
-        return { sent: true, showing: shown, receipt: sent.receipt, seconds: Math.round((Date.now() - started) / 100) / 10 };
+        return { sent: true, computer: device.name.replace(/\.local$/, ''), showing: shown, receipt: sent.receipt, seconds: Math.round((Date.now() - started) / 100) / 10 };
       },
     }),
   };

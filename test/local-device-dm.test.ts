@@ -165,10 +165,9 @@ test('with one connected computer the model can leave deviceId out, and operatio
   await tools.local_cua!.execute({ operation: 'list_windows', args: {}, risk: 'normal', purpose: 'find a window' }, o);
   assert.deepEqual(calls.map(c => [c.deviceId.slice(0, 8), c.action, (c.args as { tool?: string }).tool]), [['11111111', 'snapshot', undefined], ['11111111', 'cua', 'list_windows']]);
   await assert.rejects(tools.local_cua!.execute({ args: {}, risk: 'normal', purpose: 'x' }, o), /Pass tool/);
-  // A second, later-paired computer: without a deviceId the primary (first paired) one is used.
+  // A second computer connected: no silent default, the model must say which one.
   devicesList = [...devicesList, { ...devicesList[0]!, deviceId: '22222222-2222-4222-8222-222222222222', createdAt: 5 }];
-  await tools.local_snapshot!.execute({}, o);
-  assert.equal(calls.at(-1)!.deviceId.slice(0, 8), '11111111');
+  await assert.rejects(tools.local_snapshot!.execute({}, o), /Several computers are connected; pass deviceId/);
   await tools.local_snapshot!.execute({ deviceId: '22222222-2222-4222-8222-222222222222' }, o);
   assert.equal(calls.at(-1)!.deviceId.slice(0, 8), '22222222');
   devicesList = [];
