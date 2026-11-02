@@ -12,10 +12,24 @@ endpoint on `127.0.0.1:11435`, managed by a launchd agent so it starts at login 
   `~/Library/LaunchAgents/ai.mochi.lfm3.plist`
 - Weights: the Ollama blob `sha256-8f6b2418…` (pulled with `ollama pull hf.co/LiquidAI/LFM3-1.7B-GGUF:Q8_0`;
   Ollama itself cannot run LFM3 yet, but the blob is a plain GGUF llama.cpp can load)
-- Flags: `-ngl 999` (full Metal offload), `-fa on`, `-np 1` (one request at a time), `-c 32768`,
-  `--jinja`, `--chat-template-kwargs '{"enable_thinking": false}'` (thinking off is the biggest
-  latency win: 30–90 s replies become 3–12 s)
+- Flags: `-ngl 999` (full Metal offload), `-fa on`, `-np 1` (one request at a time), `-c 65536`
+  with `-ctk q8_0 -ctv q8_0` (quantized KV cache keeps the bigger window cheap), `--jinja`,
+  `--chat-template-kwargs '{"enable_thinking": false}'` (thinking off is the biggest latency win:
+  30–90 s replies become 3–12 s)
 - Log: `~/Library/Logs/mochi-lfm3.log`
+
+## Context budgets must exceed the fixed prompt
+
+`budgetOptions` refuses a turn when `instructions + tool schemas + max output + 1024` does not fit
+the configured context limit. On this deployment that fixed cost is roughly **24k tokens for a
+worker** (26 tool schemas alone are ~9.3k) and ~16k for chat, so:
+
+- `CHAT_CONTEXT_TOKENS=40000`
+- `WORKER_CONTEXT_TOKENS=52000`
+- `REQUEST_TIMEOUT_MS=240000` (a cold 25k-token prefill alone takes ~65 s on this Mac)
+
+Setting either budget below its fixed cost fails every turn with `ContextBudgetError` — the bot
+answers "something broke on my end". Raise the server's `-c` before raising the budgets.
 
 ## Check, stop, restart
 

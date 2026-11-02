@@ -22,7 +22,11 @@
     <string>-np</string>
     <string>1</string>
     <string>-c</string>
-    <string>32768</string>
+    <string>65536</string>
+    <string>-ctk</string>
+    <string>q8_0</string>
+    <string>-ctv</string>
+    <string>q8_0</string>
     <string>--chat-template-kwargs</string>
     <string>{"enable_thinking": false}</string>
   </array>
