@@ -1,7 +1,11 @@
-import test from 'node:test';
+import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { BackgroundJobs } from '../src/jobs.js';
+import { resetFailureNotices } from '../src/notice-throttle.js';
 import type { IncomingMessage } from '../src/types.js';
+
+// Failure notices are throttled per chat; each case below starts from a clean record.
+beforeEach(resetFailureNotices);
 
 const incoming = (id = '123'): IncomingMessage => ({ transport: 'telegram', chatId: id, senderId: id, sender: 'owner', id: '1', text: 'do the task', isGroup: false, timestamp: 0 });
 const authorize = (m: IncomingMessage) => !m.isGroup && m.chatId === m.senderId;

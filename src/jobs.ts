@@ -2,6 +2,7 @@ import {copyDiscordDM} from './discord-dm-context.js';
 import {ProviderConfigError} from './provider-settings.js';
 import { randomUUID } from 'node:crypto';
 import { logger, errorType } from './logger.js';
+import {failureNoticeAllowed, failureNoticeCleared} from './notice-throttle.js';
 import { isQuietReply, unavailableReason } from './routines.js';
 import { outOfCredits } from './reply-failure.js';
 import { redactCredentials } from './credentials.js';
@@ -178,8 +179,11 @@ export class BackgroundJobs {
       }
       try {
         // Every transport gets the result or failure; a finished worker is never silent unless it is a quiet routine.
-        if (!silent && !this.stopped && this.authorize(job.incoming)) {
+        // A failing provider or connector can fail many runs in a row, so a failure speaks once until a run succeeds.
+        const noticeKey = `${job.incoming.transport}:${job.incoming.chatId}`;
+        if (!silent && !this.stopped && this.authorize(job.incoming) && (outcome === 'done' || failureNoticeAllowed(noticeKey))) {
           await this.deliver(job, text.slice(0, 12000));
+          if (outcome === 'done') failureNoticeCleared(noticeKey);
           if (outcome === 'done' && !next) { try { await job.onReported?.(); } catch (error) { logger.warn({ event: 'routine_end_failed', err: errorType(error) }, 'Could not end a one-time routine'); } }
         }
       } catch (error) { this.reportDeliveryFailure(error); }

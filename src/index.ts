@@ -34,6 +34,7 @@ import {looksLikeRetraction,queueCorrection,startSelfAudit} from './self-improve
 import {interruptedNotice} from './job-ledger.js';
 import {ReplyBatches} from './batching.js';
 import {outOfCredits,replyFailureGate,failureNotice} from './reply-failure.js';
+import {failureNoticeAllowed,failureNoticeCleared} from './notice-throttle.js';
 import {stopLearning,lessons} from './learning-runtime.js';
 import {sessions} from './sessions.js';
 import {handleSessionCommand} from './session-commands.js';
@@ -67,14 +68,14 @@ const batches=new ReplyBatches(config.debounceMs,config.maxInputChars,async(mess
    delivered:async(text)=>{markDelivered?.();if(text){await history.add(key,{role:'assistant',senderId:message.senderId,text,at:Date.now()},message);selfCheck(contextOwner(message),text);}},
    ...(voiceEnabled?{voice:{synthesize:synthesizeVoice}}:{}),
   })});
- });}catch(error){
+ });failureNoticeCleared(key);}catch(error){
   failure.close();
   const notice=failure.noticeKind(error);
   if(!notice)throw error;
   if(notice==='timeout')logger.warn({err:errorType(error)},'Reply deadline expired before delivery');
   else logger.error({err:errorType(error),...providerFailure(error)},'reply failed');
   // No retry if this notice itself has an uncertain result.
-  if(current()){failure.noticeStarted();const text=failureNotice(notice,handedOff,outOfCredits(error));await transport.send(message.chatId,text);markDelivered?.();await history.add(key,{role:'assistant',senderId:message.senderId,text,at:Date.now()},message);}
+  if(current()&&failureNoticeAllowed(key)){failure.noticeStarted();const text=failureNotice(notice,handedOff,outOfCredits(error));await transport.send(message.chatId,text);markDelivered?.();await history.add(key,{role:'assistant',senderId:message.senderId,text,at:Date.now()},message);}
  }finally{failure.close();stopTyping?.();}
 },message=>history.add(chatKey(message),{role:'user',sender:message.sender,senderId:message.senderId,id:message.id,credentialEligible:message.credentialEligible===true,text:message.text,at:message.timestamp},message),error=>logger.error({err:errorType(error)},'reply failed'));
 registerTelegram(transports);

@@ -125,6 +125,7 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   const trustedCredentials = canWork(incoming) && incoming.credentialEligible === true;
   const request = trustedCredentials ? incoming.text : redactCredentials(incoming.text);
   let sentIntent=false;
+  let deliveredAnswer=false;
   let toolStarted=false;
   // Plain conversation skips the model's thinking (about a second per call); anything that looks like a request keeps it.
   const quickReply=conversationalOnly(incoming,Boolean(media&&(media.images.length||media.text)));
@@ -141,7 +142,7 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   let searchedHistory=false;
   let deliverFallback:ChatFallbackDelivery|undefined;
   const historyQuestion=Boolean(conversation&&asksAboutHistory(incoming.text));
-  const messaging=conversation?chatTools(incoming,conversation.history,conversation.delivery,history,(text,purpose,finishTurn)=>{sentIntent=true;work.sent(text,purpose);casual.delivered(purpose,finishTurn);},()=>{searchedHistory=true;work.attempted();},()=>work.canEnd(),config.replyReview.enabled?(text,messages,signal)=>reviewChatReply(text,incoming.text,messages,signal):undefined,deliver=>{deliverFallback=deliver;},config.claimCheck.enabled?checkClaims:undefined):{};
+  const messaging=conversation?chatTools(incoming,conversation.history,conversation.delivery,history,(text,purpose,finishTurn)=>{sentIntent=true;work.sent(text,purpose);casual.delivered(purpose,finishTurn);if(purpose!=='progress')deliveredAnswer=true;},()=>{searchedHistory=true;work.attempted();},()=>work.canEnd(),config.replyReview.enabled?(text,messages,signal)=>reviewChatReply(text,incoming.text,messages,signal):undefined,deliver=>{deliverFallback=deliver;},config.claimCheck.enabled?checkClaims:undefined):{};
   const availableWorkers = workerTool(incoming);
   // Whenever this chat can start a worker, chat coordinates and workers execute; chat never runs commands itself.
   const delegating = Object.hasOwn(availableWorkers,'start_worker');
@@ -310,7 +311,7 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
     }
   });
   const finalStepText=result.steps.at(-1)?.text.trim()??'';
-  if(ignoresForcedToolChoice&&conversation&&finalStepText&&unsentFinalText(result.steps)){
+  if(ignoresForcedToolChoice&&conversation&&!deliveredAnswer&&finalStepText&&unsentFinalText(result.steps)){
     // After an earlier note the bubble budget may be spent; that must not turn a delivered turn into a failure.
     const earlier=result.steps.some(step=>step.toolCalls.some(call=>deliveryTools.includes(call.toolName)));
     try{await deliverFallback?.(finalStepText,options.messages,options.abortSignal);}
