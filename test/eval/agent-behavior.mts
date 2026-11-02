@@ -60,7 +60,7 @@ for (const c of cases) {
   };
   let text = '';
   try {
-    const r = await generateText({ model: modelFor('chat'), prompt: remote(c.message, c.state), tools, stopWhen: [isStepCount(5)], maxOutputTokens: 500 });
+    const r = await generateText({ model: modelFor('chat'), prompt: remote(c.message, c.state), tools, stopWhen: [isStepCount(5)], maxOutputTokens: 2048 });
     text = r.text;
   } catch (e) { console.log(`FAIL ${c.name}: model error ${String(e).slice(0, 160)}`); failed++; continue; }
   const haystack = `${replies.join('\n')}\n${text}`;
