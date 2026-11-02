@@ -64,10 +64,15 @@ const glmProvider = (() => {
   try { return !usesBuilder('chat') && /glm/i.test(config.model); }
   catch { return false; }
 })();
+// A locally served LFM3 also answers in text instead of calling a forced tool.
+const lfmProvider = (() => {
+  try { return !usesBuilder('chat') && /lfm/i.test(config.model); }
+  catch { return false; }
+})();
 // Providers whose chat model ignores an enforced toolChoice and answers in text instead
 // of calling the tool: the SDK raises AI_ToolChoiceViolationError for that. Ask them for
 // 'auto' and deliver the turn's final text through the guarded fallback instead.
-const ignoresForcedToolChoiceAlways = deepseekThinking || mimoProvider || glmProvider;
+const ignoresForcedToolChoiceAlways = deepseekThinking || mimoProvider || glmProvider || lfmProvider;
 // DeepSeek through any gateway (e.g. commandcode) rejects a forced tool_choice while thinking:
 // "Thinking mode does not support this tool_choice" (the "something broke on my end" replies).
 const deepseekModel = (() => { try { return !usesBuilder('chat') && /deepseek/i.test(config.model); } catch { return false; } })();
