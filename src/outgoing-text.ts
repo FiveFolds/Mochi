@@ -11,6 +11,12 @@ export function outgoingText(text: string): string {
   return stripHistoryLabels(text).split(/(```[\s\S]*?```|`[^`\n]*`|https?:\/\/[^\s<>]+|\[[^\]\n]*\]\([^\s)]*\))/g).map((part, index) => index % 2 ? part : part
     .replace(/\uE200cite\uE202[^\uE201]*\uE201/g, '')
     .replace(/\bcite(?:turn\d+(?:search|news|fetch|view)\d+)+\b/g, '')
+    // Mochi labels history rows with "[message <id>, source chat <chat>, sender <sender>]". A model that
+    // copies that plumbing into a reply must not send it, nor a bare transport/owner identifier.
+    .replace(/\[\s*message\b[^\]]*\]/gi, '')
+    .replace(/\b(?:discord-\d{15,}|whatsapp:\d{8,}(?:@[a-z.]+)?|telegram:\d{5,})\b/gi, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/[ \t]+([,.!?;:])/g, '$1')
   ).join('').trim();
 }
 /**

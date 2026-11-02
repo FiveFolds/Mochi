@@ -9,6 +9,13 @@ test('strips Unicode and concatenated bare provider citations without changing c
  const content='[source](https://example.com/citeturn0search2turn0search1?q=1) I²R 中文 👍 `citeturn0search2turn0search1`\n```js\nconst cite = "citeturn0search2";\n```';
  assert.equal(outgoingText(content),content);
 });
+test('strips echoed history metadata and internal identifiers from a reply',()=>{
+ assert.equal(outgoingText('yea. Just confirming I got it, nothing to do. [message A437D0972D18BD0250BF145F9FE9A9E6, source chat whatsapp:900000000000000021@lid, sender discord-900000000000000001] discord-900000000000000001'),'yea. Just confirming I got it, nothing to do.');
+ assert.equal(outgoingText('hello discord-900000000000000001'),'hello');
+ assert.equal(outgoingText('see whatsapp:900000000000000021@lid'),'see');
+ // Code and links keep their own text.
+ assert.equal(outgoingText('`[message x]` https://example.com/discord-900000000000000001'),'`[message x]` https://example.com/discord-900000000000000001');
+});
 test('shared delivery strips text and voice before pacing, synthesis and recording; marker-only is silent',async()=>{
  const sent:string[]=[],spoken:string[]=[],recorded:string[]=[];
  const transport:any={send:async(_chat:string,text:string)=>{sent.push(text);},sendVoice:async()=>{}};
