@@ -1,7 +1,14 @@
 # Local LFM3 model
 
-Running Mochi on a local Liquid LFM3 model costs nothing per token. This is the setup currently in
-use while no paid provider is configured.
+> **Currently inactive.** Mochi runs on the hosted MiMo API
+> (`https://api.xiaomimimo.com/v1`, `mimo-v2.6-flash` for chat/quick/summary/review and
+> `mimo-v2.6-pro` for the deep worker, all with `..._API_STYLE=chat`). The launchd job below is
+> stopped; `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ai.mochi.lfm3.plist` brings the
+> local model back as a zero-cost fallback, and the env keys in "How Mochi uses it" must be pointed
+> back at it.
+
+Running Mochi on a local Liquid LFM3 model costs nothing per token. This was the setup in use while
+no paid provider was configured.
 
 ## What runs
 
