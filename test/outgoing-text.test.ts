@@ -13,6 +13,10 @@ test('strips echoed history metadata and internal identifiers from a reply',()=>
  assert.equal(outgoingText('yea. Just confirming I got it, nothing to do. [message A437D0972D18BD0250BF145F9FE9A9E6, source chat whatsapp:900000000000000021@lid, sender discord-900000000000000001] discord-900000000000000001'),'yea. Just confirming I got it, nothing to do.');
  assert.equal(outgoingText('hello discord-900000000000000001'),'hello');
  assert.equal(outgoingText('see whatsapp:900000000000000021@lid'),'see');
+ assert.equal(outgoingText('<tool_call> <function=local_shell> <parameter=command> ls </parameter> </tool_call> on it'),'on it');
+ assert.equal(outgoingText('<function=exec_py> done'),'done');
+ assert.equal(outgoingText('NOTHING_TO_REPORT'),'');
+ assert.equal(outgoingText('all done. UNAVAILABLE'),'all done.');
  // Code and links keep their own text.
  assert.equal(outgoingText('`[message x]` https://example.com/discord-900000000000000001'),'`[message x]` https://example.com/discord-900000000000000001');
 });

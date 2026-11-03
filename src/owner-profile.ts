@@ -619,7 +619,10 @@ export function startProfiler(deps: Omit<ProfilerDeps, 'store'>): () => void {
  */
 export function startDeviceWatch(deps: { owners: () => string[]; devices: (owner: string) => Promise<{ connected: boolean; deviceId?: string; name?: string }[]>; chatOf: (owner: string) => Promise<string | undefined>; now?: () => number; schedule?: typeof reminders.schedule }, everyMs = 2 * 60000): { tick: () => Promise<void>; stop: () => void } {
   // Per computer: with two paired, one dropping off must not wait for the other.
-  const seen = new Map<string, { offlineSince?: number; told?: boolean; wasOnline?: boolean }>();
+  const seen = new Map<string, { offlineSince?: number; told?: boolean; wasOnline?: boolean; onlineSince?: number }>();
+  // A computer that flaps reconnect/drop every few minutes must not re-arm the notice each time; it has
+  // to stay up for this long before the next outage is worth reporting again.
+  const STABLE_MS = 10 * 60000;
   const tick = async () => {
     const now = deps.now?.() ?? Date.now();
     for (const owner of deps.owners()) {
@@ -628,7 +631,13 @@ export function startDeviceWatch(deps: { owners: () => string[]; devices: (owner
         const several = list.length > 1;
         for (const [i, device] of list.entries()) {
           const key = `${owner}:${device.deviceId ?? i}`, state = seen.get(key) ?? {}; seen.set(key, state);
-          if (device.connected) { state.wasOnline = true; state.offlineSince = undefined; state.told = false; continue; }
+          if (device.connected) {
+            state.wasOnline = true;
+            state.onlineSince ??= now;
+            if (now - state.onlineSince >= STABLE_MS) { state.offlineSince = undefined; state.told = false; }
+            continue;
+          }
+          state.onlineSince = undefined;
           if (!state.wasOnline) continue;
           state.offlineSince ??= now;
           if (state.told || now - state.offlineSince < 10 * 60000 || quietNow(owner, now)) continue;

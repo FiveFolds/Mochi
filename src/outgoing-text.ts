@@ -15,6 +15,11 @@ export function outgoingText(text: string): string {
     // copies that plumbing into a reply must not send it, nor a bare transport/owner identifier.
     .replace(/\[\s*message\b[^\]]*\]/gi, '')
     .replace(/\b(?:discord-\d{15,}|whatsapp:\d{8,}(?:@[a-z.]+)?|telegram:\d{5,})\b/gi, '')
+    // A model that cannot call a tool may print the call as text instead.
+    .replace(/<\s*tool_call\s*>[\s\S]*?<\s*\/\s*tool_call\s*>/gi, '')
+    .replace(/<\s*\/?\s*(?:tool_call|function|parameter)\b[^>]*>/gi, '')
+    // Internal routine sentinels are control words, never a reply.
+    .replace(/\b(?:NOTHING_TO_REPORT|UNAVAILABLE)\b/g, '')
     .replace(/[ \t]{2,}/g, ' ')
     .replace(/[ \t]+([,.!?;:])/g, '$1')
   ).join('').trim();

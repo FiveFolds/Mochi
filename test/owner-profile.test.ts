@@ -251,7 +251,12 @@ test('an unreachable computer is reported once per outage, after 10 minutes, out
     assert.equal(sent.length, 0, 'a short blip says nothing');
     now += 6 * 60000; await watch.tick(); now += 30 * 60000; await watch.tick();
     assert.equal(sent.length, 1, 'once per outage'); assert.match(sent[0]!, /can't reach your computer since about 14:00.*kama status/);
-    connected = true; await watch.tick(); connected = false; now = at(31, 2); await watch.tick(); now += 20 * 60000; await watch.tick();
+    // A flapping computer (reconnects for a moment, drops again) must not re-arm the notice.
+    connected = true; await watch.tick(); connected = false; now += 20 * 60000; await watch.tick();
+    assert.equal(sent.length, 1, 'a brief reconnect does not re-arm');
+    // A connection that actually lasts re-arms it, so a real recovery is reported next time.
+    connected = true; await watch.tick(); now += 11 * 60000; await watch.tick();
+    connected = false; now = at(31, 2); await watch.tick(); now += 20 * 60000; await watch.tick();
     assert.equal(sent.length, 1, 'quiet hours: waits');
     now = at(31, 6); await watch.tick();
     assert.equal(sent.length, 2, 'a new outage is reported once the owner is up');
