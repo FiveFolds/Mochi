@@ -45,12 +45,21 @@ DeepSeek-thinking and a local LFM model.
 the context limit. Current values leave room above that fixed cost:
 
 ```
-CHAT_CONTEXT_TOKENS=24000
-WORKER_CONTEXT_TOKENS=40000
-MAX_OUTPUT_TOKENS=2048          # reasoning models need headroom
+CHAT_CONTEXT_TOKENS=40000
+WORKER_CONTEXT_TOKENS=52000
+MAX_OUTPUT_TOKENS=1024
 WORKER_MAX_OUTPUT_TOKENS=4096
 REQUEST_TIMEOUT_MS=240000
 ```
+
+Measured fixed cost on this build: chat instructions ~6.6k (persona 4.1k, rules 0.9k,
+delegation 1.1k, safety/style 0.5k) plus **all** tool schemas — not just `chatTools`' four, but the
+work, learning, web, reminder, fact, plugin and worker tools spread in `brain.ts`, which push the
+total to roughly **23–24k**. A 24k limit therefore fails every chat turn; 40k leaves real history
+room. The worker's fixed cost is ~24k on its own.
+
+`ContextBudgetError` now reports `limit`, `reserve` and `immutable` in its message (log only), so
+the next tune is measured rather than guessed.
 
 ## Fallbacks
 

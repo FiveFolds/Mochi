@@ -106,7 +106,7 @@ export function messageTokens(message: ModelMessage): number {
   return total;
 }
 export class ContextBudgetError extends Error {
-  constructor() { super('Model context budget cannot fit authoritative instructions and the complete current request'); this.name = 'ContextBudgetError'; }
+  constructor(detail?: string) { super('Model context budget cannot fit authoritative instructions and the complete current request' + (detail ? ` (${detail})` : '')); this.name = 'ContextBudgetError'; }
 }
 
 export async function budgetOptions<T extends { instructions: string; messages: ModelMessage[]; tools: ToolSet; maxOutputTokens: number; prepareStep: PrepareStepFunction<ToolSet> }>(options: T, limit: number, settings:CompactionSettings={}): Promise<T> {
@@ -131,7 +131,7 @@ export async function budgetOptions<T extends { instructions: string; messages: 
     // Reserve a small advisory summary first; selection alone never becomes the model view.
     const immutable=messages.filter(m=>m.role==='system'||m===pinned||m.content===pinned.content);
     const immutableCost=reserve+immutable.reduce((sum,m)=>sum+messageTokens(m),0);
-    if(immutableCost+256>limit)throw new ContextBudgetError();
+    if(immutableCost+256>limit)throw new ContextBudgetError(`limit ${limit}, reserve ${reserve}, immutable ${immutableCost}`);
     const target=Math.max(trigger,immutableCost+512);
     const room=Math.min(limit,target)-immutableCost;
     const summaryBudget=Math.min(4096,Math.floor(room/3));
