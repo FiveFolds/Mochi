@@ -81,7 +81,11 @@ function parseJson<T>(schema: z.ZodType<T, unknown>, text: string): T | undefine
 
 async function ask<T>(schema: z.ZodType<T, unknown>, instructions: string, content: Exclude<ModelMessage['content'], string>, timeoutMs: number, signal?: AbortSignal): Promise<T | undefined> {
   const abortSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs);
-  const result = await generateText({ model: supervisorModel(), instructions, messages: [{ role: 'user', content } as ModelMessage], maxOutputTokens: 8192, maxRetries: 1, abortSignal, providerOptions: { openai: { store: false, reasoningEffort: 'medium' } } });
+  const call = (reasoningEffort: 'low' | 'none') => generateText({ model: supervisorModel(), instructions, messages: [{ role: 'user', content } as ModelMessage], maxOutputTokens: 4096, maxRetries: 1, abortSignal, providerOptions: { openai: { store: false, reasoningEffort } } });
+  // Medium reasoning on the deep model spent all 8192 tokens thinking 13 times in a week and answered nothing; a
+  // verdict needs little thought, and an answer cut off before its JSON gets one retry without reasoning.
+  let result = await call('low');
+  if (result.finishReason === 'length' && parseJson(schema, result.text) === undefined) result = await call('none');
   const parsed = parseJson(schema, result.text);
   if (parsed === undefined) logger.warn({ event: 'supervisor_unreadable', finishReason: result.finishReason, chars: result.text.length, outputTokens: result.usage.outputTokens }, 'Supervisor answer unreadable');
   return parsed;

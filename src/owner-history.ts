@@ -26,6 +26,11 @@ export function stableOwnerWindow<T extends StoredMessage>(newestFirst:T[],min=o
  const size=(list:T[])=>list.reduce((n,m)=>n+Buffer.byteLength(m.text),0);
  if(!rows.length)return [];
  let start=Math.floor(rows[Math.min(min,rows.length)-1]!.at/blockMs)*blockMs,kept=rows.filter(m=>m.at>=start);
+ // More than `max` messages since the block began (a busy day): the fetch is full, and "all of them since the boundary"
+ // became "the newest 40", sliding one message per turn again. Start at the first whole hour after the oldest one
+ // fetched instead, so the window moves at most once an hour and every message from there on is present.
+ const hourMs=3600000;
+ if(newestFirst.length>=max&&kept.length>=rows.length){const hour=Math.ceil((rows.at(-1)!.at+1)/hourMs)*hourMs,next=rows.filter(m=>m.at>=hour);if(next.length>=Math.min(min,8)){start=hour;kept=next;}}
  while(kept.length>1&&size(kept)>maxBytes){start+=blockMs;const next=rows.filter(m=>m.at>=start);kept=next.length?next:rows.slice(0,1);}
  return kept;
 }

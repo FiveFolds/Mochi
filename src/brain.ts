@@ -316,6 +316,13 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
     maxRetries: generationRetries(part,useFast?0:2),
   }, contextLimitFor(part,config.chatContextTokens), {scope:summaryScope('chat',key,owner,sessionScope),model:()=>modelFor('summary')});
   promptBuilt(promptStart);
+  // Which part of the prompt changed since the last turn, as short hashes only: the provider caches the longest unchanged
+  // prefix, so a part that changes every turn uncaches everything after it.
+  if(conversation){
+   const short=(value:string)=>contentHash(value).slice(0,8),msgs=options.messages??[];
+   const firstNonSystem=msgs.findIndex(m=>m.role!=='system');
+   logger.info({event:'prompt_shape',part,instructions:short(String(options.instructions??'')),tools:short(Object.entries(options.tools??{}).map(([name,t])=>`${name}:${(t as {description?:string}).description??''}`).join('|')),messages:msgs.length,firstMessage:firstNonSystem>=0?short(JSON.stringify(msgs[firstNonSystem]!.content)):null,systemMessages:msgs.filter(m=>m.role==='system').map(m=>short(String(m.content))).join(',')},'Prompt shape');
+  }
   let result=await generateText<ToolSet>(options).catch(error=>{
     if(!toolStarted&&!options.abortSignal.aborted&&unsupportedVision(error)&&messages.some(message=>message.role==='user'&&Array.isArray(message.content)&&message.content.some(part=>(part.type==='image'||part.type==='file'&&part.mediaType.startsWith('image/')))))return generateText<ToolSet>({...options,messages:withoutImages(options.messages),maxRetries:0});
     throw error;

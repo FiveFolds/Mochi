@@ -584,6 +584,9 @@ export function startProfiler(deps: Omit<ProfilerDeps, 'store'>): () => void {
   if (!config.profile.enabled) return () => {};
   applyTimezones();
   const controller = new AbortController(); let running = false;
+  // A failing provider (out of credits, a bad key) failed the reflection on every 30-minute tick, about 40 times a day
+  // on Nov 4. Each failure doubles the wait before the next try, up to 12 hours; a success resets it.
+  const failures = new Map<string, { count: number; until: number }>();
   const tick = async () => {
     if (running || controller.signal.aborted) return; running = true;
     try {
@@ -606,11 +609,18 @@ export function startProfiler(deps: Omit<ProfilerDeps, 'store'>): () => void {
         // The model pass is the expensive part: only when there is enough new to learn from.
         const fresh = p ? (await deps.messages(owner, p.through + 1)).length + observationStore().list(owner, p.updatedAt + 1).length : Infinity;
         if (p && (now - p.updatedAt < 2 * 3600000 || (fresh < 40 && (now - p.updatedAt < 20 * 3600000 || fresh < 15)))) continue;
+        if ((failures.get(owner)?.until ?? 0) > now) continue;
         try {
           const done = await reflectOn(owner, { ...deps, store: profileStore() }, AbortSignal.any([controller.signal, AbortSignal.timeout(300000)]));
+          failures.delete(owner);
           if (done?.chat && done.initiative.length) await takeInitiative(owner, done.chat, done.initiative, profileStore(), Date.now(), done.lastOwnerAt);
           if (done) logger.info({ event: 'owner_profile_updated', recurring: done.profile.recurring.length, initiative: done.initiative.length }, 'Owner profile updated');
-        } catch (error) { if (!controller.signal.aborted) logger.warn({ event: 'owner_profile_failed', ...errorDetail(error) }, 'Owner profile reflection failed'); }
+        } catch (error) {
+          if (controller.signal.aborted) continue;
+          const count = (failures.get(owner)?.count ?? 0) + 1, wait = Math.min(12 * 3600000, 30 * 60000 * 2 ** (count - 1));
+          failures.set(owner, { count, until: now + wait });
+          logger.warn({ event: 'owner_profile_failed', failures: count, retryInMinutes: Math.round(wait / 60000), ...errorDetail(error) }, 'Owner profile reflection failed');
+        }
       }
     } finally { running = false; }
   };
