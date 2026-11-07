@@ -1,5 +1,5 @@
 import { generateText, type LanguageModel } from 'ai';
-import { logger, errorType } from './logger.js';
+import { logger, errorType, errorDetail } from './logger.js';
 
 // Worker reports go straight to the owner's DM. Deep workers still write them as reports (headings,
 // bullets, PIDs, paths, job ids) despite the prompt asking for a short message, so a long or
@@ -51,7 +51,7 @@ export async function condenseReport(text: string, request: string, options: { m
     logger.info({ event: 'worker_report_condensed', from: body.length, to: short.length }, 'Worker report condensed');
     return notes ? `${short}\n\n${notes}` : short;
   } catch (error) {
-    logger.warn({ event: 'worker_report_condense_failed', err: errorType(error) }, 'Worker report sent as written');
+    logger.warn({ event: 'worker_report_condense_failed', ...errorDetail(error) }, 'Worker report sent as written');
     return problems ? unconfirmed(body, problems) : text;
   }
 }

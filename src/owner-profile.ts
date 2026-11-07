@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { config } from './config.js';
 import { redactCredentials } from './credentials.js';
 import { unsafeLesson } from './learning.js';
-import { logger, errorType } from './logger.js';
+import { logger, errorType, errorDetail } from './logger.js';
 import { reviewModelWith } from './model-provider.js';
 import { contextOwner } from './owner-context.js';
 import { ownerId } from './owner-id.js';
@@ -334,7 +334,7 @@ export async function takeInitiative(owner: string, chat: string, plan: Initiati
       }
       store.update(owner, p => { p.acted = [...p.acted, { key: step.key, at: now }].slice(-60); });
       logger.info({ event: 'owner_initiative', kind: step.kind }, 'Took initiative from the owner profile');
-    } catch (error) { logger.warn({ event: 'owner_initiative_failed', kind: step.kind, err: errorType(error) }, 'Could not take initiative'); }
+    } catch (error) { logger.warn({ event: 'owner_initiative_failed', kind: step.kind, ...errorDetail(error) }, 'Could not take initiative'); }
   }
 }
 
@@ -430,7 +430,7 @@ export function captureObservation(owner: string, text: string, now = Date.now()
     observationStore().add(owner, result.items, now);
     logger.info({ event: 'owner_observed', items: result.items.length }, 'Looked at the owner\'s chats');
     return { stored: result.items.length, summary: `read the chat list; kept ${result.items.length} schedule item${result.items.length === 1 ? '' : 's'}, not reported` };
-  } catch (error) { logger.warn({ event: 'owner_observe_unparsed', err: errorType(error) }, 'Chat look returned no usable result'); return { stored: 0, summary: 'looked, but the result was unusable; nothing kept' }; }
+  } catch (error) { logger.warn({ event: 'owner_observe_unparsed', ...errorDetail(error) }, 'Chat look returned no usable result'); return { stored: 0, summary: 'looked, but the result was unusable; nothing kept' }; }
 }
 /** At most one "couldn't look" notice a day, whatever the number of checks that hit it. */
 export async function unavailableNotice(owner: string, transport: string, chat: string, label: string, reason: string, now = Date.now()): Promise<void> {
@@ -591,10 +591,10 @@ export function startProfiler(deps: Omit<ProfilerDeps, 'store'>): () => void {
         const p = profileStore().get(owner), now = Date.now();
         try {
           if (p && now - (p.lastTuned ?? 0) >= TUNE_EVERY) await retune(owner, { ...deps, store: profileStore() }, now);
-        } catch (error) { logger.warn({ event: 'owner_profile_retune_failed', err: errorType(error) }, 'Owner rhythm check failed'); }
+        } catch (error) { logger.warn({ event: 'owner_profile_retune_failed', ...errorDetail(error) }, 'Owner rhythm check failed'); }
         try {
           if (p?.proactive?.length) { const oldest = Math.min(...p.proactive.map(x => x.at)); const judged = judgeProactive(p, await deps.messages(owner, oldest), now); profileStore().update(owner, x => { x.proactive = judged.proactive; x.ignored = judged.ignored; x.suggestPausedUntil = judged.suggestPausedUntil; x.quietRuns = judged.quietRuns; }); }
-        } catch (error) { logger.warn({ event: 'owner_feedback_failed', err: errorType(error) }, 'Could not judge feedback on proactive messages'); }
+        } catch (error) { logger.warn({ event: 'owner_feedback_failed', ...errorDetail(error) }, 'Could not judge feedback on proactive messages'); }
         try {
           // The daily look at the chats needs no model pass to start: only a paired computer.
           if (p && config.profile.initiative && config.profile.observe && await deps.hasDevice?.(owner)) {
@@ -602,7 +602,7 @@ export function startProfiler(deps: Omit<ProfilerDeps, 'store'>): () => void {
             const plan = chat ? planInitiative({ ...p, recurring: [], openLoops: [], suggestions: [] }, await autoRoutinesFor(owner, recent.map(m => m.chat)), now, () => crypto.randomUUID(), true).filter(i => i.key === 'observe') : [];
             if (chat && plan.length) await takeInitiative(owner, chat, plan, profileStore(), now, recent.at(-1)?.at);
           }
-        } catch (error) { logger.warn({ event: 'owner_observe_setup_failed', err: errorType(error) }, 'Could not set up the chat skim'); }
+        } catch (error) { logger.warn({ event: 'owner_observe_setup_failed', ...errorDetail(error) }, 'Could not set up the chat skim'); }
         // The model pass is the expensive part: only when there is enough new to learn from.
         const fresh = p ? (await deps.messages(owner, p.through + 1)).length + observationStore().list(owner, p.updatedAt + 1).length : Infinity;
         if (p && (now - p.updatedAt < 2 * 3600000 || (fresh < 40 && (now - p.updatedAt < 20 * 3600000 || fresh < 15)))) continue;
@@ -610,7 +610,7 @@ export function startProfiler(deps: Omit<ProfilerDeps, 'store'>): () => void {
           const done = await reflectOn(owner, { ...deps, store: profileStore() }, AbortSignal.any([controller.signal, AbortSignal.timeout(300000)]));
           if (done?.chat && done.initiative.length) await takeInitiative(owner, done.chat, done.initiative, profileStore(), Date.now(), done.lastOwnerAt);
           if (done) logger.info({ event: 'owner_profile_updated', recurring: done.profile.recurring.length, initiative: done.initiative.length }, 'Owner profile updated');
-        } catch (error) { if (!controller.signal.aborted) logger.warn({ event: 'owner_profile_failed', err: errorType(error) }, 'Owner profile reflection failed'); }
+        } catch (error) { if (!controller.signal.aborted) logger.warn({ event: 'owner_profile_failed', ...errorDetail(error) }, 'Owner profile reflection failed'); }
       }
     } finally { running = false; }
   };
@@ -665,7 +665,7 @@ export function startDeviceWatch(deps: { owners: () => string[]; devices: (owner
           state.told = true; state.toldAt = now;
           logger.info({ event: 'owner_device_offline_notice' }, 'Told the owner a computer is unreachable');
         }
-      } catch (error) { logger.warn({ event: 'owner_device_watch_failed', err: errorType(error) }, 'Device watch failed'); }
+      } catch (error) { logger.warn({ event: 'owner_device_watch_failed', ...errorDetail(error) }, 'Device watch failed'); }
     }
   };
   const timer = setInterval(() => void tick(), everyMs); timer.unref();

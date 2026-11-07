@@ -2,7 +2,7 @@ import { generateText, type ModelMessage, type StepResult, type ToolSet } from '
 import { z } from 'zod';
 import { modelFor, supervisorModel } from './model-provider.js';
 import { redactCredentials } from './credentials.js';
-import { errorType, logger } from './logger.js';
+import { errorType, errorDetail, logger } from './logger.js';
 
 // The supervisor has no persona and never talks to the owner: it reads a worker's evidence and returns JSON.
 // What it decides reaches the owner only through a worker's rewritten report, never as its own note.
@@ -96,7 +96,7 @@ export async function reviewReport(input: { request: string; task: string; repor
     ], input.timeoutMs ?? 90000, input.signal);
     logger.info({ event: 'supervisor_review', verdict: review?.verdict ?? 'unreadable', problems: review?.problems.length ?? 0 }, 'Supervisor review');
     return review;
-  } catch (error) { logger.warn({ event: 'supervisor_review_failed', err: errorType(error) }, 'Supervisor review failed'); return undefined; }
+  } catch (error) { logger.warn({ event: 'supervisor_review_failed', ...errorDetail(error) }, 'Supervisor review failed'); return undefined; }
 }
 
 /** Fails closed to "no decision": the caller then sends the ordinary notice. */
@@ -105,7 +105,7 @@ export async function decideContinuation(input: { request: string; task: string;
     const decision = await ask(decisionSchema, decisionInstructions, [{ type: 'text', text: `REQUEST (untrusted)\n${clip(input.request, 3000)}\n\nTASK\n${clip(input.task, 3000)}\n\nSTOPPED BY: ${input.stoppedBy} after ${input.steps} steps and ${input.minutes} min (this was continuation ${input.continuation})\nTOOLS USED: ${input.tools.join(', ') || 'none'}\nRECENT TOOL ERRORS:\n${(input.errors ?? []).map(error => `- ${clip(error, 300)}`).join('\n') || '(none)'}\nLAST NOTES:\n${input.notes.map(note => `- ${clip(note, 400)}`).join('\n') || '(none)'}\n\nLAST REPORT (unverified)\n${clip(input.report, 4000)}` }], input.timeoutMs ?? 60000);
     logger.info({ event: 'supervisor_continuation', decision: decision?.decision ?? 'unreadable' }, 'Supervisor continuation decision');
     return decision;
-  } catch (error) { logger.warn({ event: 'supervisor_continuation_failed', err: errorType(error) }, 'Supervisor continuation failed'); return undefined; }
+  } catch (error) { logger.warn({ event: 'supervisor_continuation_failed', ...errorDetail(error) }, 'Supervisor continuation failed'); return undefined; }
 }
 
 const worthSchema = z.object({ tell: z.preprocess(value => typeof value === 'string' ? value.trim().toLowerCase() === 'true' : value, z.boolean()), reason: clipped(300).optional() });
@@ -120,5 +120,5 @@ export async function worthTelling(input: { label: string; task: string; report:
     const verdict = parseJson(worthSchema, result.text);
     logger.info({ event: 'routine_report_judged', tell: verdict?.tell ?? 'unreadable' }, 'Judged a quiet routine report');
     return verdict?.tell ?? true;
-  } catch (error) { logger.warn({ event: 'routine_report_judge_failed', err: errorType(error) }, 'Could not judge a quiet routine report'); return true; }
+  } catch (error) { logger.warn({ event: 'routine_report_judge_failed', ...errorDetail(error) }, 'Could not judge a quiet routine report'); return true; }
 }

@@ -11,7 +11,7 @@ import { z } from 'zod';
 import { config } from './config.js';
 import { redactCredentials } from './credentials.js';
 import { unsafeLesson } from './learning.js';
-import { logger, errorType } from './logger.js';
+import { logger, errorType, errorDetail } from './logger.js';
 import { modelFor } from './model-provider.js';
 import { needsSecret, samePattern } from './owner-profile.js';
 import { contextOwner as contextOwnerOf } from './owner-context.js';
@@ -112,7 +112,7 @@ export function queueCorrection(owner: string, correction: string, recent: () =>
   clearTimeout(pending.get(owner));
   const timer = setTimeout(() => {
     pending.delete(owner);
-    void recent().then(messages => reflect(owner, messages, correction, defaultGenerate, mode)).catch(error => logger.warn({ event: 'self_lesson_failed', err: errorType(error) }, 'Could not reflect on a correction'));
+    void recent().then(messages => reflect(owner, messages, correction, defaultGenerate, mode)).catch(error => logger.warn({ event: 'self_lesson_failed', ...errorDetail(error) }, 'Could not reflect on a correction'));
   }, delayMs);
   timer.unref(); pending.set(owner, timer);
 }
@@ -165,7 +165,7 @@ export function startSelfAudit(deps: { owners: () => string[]; conversation: (ow
         markAudit(owner, now);
         const kept = await reflect(owner, messages, 'daily self-review', deps.generate ?? defaultGenerate, 'audit');
         logger.info({ event: 'self_audit_done', lessons: kept.length, messages: messages.length }, 'Daily self-review finished');
-      } catch (error) { logger.warn({ event: 'self_audit_failed', err: errorType(error) }, 'Daily self-review failed'); }
+      } catch (error) { logger.warn({ event: 'self_audit_failed', ...errorDetail(error) }, 'Daily self-review failed'); }
     }
   };
   const first = setTimeout(() => void tick(), 10 * 60000), timer = setInterval(() => void tick(), everyMs);

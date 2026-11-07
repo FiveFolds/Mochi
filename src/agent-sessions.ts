@@ -12,7 +12,7 @@ import { redactCredentials } from './credentials.js';
 import { localDMControl } from './local-device-dm.js';
 import { pickDevice } from './local-device-output.js';
 import type { LocalDevices } from './local-devices.js';
-import { logger, errorType } from './logger.js';
+import { logger, errorType, errorDetail } from './logger.js';
 import { modelFor } from './model-provider.js';
 import { reminders } from './reminder-store.js';
 import type { IncomingMessage } from './types.js';
@@ -197,7 +197,7 @@ export function startAgentWatch(devices: LocalDevices, deps: { notify?: (s: Agen
         }
         sessionStore().upsert(next);
         due.set(key, now + (settled === 'working' || settled === 'starting' ? 20000 : 60000));
-      } catch (error) { due.set(key, now + 120000); logger.warn({ event: 'agent_session_watch_failed', err: errorType(error) }, 'Could not read an agent session'); }
+      } catch (error) { due.set(key, now + 120000); logger.warn({ event: 'agent_session_watch_failed', ...errorDetail(error) }, 'Could not read an agent session'); }
     }
   };
   const timer = setInterval(() => void tick(), tickMs); timer.unref();
