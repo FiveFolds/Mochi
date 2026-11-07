@@ -355,7 +355,22 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
     // After an earlier note the bubble budget may be spent; that must not turn a delivered turn into a failure.
     const earlier=result.steps.some(step=>step.toolCalls.some(call=>deliveryTools.includes(call.toolName)));
     try{await deliverFallback?.(finalStepText,options.messages,options.abortSignal);}
-    catch(error){if(!earlier)throw error;logger.warn({event:'final_text_undelivered',err:errorType(error)},'Final reply text could not be delivered');}
+    catch(error){
+      // The claim check refused the plain-text answer ("resuming it now" with no tool run). Through send_message the model
+      // would read that and try again; here its turn had already ended, so the owner got "something broke" (Nov 7, 13:43).
+      // Give it the same second chance: one more round with the refusal, then the usual delivery.
+      const refusal=(error as Error)?.message??'';
+      if(!earlier&&/^Unsupported claim/.test(refusal)&&conversation.delivery.current()){
+        logger.warn({event:'final_text_claim_retry',reason:refusal.slice(0,200)},'Plain-text reply refused by the claim check; retrying with the reason');
+        const retry=await generateText<ToolSet>({...options,messages:[...options.messages,...result.response.messages,{role:'system',content:`Your reply above was not sent: ${refusal} Do what it says with your tools first (or start a worker for it), then send the outcome with send_message; if you cannot do it, send a short honest reply saying so.`}]});
+        result=retry;
+        const delivered=retry.steps.some(step=>step.toolCalls.some(call=>deliveryTools.includes(call.toolName)));
+        const text=retry.steps.at(-1)?.text.trim()??'';
+        if(!delivered&&!deliveredAnswer){if(!text)throw error;await deliverFallback?.(text,options.messages,options.abortSignal);}
+      }
+      else if(!earlier)throw error;
+      else logger.warn({event:'final_text_undelivered',err:errorType(error)},'Final reply text could not be delivered');
+    }
   }
   const urls = [...new Set(result.sources.filter(s => s.sourceType === 'url').map(s => s.url))].slice(0, 3);
   const missing = urls.filter(url => !result.text.includes(url));
