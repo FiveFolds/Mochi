@@ -97,7 +97,7 @@ startWorkers(async(job,text)=>{
  for(const [index,text]of messages.entries()){if(index)await pause(Math.min(2000,config.messageDelayMs+text.length*12));await transport.send(job.incoming.chatId,text);await history.add(chatKey(job.incoming),{role:'assistant',senderId:job.incoming.senderId,text,at:Date.now()},job.incoming);}
 },incoming=>transports.get(incoming.transport)?.startTyping?.(incoming.chatId)??(()=>{}));
 // WhatsApp group messages: unaddressed ones are only recorded, guests are rate-limited, no DM commands.
-const routeGroup=groupRouter(message=>batches.receive(message),recordIncoming);
+const routeGroup=groupRouter(message=>batches.receive(message),recordIncoming,config.whatsappGroupGuestTurnsPerHour);
 for(const transport of transports.values())await transport.start(message=>{pluginHooks.message(message);if(routeGroup(message))return;void handleConfirmation(message,localDevices).then(handled=>handled||localDMControl.handle(message,localDevices)).then(handled=>handled||handleSessionCommand(message)).then(handled=>handled||handleMemoryCommand(message)).then(handled=>{if(!handled)batches.receive(message);}).catch(()=>logger.warn('Local device control unavailable'));});sandboxes.start();await startDesktopAccess();await startLocalDevices();const stopDiscordVoice=await startDiscordVoice(startupVoice,{bridge:mainVoiceBridge,textEnv:transports.get('discord') instanceof DiscordSelfTransport?(transports.get('discord') as DiscordSelfTransport).sidecarEnv():undefined,
  // A sidecar that died after a healthy start takes Discord text and voice down; let Compose restart core.
  onUnexpectedExit:({ready,downSince})=>{if(!ready)return;void (async()=>{if(downSince)await discordOutageNotice(downSince,Date.now()+20000);await shutdown(1);})();},

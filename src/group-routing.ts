@@ -6,7 +6,7 @@ import type { IncomingMessage } from './types.js';
  * context and costs no model call; one that does becomes a turn, with guests held to a bounded number of turns per
  * group an hour. Returns false for anything that is not a WhatsApp group message.
  */
-export function groupRouter(turn: (m: IncomingMessage) => void, record: (m: IncomingMessage) => unknown, guestTurnsPerHour = 20, now = () => Date.now()) {
+export function groupRouter(turn: (m: IncomingMessage) => void, record: (m: IncomingMessage) => unknown, guestTurnsPerHour = 60, now = () => Date.now()) {
   const guestTurns = new Map<string, number[]>();
   return (message: IncomingMessage): boolean => {
     if (message.transport !== 'whatsapp' || !message.isGroup) return false;
