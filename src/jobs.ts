@@ -53,15 +53,18 @@ export type SuperviseDecision = { continue: true; task: string; tier: 'quick' | 
 export interface JobSettings { concurrency: number; timeoutMs: number; perOwner?: number; /** How many times a cut-off run may be continued automatically. */ autoContinue?: number; /** Decides whether a cut-off run continues; undefined means "no decision", and the normal notice goes out. */ supervise?: (job: WorkJob, stop: EarlyStop) => Promise<SuperviseDecision | undefined>; /** Decides whether a finished run whose report says it failed is retried with a different approach (shares the autoContinue budget). */ recover?: (job: WorkJob, failure: ReportedFailure) => Promise<SuperviseDecision | undefined>; /** Hold worker progress messages this long and drop them if the result arrives first; 0 sends at once. */ progressHoldMs?: number; /** Progress notes only once the task has run this long (the owner was just told it is underway), and this far apart. */ progressAfterMs?: number; progressGapMs?: number; /** Progress notes per task, continuations included. */ progressLimit?: number; activity?: { record(entry: ActivityEntry): void }; ledger?: { add(entry: { id: string; transport: string; chat: string; owner: string; task: string; request?: string; startedAt: number }): void; remove(id: string): void } }
 export interface WorkerStatus { id: string; task: string; tier: 'quick' | 'deep'; status: 'running' | 'stopping' | 'finished, delivering its result'; elapsedSeconds: number; steps: number; recentTools: string[]; latestNote?: string; lastUpdate?: string; pendingMessages: number }
 
-/** What an unfinished worker had done, so its notice says where it got instead of only that it stopped. */
-function progressReport(entry: ActiveJob): string {
-  const lines: string[] = [];
-  if (entry.held.length) lines.push('progress not yet sent:', ...entry.held.map(note => `- ${note.slice(0, 400)}`));
-  const notes = entry.notes.filter(note => !entry.held.includes(note));
-  if (notes.length) lines.push('its last notes:', ...notes.map(note => `- ${note.slice(0, 300)}`));
-  if (entry.recentTools.length) lines.push(`last tools: ${[...new Set(entry.recentTools)].join(', ')}`);
-  lines.push("tell me to continue and a new worker will pick up from there.");
-  return `\n\n${lines.join('\n')}`;
+/** Where an unfinished worker got, in one clause: its newest unsent note or step note, texted, never tool names. */
+function lastWord(entry: ActiveJob): string {
+  const note = (entry.held.at(-1) ?? entry.notes.at(-1) ?? '').replace(/\s+/g, ' ').trim().replace(/[.\s]+$/, '');
+  return note ? `, last i got was: ${note.charAt(0).toLowerCase()}${note.slice(1, 220)}` : '';
+}
+/** A stopped or failed worker as she would text it (the owner saw "the worker failed after 0 steps (1 min)..." three times). */
+export function stopNotice(kind: 'timed out' | 'cancelled' | 'interrupted' | 'failed' | 'credits', entry: { steps: number; minutes: number; last: string }, limitMinutes: number): string {
+  if (kind === 'credits') return "couldn't do that, my model provider's out of credits. top up commandcode and say continue";
+  if (kind === 'timed out') return `ran out of time after ${limitMinutes} min before it finished${entry.last}. something might still be running, say continue and i'll pick it back up`;
+  if (kind === 'failed' && entry.steps === 0) return "couldn't even get that started, something on my side broke. try again in a bit";
+  if (kind === 'failed') return `that broke partway through${entry.last}. some of it might've happened, say continue and i'll pick it back up`;
+  return `stopped that after ${entry.minutes} min before it finished${entry.last}. say continue if you want it picked back up`;
 }
 
 // "I can't verify it's English" is a caveat on finished work, not a failed approach.
@@ -160,7 +163,7 @@ export class BackgroundJobs {
         // Never send provider/tool error bodies, which may contain secrets.
         outcome = controller.signal.aborted ? entry.abortReason ?? 'cancelled' : 'failed';
         const minutes = Math.max(1, Math.round((Date.now() - entry.startedAt) / 60000));
-        text = (outcome === 'timed out' ? `the worker stopped at its ${Math.max(1, Math.round(this.settings.timeoutMs / 60000))}-minute time limit after ${entry.steps} steps, before finishing. a command already running may still finish.` : controller.signal.aborted ? `the worker stopped after ${entry.steps} steps (${minutes} min), before finishing. a command already running may still finish.` : outOfCredits(error) ? `the worker couldn't run: my model provider is out of credits. top up commandcode and tell me to continue.` : `the worker failed after ${entry.steps} steps (${minutes} min). some actions may already have completed.`) + progressReport(entry);
+        text = stopNotice(outcome === 'timed out' ? 'timed out' : controller.signal.aborted ? (entry.abortReason === 'interrupted' ? 'interrupted' : 'cancelled') : outOfCredits(error) ? 'credits' : 'failed', { steps: entry.steps, minutes, last: lastWord(entry) }, Math.max(1, Math.round(this.settings.timeoutMs / 60000)));
       } finally { clearTimeout(timer); clearTimeout(entry.holdTimer); entry.holdTimer = undefined; entry.finished = true; }
       // The result supersedes progress notes still on hold; failure notices above already carry them.
       entry.held.length = 0;

@@ -45,7 +45,7 @@ test('failed runner hides error bodies; delivery failure releases slot', async (
   const errors: unknown[] = [];
   const jobs = new BackgroundJobs(async () => { throw new Error('secret'); }, async (_job, text) => { sent.push(text); throw new Error('delivery'); }, authorize, { concurrency: 1, timeoutMs: 100 }, error => errors.push(error));
   jobs.start(incoming(), 'task'); await jobs.drain();
-  assert.match(sent[0]!, /failed/); assert.ok(!sent[0]!.includes('secret'));
+  assert.match(sent[0]!, /broke/); assert.ok(!sent[0]!.includes('secret'));
   assert.equal(errors.length, 1);
   jobs.start(incoming(), 'task'); await jobs.drain();
 });
@@ -54,7 +54,7 @@ test('timeout aborts and notifies; shutdown rejects new work and does not send',
   const sent: string[] = [];
   const jobs = new BackgroundJobs(async (_job, signal) => new Promise<string>((_resolve, reject) => signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })), async (_job, text) => { sent.push(text); }, authorize, { concurrency: 1, timeoutMs: 10 });
   jobs.start(incoming(), 'task'); await jobs.drain();
-  assert.match(sent[0]!, /stopped/);
+  assert.match(sent[0]!, /ran out of time/);
   jobs.start(incoming(), 'task'); jobs.stop(); await jobs.drain();
   assert.equal(sent.length, 1);
   assert.throws(() => jobs.start(incoming(), 'task'), /shutting down/);

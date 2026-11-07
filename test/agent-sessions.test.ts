@@ -41,9 +41,9 @@ test('the watcher tells the owner once per change: a permission prompt, then don
   try {
     for (let k = 0; k < screens.length; k++) { await watch.tick(); now += 70000; }
     assert.equal(told.length, 3, JSON.stringify(told));
-    assert.match(told[0]!, /needs you:[\s\S]*Do you want to make this edit to main\.ts\?[\s\S]*tell me what to answer/);
-    assert.match(told[1]!, /is done: /);
-    assert.match(told[2]!, /exited/);
+    assert.match(told[0]!, /^claude in claude-t1 needs you:[\s\S]*Do you want to make this edit to main\.ts\?[\s\S]*what should i tell it$/);
+    assert.match(told[1]!, /^claude's done in claude-t1: /);
+    assert.match(told[2]!, /^claude in claude-t1 closed: /);
   } finally { watch.stop(); sessionStore().remove(owner, name); }
 });
 

@@ -68,7 +68,7 @@ test('held progress notes are dropped when the result arrives first and sent whe
   assert.deepEqual(sent, ['still building', 'the result'], 'a note right before the result is dropped, not repeated');
 });
 
-test('a timed-out worker says what it had done instead of only that it stopped', async () => {
+test('a timed-out worker texts where it got instead of only that it stopped', async () => {
   let jobRef: WorkJob | undefined; const sent: string[] = [];
   const jobs = new BackgroundJobs(async (job, signal) => {
     jobRef = job;
@@ -81,9 +81,8 @@ test('a timed-out worker says what it had done instead of only that it stopped',
   jobs.start(incoming(), 'task'); await jobs.drain();
   assert.ok(jobRef);
   assert.equal(sent.length, 1, 'the held note is folded into the notice, not sent separately');
-  assert.match(sent[0], /stopped at its 1-minute time limit after 2 steps/);
-  assert.match(sent[0], /progress not yet sent:\n- booting the emulator now/);
-  assert.match(sent[0], /- installed the SDK\n- emulator booting on the Mac/);
-  assert.match(sent[0], /last tools: run_command, local_shell/);
-  assert.match(sent[0], /tell me to continue/);
+  assert.match(sent[0], /^ran out of time after 1 min before it finished/);
+  assert.match(sent[0], /last i got was: booting the emulator now/, 'where it got, from the newest note');
+  assert.doesNotMatch(sent[0], /run_command|local_shell|last tools/, 'never tool names');
+  assert.match(sent[0], /say continue/);
 });

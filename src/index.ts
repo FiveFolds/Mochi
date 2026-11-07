@@ -4,6 +4,7 @@ import './http-dispatcher.js';
 import {handleConfirmation} from './confirmation-router.js';
 import {EmbeddingUnavailable,keepEmbeddingWarm} from './embeddings.js';
 import {outgoingText,splitMessage} from './outgoing-text.js';
+import {textLike} from './texting.js';
 import {dangerousConfirmations} from './dangerous-confirmations.js';
 import {localDMControl} from './local-device-dm.js';
 import {localDevices} from './local-device-service.js';
@@ -90,7 +91,7 @@ keepEmbeddingWarm();
 startWorkers(async(job,text)=>{
  const transport=transports.get(job.incoming.transport);if(!transport)throw new Error('Worker transport unavailable');
  // Worker reports pass the same delivery scrub as chat bubbles: no history labels, ids, tool markup or supervisor notes.
- const cleaned=outgoingText(text.replace(/<react:[^>\n]*>|<skip>/gi,'')).trim();selfCheck(contextOwner(job.incoming),cleaned);const size=Math.max(config.maxReplyChars,1200);const messages=splitMessage(cleaned,size);if(!messages.length)messages.push('the worker finished without a written result.');
+ const cleaned=textLike(outgoingText(text.replace(/<react:[^>\n]*>|<skip>/gi,'')).replace(/\s*—\s*/g,', ').trim());selfCheck(contextOwner(job.incoming),cleaned);const size=Math.max(config.maxReplyChars,1200);const messages=splitMessage(cleaned,size);if(!messages.length)messages.push('the worker finished without a written result.');
  for(const [index,text]of messages.entries()){if(index)await pause(Math.min(2000,config.messageDelayMs+text.length*12));await transport.send(job.incoming.chatId,text);await history.add(chatKey(job.incoming),{role:'assistant',senderId:job.incoming.senderId,text,at:Date.now()},job.incoming);}
 },incoming=>transports.get(incoming.transport)?.startTyping?.(incoming.chatId)??(()=>{}));
 for(const transport of transports.values())await transport.start(message=>{pluginHooks.message(message);void handleConfirmation(message,localDevices).then(handled=>handled||localDMControl.handle(message,localDevices)).then(handled=>handled||handleSessionCommand(message)).then(handled=>handled||handleMemoryCommand(message)).then(handled=>{if(!handled)batches.receive(message);}).catch(()=>logger.warn('Local device control unavailable'));});sandboxes.start();await startDesktopAccess();await startLocalDevices();const stopDiscordVoice=await startDiscordVoice(startupVoice,{bridge:mainVoiceBridge,textEnv:transports.get('discord') instanceof DiscordSelfTransport?(transports.get('discord') as DiscordSelfTransport).sidecarEnv():undefined,

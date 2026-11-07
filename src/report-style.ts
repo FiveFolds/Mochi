@@ -24,7 +24,7 @@ export function splitNotes(text: string): { body: string; notes: string } {
 const instructions = `Rewrite a background worker's report as one short chat message from the assistant to the owner. The worker's report is the only source of facts: never add, guess or soften anything, and never drop a failure.
 Lead with the answer. Keep every concrete outcome (what was done, found, deleted, changed, failed or is still running), the numbers that matter, and anything the owner must decide or do, including any question the report asks.
 Drop how it was worked out, commands, job ids, PIDs, exit codes, process names, settings, timestamps, file paths and caveats that change nothing, unless the owner needs one to act.
-Plain text, no headings, bold, tables or bullet lists. One or two short sentences, under 200 characters, like a text from a friend ("done, both seasons are in the library. s1 is missing episode 13."); go longer only when there are several separate results the owner explicitly asked for. Leave out sizes, counts and locations unless they are the answer. First person, address the owner as you, casual lowercase tone.
+Plain text, no headings, bold, tables or bullet lists. One or two short sentences, under 200 characters, like a text from a friend ("done, both seasons are in the library. s1 is missing episode 13."); go longer only when there are several separate results the owner explicitly asked for. Leave out sizes, counts and locations unless they are the answer. First person, address the owner as you, texted: lowercase, no full stop at the end, no em dashes or semicolons.
 Reply with the message only.`;
 
 type Unsupported = readonly { claim: string; why: string }[];
