@@ -1,5 +1,5 @@
 import { wrapLanguageModel, type LanguageModel } from 'ai';
-import { logger } from './logger.js';
+import { errorDetail, logger } from './logger.js';
 
 // Every model call, every role: tokens in, served from cache, out (and how much of that was reasoning), how it
 // finished and how long it took. Workers, the supervisor and background loops were invisible before, so cost and
@@ -11,7 +11,13 @@ const DAY_MS = 86400000;
 const today = new Map<string, UsageTotals>();
 let day = Math.floor(Date.now() / DAY_MS);
 
-function record(role: string, model: string, usage: Usage | undefined, finish: string | undefined, ms: number, failed: boolean): void {
+/** Each role's last outcomes (newest last) and its last error, for the self-healing loop and self_status. */
+export type Outcome = { at: number; ok: boolean; status?: number; detail?: string };
+const recent = new Map<string, Outcome[]>();
+export function roleOutcomes(): Record<string, Outcome[]> { return Object.fromEntries([...recent].map(([role, list]) => [role, [...list]])); }
+function remember(role: string, outcome: Outcome): void { const list = recent.get(role) ?? []; list.push(outcome); recent.set(role, list.slice(-20)); }
+
+function record(role: string, model: string, usage: Usage | undefined, finish: string | undefined, ms: number, failed: boolean, error?: unknown): void {
   const now = Math.floor(Date.now() / DAY_MS);
   if (now !== day) { today.clear(); day = now; }
   const entry = { input: usage?.inputTokens.total ?? 0, cached: usage?.inputTokens.cacheRead ?? 0, output: usage?.outputTokens.total ?? 0, reasoning: usage?.outputTokens.reasoning ?? 0 };
@@ -19,7 +25,9 @@ function record(role: string, model: string, usage: Usage | undefined, finish: s
   t.calls++; t.input += entry.input; t.cached += entry.cached; t.output += entry.output; t.reasoning += entry.reasoning;
   if (failed) t.failed++; if (finish === 'length') t.cutOff++;
   today.set(key, t);
-  logger.info({ event: 'model_usage', role, model, ...entry, finish: failed ? 'error' : finish ?? 'unknown', ms: Math.round(ms) }, 'Model call');
+  const why = failed && error !== undefined ? errorDetail(error) : undefined;
+  remember(role, { at: Date.now(), ok: !failed, ...(why?.status ? { status: why.status } : {}), ...(why?.detail ? { detail: why.detail } : {}) });
+  logger.info({ event: 'model_usage', role, model, ...entry, finish: failed ? 'error' : finish ?? 'unknown', ms: Math.round(ms), ...(why ? { status: why.status, detail: why.detail } : {}) }, 'Model call');
 }
 
 /** Today's (UTC) usage per role and model since this process started. */
@@ -30,7 +38,7 @@ export function withUsage(model: Exclude<LanguageModel, string>, role: string, n
     wrapGenerate: async ({ doGenerate }) => {
       const start = performance.now();
       try { const result = await doGenerate(); record(role, name, result.usage as Usage, result.finishReason.unified, performance.now() - start, false); return result; }
-      catch (error) { record(role, name, undefined, undefined, performance.now() - start, true); throw error; }
+      catch (error) { record(role, name, undefined, undefined, performance.now() - start, true, error); throw error; }
     },
     wrapStream: async ({ doStream }) => {
       const start = performance.now();
@@ -44,7 +52,7 @@ export function withUsage(model: Exclude<LanguageModel, string>, role: string, n
           },
           flush() { if (!done) record(role, name, undefined, undefined, performance.now() - start, true); },
         })) };
-      } catch (error) { record(role, name, undefined, undefined, performance.now() - start, true); throw error; }
+      } catch (error) { record(role, name, undefined, undefined, performance.now() - start, true, error); throw error; }
     },
   } });
 }

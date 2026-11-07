@@ -5,6 +5,7 @@ import {createAnthropic} from '@ai-sdk/anthropic';
 import {anthropicMiddleware} from './anthropic-model.js';
 import {wrapLanguageModel} from 'ai';
 import {withUsage} from './model-usage.js';
+import {fallbackFor} from './self-healing.js';
 import {toolImagesFor} from './tool-images.js';
 import {config} from './config.js';
 import {providerFetch,validateProvider,rejectLegacyProviderKey,type ProviderSettings} from './provider-settings.js';
@@ -24,6 +25,8 @@ export function isolatedProvider(settings:ProviderSettings,part?:GenerationPart)
 }
 /** Chat-completions models get tool-result images as real images (see tool-images.ts); Responses carries them natively. */
 function chatOrResponses(settings:ProviderSettings,part:GenerationPart,visionModel?:string,role:string=part){
+ // A role its provider keeps refusing runs on the chat model until self-healing sees the original work again.
+ if(fallbackFor(role)&&!usesBuilder('chat')){const chat=generationSettings('chat');return withUsage(rawModel(chat,'chat'),role,chat.model);}
  return withUsage(rawModel(settings,part,visionModel),role,settings.model);
 }
 function rawModel(settings:ProviderSettings,part:GenerationPart,visionModel?:string){
@@ -44,13 +47,20 @@ export function workerModelFor(tier:WorkerTier){
 /** A different model on the review provider (same base URL, key and wire API), e.g. a fast one for the claim check. */
 export function reviewModelWith(model:string){
  if(!model||usesBuilder('review'))return modelFor('review');
- return chatOrResponses(validateProvider('review',{...generationSettings('review'),model}),'review',undefined,'review-'+model.split('/').pop());
+ return chatOrResponses(validateProvider('review',{...generationSettings('review'),model}),'review',undefined,'review:'+model);
 }
 /** The supervisor runs on the worker's provider, key and wire API; WORKER_SUPERVISOR_MODEL picks a different model there. */
 export function supervisorModel(){
  if(usesBuilder('worker'))return modelFor('worker');
  const settings=generationSettings('worker');
  return chatOrResponses(config.workerSupervisorModel?validateProvider('worker',{...settings,model:config.workerSupervisorModel}):settings,'worker',undefined,'supervisor');
+}
+/** The role's own model, never its fallback, for the self-healing probe. */
+export function roleModel(role:string){
+ if(role==='worker-quick')return workerModelFor('quick');
+ if(role==='supervisor')return supervisorModel();
+ if(role.startsWith('review:'))return reviewModelWith(role.slice('review:'.length));
+ return modelFor(role as GenerationPart);
 }
 export function toolsFor(part:GenerationPart){if(usesBuilder(part))throw new Error('Builder does not support OpenAI hosted tools');return isolatedProvider(generationSettings(part),part).tools;}
 

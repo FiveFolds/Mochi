@@ -225,6 +225,12 @@ export class BackgroundJobs {
     return { id: job.id, status: 'started', tier: job.tier! };
   }
 
+  /** Every worker of this owner, in any chat, for self_status: what she is doing right now. */
+  ownerStatus(owner: string): (WorkerStatus & { transport: string; background: boolean })[] {
+    const now = Date.now();
+    return this.ownerJobs(owner).map(entry => ({ id: entry.id, task: entry.task.slice(0, 200), tier: entry.tier, status: entry.finished ? 'finished, delivering its result' : entry.controller.signal.aborted ? 'stopping' : 'running', elapsedSeconds: Math.round((now - entry.startedAt) / 1000), steps: entry.steps, recentTools: entry.recentTools, ...(entry.latestNote ? { latestNote: entry.latestNote } : {}), ...(entry.lastUpdate ? { lastUpdate: entry.lastUpdate } : {}), pendingMessages: entry.inbox.length, transport: entry.incoming.transport, background: Boolean(entry.background) }));
+  }
+
   /** Whether the owner's own (not quiet or observation) work is still running in this chat. */
   runningIn(transport: string, chatId: string): boolean {
     return [...this.active.values()].some(entry => !entry.finished && entry.incoming.transport === transport && entry.incoming.chatId === chatId && !entry.background);
