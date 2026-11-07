@@ -31,3 +31,9 @@ test('shared delivery strips text and voice before pacing, synthesis and recordi
  await delivery.voice!('citeturn0search2turn0search1');
  assert.deepEqual(sent,['answer']);assert.deepEqual(spoken,['answer']);assert.deepEqual(recorded,['answer','answer']);
 });
+
+test('supervisor bookkeeping copied from history is never sent', () => {
+  assert.equal(outgoingText("Mac's back up.\n\n[checked against what the worker actually did; not supported: port 22 refused (it timed out)]"), "Mac's back up.");
+  assert.equal(outgoingText('[the worker hit its 80-step limit after 80 steps; the supervisor is continuing it (1 of 2)] still going'), 'still going');
+  assert.equal(outgoingText('see [the docs](https://example.com) [stopped at the limit]'), 'see [the docs](https://example.com) [stopped at the limit]');
+});

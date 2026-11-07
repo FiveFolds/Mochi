@@ -279,7 +279,7 @@ export function parseReflection(text: string): Reflection {
 }
 
 /** One reflection for one owner: read new evidence, update the profile, take bounded initiative. */
-export async function reflectOn(owner: string, deps: ProfilerDeps, signal = AbortSignal.timeout(180000)): Promise<{ profile: OwnerProfile; initiative: Initiative[]; chat?: string } | undefined> {
+export async function reflectOn(owner: string, deps: ProfilerDeps, signal = AbortSignal.timeout(180000)): Promise<{ profile: OwnerProfile; initiative: Initiative[]; chat?: string; lastOwnerAt?: number } | undefined> {
   const now = deps.now?.() ?? Date.now(), tz = ownerTimeZone(owner, config.time);
   const previous = deps.store.get(owner), profile = previous ? structuredClone(previous) : emptyProfile(owner, tz);
   // Rhythm uses the last three weeks in full; the model only sees what is new since the last pass.
@@ -288,32 +288,39 @@ export async function reflectOn(owner: string, deps: ProfilerDeps, signal = Abor
   const seen = (deps.observations ?? observationStore()).list(owner, now - OBSERVATION_DAYS * DAY), seenFresh = seen.filter(o => o.at > (previous?.updatedAt ?? 0));
   if (!fresh.length && !seenFresh.length && previous) return;
   profile.rhythm = currentRhythm(window, tz, now);
-  const routines = (await autoRoutinesFor(owner, window.at(-1)?.chat)).map(r => r.label);
+  const chats = window.map(m => m.chat);
+  const routines = (await autoRoutinesFor(owner, chats)).map(r => r.label);
   const text = await (deps.generate ?? defaultGenerate)(profilePrompt(previous, previous ? fresh : window, deps.work(owner), profile.rhythm, now, routines, seen), signal);
   Object.assign(profile, fadeStale(previous, vetReflection(parseReflection(text), profile), now));
   profile.updatedAt = now; profile.through = window.at(-1)?.at ?? profile.through;
   const chat = window.at(-1)?.chat;
   const device = config.profile.observe && (await deps.hasDevice?.(owner).catch(() => false)) === true;
-  const initiative = config.profile.initiative && chat ? planInitiative(profile, await autoRoutinesFor(owner, chat), now, deps.newKey ?? (() => crypto.randomUUID()), device) : [];
+  const initiative = config.profile.initiative && chat ? planInitiative(profile, await autoRoutinesFor(owner, chats), now, deps.newKey ?? (() => crypto.randomUUID()), device) : [];
   deps.store.put(profile);
-  return { profile, initiative, ...(chat ? { chat } : {}) };
+  return { profile, initiative, ...(chat ? { chat, lastOwnerAt: window.at(-1)!.at } : {}) };
 }
 
-/** The owner's routines she set up herself, from the reminder store. */
-async function autoRoutinesFor(owner: string, chat?: string): Promise<Routine[]> {
-  if (!chat) return [];
-  const [, id] = splitChat(chat);
+/**
+ * The owner's routines she set up herself, from the reminder store, across every chat they use: the same
+ * owner on Discord and WhatsApp is one person, and one "anime queue check" per chat reported the same thing twice.
+ */
+async function autoRoutinesFor(owner: string, chats: readonly (string | undefined)[]): Promise<Routine[]> {
   const seen = new Map<string, Routine>();
-  for (const r of await reminders.list(id, owner).catch(() => [])) if (r.kind === 'task' && r.routine?.auto) seen.set(r.routine.key, r.routine);
+  for (const chat of new Set(chats.filter((c): c is string => Boolean(c)))) {
+    const [, id] = splitChat(chat);
+    for (const r of await reminders.list(id, owner).catch(() => [])) if (r.kind === 'task' && r.routine?.auto) seen.set(r.routine.key, r.routine);
+  }
   return [...seen.values()];
 }
 const splitChat = (chat: string): [string, string] => { const i = chat.indexOf(':'); return [chat.slice(0, i), chat.slice(i + 1)]; };
 
-/** Carry out a plan: book the routines and send the one-line announcements, outside quiet hours. */
-export async function takeInitiative(owner: string, chat: string, plan: Initiative[], store: ProfileStore, now = Date.now()): Promise<void> {
+/** Her unprompted messages wait until the conversation has been quiet this long: an offer dropped between a task and its result is noise. */
+export const CONVERSATION_GAP_MS = 45 * 60000;
+/** Carry out a plan: book the routines and send the one-line announcements, outside quiet hours and outside a live conversation. */
+export async function takeInitiative(owner: string, chat: string, plan: Initiative[], store: ProfileStore, now = Date.now(), lastOwnerAt = 0): Promise<void> {
   const [transport, id] = splitChat(chat);
   const profile = store.get(owner); if (!profile) return;
-  const speakAt = Math.max(awakeAt(profile.rhythm, now + 15000), profile.quietUntil ?? 0);
+  const speakAt = Math.max(awakeAt(profile.rhythm, Math.max(now + 15000, lastOwnerAt + CONVERSATION_GAP_MS)), profile.quietUntil ?? 0);
   for (const step of plan) {
     try {
       if (step.kind === 'routine' || step.kind === 'loop') {
@@ -591,9 +598,9 @@ export function startProfiler(deps: Omit<ProfilerDeps, 'store'>): () => void {
         try {
           // The daily look at the chats needs no model pass to start: only a paired computer.
           if (p && config.profile.initiative && config.profile.observe && await deps.hasDevice?.(owner)) {
-            const chat = (await deps.messages(owner, now - 21 * DAY)).at(-1)?.chat;
-            const plan = chat ? planInitiative({ ...p, recurring: [], openLoops: [], suggestions: [] }, await autoRoutinesFor(owner, chat), now, () => crypto.randomUUID(), true).filter(i => i.key === 'observe') : [];
-            if (chat && plan.length) await takeInitiative(owner, chat, plan, profileStore(), now);
+            const recent = await deps.messages(owner, now - 21 * DAY), chat = recent.at(-1)?.chat;
+            const plan = chat ? planInitiative({ ...p, recurring: [], openLoops: [], suggestions: [] }, await autoRoutinesFor(owner, recent.map(m => m.chat)), now, () => crypto.randomUUID(), true).filter(i => i.key === 'observe') : [];
+            if (chat && plan.length) await takeInitiative(owner, chat, plan, profileStore(), now, recent.at(-1)?.at);
           }
         } catch (error) { logger.warn({ event: 'owner_observe_setup_failed', err: errorType(error) }, 'Could not set up the chat skim'); }
         // The model pass is the expensive part: only when there is enough new to learn from.
@@ -601,7 +608,7 @@ export function startProfiler(deps: Omit<ProfilerDeps, 'store'>): () => void {
         if (p && (now - p.updatedAt < 2 * 3600000 || (fresh < 40 && (now - p.updatedAt < 20 * 3600000 || fresh < 15)))) continue;
         try {
           const done = await reflectOn(owner, { ...deps, store: profileStore() }, AbortSignal.any([controller.signal, AbortSignal.timeout(300000)]));
-          if (done?.chat && done.initiative.length) await takeInitiative(owner, done.chat, done.initiative, profileStore());
+          if (done?.chat && done.initiative.length) await takeInitiative(owner, done.chat, done.initiative, profileStore(), Date.now(), done.lastOwnerAt);
           if (done) logger.info({ event: 'owner_profile_updated', recurring: done.profile.recurring.length, initiative: done.initiative.length }, 'Owner profile updated');
         } catch (error) { if (!controller.signal.aborted) logger.warn({ event: 'owner_profile_failed', err: errorType(error) }, 'Owner profile reflection failed'); }
       }
@@ -615,14 +622,18 @@ export function startProfiler(deps: Omit<ProfilerDeps, 'store'>): () => void {
 /**
  * The paired computer dropping off silently (kama stopped, a lost Tailscale route) left her Mac
  * tools failing with nobody told. After 10 minutes offline, outside the owner's quiet hours, she
- * says so once per outage, with what to check. Only for computers that were connected before.
+ * says so once per outage, with what to check. Only for computers that stay on: one that had been
+ * up for hours and dropped, not a laptop that sleeps when its lid closes (that is not news), and at
+ * most once a day per computer.
  */
 export function startDeviceWatch(deps: { owners: () => string[]; devices: (owner: string) => Promise<{ connected: boolean; deviceId?: string; name?: string }[]>; chatOf: (owner: string) => Promise<string | undefined>; now?: () => number; schedule?: typeof reminders.schedule }, everyMs = 2 * 60000): { tick: () => Promise<void>; stop: () => void } {
   // Per computer: with two paired, one dropping off must not wait for the other.
-  const seen = new Map<string, { offlineSince?: number; told?: boolean; wasOnline?: boolean; onlineSince?: number }>();
+  const seen = new Map<string, { offlineSince?: number; told?: boolean; wasOnline?: boolean; onlineSince?: number; upBeforeDrop?: number; toldAt?: number }>();
   // A computer that flaps reconnect/drop every few minutes must not re-arm the notice each time; it has
   // to stay up for this long before the next outage is worth reporting again.
   const STABLE_MS = 10 * 60000;
+  // A laptop that sleeps drops after a short session; a computer left on drops after hours up.
+  const ALWAYS_ON_MS = 6 * 3600000, NOTICE_EVERY_MS = 24 * 3600000;
   const tick = async () => {
     const now = deps.now?.() ?? Date.now();
     for (const owner of deps.owners()) {
@@ -637,10 +648,13 @@ export function startDeviceWatch(deps: { owners: () => string[]; devices: (owner
             if (now - state.onlineSince >= STABLE_MS) { state.offlineSince = undefined; state.told = false; }
             continue;
           }
+          // A brief reconnect does not end an outage, so the uptime that counts is the one before it began.
+          if (state.offlineSince === undefined) state.upBeforeDrop = now - (state.onlineSince ?? now);
           state.onlineSince = undefined;
           if (!state.wasOnline) continue;
           state.offlineSince ??= now;
           if (state.told || now - state.offlineSince < 10 * 60000 || quietNow(owner, now)) continue;
+          if ((state.upBeforeDrop ?? 0) < ALWAYS_ON_MS || now - (state.toldAt ?? -Infinity) < NOTICE_EVERY_MS) continue;
           const rhythm = profileStore().get(owner)?.rhythm;
           if (rhythm && awakeAt(rhythm, now) > now) continue;
           const chat = await deps.chatOf(owner); if (!chat) continue;
@@ -648,7 +662,7 @@ export function startDeviceWatch(deps: { owners: () => string[]; devices: (owner
           const since = new Intl.DateTimeFormat('en-GB', { timeZone: rhythm?.tz ?? ownerTimeZone(owner, config.time), hour: '2-digit', minute: '2-digit' }).format(state.offlineSince);
           const which = several && device.name ? device.name.replace(/\.local$/, '') : 'your computer';
           await (deps.schedule ?? reminders.schedule.bind(reminders))(transport, id, owner, `heads up: i can't reach ${which} since about ${since}, so anything on it is off for me. on that mac, kama status should say running and connected; if it says stopped, run kama start (and if it's running but not connected, check tailscale).`, now + 5000);
-          state.told = true;
+          state.told = true; state.toldAt = now;
           logger.info({ event: 'owner_device_offline_notice' }, 'Told the owner a computer is unreachable');
         }
       } catch (error) { logger.warn({ event: 'owner_device_watch_failed', err: errorType(error) }, 'Device watch failed'); }

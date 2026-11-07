@@ -3,7 +3,7 @@ import {redactCredentials} from './credentials.js';
 import './http-dispatcher.js';
 import {handleConfirmation} from './confirmation-router.js';
 import {EmbeddingUnavailable,keepEmbeddingWarm} from './embeddings.js';
-import {splitMessage,stripHistoryLabels} from './outgoing-text.js';
+import {outgoingText,splitMessage} from './outgoing-text.js';
 import {dangerousConfirmations} from './dangerous-confirmations.js';
 import {localDMControl} from './local-device-dm.js';
 import {localDevices} from './local-device-service.js';
@@ -86,7 +86,8 @@ for(const job of interrupted)activityLog.record({id:job.id,owner:job.owner,trans
 keepEmbeddingWarm();
 startWorkers(async(job,text)=>{
  const transport=transports.get(job.incoming.transport);if(!transport)throw new Error('Worker transport unavailable');
- const cleaned=stripHistoryLabels(text).replace(/<react:[^>\n]*>|<skip>/gi,'').trim();selfCheck(contextOwner(job.incoming),cleaned);const size=Math.max(config.maxReplyChars,1200);const messages=splitMessage(cleaned,size);if(!messages.length)messages.push('the worker finished without a written result.');
+ // Worker reports pass the same delivery scrub as chat bubbles: no history labels, ids, tool markup or supervisor notes.
+ const cleaned=outgoingText(text.replace(/<react:[^>\n]*>|<skip>/gi,'')).trim();selfCheck(contextOwner(job.incoming),cleaned);const size=Math.max(config.maxReplyChars,1200);const messages=splitMessage(cleaned,size);if(!messages.length)messages.push('the worker finished without a written result.');
  for(const [index,text]of messages.entries()){if(index)await pause(Math.min(2000,config.messageDelayMs+text.length*12));await transport.send(job.incoming.chatId,text);await history.add(chatKey(job.incoming),{role:'assistant',senderId:job.incoming.senderId,text,at:Date.now()},job.incoming);}
 },incoming=>transports.get(incoming.transport)?.startTyping?.(incoming.chatId)??(()=>{}));
 for(const transport of transports.values())await transport.start(message=>{pluginHooks.message(message);void handleConfirmation(message,localDevices).then(handled=>handled||localDMControl.handle(message,localDevices)).then(handled=>handled||handleSessionCommand(message)).then(handled=>handled||handleMemoryCommand(message)).then(handled=>{if(!handled)batches.receive(message);}).catch(()=>logger.warn('Local device control unavailable'));});sandboxes.start();await startDesktopAccess();await startLocalDevices();const stopDiscordVoice=await startDiscordVoice(startupVoice,{bridge:mainVoiceBridge,textEnv:transports.get('discord') instanceof DiscordSelfTransport?(transports.get('discord') as DiscordSelfTransport).sidecarEnv():undefined,
@@ -110,10 +111,10 @@ function providerFailure(error:unknown):{status?:number;provider?:string}{
 }
 const reminderAuthorized=(item:{transport:string;chat:string;owner:string})=>{const discord=transports.get('discord'),whatsapp=transports.get('whatsapp');return item.transport==='telegram'?config.telegramAllowed.has(item.chat):item.transport==='whatsapp'?whatsapp instanceof WhatsAppTransport&&whatsapp.mayOwnChat(item.chat,item.owner):item.transport==='discord'&&discord instanceof DiscordSelfTransport&&discord.ownerChat(item.chat,item.owner);};
 reminders.start(async item=>{if(!reminderAuthorized(item))throw new Error('Reminder destination revoked');const transport=transports.get(item.transport);if(!transport)throw new Error('transport unavailable');
- // A follow-up starts a worker and announces it; the worker reports the result.
+ // A follow-up starts a worker; the worker reports the result.
  // Her scheduled and unprompted messages join the owner's shared history, so a reply to them has context.
  const key=`${item.transport}:${item.chat}`,owned={version:1 as const,owner:item.owner,channel:item.transport as IncomingMessage['transport'],chat:key,author:item.owner};
- if(item.kind==='task'){await fireFollowup(item,transport,text=>history.add(key,{role:'assistant',senderId:item.owner,text,at:Date.now()},undefined,owned));return;}
+ if(item.kind==='task'){await fireFollowup(item,transport);return;}
  await transport.send(item.chat,item.text);try{await history.add(key,{role:'assistant',senderId:item.owner,text:item.text,at:Date.now()},undefined,owned);}catch(error){logger.error({err:errorType(error),reminderId:item.id},'Reminder sent; history persistence unavailable');}},reminderAuthorized);
 // Durable, authorized, retried delivery; Discord waits for the sidecar to restore the owner DM.
 const deviceWatch=localDevices?startDeviceWatch({owners:()=>[...config.sandbox.allowed].filter(id=>ownerId(id)),devices:owner=>localDevices!.list(owner),chatOf:async owner=>(await history.ownerMessages(owner,Date.now()-21*86400000,600)).at(-1)?.chat}):undefined;

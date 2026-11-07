@@ -15,6 +15,8 @@ export function outgoingText(text: string): string {
     // copies that plumbing into a reply must not send it, nor a bare transport/owner identifier.
     .replace(/\[\s*message\b[^\]]*\]/gi, '')
     .replace(/\b(?:discord-\d{15,}|whatsapp:\d{8,}(?:@[a-z.]+)?|telegram:\d{5,})\b/gi, '')
+    // Supervisor bookkeeping that older replies carried; a model copying one from history must not resend it.
+    .replace(/\[\s*(?:the worker hit|checked against what the worker|supervisor:|not checked by the supervisor|corrected after a supervisor check|could not continue automatically)[^\]]*\]/gi, '')
     // A model that cannot call a tool may print the call as text instead.
     .replace(/<\s*tool_call\s*>[\s\S]*?<\s*\/\s*tool_call\s*>/gi, '')
     .replace(/<\s*\/?\s*(?:tool_call|function|parameter)\b[^>]*>/gi, '')

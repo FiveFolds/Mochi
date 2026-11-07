@@ -80,6 +80,22 @@ test('cancelled or forgotten patterns stay gone', () => {
   assert.deepEqual(vetReflection(reflection({ recurring: [daily] }), p).recurring, [], 'the next reflection cannot bring it back');
 });
 
+test('her own checks are one set across the owner\'s chats, and her messages wait for a lull in the conversation', async () => {
+  const owner = 'dedupe-owner', telegram = `telegram:${owner}`, whatsapp = 'whatsapp:dedupe@lid';
+  const s = store(); const now = Date.now();
+  try {
+    await reminders.schedule('telegram', owner, owner, daily.task, now + 3600000, { kind: 'task', routine: { key: 'k1', label: daily.label, every: 'daily', at: '19:00', tz, quiet: true, once: false, auto: true } });
+    // The routine lives in the Telegram chat; the latest message came from WhatsApp.
+    const messages = [...Array.from({ length: 40 }, (_, i) => ({ text: `any new episodes? ${i}`, at: now - (50 - i) * 60000, chat: telegram })), { text: 'any new episodes?', at: now - 60000, chat: whatsapp }];
+    const done = await reflectOn(owner, { store: s, messages: async (_o, from) => messages.filter(m => m.at >= from), work: () => [], now: () => now, generate: async () => JSON.stringify(reflection({ recurring: [daily], suggestions: [{ idea: 'fill the missing shana seasons', evidence: 9, announce: 'want me to fill the missing shana seasons? say go' }] })) });
+    assert.ok(done); assert.equal(done.chat, whatsapp);
+    assert.deepEqual(done.initiative.map(i => i.kind), ['suggest'], 'the evening check already runs in the other chat');
+    await takeInitiative(owner, done.chat!, done.initiative, s, now, done.lastOwnerAt);
+    const offer = (await reminders.list('dedupe@lid', owner)).find(r => !r.kind);
+    assert.ok(offer && offer.due >= done.lastOwnerAt! + 45 * 60000, 'the offer waits until the conversation has been quiet for a while');
+  } finally { await reminders.close(); await closeMongo(); }
+});
+
 test('profile context is short, advisory and empty until something is learned', () => {
   assert.equal(profileContext(undefined), '');
   const text = profileContext(profile({ recurring: [daily] }));
@@ -240,22 +256,29 @@ test('"stop looking at my whatsapp" stops the skim and keeps it stopped', async 
   } finally { await reminders.close(); await closeMongo(); }
 });
 
-test('an unreachable computer is reported once per outage, after 10 minutes, outside quiet hours', async () => {
+test('a computer left on that becomes unreachable is reported once per outage and day, after 10 minutes, outside quiet hours; a sleeping laptop is not', async () => {
   const owner = 'watch-owner'; profileStore().put(profile({ owner, rhythm: { tz, quiet: [1, 5], busiest: [], topDays: [], perDay: 0 } }));
-  let connected = true, now = at(30, 14); const sent: string[] = [];
+  let connected = true, now = at(29, 8); const sent: string[] = [];
   const watch = startDeviceWatch({ owners: () => [owner], devices: async () => [{ connected }], chatOf: async () => 'discord:dm:1', now: () => now, schedule: (async (_t: string, _c: string, _o: string, text: string) => { sent.push(text); return 1; }) as never }, 1e9);
+  const offFor = async (minutes: number) => { connected = false; await watch.tick(); now += minutes * 60000; await watch.tick(); };
   try {
-    await watch.tick();
+    await watch.tick(); now = at(29, 14); await watch.tick();
     connected = false; await watch.tick();
     now += 5 * 60000; await watch.tick();
     assert.equal(sent.length, 0, 'a short blip says nothing');
     now += 6 * 60000; await watch.tick(); now += 30 * 60000; await watch.tick();
     assert.equal(sent.length, 1, 'once per outage'); assert.match(sent[0]!, /can't reach your computer since about 14:00.*kama status/);
     // A flapping computer (reconnects for a moment, drops again) must not re-arm the notice.
-    connected = true; await watch.tick(); connected = false; now += 20 * 60000; await watch.tick();
+    connected = true; await watch.tick(); await offFor(20);
     assert.equal(sent.length, 1, 'a brief reconnect does not re-arm');
-    // A connection that actually lasts re-arms it, so a real recovery is reported next time.
-    connected = true; await watch.tick(); now += 11 * 60000; await watch.tick();
+    // A real recovery re-arms it, but one notice a day is enough.
+    connected = true; await watch.tick(); now += 7 * 3600000; await watch.tick(); await offFor(20);
+    assert.equal(sent.length, 1, 'at most once a day per computer');
+    // The next day: up for half an hour, then gone, is a laptop going to sleep.
+    connected = true; now = at(30, 16); await watch.tick(); now = at(30, 16, 30); await watch.tick(); await offFor(20);
+    assert.equal(sent.length, 1, 'a laptop closed after a short session is not news');
+    // Up for hours, then gone at night: waits for the owner to be up.
+    connected = true; now = at(30, 17); await watch.tick(); now = at(31, 0); await watch.tick();
     connected = false; now = at(31, 2); await watch.tick(); now += 20 * 60000; await watch.tick();
     assert.equal(sent.length, 1, 'quiet hours: waits');
     now = at(31, 6); await watch.tick();
@@ -298,7 +321,7 @@ test('with two computers, one going offline is reported by name while the other 
   let air = true, now = at(30, 14); const sent: string[] = [];
   const watch = startDeviceWatch({ owners: () => [owner], devices: async () => [{ deviceId: 'a', name: 'Homes-MacBook-Air.local', connected: true }, { deviceId: 'b', name: 'Owners-MacBook-Air.local', connected: air }], chatOf: async () => 'discord:dm:1', now: () => now, schedule: (async (_t: string, _c: string, _o: string, text: string) => { sent.push(text); return 1; }) as never }, 1e9);
   try {
-    await watch.tick(); air = false; await watch.tick(); now += 11 * 60000; await watch.tick();
+    await watch.tick(); now += 7 * 3600000; await watch.tick(); air = false; await watch.tick(); now += 11 * 60000; await watch.tick();
     assert.equal(sent.length, 1); assert.match(sent[0]!, /can't reach Owners-MacBook-Air since/);
   } finally { watch.stop(); }
 });

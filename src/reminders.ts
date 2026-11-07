@@ -9,14 +9,12 @@ import { dirname } from 'node:path';
 import { errorType, logger } from './logger.js';
 import { collection,hash,namespace,migrate,nextSequence } from './mongo.js';
 export interface Reminder {id:number;transport:string;chat:string;owner:string;text:string;due:number;state:string;leaseUntil?:number;claim?:string;kind?:'task';depth?:number;attempts?:number;tier?:'quick'|'deep';routine?:Routine;}
-/** Thrown by a task delivery that could not start yet (busy workers, destination not ready): retry later, never drop. */
-export class DeferDelivery extends Error {constructor(readonly delayMs=300000){super('Delivery deferred');this.name='DeferDelivery';}}
+/** Thrown by a task delivery that could not start yet (busy workers, destination not ready): retry later, never drop. Uncounted deferrals (waiting for related work to finish) never use up the retry budget. */
+export class DeferDelivery extends Error {constructor(readonly delayMs=300000,readonly counted=true){super('Delivery deferred');this.name='DeferDelivery';}}
 const maxDeferrals=6;
 // Follow-up text is worker instructions, never read back to the owner; the scheduled time identifies it.
 const scheduledAgo=(due:number)=>{const minutes=Math.max(0,Math.round((Date.now()-due)/60000));return minutes<2?'just now':minutes<120?`${minutes} minutes ago`:`${Math.round(minutes/60)} hours ago`;};
 export const uncertainTaskNotice=(due:number)=>`a scheduled check-back (due ${scheduledAgo(due)}) may not have run. tell me if you want it run.`;
-// The task is worker instructions (commands, aliases, job ids), not something to read back to the owner.
-export const followupStartNotice=(_task:string)=>`checking back on that now. I'll report when it's done.`;
 export const failedTaskNotice=(due:number)=>`a scheduled check-back (due ${scheduledAgo(due)}) couldn't start after several tries. tell me if you want it run.`;
 interface Bucket {_id:string;ns:string;chat:string;items:Reminder[];}
 // At most 100 pending and the 100 highest-ID non-pending records per chat are retained.
@@ -67,7 +65,7 @@ export class Reminders {
      if(!committed)throw new Error('Reminder delivery commit not acknowledged');
     }catch(error){
      if(error instanceof DeferDelivery&&item.kind==='task'){
-      const attempts=(item.attempts??0)+1;
+      const attempts=(item.attempts??0)+(error.counted?1:0);
       if(attempts>maxDeferrals){await repo.transition(bucket,owned,{state:'failed'},true);await deliver({...item,kind:undefined,text:failedTaskNotice(item.due)}).catch(()=>{});}
       else await repo.transition(bucket,owned,{state:'pending',due:Date.now()+error.delayMs,attempts},true);
       continue;

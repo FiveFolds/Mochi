@@ -221,10 +221,27 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
     const execute=generationWorkers.start_worker.execute;
     // The "on it" note rides on the handoff: one model call instead of start_worker, then send_message, then end_turn.
     const sendNote=(messaging as ToolSet).send_message?.execute;
+    // One note per handoff: "on it, checking smb now" then "checking smb now" is the same bubble twice. Both flags are set
+    // before any await, so parallel calls in one step see each other.
+    // Once work is handed off and the owner has a note, only an answer to something else in their message may follow.
+    let bubbleStarted=false,handoffNote=false;
+    if(sendNote){
+      (messaging as ToolSet).send_message={...(messaging as ToolSet).send_message!,execute:async(args,opts)=>{
+        if(handoffNote&&(args as {purpose?:string}).purpose!=='answer')return {sent:false,reason:'The owner already has your note that the work is underway, and the worker reports the result. Send nothing else about it. Only if their message also asked something unrelated that you have not answered, send that answer with purpose answer; otherwise end the turn.'};
+        bubbleStarted=true;
+        return sendNote(args,opts);
+      }};
+    }
     generationWorkers.start_worker={...generationWorkers.start_worker,execute:async(args,opts)=>{
       const {reply,...handoff}=args as {reply?:string;task:string;tier?:string};
-      const result=await execute(handoff,opts);work.handedOff();videoGate.satisfy();conversation?.onHandoff?.();
+      const note=Boolean(reply&&sendNote&&!bubbleStarted&&!sentIntent);
+      if(note)handoffNote=true;
+      let result;
+      try{result=await execute(handoff,opts);}catch(error){if(note)handoffNote=false;throw error;}
+      if(bubbleStarted||sentIntent)handoffNote=true;
+      work.handedOff();videoGate.satisfy();conversation?.onHandoff?.();
       if(!reply||!sendNote)return result;
+      if(!note)return {...result,reply:{sent:false,reason:'You already told the owner this turn; the worker reports the result.'}};
       try{return {...result,reply:await sendNote({text:reply,purpose:'chat',finish_turn:true},opts)};}
       catch(error){return {...result,reply:{sent:false,reason:(error as Error)?.message?.slice(0,200)??'not sent'}};}
     }};

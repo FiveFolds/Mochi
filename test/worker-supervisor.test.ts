@@ -12,21 +12,22 @@ const call = () => json([{ type: 'function_call', id: 'fc1', call_id: 'c1', name
 const incoming = { transport: 'telegram' as const, chatId: '7000000032', senderId: '7000000032', sender: 'owner', id: '1', text: 'launch the app and tell me if it works', isGroup: false, credentialEligible: true, timestamp: 0, learningEligible: false };
 const unsupported = (claim: string, why: string) => JSON.stringify({ verdict: 'unsupported', problems: [{ claim, why }] });
 
-async function scenario(verdicts: string[], firstReply: 'tools' | 'text' = 'tools') {
+async function scenario(verdicts: string[], firstReply: 'tools' | 'text' = 'tools', rewrite?: string) {
   const original = globalThis.fetch, run = sandboxes.run, auth = sandboxes.authorized;
   sandboxes.authorized = () => true; config.telegramAllowed.add('7000000032');
   sandboxes.run = async () => ({ exitCode: 0, output: 'app-debug.apk', timedOut: false, truncated: false });
-  const reviews: string[] = [], revisions: string[] = [];
+  const reviews: string[] = [], revisions: string[] = [], rewrites: string[] = [];
   try {
     globalThis.fetch = async (_url, init) => {
       const body = JSON.stringify(JSON.parse(String(init?.body)));
       if (body.includes('final REPORT against the EVIDENCE')) { reviews.push(body); return text(verdicts[reviews.length - 1] ?? '{"verdict":"supported","problems":[]}'); }
+      if (body.includes('found these claims unsupported')) { rewrites.push(body); if (rewrite) return text(rewrite); throw new Error('rewrite unavailable'); }
       if (body.includes('Supervisor review (not the owner)')) { revisions.push(body); return text('Corrected: I only listed /work; the app was not launched, so I cannot say it works.'); }
       if (firstReply === 'text' || body.includes('function_call_output')) return text('App is healthy, no crash dialog.');
       return call();
     };
     const result = await runWorker({ id: 'job-sup', task: 'Launch the app and report.', incoming }, new AbortController().signal);
-    return { result, reviews, revisions };
+    return { result, reviews, revisions, rewrites };
   } finally { globalThis.fetch = original; sandboxes.run = run; sandboxes.authorized = auth; sandboxes.stop(); await closeMongo(); }
 }
 
@@ -38,10 +39,14 @@ test('an unsupported report goes back to the worker once and the corrected repor
   assert.match(reviews[0]!, /call run_command/); assert.match(reviews[0]!, /app-debug\.apk/, 'the evidence is the raw tool output');
 });
 
-test('claims still unsupported after the correction reach the owner marked as such', async () => {
-  const { result } = await scenario([unsupported('App is healthy', 'nothing ran the app'), unsupported('cannot say it works', 'fine, but no screenshot either')]);
-  assert.match(result, /^Corrected: /);
-  assert.match(result, /\[checked against what the worker actually did; not supported: cannot say it works \(fine, but no screenshot either\)\]$/);
+test('claims still unsupported after the correction are rewritten out in her voice, never sent as an audit note', async () => {
+  const verdicts = [unsupported('App is healthy', 'nothing ran the app'), unsupported('cannot say it works', 'fine, but no screenshot either')];
+  const { result, rewrites } = await scenario(verdicts, 'tools', "the app never launched, so i can't say it works.");
+  assert.equal(result, "the app never launched, so i can't say it works.");
+  assert.match(rewrites[0]!, /cannot say it works \(fine, but no screenshot either\)/);
+  // Without the rewrite the claim is still not stated as fact, and still no bracketed plumbing.
+  const fallback = await scenario(verdicts);
+  assert.match(fallback.result, /^Corrected: [^[]*\n\nnot confirmed: cannot say it works\.$/);
 });
 
 test('an unreadable review fails open, and runs without tools or with the supervisor off are not reviewed', async () => {

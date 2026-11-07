@@ -27,24 +27,31 @@ Drop how it was worked out, commands, job ids, PIDs, exit codes, process names, 
 Plain text, no headings, bold, tables or bullet lists. One or two short sentences, under 200 characters, like a text from a friend ("done, both seasons are in the library. s1 is missing episode 13."); go longer only when there are several separate results the owner explicitly asked for. Leave out sizes, counts and locations unless they are the answer. First person, address the owner as you, casual lowercase tone.
 Reply with the message only.`;
 
-export async function condenseReport(text: string, request: string, options: { model: LanguageModel; signal?: AbortSignal; timeoutMs?: number }): Promise<string> {
+type Unsupported = readonly { claim: string; why: string }[];
+const correction = (problems: Unsupported) => `\n\nA check against what the worker actually did found these claims unsupported. Leave each one out, or say plainly in a few words that it is unconfirmed, using what the check found; never mention the check itself:\n${problems.slice(0, 5).map(problem => `- ${problem.claim} (${problem.why})`).join('\n')}`;
+/** When the rewrite is unavailable, a claim the check could not back up is still not stated as fact. */
+const unconfirmed = (body: string, problems: Unsupported) => `${body}\n\nnot confirmed: ${problems.slice(0, 2).map(problem => problem.claim.replace(/[.\s]+$/, '')).join('; ')}.`;
+
+export async function condenseReport(text: string, request: string, options: { model: LanguageModel; signal?: AbortSignal; timeoutMs?: number; unsupported?: Unsupported }): Promise<string> {
   const { body, notes } = splitNotes(text);
-  if (!body || !needsCondense(body)) return text;
+  const problems = options.unsupported?.length ? options.unsupported : undefined;
+  if (!body || (!problems && !needsCondense(body))) return text;
   try {
     const timeout = AbortSignal.timeout(options.timeoutMs ?? 20000);
     const result = await generateText({
       model: options.model, instructions, maxOutputTokens: 800, maxRetries: 1,
-      prompt: `What the owner asked (context only): ${request.slice(0, 1500)}\n\nWorker report:\n${body}`,
+      prompt: `What the owner asked (context only): ${request.slice(0, 1500)}\n\nWorker report:\n${body}${problems ? correction(problems) : ''}`,
       abortSignal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
       providerOptions: { openai: { store: false, reasoningEffort: 'none' } },
     });
     const short = result.text.trim();
-    // A rewrite that came back empty or no shorter is not an improvement.
-    if (!short || short.length >= body.length) return text;
+    // A rewrite that came back empty or no shorter is not an improvement, unless it had claims to take out.
+    if (!short) return problems ? unconfirmed(body, problems) : text;
+    if (!problems && short.length >= body.length) return text;
     logger.info({ event: 'worker_report_condensed', from: body.length, to: short.length }, 'Worker report condensed');
     return notes ? `${short}\n\n${notes}` : short;
   } catch (error) {
     logger.warn({ event: 'worker_report_condense_failed', err: errorType(error) }, 'Worker report sent as written');
-    return text;
+    return problems ? unconfirmed(body, problems) : text;
   }
 }

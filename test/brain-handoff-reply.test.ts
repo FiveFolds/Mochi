@@ -38,3 +38,4 @@ test('a handoff with a reply note starts the worker, delivers the note and ends 
     assert.deepEqual(delivered, ['3 of 12 episodes done'], 'the worker gets only the task and reports as usual');
   } finally { stopWorkers(); globalThis.fetch = original; sandboxes.authorized = auth; if (key === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = key; await reminders.close(); sandboxes.stop(); await closeMongo(); }
 });
+
