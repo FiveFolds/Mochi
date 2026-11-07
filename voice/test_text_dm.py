@@ -147,9 +147,13 @@ class GroupTests(unittest.IsolatedAsyncioTestCase):
         await a.message(self.gmsg(99,'nino hi',id=57))
         row=a.write.call_args.args[0]
         self.assertEqual((row['author'],row['owner'],row['name'],row['attachments']),('99',None,'Ann',[]))
+        friend=SimpleNamespace(id=22,display_name='Kai')
+        await a.message(self.gmsg(99,'yeah',id=62,reference=SimpleNamespace(message_id=5,resolved=SimpleNamespace(author=friend,content='anyone up?')),mentions=[SimpleNamespace(id=22)]))
+        row=a.write.call_args.args[0]
+        self.assertEqual((row['repliedToId'],row['repliedToName'],row['repliedToSelf'],row['mentioned'],row['mentionsOthers']),('22','Kai',False,False,True))
         for m in [self.gmsg(99,id=58,bot_author=True),self.gmsg(99,id=59,webhook_id=1),self.gmsg(99,id=60,is_system=lambda:True),self.gmsg(33,id=61)]:
             await a.message(m)
-        self.assertEqual(a.write.await_count,2,'bots, webhooks, system messages and her own echo are dropped')
+        self.assertEqual(a.write.await_count,3,'bots, webhooks, system messages and her own echo are dropped')
     async def test_sends_only_to_joined_group_channels_without_pings(self):
         a=self.make();g=Group();a.groups={'777777777777777777'}
         await a.message(self.gmsg(99,'nino',g))

@@ -97,6 +97,8 @@ class TextDM:
         self.group_channels[cid] = m.channel
         ref = getattr(m.reference, "resolved", None) if m.reference is not None else None
         ref_author = str(getattr(getattr(ref, "author", None), "id", ""))
+        ref_name = re.sub(r"[\x00-\x1f\[\]]", "", str(getattr(getattr(ref, "author", None), "display_name", None) or getattr(getattr(ref, "author", None), "name", "") or "")).strip()[:40]
+        mentions = [str(getattr(u, "id", "")) for u in (m.mentions or [])]
         name = re.sub(r"[\x00-\x1f\[\]]", "", str(getattr(m.author, "display_name", None) or getattr(m.author, "name", "") or "")).strip()[:40]
         attachments = [{"url": a.url, "mime": a.content_type or "", "size": a.size,
                         "filename": str(getattr(a, "filename", "") or "attachment")[:255]}
@@ -104,7 +106,9 @@ class TextDM:
         await self.write({"type": "group_message", "self": self.self_id, "channel": cid, "id": mid,
                           "author": account, "owner": self.owners.get(account), "name": name or "someone",
                           "text": text, "at": at,
-                          "mentioned": any(str(getattr(u, "id", "")) == self.self_id for u in (m.mentions or [])),
+                          "mentioned": self.self_id in mentions,
+                          "mentionsOthers": any(u != self.self_id for u in mentions),
+                          "repliedToId": ref_author, "repliedToName": ref_name,
                           "reference": m.reference is not None, "repliedToSelf": ref_author == self.self_id,
                           "referenceId": str(getattr(m.reference, "message_id", "") or "") if m.reference is not None else "",
                           "quoted": (getattr(ref, "content", "") or "")[:2000] if ref is not None else "",

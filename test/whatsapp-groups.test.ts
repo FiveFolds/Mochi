@@ -133,3 +133,21 @@ test('the owner\'s own message in a joined group can have files sent into that g
   assert.equal(last[0], group); assert.ok('image' in (last[1] as object), 'sent as a photo');
   f.joined.delete(group); assert.equal(uploadScope(mine!), undefined, 'gone once she leaves the group');
 });
+
+test('a reply between two other people is labelled as theirs and is not a follow-up to her; a reply to her is to her', async () => {
+  const { outgoingText } = await import('../src/outgoing-text.js');
+  const { postInGroup } = await import('../src/screenshot-tool.js');
+  const f = fixture(); f.joined.add(group);
+  await f.tr.send(group, 'who wants food');
+  await f.say('777@lid', { conversation: 'anyone up?' }, { id: 'A1' });
+  await f.say('15559999999@s.whatsapp.net', { extendedTextMessage: { text: 'yeah you coming?', contextInfo: { stanzaId: 'A1', participant: '777@lid', quotedMessage: { conversation: 'anyone up?' } } } }, { pushName: 'Kai' });
+  await f.say('15559999999@s.whatsapp.net', { extendedTextMessage: { text: 'me', contextInfo: { stanzaId: 'H1', participant: '424242@lid', quotedMessage: { conversation: 'who wants food' } } } }, { pushName: 'Kai' });
+  await f.say('15559999999@s.whatsapp.net', { extendedTextMessage: { text: 'you down?', contextInfo: { mentionedJid: ['777@lid'] } } }, { pushName: 'Kai' });
+  const [, toFriend, toHer, mentionFriend] = f.received;
+  assert.equal(toFriend!.text, '[replying to Tunde (guest)] yeah you coming?');
+  assert.deepEqual([toFriend!.addressed, toFriend!.followUp, toFriend!.replyContext?.author, toFriend!.replyContext?.toHer], [false, undefined, 'Tunde (guest)', false]);
+  assert.equal(toHer!.text, '[replying to you] me'); assert.equal(toHer!.addressed, true);
+  assert.deepEqual([mentionFriend!.addressed, mentionFriend!.followUp], [false, undefined], 'an @mention of someone else is not to her');
+  assert.equal(outgoingText('[replying to Tunde (guest)] lol same'), 'lol same', 'she never sends the label');
+  assert.equal(postInGroup('[replying to show us (guest)] screenshot my desktop'), false, 'a guest name in the label decides nothing');
+});

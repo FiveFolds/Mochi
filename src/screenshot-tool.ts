@@ -4,6 +4,7 @@
 import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 import { groupControl, localDMScope, type FileUpload } from './local-dm-context.js';
+import { stripReplyLabel } from './whatsapp-groups.js';
 import { localDMControl } from './local-device-dm.js';
 import { localModelOutput, pickDevice } from './local-device-output.js';
 import type { LocalDevices } from './local-devices.js';
@@ -43,7 +44,9 @@ export function pickWindow(windows: WindowInfo[], name: string): WindowInfo | un
  * Whether the owner's own message asks for the picture in the group itself ("send it here", "show us", "post it").
  * Decided from the owner's words, never by the model, so a guest asking cannot put the owner's screen in the group.
  */
-export const postInGroup = (text: string) => {
+export const postInGroup = (raw: string) => {
+  // Only the owner's own words: never the reply label, which carries a guest's chosen name.
+  const text = stripReplyLabel(raw);
   // Any negation or wish for privacy keeps it private: "dm it to me, not in the group", "don't post it".
   if (/\b(?:don'?t|do not|not|never|no need|dm|dms|pm|private|privately|inbox|to me|my dm)\b/i.test(text)) return false;
   // "here" only inside a send phrase; "here's the thing" asks for nothing.

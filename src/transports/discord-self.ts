@@ -1,6 +1,6 @@
 import {validateUpload} from '../file-upload.js';
 import {bindGroupControl,bindGroupUpload,bindLocalDM} from '../local-dm-context.js';
-import {DISCORD_GROUP,FOLLOW_UP_MS,discordGroups,namesHer,type GroupStore} from '../whatsapp-groups.js';
+import {DISCORD_GROUP,FOLLOW_UP_MS,discordGroups,namesHer,replyLabel,type GroupStore} from '../whatsapp-groups.js';
 import {redactCredentials} from '../credentials.js';
 import {sttConfig} from '../voice-note.js';
 import {createServer,type Server,type Socket} from 'node:net';
@@ -104,8 +104,10 @@ export class DiscordSelfTransport implements Transport {
   const attachments=Array.isArray(m.attachments)?m.attachments.slice(0,4):[];
   if(!text&&!attachments.length)return;
   const addressed=m.mentioned===true||m.repliedToSelf===true||namesHer(text,config.botName);
+  // A reply to someone else, or an @mention of someone else, is their conversation, not an answer to her.
+  const toOthers=(m.reference===true&&m.repliedToSelf!==true)||m.mentionsOthers===true;
   // Within a few minutes of her last message a plain message may be an answer to her; the turn decides, silence is fine.
-  const followUp=!addressed&&Date.now()-(this.lastSpoke.get(chat)??0)<FOLLOW_UP_MS;
+  const followUp=!addressed&&!toOthers&&Date.now()-(this.lastSpoke.get(chat)??0)<FOLLOW_UP_MS;
   if(!await this.claims.claim(channel,id)||!current())return;
   // Media only when she is asked, and a guest's voice note is never transcribed.
   const media:MediaInput[]=[];let suffix='';
@@ -123,12 +125,14 @@ export class DiscordSelfTransport implements Transport {
   for(const [k,t]of this.accepted)if(t<=Date.now())this.accepted.delete(k);
   if(this.accepted.size>=4096)return;this.accepted.set(chat+':'+id,Date.now()+300000);
   const name=typeof m.name==='string'?m.name.replace(/[\u0000-\u001f\[\]]/g,'').trim().slice(0,40)||'someone':'someone';
+  const refName=typeof m.repliedToName==='string'?m.repliedToName.replace(/[\u0000-\u001f\[\]]/g,'').trim().slice(0,40):'';
+  const repliedTo=m.reference!==true?undefined:m.repliedToSelf===true?'you':snowflake(m.repliedToId)&&this.cfg.owners.has(m.repliedToId)?'the owner':refName?`${refName} (guest)`:'someone else';
   const message:IncomingMessage={transport:'discord',chatId:chat,id,
    // A guest picks their own display name, so it is always marked as a guest: "owner" or a real name there proves nothing.
    sender:owner?'owner':`${name} (guest)`,senderId:owner??`discord-guest:${author}`,
    isGroup:true,addressed,...(followUp?{followUp:true}:{}),authenticatedOwner:Boolean(owner),...(owner?{authenticatedAccountId:author}:{}),
-   text:(text||'[media attachment]')+suffix,media,timestamp:m.at,credentialEligible:false,learningEligible:false,
-   ...(m.reference===true&&snowflake(m.referenceId)&&typeof m.quoted==='string'&&m.quoted?{replyContext:{id:m.referenceId,text:redactCredentials(m.quoted).slice(0,2000)}}:{})};
+   text:(repliedTo?replyLabel(repliedTo):'')+(text||'[media attachment]')+suffix,media,timestamp:m.at,credentialEligible:false,learningEligible:false,
+   ...(m.reference===true&&snowflake(m.referenceId)&&typeof m.quoted==='string'&&m.quoted?{replyContext:{id:m.referenceId,text:redactCredentials(m.quoted).slice(0,2000),...(repliedTo?{author:repliedTo,toHer:m.repliedToSelf===true}:{})}}:{})};
   // The owner's own typed message (not forwarded; a reply only to her) may have files sent into this channel. Upload only.
   if(owner&&text&&m.snapshots===false&&(m.reference===false||m.repliedToSelf===true)&&!/^\s*>/m.test(text)){
    const active=()=>current()&&this.groups.has(chat)&&this.cfg.owners.get(author)===owner&&config.sandbox.allowed.has(owner);

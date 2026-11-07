@@ -17,7 +17,7 @@ export interface IncomingMessage {
   authenticatedAccountId?: string;
   chatId: string;
   id: string;
-  replyContext?: { id: string; text: string; senderId?: string };
+  replyContext?: { id: string; text: string; senderId?: string; /** Group chats: who wrote the quoted message ("you" when it was hers). */ author?: string; toHer?: boolean };
   sender: string;
   senderId?: string;
   /** Set only by authenticated transport, false for forwards/quotes/media. */

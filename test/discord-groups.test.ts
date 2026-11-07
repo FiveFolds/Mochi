@@ -61,6 +61,15 @@ test('Discord groups: an owner /join opens a channel to everyone for chat; only 
     assert.equal(f.received.at(-1)!.followUp, true, 'right after she speaks, a plain message may be for her');
     f.tr.lastSpoke.set(chat, Date.now() - 4 * 60000); await f.say(guest, 'ok later');
     assert.equal(f.received.at(-1)!.followUp, undefined);
+    await f.tr.send(chat, 'who wants food');
+    await f.say(guest, 'yeah you coming?', { reference: true, repliedToId: '666666666666666666', repliedToName: 'Kai', referenceId: '900000000000000001', quoted: 'anyone up?' });
+    assert.deepEqual([f.received.at(-1)!.text, f.received.at(-1)!.addressed, f.received.at(-1)!.followUp], ['[replying to Kai (guest)] yeah you coming?', false, undefined]);
+    await f.say(guest, 'you down?', { mentionsOthers: true });
+    assert.equal(f.received.at(-1)!.followUp, undefined, 'an @mention of someone else is not to her');
+    await f.say(guest, 'me', { reference: true, repliedToSelf: true, repliedToId: self, referenceId: '900000000000000002', quoted: 'who wants food' });
+    assert.deepEqual([f.received.at(-1)!.text, f.received.at(-1)!.addressed], ['[replying to you] me', true]);
+    await f.say(guest, 'he said that', { reference: true, repliedToId: a, repliedToName: 'the owner', referenceId: '900000000000000003', quoted: 'x' });
+    assert.equal(f.received.at(-1)!.replyContext?.author, 'the owner');
     await f.say(guest, '/leave'); assert.ok(f.groups.has(chat), 'a guest cannot make her leave');
     await f.say(a, '/leave');
     assert.equal(f.groups.has(chat), false); assert.deepEqual(f.writes.at(-1), { type: 'groups', self, channels: [] });

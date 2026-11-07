@@ -41,3 +41,9 @@ export function namesHer(text: string, botName: string): boolean {
   const name = botName.split(/\s+/)[0]?.toLowerCase();
   return Boolean(name && new RegExp(`(^|[^\\p{L}])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^\\p{L}]|$)`, 'iu').test(text));
 }
+/**
+ * Who a group message replies to, kept on the message text (and so in history): without it every reply between two
+ * friends read as if it were said to her (Nov 8). "you" is her; anyone else by the label their messages carry.
+ */
+export const replyLabel = (to: string) => `[replying to ${to.replace(/[\u0000-\u001f\[\]]/g, '').slice(0, 60)}] `;
+export const stripReplyLabel = (text: string) => text.replace(/\[replying to [^\]\n]*\]\s*/g, '');

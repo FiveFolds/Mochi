@@ -4,7 +4,7 @@ import {sttConfig} from '../voice-note.js';
 import {whatsappMedia} from '../whatsapp-image.js';
 import {config} from '../config.js';
 import {outgoingText} from '../outgoing-text.js';
-import {FOLLOW_UP_MS,GROUP_JID,namesHer,whatsappGroups,type WhatsAppGroups} from '../whatsapp-groups.js';
+import {FOLLOW_UP_MS,GROUP_JID,namesHer,replyLabel,whatsappGroups,type WhatsAppGroups} from '../whatsapp-groups.js';
 import makeWASocket, {
   DisconnectReason,
   jidNormalizedUser,
@@ -89,6 +89,8 @@ export class WhatsAppTransport implements Transport {
   private lastSpoke = new Map<string, number>();
   /** The chat each owner's private messages last arrived on: where group approvals and private output go. */
   private ownerDM = new Map<string, string>();
+  /** Group members' labels by group and JID (both the LID and phone forms), to say whose message a reply quotes. */
+  private groupNames = new Map<string, string>();
   constructor(
     private cfg: WhatsAppConfig = whatsappConfig(),
     private store: ClaimStore = new StoredWhatsAppClaims(cfg.authDir),
@@ -366,11 +368,13 @@ export class WhatsAppTransport implements Transport {
     const attachment = m.imageMessage ?? m.audioMessage ?? m.videoMessage;
     if ((!text && !attachment) || text.length > 8000) return;
     const self = this.selfIds(socket);
-    const addressed = Boolean(context?.mentionedJid?.some(j => self.has(jidNormalizedUser(j)))
-      || (context?.participant && self.has(jidNormalizedUser(context.participant)))
-      || namesHer(text, config.botName));
+    const quoted = context?.quotedMessage && context.participant ? jidNormalizedUser(context.participant) : undefined;
+    const quotedHer = Boolean(quoted && self.has(quoted));
+    const addressed = Boolean(context?.mentionedJid?.some(j => self.has(jidNormalizedUser(j))) || quotedHer || namesHer(text, config.botName));
+    // A reply to someone else, or an @mention of someone else, is their conversation, not an answer to her.
+    const toOthers = Boolean(quoted && !quotedHer) || Boolean(context?.mentionedJid?.some(j => !self.has(jidNormalizedUser(j))));
     // Within a few minutes of her last message a plain message may be an answer to her; the turn decides, silence is fine.
-    const followUp = !addressed && Date.now() - (this.lastSpoke.get(remote) ?? 0) < FOLLOW_UP_MS;
+    const followUp = !addressed && !toOthers && Date.now() - (this.lastSpoke.get(remote) ?? 0) < FOLLOW_UP_MS;
     if (!(await this.store.claim(remote + ":" + participant + ":" + id)) || !current()) return;
     // Media only when she is asked, and a guest's voice note is never transcribed.
     const media: MediaInput[] = []; let suffix = "";
@@ -389,19 +393,22 @@ export class WhatsAppTransport implements Transport {
     while (this.quotes.size > 256) this.quotes.delete(this.quotes.keys().next().value!);
     while (this.accepted.size > 256) this.accepted.delete(this.accepted.keys().next().value!);
     const display = (msg.pushName ?? "").replace(/[\u0000-\u001f\[\]]/g, "").trim().slice(0, 40) || "someone";
+    const label = owner ? "the owner" : `${display} (guest)`;
+    for (const jid of [jidNormalizedUser(participant), ...(pn ? [pn] : [])]) this.groupNames.set(remote + "|" + jid, label);
+    while (this.groupNames.size > 2048) this.groupNames.delete(this.groupNames.keys().next().value!);
+    const repliedTo = quoted ? (quotedHer ? "you" : this.groupNames.get(remote + "|" + quoted) ?? "someone else") : undefined;
     const incoming: IncomingMessage = {
       transport: "whatsapp", chatId: remote, id,
       // A guest picks their own display name, so it is always marked as a guest: "owner" or a real name there proves nothing.
       sender: owner ? "owner" : `${display} (guest)`,
       senderId: owner ?? `wa-guest:${pn ?? jidNormalizedUser(participant)}`,
       isGroup: true, addressed, ...(followUp ? { followUp: true } : {}), authenticatedOwner: Boolean(owner), timestamp,
-      text: (text || "[" + kind + " attachment]") + suffix, media,
+      text: (repliedTo ? replyLabel(repliedTo) : "") + (text || "[" + kind + " attachment]") + suffix, media,
       credentialEligible: false, learningEligible: false,
-      ...(context?.stanzaId && context.quotedMessage ? { replyContext: { id: context.stanzaId.slice(0, 200), text: redactCredentials(context.quotedMessage.conversation ?? context.quotedMessage.extendedTextMessage?.text ?? "").slice(0, 2000) } } : {}),
+      ...(context?.stanzaId && context.quotedMessage ? { replyContext: { id: context.stanzaId.slice(0, 200), text: redactCredentials(context.quotedMessage.conversation ?? context.quotedMessage.extendedTextMessage?.text ?? "").slice(0, 2000), ...(repliedTo ? { author: repliedTo, toHer: quotedHer } : {}) } } : {}),
     };
     // The owner's own typed message (not forwarded; a quote only of hers) may have files sent into this group. Upload
     // only: computer work and commands stay in the private chat.
-    const quotedHer = Boolean(context?.quotedMessage && context.participant && self.has(jidNormalizedUser(context.participant)));
     if (owner && text && !context?.isForwarded && !context?.forwardingScore && (!context?.quotedMessage || quotedHer)) {
       const generation = this.localGeneration;
       const active = () => current() && this.connected && this.localGeneration === generation && this.groups.has(remote) && this.cfg.owners.get(pn ?? "") === owner && config.sandbox.allowed.has(owner);
