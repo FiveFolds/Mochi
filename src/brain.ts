@@ -142,7 +142,7 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   let searchedHistory=false;
   let deliverFallback:ChatFallbackDelivery|undefined;
   const historyQuestion=Boolean(conversation&&asksAboutHistory(incoming.text));
-  const messaging=conversation?chatTools(incoming,conversation.history,conversation.delivery,history,(text,purpose,finishTurn)=>{sentIntent=true;work.sent(text,purpose);casual.delivered(purpose,finishTurn);if(purpose!=='progress')deliveredAnswer=true;},()=>{searchedHistory=true;work.attempted();},()=>work.canEnd(),config.replyReview.enabled?(text,messages,signal)=>reviewChatReply(text,incoming.text,messages,signal):undefined,deliver=>{deliverFallback=deliver;},config.claimCheck.enabled?checkClaims:undefined):{};
+  const messaging=conversation?chatTools(incoming,conversation.history,conversation.delivery,history,(text,purpose,finishTurn)=>{sentIntent=true;work.sent(text,purpose);casual.delivered(purpose,finishTurn);if(purpose!=='progress')deliveredAnswer=true;},()=>{searchedHistory=true;work.attempted();},()=>work.canEnd(),config.replyReview.enabled?(text,messages,signal)=>reviewChatReply(text,incoming.text,messages,signal):undefined,deliver=>{deliverFallback=deliver;},config.claimCheck.enabled?checkClaims:undefined,quickReply):{};
   const availableWorkers = workerTool(incoming);
   // Whenever this chat can start a worker, chat coordinates and workers execute; chat never runs commands itself.
   const delegating = Object.hasOwn(availableWorkers,'start_worker');
@@ -390,10 +390,11 @@ export function recordMacWork(tools:ToolSet,done:string[],started?:()=>void):Too
 const requestWords=/\b(?:open|close|launch|quit|send|show|check|find|search|look|download|install|run|start|stop|cancel|set|make|fix|build|play|pause|skim|screenshot|remind|schedule|every|watch|tell me when|what(?:'s| is) (?:on|my|the)|how (?:much|many|long)|can you|could you|please|pls|do it|try|continue|again|status|progress|forget|remember|move|delete|rename|copy|upload|convert|summari[sz]e|translate|write|draft|explain|why|how do)\b/i;
 /** Casual messages get casual-sized replies: the general style rule alone did not stop "yo" -> a sentence. */
 export function brevityHint(text:string):string{
- if(isBarePhatic(text))return 'LENGTH: the owner sent a bare greeting, goodbye, laugh or acknowledgment. Reply with exactly one word, the way someone texts back without looking up: no punctuation, no second word, no question, no comment on your day. Match their register, vary the word, and never reuse one from your recent replies.';
+ const register=' Keep the persona\'s ordinary register and vocabulary. If that persona swears casually, do not clean it up: the actual swear belongs in the line. Text it, do not write it: short plain clauses, no quoting their words back, no constructed punchline. One thought per bubble: no trailing second sentence, and never end a line with a comma-tag like \", dumbass\", \", idiot\" or \", bitch\".';
+ if(isBarePhatic(text))return 'LENGTH: the owner sent a bare greeting, goodbye, laugh or acknowledgment. Reply with exactly one word, the way someone texts back without looking up: no punctuation, no second word, no question, no comment on your day. Match their register, vary the word, and never reuse one from your recent replies.'+register;
  const words=text.trim().split(/\s+/).filter(Boolean).length;
- if(words<=3)return 'LENGTH: the owner sent a tiny casual message. Reply with one to three words, the way you would text back; a quick dry jab is welcome if it fits ("hru" -> "sleep deprived", "what" -> "nothing, forget it"). These only show the length and tone: vary the wording. Never a second sentence, no question, no comment on your own day.';
- return `LENGTH: casual message of ${words} words. Reply in about as many words as they sent, one short sentence at most. No extra commentary or follow-up question unless it is the point.`;
+ if(words<=3)return 'LENGTH: the owner sent a tiny casual message. Reply with one to three words, the way you would text back; a quick dry jab is welcome if it fits ("hru" -> "sleep deprived", "what" -> "nothing, forget it"). These only show the length and tone: vary the wording. Never a second sentence, no question, no comment on your own day.'+register;
+ return `LENGTH: casual message of ${words} words. One short sentence, about as long as theirs. No second sentence, no appended reaction, consolation or advice, no follow-up question. Stop when the thought ends.`+register;
 }
 
 /** A short message with no link, attachment, quote or request words: chat, not work. */

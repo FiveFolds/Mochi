@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {outgoingText} from '../src/outgoing-text.js';
+import {outgoingText,firstSentence} from '../src/outgoing-text.js';
 import {chatDelivery} from '../src/chat-delivery.js';
 test('strips Unicode and concatenated bare provider citations without changing content',()=>{
  assert.equal(outgoingText('Heater. citeturn0search2turn0search1'),'Heater.');
@@ -30,6 +30,14 @@ test('shared delivery strips text and voice before pacing, synthesis and recordi
  await delivery.send('citeturn0search2');
  await delivery.voice!('citeturn0search2turn0search1');
  assert.deepEqual(sent,['answer']);assert.deepEqual(spoken,['answer']);assert.deepEqual(recorded,['answer','answer']);
+});
+
+test('casual chat keeps one sentence and drops an appended reaction',()=>{
+  assert.equal(firstSentence('fuck, let it go. barely worth the rage.'),'fuck, let it go.');
+  assert.equal(firstSentence('that shit drains you, go crash already.'),'that shit drains you, go crash already.');
+  assert.equal(firstSentence('what? no way.'),'what?');
+  assert.equal(firstSentence('no. i am not doing that'),'no.');
+  assert.equal(firstSentence('one clean thought'),'one clean thought');
 });
 
 test('supervisor bookkeeping copied from history is never sent', () => {

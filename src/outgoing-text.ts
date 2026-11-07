@@ -27,6 +27,15 @@ export function outgoingText(text: string): string {
   ).join('').trim();
 }
 /**
+ * Casual chat is one human thought: keep the first sentence and drop an appended reaction,
+ * consolation or follow-up such as "fuck, let it go. barely worth the rage."
+ */
+export function firstSentence(text: string): string {
+  const trimmed = text.trim();
+  const match = trimmed.match(/^([\s\S]*?[.!?…]+["'”’)\]]*)(?=\s+["'“(\[]?[A-Za-z0-9])/);
+  return match?.[1]?.trim() || trimmed;
+}
+/**
  * Split a long message for delivery at the last paragraph, line, sentence or word boundary that fits, never inside a
  * fenced code block unless the block alone is too long, and hard-cut only a single run longer than the limit.
  * Only whitespace at the cuts is dropped.
