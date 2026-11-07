@@ -1,6 +1,8 @@
 use_default_settings:
   engines:
-    keep_only: [bing, mojeek]
+    # Measured from this host on Nov 7 2026: brave gave current, relevant results; yahoo works but can be stale;
+    # bing via SearXNG returned unrelated pages; google, mojeek denied; duckduckgo, qwant answered with CAPTCHAs.
+    keep_only: [brave, yahoo, wikipedia]
 server:
   bind_address: "0.0.0.0"
   port: 8080
@@ -10,8 +12,9 @@ search:
   formats: [json]
   autocomplete: ""
 engines:
-  - name: bing
+  - name: brave
     disabled: false
-  - name: mojeek
+  - name: yahoo
     disabled: false
-    inactive: false
+  - name: wikipedia
+    disabled: false

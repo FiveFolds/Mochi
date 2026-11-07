@@ -76,11 +76,11 @@ test('helpers strip the search chunk index and CommonMark escapes only',()=>{
  assert.equal(unescapeMarkdown('a\\.b\\_c\\# d \\n'),'a.b_c# d \\n');
 });
 
-test('provider dispatch: deepseek adds web_read, and workers lose the raw 2 KB sandbox web_fetch only then',()=>{
+test('provider dispatch: every backend has web_read, and workers lose the raw 2 KB sandbox web_fetch then',()=>{
  const before={webSearch:config.webSearch,provider:config.webSearchProvider};
  try{
   config.webSearch=false;assert.deepEqual(webToolNames(),[]);assert.deepEqual(Object.keys(webSearchTools()),[]);
-  config.webSearch=true;config.webSearchProvider='searxng';assert.deepEqual(webToolNames(),['web_search']);assert.deepEqual(Object.keys(webSearchTools()),['web_search']);
+  config.webSearch=true;config.webSearchProvider='searxng';assert.deepEqual(webToolNames(),['web_search','web_read']);assert.deepEqual(Object.keys(webSearchTools()).sort(),['web_read','web_search']);
   config.webSearchProvider='deepseek';assert.deepEqual(webToolNames(),['web_search','web_read']);
   assert.deepEqual(Object.keys(webSearchTools()).sort(),['web_read','web_search']);
   assert.deepEqual(Object.keys(withoutRawFetch({run_command:1,web_fetch:2},webToolNames())),['run_command']);
