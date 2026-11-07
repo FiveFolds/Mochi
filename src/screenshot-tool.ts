@@ -43,7 +43,16 @@ export function pickWindow(windows: WindowInfo[], name: string): WindowInfo | un
  * Whether the owner's own message asks for the picture in the group itself ("send it here", "show us", "post it").
  * Decided from the owner's words, never by the model, so a guest asking cannot put the owner's screen in the group.
  */
-export const postInGroup = (text: string) => /\b(?:here|in (?:the|this|our) (?:group|gc|chat)|to (?:the|this) (?:group|gc)|post (?:it|that|one|a)|drop (?:it|that|one|a)|show (?:us|everyone|them|y'?all|the (?:group|gc))|for (?:us|everyone|y'?all|the (?:group|gc)))\b/i.test(text);
+export const postInGroup = (text: string) => {
+  // Any negation or wish for privacy keeps it private: "dm it to me, not in the group", "don't post it".
+  if (/\b(?:don'?t|do not|not|never|no need|dm|dms|pm|private|privately|inbox|to me|my dm)\b/i.test(text)) return false;
+  // "here" only inside a send phrase; "here's the thing" asks for nothing.
+  return /\b(?:send|post|drop|put|share|show)\b[^.?!\n]{0,30}\bhere\b(?!'|’)/i.test(text)
+    || /\b(?:in|to|into) (?:the|this|our) (?:group|gc|chat)\b/i.test(text)
+    || /\b(?:post|drop) (?:it|that|one|a)\b/i.test(text)
+    || /\bshow (?:us|everyone|them|y'?all|the (?:group|gc))\b/i.test(text)
+    || /\bfor (?:us|everyone|y'?all|the (?:group|gc))\b/i.test(text);
+};
 
 export function screenshotTools(incoming: IncomingMessage, devices: LocalDevices | undefined, authorized: (owner: string) => boolean, signal?: AbortSignal): ToolSet {
   const dm = localDMScope(incoming), group = dm ? undefined : groupControl(incoming), owner = incoming.senderId;
@@ -80,7 +89,9 @@ export function screenshotTools(incoming: IncomingMessage, devices: LocalDevices
         if (!live()) throw new Error('This chat can no longer receive it');
         const sent = await scope.upload!({ data: Buffer.from(image, 'base64'), filename: 'screenshot.png' });
         logger.info({ event: 'screenshot_sent', window: Boolean(window), ms: Date.now() - started }, 'Sent a screenshot of the owner computer');
-        return { sent: true, ...(group ? { sentTo: here ? 'this group' : 'the owner\'s DM (say so; their message did not ask to post it in the group)' } : {}), computer: device.name.replace(/\.local$/, ''), showing: shown, ...(onScreen.length ? { windowsOnScreen: onScreen } : {}), receipt: sent.receipt, seconds: Math.round((Date.now() - started) / 100) / 10 };
+        // From a group, no window titles (mail subjects, chat names, tabs): nothing for her to narrate there.
+        if (group) return { sent: true, sentTo: here ? 'this group' : 'the owner\'s DM (say so; their message did not ask to post it in the group)', computer: device.name.replace(/\.local$/, ''), receipt: sent.receipt, seconds: Math.round((Date.now() - started) / 100) / 10 };
+        return { sent: true, computer: device.name.replace(/\.local$/, ''), showing: shown, ...(onScreen.length ? { windowsOnScreen: onScreen } : {}), receipt: sent.receipt, seconds: Math.round((Date.now() - started) / 100) / 10 };
       },
     }),
   };
