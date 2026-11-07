@@ -1,5 +1,5 @@
 import {validateUpload} from '../file-upload.js';
-import {bindLocalDM} from '../local-dm-context.js';
+import {bindGroupUpload,bindLocalDM} from '../local-dm-context.js';
 import {sttConfig} from '../voice-note.js';
 import {whatsappMedia} from '../whatsapp-image.js';
 import {config} from '../config.js';
@@ -397,6 +397,14 @@ export class WhatsAppTransport implements Transport {
       credentialEligible: false, learningEligible: false,
       ...(context?.stanzaId && context.quotedMessage ? { replyContext: { id: context.stanzaId.slice(0, 200), text: redactCredentials(context.quotedMessage.conversation ?? context.quotedMessage.extendedTextMessage?.text ?? "").slice(0, 2000) } } : {}),
     };
+    // The owner's own typed message (not forwarded; a quote only of hers) may have files sent into this group. Upload
+    // only: computer work and commands stay in the private chat.
+    const quotedHer = Boolean(context?.quotedMessage && context.participant && self.has(jidNormalizedUser(context.participant)));
+    if (owner && text && !context?.isForwarded && !context?.forwardingScore && (!context?.quotedMessage || quotedHer)) {
+      const generation = this.localGeneration;
+      const active = () => current() && this.connected && this.localGeneration === generation && this.groups.has(remote) && this.cfg.owners.get(pn ?? "") === owner && config.sandbox.allowed.has(owner);
+      if (active()) bindGroupUpload(incoming, active, async file => { if (!active()) throw new Error("Group unavailable"); return this.uploadFile(remote, file); });
+    }
     this.onMessage?.(incoming);
   }
   private destination(chat: string) {

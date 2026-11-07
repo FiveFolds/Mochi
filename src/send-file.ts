@@ -2,7 +2,7 @@ import {currentOriginDestination} from './destination-policy.js';
 import {randomBytes} from 'node:crypto';
 import {tool,type ToolSet} from 'ai';
 import {z} from 'zod';
-import {localDMScope,localUploadUntil} from './local-dm-context.js';
+import {localDMScope,localUploadUntil,uploadScope} from './local-dm-context.js';
 import {sandboxes} from './sandbox.js';
 import {transferStore} from './transfer-store.js';
 import {transferPath} from './workspace-bytes.js';
@@ -47,9 +47,9 @@ export async function consumeArtifact(m:IncomingMessage,handle:string,expectedPa
  a.used=true;return file;
 }
 export function sendFileTools(m:IncomingMessage,signal?:AbortSignal):ToolSet{
- const scope=localDMScope(m);if(!scope?.upload)return {};
- const check=()=>{signal?.throwIfAborted();currentOriginDestination(m);if(localDMScope(m)!==scope||m.text!==scope.original||m.id!==scope.id||Date.now()>(localUploadUntil(m)??scope.at+120000))throw new Error('Current owner origin DM expired');};
- return {send_file:tool({description:'Upload one nonsecret regular file from your owner sandbox /work workspace to THIS authenticated immutable origin DM only. No destination argument or host access. Existing media cap or 8 MiB, whichever smaller. Symlinks, nested mounts, secret-like names and recognizable credentials are denied. This current-owner DM delivery does not need generic external-send confirmation. Delivery failures and ambiguous SDK acknowledgements must NOT be retried automatically. For a learned followup use ONLY the current successful execution artifact_handle, never a historical path or substituted file. Handles expire after two minutes and are bound to this exact owner DM turn.',inputSchema:z.object({
+ const scope=uploadScope(m);if(!scope?.upload)return {};
+ const check=()=>{signal?.throwIfAborted();currentOriginDestination(m);if(uploadScope(m)!==scope||m.text!==scope.original||m.id!==scope.id||Date.now()>(localUploadUntil(m)??scope.at+120000))throw new Error('Current owner origin DM expired');};
+ return {send_file:tool({description:'Upload one nonsecret regular file from your owner sandbox /work workspace to THIS authenticated immutable origin chat only (the owner DM, or the group where the owner asked). No destination argument or host access. Existing media cap or 8 MiB, whichever smaller. Symlinks, nested mounts, secret-like names and recognizable credentials are denied. This current-owner DM delivery does not need generic external-send confirmation. Delivery failures and ambiguous SDK acknowledgements must NOT be retried automatically. For a learned followup use ONLY the current successful execution artifact_handle, never a historical path or substituted file. Handles expire after two minutes and are bound to this exact owner DM turn.',inputSchema:z.object({
   // Models fill unused fields with "" or null: treat those as left out rather than failing the call.
   path:z.preprocess(blankAsMissing,z.string().min(1).max(240).optional()).describe('The file in /work to send, e.g. reel_audio.mp3 or /work/out/report.pdf. Use this for files you made.'),
   artifact_handle:z.preprocess(blankAsMissing,z.string().regex(/^[a-f0-9]{48}$/).optional()).describe('Leave this out. Only for a handle a learned follow-up tool just returned in this turn.'),

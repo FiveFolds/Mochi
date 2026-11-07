@@ -9,21 +9,38 @@ export function bindLocalDM(message:IncomingMessage,current:()=>boolean,send:(te
  if(!['telegram','discord','whatsapp'].includes(message.transport)||message.isGroup||!message.senderId||!message.authenticatedOwner||!current()||!config.sandbox.allowed.has(message.senderId))throw new Error('Invalid local DM');
  scopes.set(message,{commandEligible:message.credentialEligible!==false&&!message.replyContext,owner:message.senderId,chat:message.chatId,transport:message.transport,account:message.authenticatedAccountId,current,send,original:message.text,id:message.id,at:message.timestamp,upload});
 }
+/**
+ * The owner's own message in a WhatsApp group they joined her to may upload files to that group, and nothing else: no
+ * computer work, no commands. Minted only by the WhatsApp adapter from the authenticated socket, like the DM scope.
+ */
+const groupUploads=new WeakMap<IncomingMessage,Scope>();
+export function bindGroupUpload(message:IncomingMessage,current:()=>boolean,upload:FileUpload){
+ if(message.transport!=='whatsapp'||!message.isGroup||!message.senderId||message.authenticatedOwner!==true||!current()||!config.sandbox.allowed.has(message.senderId))throw new Error('Invalid group upload');
+ groupUploads.set(message,{commandEligible:false,owner:message.senderId,chat:message.chatId,transport:message.transport,current,send:async()=>{throw new Error('Group upload scope cannot send text');},original:message.text,id:message.id,at:message.timestamp,upload});
+}
+function groupUploadScope(message:IncomingMessage){
+ const s=groupUploads.get(message);
+ return s&&s.current()&&config.sandbox.allowed.has(s.owner)&&message.isGroup&&message.senderId===s.owner&&message.chatId===s.chat&&message.transport===s.transport&&message.authenticatedOwner===true?s:undefined;
+}
+/** Where this message may upload files: the owner's DM scope, or the owner's own message in a joined group. */
+export function uploadScope(message:IncomingMessage){const dm=localDMScope(message);return dm?.upload?dm:groupUploadScope(message);}
 export function localDMScope(message:IncomingMessage){
  const s=scopes.get(message);
  return s&&s.current()&&config.sandbox.allowed.has(s.owner)&&!message.isGroup&&message.senderId===s.owner&&message.chatId===s.chat&&message.transport===s.transport&&message.authenticatedAccountId===s.account&&message.authenticatedOwner===true?s:undefined;
 }
 export function localDMOwner(message:IncomingMessage){return localDMScope(message)?.owner;}
 export function copyLocalDM(source:IncomingMessage,copy:IncomingMessage){
- const s=localDMScope(source);if(s){scopes.set(copy,s);if(!localDMScope(copy))scopes.delete(copy);}return copy;
+ const s=localDMScope(source);if(s){scopes.set(copy,s);if(!localDMScope(copy))scopes.delete(copy);}
+ const g=groupUploadScope(source);if(g){groupUploads.set(copy,g);if(!groupUploadScope(copy))groupUploads.delete(copy);}
+ return copy;
 }
-export function removeLocalDM(message:IncomingMessage){scopes.delete(message);}
+export function removeLocalDM(message:IncomingMessage){scopes.delete(message);groupUploads.delete(message);}
 const uploadDeadlines=new WeakMap<IncomingMessage,number>();
 /**
  * A background worker's own copy of the owner's message may upload files to that same owner DM until the worker's
  * deadline (at most two hours out); the chat turn keeps the two-minute window. The scope itself is unchanged.
  */
-export function extendLocalUpload(message:IncomingMessage,until:number){if(scopes.get(message)?.upload&&Number.isFinite(until))uploadDeadlines.set(message,Math.min(until,Date.now()+2*3600000));}
+export function extendLocalUpload(message:IncomingMessage,until:number){if((scopes.get(message)?.upload||groupUploads.get(message)?.upload)&&Number.isFinite(until))uploadDeadlines.set(message,Math.min(until,Date.now()+2*3600000));}
 export function localUploadUntil(message:IncomingMessage):number|undefined{return uploadDeadlines.get(message);}
 export function consumeLocalCommand(message:IncomingMessage){
  const s=localDMScope(message);
