@@ -10,12 +10,12 @@ export function bindLocalDM(message:IncomingMessage,current:()=>boolean,send:(te
  scopes.set(message,{commandEligible:message.credentialEligible!==false&&!message.replyContext,owner:message.senderId,chat:message.chatId,transport:message.transport,account:message.authenticatedAccountId,current,send,original:message.text,id:message.id,at:message.timestamp,upload});
 }
 /**
- * The owner's own message in a WhatsApp group they joined her to may upload files to that group, and nothing else: no
- * computer work, no commands. Minted only by the WhatsApp adapter from the authenticated socket, like the DM scope.
+ * The owner's own message in a WhatsApp or Discord group they joined her to may upload files to that group, and nothing else: no
+ * computer work, no commands. Minted only by the WhatsApp or Discord adapter from the authenticated session, like the DM scope.
  */
 const groupUploads=new WeakMap<IncomingMessage,Scope>();
 export function bindGroupUpload(message:IncomingMessage,current:()=>boolean,upload:FileUpload){
- if(message.transport!=='whatsapp'||!message.isGroup||!message.senderId||message.authenticatedOwner!==true||!current()||!config.sandbox.allowed.has(message.senderId))throw new Error('Invalid group upload');
+ if((message.transport!=='whatsapp'&&message.transport!=='discord')||!message.isGroup||!message.senderId||message.authenticatedOwner!==true||!current()||!config.sandbox.allowed.has(message.senderId))throw new Error('Invalid group upload');
  groupUploads.set(message,{commandEligible:false,owner:message.senderId,chat:message.chatId,transport:message.transport,current,send:async()=>{throw new Error('Group upload scope cannot send text');},original:message.text,id:message.id,at:message.timestamp,upload});
 }
 function groupUploadScope(message:IncomingMessage){

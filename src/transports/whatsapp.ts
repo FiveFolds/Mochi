@@ -4,7 +4,7 @@ import {sttConfig} from '../voice-note.js';
 import {whatsappMedia} from '../whatsapp-image.js';
 import {config} from '../config.js';
 import {outgoingText} from '../outgoing-text.js';
-import {GROUP_JID,whatsappGroups,type WhatsAppGroups} from '../whatsapp-groups.js';
+import {FOLLOW_UP_MS,GROUP_JID,namesHer,whatsappGroups,type WhatsAppGroups} from '../whatsapp-groups.js';
 import makeWASocket, {
   DisconnectReason,
   jidNormalizedUser,
@@ -65,8 +65,7 @@ export function mediaContent(file: { data: Buffer; filename: string }) {
   if (audio) return { audio: file.data, mimetype: audio };
   return { document: file.data, mimetype: DOC_TYPES[ext] ?? "application/octet-stream", fileName: file.filename };
 }
-/** How long after her last group message a plain message may still be meant for her. */
-export const FOLLOW_UP_MS = 3 * 60000;
+export { FOLLOW_UP_MS };
 export const reconnectDelay = (attempt: number) =>
   Math.min(30000, 1000 * 2 ** Math.min(attempt, 5));
 export class WhatsAppTransport implements Transport {
@@ -363,10 +362,10 @@ export class WhatsAppTransport implements Transport {
     if (!Number.isFinite(timestamp) || Date.now() - timestamp > this.cfg.maxAgeMs || timestamp > Date.now() + 30000) return;
     const attachment = m.imageMessage ?? m.audioMessage ?? m.videoMessage;
     if ((!text && !attachment) || text.length > 8000) return;
-    const self = this.selfIds(socket), name = config.botName.split(/\s+/)[0]?.toLowerCase();
+    const self = this.selfIds(socket);
     const addressed = Boolean(context?.mentionedJid?.some(j => self.has(jidNormalizedUser(j)))
       || (context?.participant && self.has(jidNormalizedUser(context.participant)))
-      || (name && new RegExp(`(^|[^\\p{L}])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^\\p{L}]|$)`, "iu").test(text)));
+      || namesHer(text, config.botName));
     // Within a few minutes of her last message a plain message may be an answer to her; the turn decides, silence is fine.
     const followUp = !addressed && Date.now() - (this.lastSpoke.get(remote) ?? 0) < FOLLOW_UP_MS;
     if (!(await this.store.claim(remote + ":" + participant + ":" + id)) || !current()) return;

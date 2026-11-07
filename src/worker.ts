@@ -1,3 +1,4 @@
+import { ownedGroup } from './whatsapp-groups.js';
 import { randomUUID } from 'node:crypto';
 import {webSearchTools,webToolNames} from './web-tools.js';
 import {sandboxes} from './sandbox.js';
@@ -327,8 +328,8 @@ export function stopWorkers(): void { jobs?.stop(); }
 
 const MAX_FOLLOWUP_DEPTH = 3, MAX_PENDING_FOLLOWUPS = 5;
 /** Owner-chat check-backs: after a delay a new worker runs a self-contained task and reports here. */
-/** The scheduler delivers only to private owner chats, so a WhatsApp group (and a worker started there) cannot book anything. */
-const groupChat = (incoming: IncomingMessage) => incoming.transport === 'whatsapp' && incoming.isGroup;
+/** The scheduler delivers only to private owner chats, so a WhatsApp or Discord group (and a worker started there) cannot book anything. */
+const groupChat = (incoming: IncomingMessage) => ownedGroup(incoming);
 export function followupTool(incoming: IncomingMessage, depth: number): ToolSet {
   if (groupChat(incoming) || !['telegram', 'discord', 'whatsapp'].includes(incoming.transport) || isDiscordVoiceDM(incoming) || internalVoiceOwner(incoming) || !canWork(incoming)) return {};
   return { schedule_followup: tool({

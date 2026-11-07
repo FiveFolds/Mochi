@@ -1,3 +1,4 @@
+import { ownedGroup } from './whatsapp-groups.js';
 import {localDMOwner,removeLocalDM} from './local-dm-context.js';
 import {traceTurn,contentHash} from './turn-trace.js';
 import {copyDiscordDM} from './discord-dm-context.js';
@@ -11,10 +12,10 @@ type Batch = { last: IncomingMessage; revision: number; due: number; busy: boole
 export const HOLD_MS = 45000;
 
 /**
- * Turns are serialised per chat; in a WhatsApp group per sender too, so a guest's message never supersedes (cancels)
+ * Turns are serialised per chat; in a WhatsApp or Discord group per sender too, so a guest's message never supersedes (cancels)
  * the owner's turn, or merges into it and runs with the guest's permissions.
  */
-export const batchKey = (message: IncomingMessage) => message.transport === 'whatsapp' && message.isGroup ? `${chatKey(message)}#${message.senderId}` : chatKey(message);
+export const batchKey = (message: IncomingMessage) => ownedGroup(message) ? `${chatKey(message)}#${message.senderId}` : chatKey(message);
 /** Serialize each chat, and discard a generated answer if a newer message arrived. */
 export class ReplyBatches {
   private batches = new Map<string, Batch>();

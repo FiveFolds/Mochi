@@ -1,15 +1,16 @@
+import { ownedGroup } from './whatsapp-groups.js';
 import { logger } from './logger.js';
 import type { IncomingMessage } from './types.js';
 
 /**
- * WhatsApp group messages skip the owner's DM commands and confirmations. One that does not address her (and is not a
+ * WhatsApp and Discord group messages skip the owner's DM commands and confirmations. One that does not address her (and is not a
  * follow-up right after her message) is kept as context and costs no model call; one that does becomes a turn, with guests held to a bounded number of turns per
- * group an hour. Returns false for anything that is not a WhatsApp group message.
+ * group an hour. Returns false for anything that is not such a group message.
  */
 export function groupRouter(turn: (m: IncomingMessage) => void, record: (m: IncomingMessage) => unknown, guestTurnsPerHour = 60, now = () => Date.now()) {
   const guestTurns = new Map<string, number[]>();
   return (message: IncomingMessage): boolean => {
-    if (message.transport !== 'whatsapp' || !message.isGroup) return false;
+    if (!ownedGroup(message)) return false;
     let allowed = message.addressed === true || message.followUp === true;
     if (allowed && message.authenticatedOwner !== true) {
       const at = now(), recent = (guestTurns.get(message.chatId) ?? []).filter(t => at - t < 3600000);

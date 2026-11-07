@@ -6,6 +6,14 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from text_dm import TextDM
 
+class Group:
+    def __init__(self, cid=777777777777777777):
+        self.id=cid
+        self.send=AsyncMock()
+        self.partial=SimpleNamespace(add_reaction=AsyncMock())
+    def get_partial_message(self, mid):
+        return self.partial
+
 class DM:
     def __init__(self, account=11, cid=44):
         self.recipient=SimpleNamespace(id=account)
@@ -17,7 +25,7 @@ class DM:
 
 class TextTests(unittest.IsolatedAsyncioTestCase):
     def make(self):
-        d=SimpleNamespace(DMChannel=DM,AllowedMentions=SimpleNamespace(none=lambda:'none'))
+        d=SimpleNamespace(DMChannel=DM,GroupChannel=Group,AllowedMentions=SimpleNamespace(none=lambda:'none'))
         adapter=TextDM(SimpleNamespace(user=SimpleNamespace(id=33)),d,{'11':'91','22':'92'},'33')
         adapter.enabled=True;adapter.writer=object();adapter.write=AsyncMock()
         return adapter
@@ -120,3 +128,34 @@ class TextTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(channel.send.await_count,1)
 
 if __name__=='__main__':unittest.main()
+
+class GroupTests(unittest.IsolatedAsyncioTestCase):
+    make, msg = TextTests.make, TextTests.msg
+    def gmsg(self, author=11, content='nino hi', channel=None, **kw):
+        m=self.msg(channel or Group(),author=SimpleNamespace(id=author,bot=False,display_name='Ann'),content=content,mentions=[])
+        if kw.pop('bot_author',False):m.author.bot=True
+        for k,v in kw.items():setattr(m,k,v)
+        return m
+    async def test_only_joined_groups_and_an_owner_join_are_forwarded(self):
+        a=self.make()
+        await a.message(self.gmsg(22,'hello'))
+        await a.message(self.gmsg(99,'/join'))
+        self.assertEqual(a.write.await_count,0,'not joined: a guest message and a guest /join are dropped')
+        await a.message(self.gmsg(11,'/join',id=56))
+        self.assertEqual(a.write.call_args.args[0]['type'],'group_message');self.assertEqual(a.write.call_args.args[0]['owner'],'91')
+        a.groups={'777777777777777777'}
+        await a.message(self.gmsg(99,'nino hi',id=57))
+        row=a.write.call_args.args[0]
+        self.assertEqual((row['author'],row['owner'],row['name'],row['attachments']),('99',None,'Ann',[]))
+        for m in [self.gmsg(99,id=58,bot_author=True),self.gmsg(99,id=59,webhook_id=1),self.gmsg(99,id=60,is_system=lambda:True),self.gmsg(33,id=61)]:
+            await a.message(m)
+        self.assertEqual(a.write.await_count,2,'bots, webhooks, system messages and her own echo are dropped')
+    async def test_sends_only_to_joined_group_channels_without_pings(self):
+        a=self.make();g=Group();a.groups={'777777777777777777'}
+        await a.message(self.gmsg(99,'nino',g))
+        m={'request':'f'*32,'type':'send','group':True,'channel':'777777777777777777','self':'33','text':'hey','replyTo':'55'}
+        await a.command(m)
+        g.send.assert_awaited_once();self.assertEqual(g.send.call_args.kwargs['allowed_mentions'],'none')
+        a.groups=set()
+        with self.assertRaises(ValueError):await a.command({**m,'request':'1'*32})
+        with self.assertRaises(ValueError):await a.command({**m,'request':'2'*32,'group':False})

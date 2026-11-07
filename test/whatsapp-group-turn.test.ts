@@ -23,7 +23,7 @@ test('a guest in a group gets only send, react and end turn, and every group tur
       await think([], { transport: 'whatsapp', chatId: group, id: 'g' + text.length, sender: 'Tunde (guest)', senderId: 'wa-guest:15550000000@s.whatsapp.net', text, isGroup: true, addressed: true, authenticatedOwner: false, timestamp: Date.now(), credentialEligible: false, learningEligible: false }, undefined, undefined, { history: { add: async () => {}, sessionFor: async () => '' } as unknown as HistoryStore, delivery });
       const tools = (bodies[0]!.tools ?? []).map(t => t.function.name).sort();
       assert.deepEqual(tools, ['end_turn', 'react', 'send_message'], text);
-      assert.match(bodies[0]!.messages[0]!.content, /WHATSAPP GROUP\. the owner added you to this group/);
+      assert.match(bodies[0]!.messages[0]!.content, /GROUP CHAT\. The owner added you to this group chat/);
     }
   } finally { globalThis.fetch = original; if (key === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = key; whatsappGroups().disable(group); await reminders.close(); sandboxes.stop(); }
 });

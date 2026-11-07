@@ -1,0 +1,68 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { config } from '../src/config.js';
+import { discordConfig } from '../src/discord-config.js';
+import { DiscordSelfTransport } from '../src/transports/discord-self.js';
+import { discordGroups } from '../src/whatsapp-groups.js';
+import { localDMOwner, uploadScope } from '../src/local-dm-context.js';
+import { contextOwner } from '../src/owner-context.js';
+import { canWork } from '../src/work-tools.js';
+import type { IncomingMessage } from '../src/types.js';
+
+const a = '111111111111111111', self = '333333333333333333', owner = '91', guest = '555555555555555555', channel = '777777777777777777', chat = 'channel:' + channel;
+const env = { DISCORD_ENABLED: 'false', DISCORD_SELF_DM_ENABLED: 'true', DISCORD_VOICE_ENABLED: 'true', DISCORD_ALLOWED_USERS: a, DISCORD_OWNER_IDS: JSON.stringify({ [a]: owner }), DISCORD_VOICE_OWNER_IDS: JSON.stringify({ [a]: owner }), SANDBOX_ALLOWED_USERS: owner };
+
+function fixture() {
+  const dir = mkdtempSync(join(tmpdir(), 'discord-groups-'));
+  process.env.DISCORD_VOICE_SELF_ID = self;
+  const groups = discordGroups(), received: IncomingMessage[] = [], commands: [string, string, Record<string, unknown>][] = [], writes: any[] = [];
+  let n = 0;
+  const tr: any = new DiscordSelfTransport(discordConfig(env), async () => Buffer.from('img'), { claim: async () => true }, groups);
+  tr.stopped = false; tr.authenticated = true; tr.callback = (m: IncomingMessage) => received.push(m);
+  tr.write = (m: unknown) => writes.push(m);
+  tr.command = async (c: string, type: string, data: Record<string, unknown>) => { commands.push([c, type, data]); };
+  const say = (author: string, text: string, extra: Record<string, unknown> = {}) => tr.receiveGroup({ self, channel, id: String(800000000000000000n + BigInt(++n)), author, owner: author === a ? owner : null, name: author === a ? 'the owner' : 'Ann', text, at: Date.now(), mentioned: false, reference: false, repliedToSelf: false, snapshots: false, embeds: false, attachments: [], ...extra });
+  return { tr, groups, received, commands, writes, say, done: () => { groups.disable(chat); rmSync(dir, { recursive: true, force: true }); } };
+}
+
+test('Discord groups: an owner /join opens a channel to everyone for chat; only the owner gets work and file sends', async () => {
+  config.sandbox.allowed.add(owner); const f = fixture();
+  try {
+    await f.say(guest, 'nino hi'); await f.say(guest, '/join');
+    assert.equal(f.received.length, 0, 'nothing from a channel that was never joined, and a guest cannot join her');
+    await f.say(a, '/join');
+    assert.ok(f.groups.has(chat)); assert.deepEqual(f.writes.at(-1), { type: 'groups', self, channels: [channel] }, 'the sidecar learns the joined channel');
+    assert.deepEqual(f.commands.at(-1)!.slice(0, 2), [chat, 'send']);
+    await f.say(guest, 'nino what do you think');
+    await f.say(guest, 'random chatter');
+    await f.say(a, 'nino send the screenshot here');
+    await f.say(a, 'nino send this', { snapshots: true });
+    await f.say(guest, 'yo', { mentioned: true });
+    const [g, chatter, mine, forwarded, mention] = f.received;
+    assert.deepEqual([g!.sender, g!.senderId, g!.addressed, g!.isGroup], ['Ann (guest)', 'discord-guest:' + guest, true, true]);
+    assert.equal(chatter!.addressed, false); assert.equal(mention!.addressed, true);
+    assert.deepEqual([mine!.sender, mine!.senderId, mine!.authenticatedOwner], ['owner', owner, true]);
+    assert.equal(canWork(mine!, () => true), true, 'the owner can hand her work from the group');
+    for (const m of [g!, chatter!, mention!]) assert.equal(canWork(m, () => true), false, 'a guest only chats');
+    assert.ok(uploadScope(mine!)?.upload, 'files for the owner go into the group');
+    for (const m of [g!, forwarded!]) assert.equal(uploadScope(m), undefined, m.text);
+    for (const m of [g!, mine!]) { assert.equal(localDMOwner(m), undefined, 'no DM or computer scope from a group'); assert.equal(contextOwner(m), undefined); }
+    for (const m of f.received) { assert.equal(m.credentialEligible, false); assert.equal(m.learningEligible, false); }
+    await uploadScope(mine!)!.upload!({ data: Buffer.from('%PDF-1.7'), filename: 'report.pdf' });
+    assert.deepEqual(f.commands.slice(-3).map(c => [c[0], c[1]]), [[chat, 'file_begin'], [chat, 'file_chunk'], [chat, 'file_finish']]);
+    await f.tr.send(chat, 'day-old rice, trust me');
+    await f.say(guest, 'fr? mine is mushy');
+    assert.equal(f.received.at(-1)!.followUp, true, 'right after she speaks, a plain message may be for her');
+    f.tr.lastSpoke.set(chat, Date.now() - 4 * 60000); await f.say(guest, 'ok later');
+    assert.equal(f.received.at(-1)!.followUp, undefined);
+    await f.say(guest, '/leave'); assert.ok(f.groups.has(chat), 'a guest cannot make her leave');
+    await f.say(a, '/leave');
+    assert.equal(f.groups.has(chat), false); assert.deepEqual(f.writes.at(-1), { type: 'groups', self, channels: [] });
+    assert.equal(uploadScope(mine!), undefined, 'file sends end when she leaves');
+    assert.throws(() => f.tr.preflight(chat, 'send'), /not joined/);
+    const before = f.received.length; await f.say(guest, 'nino?'); assert.equal(f.received.length, before);
+  } finally { config.sandbox.allowed.delete(owner); f.done(); }
+});

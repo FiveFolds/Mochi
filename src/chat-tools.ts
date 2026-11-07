@@ -1,8 +1,9 @@
+import {ownedGroup} from './whatsapp-groups.js';
 import { measureSend } from './latency.js';
 import {outgoingText,firstSentence} from './outgoing-text.js';
 import {textLike} from './texting.js';
-/** A guest in a WhatsApp group gets what a person texts in a group: the first paragraph, never a tutorial (Nov 7: a two-paragraph fried rice recipe). */
-const guestReply=(incoming:IncomingMessage,text:string)=>incoming.transport==='whatsapp'&&incoming.isGroup&&incoming.authenticatedOwner!==true?text.split(/\n\s*\n/)[0]!.trim():text;
+/** A guest in a WhatsApp or Discord group gets what a person texts in a group: the first paragraph, never a tutorial (Nov 7: a two-paragraph fried rice recipe). */
+const guestReply=(incoming:IncomingMessage,text:string)=>ownedGroup(incoming)&&incoming.authenticatedOwner!==true?text.split(/\n\s*\n/)[0]!.trim():text;
 import {tool, type ModelMessage} from 'ai';
 export type ReplyReviewer=(text:string,messages:ModelMessage[],signal?:AbortSignal)=>Promise<string>;
 import type {ClaimVerifier} from './claim-check.js';
