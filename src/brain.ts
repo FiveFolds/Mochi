@@ -316,7 +316,7 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
     maxRetries: generationRetries(part,useFast?0:2),
   }, contextLimitFor(part,config.chatContextTokens), {scope:summaryScope('chat',key,owner,sessionScope),model:()=>modelFor('summary')});
   promptBuilt(promptStart);
-  const result=await generateText<ToolSet>(options).catch(error=>{
+  let result=await generateText<ToolSet>(options).catch(error=>{
     if(!toolStarted&&!options.abortSignal.aborted&&unsupportedVision(error)&&messages.some(message=>message.role==='user'&&Array.isArray(message.content)&&message.content.some(part=>(part.type==='image'||part.type==='file'&&part.mediaType.startsWith('image/')))))return generateText<ToolSet>({...options,messages:withoutImages(options.messages),maxRetries:0});
     throw error;
   }).finally(async () => {
@@ -327,6 +327,16 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
       catch(error){logger.warn({event:'mac_work_note_failed',err:errorType(error)},'Could not note computer work from a superseded turn');}
     }
   });
+  // Reasoning can spend the whole output budget before any tool call or text (Nov 6: 2048 tokens, 40 s, nothing sent and no
+  // notice). With nothing done yet, try once more without reasoning; if that is also empty, fail loudly so the owner hears.
+  const silentCutOff=()=>Boolean(conversation)&&result.steps.at(-1)?.finishReason==='length'&&!result.steps.some(step=>step.toolCalls.some(call=>deliveryTools.includes(call.toolName)));
+  if(silentCutOff()){
+    const actedAlready=result.steps.some(step=>step.toolCalls.length);
+    logger.warn({event:'reply_output_limit',retry:!actedAlready,outputTokens:result.usage.outputTokens},'Reply hit the output limit before saying anything');
+    if(!actedAlready&&conversation!.delivery.current())result=await generateText<ToolSet>({...options,providerOptions:{...options.providerOptions,openai:{...options.providerOptions?.openai,reasoningEffort:'none'}}});
+    const said=result.steps.some(step=>step.toolCalls.some(call=>deliveryTools.includes(call.toolName)))||Boolean(result.steps.at(-1)?.text.trim());
+    if(!said)throw new Error('Reply ran out of output before saying anything');
+  }
   const finalStepText=result.steps.at(-1)?.text.trim()??'';
   if(ignoresForcedToolChoice&&conversation&&!deliveredAnswer&&finalStepText&&unsentFinalText(result.steps)){
     // After an earlier note the bubble budget may be spent; that must not turn a delivered turn into a failure.
