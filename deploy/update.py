@@ -93,7 +93,7 @@ def protected(container):
             "running":container["State"]["Running"],"started":container["State"]["StartedAt"]}
 
 def inventory(d, core_id):
-    # All other containers, not just Mongo or this project's owner boxes.
+    # All other containers, not just this project's owner boxes.
     return {c["Id"]:protected(c) for c in d.containers() if c["Id"]!=core_id}
 
 def healthy(d, ident, timeout=TIMEOUT):
@@ -152,7 +152,7 @@ def rollback(d, state):
         raise UpdateError("Previous core restored but readiness failed; operator intervention required")
 
 def args(argv):
-    p=argparse.ArgumentParser(description="Update only the standard Compose core; never Mongo or owner boxes.")
+    p=argparse.ArgumentParser(description="Update only the standard Compose core; never owner boxes.")
     p.add_argument("target",nargs="?",default="latest")
     p.add_argument("--force",action="store_true",help="Retry a previously failed digest")
     p.add_argument("--auto",action="store_true",help="Requires the operator-created auto-enabled file")
@@ -166,7 +166,7 @@ def args(argv):
 
 def update(d, root, a):
     root=Path(root).resolve()
-    configfiles=[root/".env",root/".env.advanced",root/"compose.yaml",root/"compose.sqlite.yaml"]
+    configfiles=[root/".env",root/".env.advanced",root/"compose.yaml"]
     if (root/"compose.whatsapp.yaml").exists():configfiles.append(root/"compose.whatsapp.yaml")
     before={str(p):optional_fingerprint(p) for p in configfiles}
     state_dir=root/".update-state"
@@ -209,7 +209,7 @@ def update(d, root, a):
         if any(k.startswith("kat.beta.") for k in labels):
             raise UpdateError("Beta overlays are unsupported; use the protected overlay deployment procedure")
         cfgpaths=labels.get("com.docker.compose.project.config_files","").split(",")
-        allowed={str(root/"compose.yaml"),str(root/"compose.whatsapp.yaml"),str(root/"compose.sqlite.yaml")}
+        allowed={str(root/"compose.yaml"),str(root/"compose.whatsapp.yaml")}
         if str(root/"compose.yaml") not in cfgpaths or any(p not in allowed for p in cfgpaths) or len(set(cfgpaths))!=len(cfgpaths):
             raise UpdateError("Unsupported Compose override set; configuration review required")
         if old["HostConfig"].get("NetworkMode") in ("host","none") or any(v.get("IPAMConfig") for v in old["NetworkSettings"]["Networks"].values()):
@@ -218,9 +218,10 @@ def update(d, root, a):
         contract=oi["Config"].get("Labels",{}).get(COMPAT)
         if contract!="1":
             raise UpdateError("Previous image lacks the supported storage contract; rebuild/install this version manually once")
+        # Releases before SQLite-only default to MongoDB; this version has no MongoDB backend, so such a core is never updated in place.
         storage=dict(value.split("=",1) for value in old["Config"]["Env"]).get("STORAGE","mongo")
-        if storage not in ("mongo","sqlite"):raise UpdateError("Unsupported storage backend")
-        if storage=="sqlite" and "sqlite" not in oi["Config"].get("Labels",{}).get("io.kamakura.backends","").split(","):raise UpdateError("Current image does not declare SQLite compatibility")
+        if storage!="sqlite":raise UpdateError("This core uses "+storage+" storage; MongoDB support was removed, so move its data to SQLite manually first")
+        if "sqlite" not in oi["Config"].get("Labels",{}).get("io.kamakura.backends","").split(","):raise UpdateError("Current image does not declare SQLite compatibility")
         if not healthy(d,old["Id"],10):raise UpdateError("Current core is not healthy")
         if shutil.disk_usage(root).free<MIN_FREE or shutil.disk_usage("/var/lib/docker").free<MIN_FREE:
             raise UpdateError("Insufficient disk headroom; nothing stopped or pruned")
@@ -236,7 +237,7 @@ def update(d, root, a):
         targetlabels=target["Config"].get("Labels",{})
         if targetlabels.get(COMPAT)!=contract or targetlabels.get(HEALTH)!="1":
             raise UpdateError("Missing or incompatible storage/readiness contract; migration refused")
-        if storage=="sqlite" and "sqlite" not in targetlabels.get("io.kamakura.backends","").split(","):raise UpdateError("Target image does not declare SQLite compatibility")
+        if "sqlite" not in targetlabels.get("io.kamakura.backends","").split(","):raise UpdateError("Target image does not declare SQLite compatibility")
         rev=targetlabels.get("org.opencontainers.image.revision","")
         if not re.fullmatch(r"[0-9a-f]{40}",rev) or (tag!="latest" and not rev.startswith(tag)) or (revision and revision!=rev):
             raise UpdateError("Published image revision does not match requested commit")
@@ -277,7 +278,7 @@ def update(d, root, a):
                 prior=json.loads(previous.read_text())
                 save(history/(prior["old"]["Id"]+".json"),prior)
             save(previous,state);state["committed"]=True;save(journal,state);journal.unlink();bad.unlink(missing_ok=True)
-            print("Core updated to "+rev+" ("+digest+"); previous immutable core retained. Mongo and owner boxes untouched.")
+            print("Core updated to "+rev+" ("+digest+"); previous immutable core retained. Owner boxes untouched.")
         except Exception:
             save(bad,digest)
             rollback(d,state);journal.unlink(missing_ok=True)

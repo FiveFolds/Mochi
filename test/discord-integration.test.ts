@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
 import {ChannelType} from 'discord.js';
-import {DiscordTransport,MongoDiscordClaims} from '../src/transports/discord.js';
+import {DiscordTransport,StoredDiscordClaims} from '../src/transports/discord.js';
 import {discordConfig,snowflake} from '../src/discord-config.js';
 import {registerDiscord} from '../src/transport-registration.js';
 import {config} from '../src/config.js';
@@ -109,8 +109,8 @@ test('actual brain Responses SDK sends image data, strips on explicit unsupporte
 
 test('durable claims suppress restart replay and fail closed without dispatch',async()=>{
  const f=await fixture();try{
- f.tr.claims=new MongoDiscordClaims();await f.accept('523456789012345678');await f.close();await f.tr.start((m:IncomingMessage)=>f.received.push(m));await f.accept('523456789012345678');assert.equal(f.received.length,1);
- f.tr.claims={claim:async()=>{throw new Error('fixture Mongo unavailable');}};
- await assert.rejects(f.accept('523456789012345679'),/Mongo unavailable/);assert.equal(f.received.length,1);
+ f.tr.claims=new StoredDiscordClaims();await f.accept('523456789012345678');await f.close();await f.tr.start((m:IncomingMessage)=>f.received.push(m));await f.accept('523456789012345678');assert.equal(f.received.length,1);
+ f.tr.claims={claim:async()=>{throw new Error('fixture storage unavailable');}};
+ await assert.rejects(f.accept('523456789012345679'),/storage unavailable/);assert.equal(f.received.length,1);
  }finally{await f.close();}
 });

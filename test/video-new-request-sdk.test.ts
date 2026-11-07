@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import {think,reminders} from '../src/brain.js';
 import {config} from '../src/config.js';
 import {sandboxes} from '../src/sandbox.js';
-import {closeMongo} from '../src/mongo.js';
 import type {HistoryStore} from '../src/history.js';
 test('SDK sees current short URL as first forced tool after quiet history, sends only after inspection',async()=>{
  const original=globalThis.fetch,inspect=sandboxes.inspectVideo;
@@ -34,6 +33,6 @@ test('SDK sees current short URL as first forced tool after quiet history, sends
   assert.deepEqual(events,['inspect','the publisher calls it Original publisher title']);
  }finally{
   globalThis.fetch=original;sandboxes.inspectVideo=inspect;config.sandbox.allowed.delete(owner);config.telegramAllowed.delete(owner);if(enabled===undefined)delete process.env.VIDEO_LINK_ENABLED;else process.env.VIDEO_LINK_ENABLED=enabled;
-  await reminders.close();sandboxes.stop();await closeMongo();
+  await reminders.close();sandboxes.stop();
  }
 });

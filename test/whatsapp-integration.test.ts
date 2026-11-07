@@ -74,7 +74,7 @@ test('body quote references, cross-chat keys and cross-channel search results ne
  assert.equal(attempts(),0);assert.equal(f.sent.length,0);
  }finally{await f.close();}
 });
-test('history-discovered opaque ID can react only while accepted key retained, never merely from Mongo',async()=>{
+test('history-discovered opaque ID can react only while accepted key retained, never merely from stored history',async()=>{
  config.sandbox.allowed.add(owner);const f=await fixture();try{
  const historical=await f.accept('OLD-OPAQUE');const incoming=await f.accept('NEW-OPAQUE');
  const success=makeTools(f,incoming,[]);await success.tools.search_history.execute!({query:'',limit:8,role:'user',exact:false},options);

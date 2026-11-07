@@ -13,36 +13,27 @@ import makeWASocket, {
   type WAMessageKey,
 } from "baileys";
 import { pino } from "pino";
-import { collection, hash } from "../mongo.js";
+import { hash } from "../keys.js";
 import { redactCredentials } from "../credentials.js";
 import { privateAuth } from "../whatsapp-auth.js";
 import { whatsappConfig, type WhatsAppConfig } from "../whatsapp-config.js";
 import type { IncomingMessage, Transport, MediaInput } from "../types.js";
-import { atomic, insert, remove, rows, storageBackend } from "../sqlite.js";
+import { atomic, insert, remove, rows } from "../sqlite.js";
 import { logger } from "../logger.js";
 export interface ClaimStore {
   claim(id: string): Promise<boolean>;
 }
-export class MongoWhatsAppClaims implements ClaimStore {
+export class StoredWhatsAppClaims implements ClaimStore {
   constructor(private session: string) {}
   async claim(id: string) {
-    // SQLite installs: the strict schema has no WhatsApp table, so claims share the claims table
+    // The strict schema has no WhatsApp table, so claims share the claims table
     // under their own namespace (Discord prunes only its own namespace). Kept 30 days: long enough
     // to suppress restart echoes and duplicate PN/LID deliveries.
-    if (storageBackend() === "sqlite") return atomic(() => {
+    return atomic(() => {
       const ns = hash("whatsapp-claims:" + this.session), now = Date.now(), key = hash(this.session + ":" + id);
       for (const old of rows<{ _id: string; at: number }>("discord_claims", ns)) if (old.at + 30 * 86400000 <= now) remove("discord_claims", old._id);
       return insert("discord_claims", key, ns, { _id: key, at: now });
     });
-    try {
-      await (
-        await collection<{ _id: string; at: Date }>("whatsapp_claims")
-      ).insertOne({ _id: hash(this.session + ":" + id), at: new Date() });
-      return true;
-    } catch (e) {
-      if ((e as { code?: number }).code === 11000) return false;
-      throw e;
-    }
   }
 }
 /**
@@ -81,7 +72,7 @@ export class WhatsAppTransport implements Transport {
   private onMessage?: (m: IncomingMessage) => void;
   constructor(
     private cfg: WhatsAppConfig = whatsappConfig(),
-    private store: ClaimStore = new MongoWhatsAppClaims(cfg.authDir),
+    private store: ClaimStore = new StoredWhatsAppClaims(cfg.authDir),
     private factory: typeof makeWASocket = makeWASocket,
     private operatorEvent: (
       event: "auth-persistence-failed" | "receive-failed" | "queue-overflow" | "session-stopped",

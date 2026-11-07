@@ -7,16 +7,14 @@ import { HistoryStore } from '../src/history.js';
 import { type TurnTiming } from '../src/latency.js';
 import { ReplyBatches } from '../src/batching.js';
 import { logger } from '../src/logger.js';
-import { mongo } from '../src/mongo.js';
 
-test('isolated actual think path measures prompt, model, Mongo-backed tool and delivery without leaking content',async()=>{
+test('isolated actual think path measures prompt, model, storage-backed tool and delivery without leaking content',async()=>{
  const originalFetch=globalThis.fetch,originalInfo=logger.info,key=process.env.OPENAI_API_KEY,metrics=config.latencyMetrics,fast=config.fastModel;
  config.latencyMetrics=true;config.fastModel='';process.env.OPENAI_API_KEY='fixture-only';
  const incoming={transport:'telegram' as const,chatId:'latency-fixture-owner',senderId:'latency-fixture-owner',sender:'owner',id:'1',text:'list my reminders',timestamp:0,isGroup:false};
  const history=new HistoryStore(config.dataDir,10);
  let calls=0,timing:TurnTiming|undefined;const sent:string[]=[];
  try{
- if(process.env.STORAGE!=='sqlite')assert.match((await mongo()).databaseName,/^kamakura_test_/);
  await history.add('telegram:'+incoming.chatId,{role:'user',id:'1',senderId:incoming.senderId,text:incoming.text,at:1});
  globalThis.fetch=async(_url,init)=>{
    const body=JSON.parse(String(init?.body));
@@ -50,6 +48,6 @@ test('isolated actual think path measures prompt, model, Mongo-backed tool and d
  assert.ok(timing!.toolMs.every(ms=>ms>=0));assert.ok(timing!.sendMs[0]!>=4);
  assert.ok(timing!.batchingWaitMs>=10);assert.ok(timing!.totalMs>=timing!.promptBuildMs+timing!.batchingWaitMs);
  assert.ok(!/latency-fixture-owner|no pending reminders|list my reminders|fixture-only/.test(JSON.stringify(timing)));
- if(process.env.LATENCY_THINK_REPORT)writeFileSync(process.env.LATENCY_THINK_REPORT,JSON.stringify({kind:'local synthetic provider through actual ReplyBatches(15ms test quiet-window), think, SDK, isolated Mongo and delivery; not real-provider speed evidence',timing},null,2));
+ if(process.env.LATENCY_THINK_REPORT)writeFileSync(process.env.LATENCY_THINK_REPORT,JSON.stringify({kind:'local synthetic provider through actual ReplyBatches(15ms test quiet-window), think, SDK, isolated SQLite and delivery; not real-provider speed evidence',timing},null,2));
  }finally{logger.info=originalInfo;globalThis.fetch=originalFetch;config.latencyMetrics=metrics;config.fastModel=fast;if(key===undefined)delete process.env.OPENAI_API_KEY;else process.env.OPENAI_API_KEY=key;await reminders.close();}
 });

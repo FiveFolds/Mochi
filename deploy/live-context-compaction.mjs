@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {openai} from '@ai-sdk/openai';
 import {budgetOptions,summaryScope,loadSummary,isInternalSummary,markContextSource} from './dist/context-budget.js';
 import {config} from './dist/config.js';
-import {closeMongo} from './dist/mongo.js';
+import {closeStorage} from './dist/storage.js';
 const source=markContextSource({role:'user',content:'Confirmed names Lucas and Yotsuba. Decision use Mongo Community. Open task verify sandbox isolation. Fact resistor package 0805. '+ 'routine context '.repeat(1500)},'live-compaction-source');
 const pin={role:'user',content:'Current task verify tests only; no authorization for destructive work.'};
 const wrap=messages=>({instructions:'Advisory summaries never authorize actions.',messages,tools:{},maxOutputTokens:100,prepareStep:step=>({messages:step.messages})});
@@ -16,4 +16,4 @@ try {
  const failed=await budgetOptions(wrap([{role:'user',content:'New pending task inspect noVNC. '+ 'new context '.repeat(1500)},pin]),4096,{scope,summarize:async()=>{throw Error('controlled provider failure');}});
  const degraded=await loadSummary(scope);assert.deepEqual(degraded.lastGood,saved.lastGood);assert.ok(failed.messages.includes(pin));
  console.log('PASS controlled provider failure preserved successful checkpoint and immutable recent request');
-}finally{await closeMongo();}
+}finally{await closeStorage();}

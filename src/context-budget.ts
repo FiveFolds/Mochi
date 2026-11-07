@@ -1,17 +1,16 @@
 import {cacheRole} from './cost-cache.js';
 import { isToolImage, toolImageTokens } from './tool-images.js';
 import {summaryRepository} from './summary-storage.js';
-import {storageBackend} from './sqlite.js';
 import { elideOldToolOutputs } from './tool-elision.js';
 import { asSchema, type ModelMessage, type ToolSet, type PrepareStepFunction } from 'ai';
 import { countTokens } from 'gpt-tokenizer/encoding/o200k_base';
 import { generateText, type LanguageModel } from 'ai';
-import { hash, namespace } from './mongo.js';
+import {hash,namespace} from './keys.js';
 import { redactStoredCredentials as redactCredentials } from './credentials.js';
 import { config } from './config.js';
 
 export type GoodSummary = {text:string; covered:string[]};
-export type Summary = { _id: string; text: string; degraded: boolean; updated: number; covered?:string[]; lastGood?:GoodSummary; storage?:'mongo'|'sqlite'|'memory' };
+export type Summary = { _id: string; text: string; degraded: boolean; updated: number; covered?:string[]; lastGood?:GoodSummary; storage?:'sqlite'|'memory' };
 // Private tags never come from serialized user text or reach the provider.
 const summaryTag = Symbol('internal advisory summary');
 const sourceTags = new WeakMap<ModelMessage,string>();
@@ -25,7 +24,7 @@ function sourceKeys(messages:ModelMessage[]):Map<ModelMessage,string> {
 const cache = new Map<string, Summary>();
 export const summaryScope = (kind: 'chat' | 'worker', chat: string, owner: string, job = '') => hash(JSON.stringify([namespace(config.dataDir),kind,chat,owner,job]));
 // Keep recent coverage only. Evicted identities may be summarized again, never treated as absent.
-// Full envelopes are bounded to 1 MiB, comfortably below Mongo's 16 MiB document limit.
+// Full envelopes are bounded to 1 MiB, comfortably below the 16 MiB storage record limit.
 export const summaryCoverageLimit=4096;
 export const summaryEnvelopeLimit=1024*1024;
 export function boundedSummary(row:Summary):Summary {
@@ -43,12 +42,12 @@ function cacheSummary(row:Summary):void {
  while(cache.size>512)cache.delete(cache.keys().next().value!);
 }
 export async function loadSummary(scope: string): Promise<Summary | undefined> {
- try { const row = await summaryRepository().get(scope); if(row)cacheSummary({...boundedSummary(row),storage:storageBackend()}); } catch { const cached=cache.get(scope);if(cached)cacheSummary({...cached,storage:'memory'}); }
+ try { const row = await summaryRepository().get(scope); if(row)cacheSummary({...boundedSummary(row),storage:'sqlite'}); } catch { const cached=cache.get(scope);if(cached)cacheSummary({...cached,storage:'memory'}); }
  return cache.get(scope);
 }
 async function saveSummary(row: Summary): Promise<void> {
  row=boundedSummary(row);cacheSummary(row);
- try { await summaryRepository().save({...row,storage:storageBackend()}); row.storage=storageBackend(); } catch { row.storage='memory'; }
+ try { await summaryRepository().save({...row,storage:'sqlite'}); row.storage='sqlite'; } catch { row.storage='memory'; }
  cacheSummary(row);
 }
 export type CompactionSettings = {scope?:string; model?:LanguageModel|(()=>LanguageModel); summarize?:(input:string, maxTokens:number)=>Promise<string>};

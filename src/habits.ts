@@ -1,6 +1,6 @@
 import {createHash, randomUUID} from 'node:crypto';
 import {scopeRepository} from './scope-storage.js';
-import {namespace, hash} from './mongo.js';
+import {namespace,hash} from './keys.js';
 import {config} from './config.js';
 import {contextOwner} from './owner-context.js';
 import {localDMScope} from './local-dm-context.js';

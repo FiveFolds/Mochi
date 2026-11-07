@@ -10,7 +10,7 @@ import {snowflake,type DiscordConfig} from '../discord-config.js';
 import {downloadAttachment} from '../attachment-download.js';
 import {outgoingText} from '../outgoing-text.js';
 import {bindDiscordDM} from '../discord-dm-context.js';
-import {MongoDiscordClaims,type DiscordClaims} from '../discord-claims.js';
+import {StoredDiscordClaims,type DiscordClaims} from '../discord-claims.js';
 import {logger} from '../logger.js';
 import type {IncomingMessage,MediaInput,Transport} from '../types.js';
 export class DiscordSelfTransport implements Transport {
@@ -20,7 +20,7 @@ export class DiscordSelfTransport implements Transport {
  private self=process.env.DISCORD_VOICE_SELF_ID??'';private callback?:(message:IncomingMessage)=>void;
  private destinations=new Map<string,{account:string;owner:string;channel:string}>();
  private accepted=new Map<string,number>();private pending=new Map<string,{resolve:()=>void;reject:()=>void;timer:ReturnType<typeof setTimeout>}>();private queue=Promise.resolve();private queued=0;private abort=new AbortController();
- constructor(private cfg:DiscordConfig,private download=downloadAttachment,private claims:DiscordClaims=new MongoDiscordClaims()){}
+ constructor(private cfg:DiscordConfig,private download=downloadAttachment,private claims:DiscordClaims=new StoredDiscordClaims()){}
  sidecarEnv():NodeJS.ProcessEnv{return {DISCORD_SELF_DM_ENABLED:'true',DISCORD_TEXT_IPC_PATH:join(this.directory,'text.sock'),DISCORD_TEXT_IPC_TOKEN:this.token};}
  async start(callback:(message:IncomingMessage)=>void){
   if(!this.cfg.enabled)return;if(!this.stopped||!this.cfg.self||!snowflake(this.self))throw new Error('Invalid DM startup');

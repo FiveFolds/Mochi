@@ -9,7 +9,7 @@ const {think,reminders} = await import('./dist/brain.js');
 const {HistoryStore} = await import('./dist/history.js');
 const {sandboxes} = await import('./dist/sandbox.js');
 const {stopLearning} = await import('./dist/learning-runtime.js');
-const {closeMongo,collection,namespace} = await import('./dist/mongo.js');
+const { closeStorage } = await import('./dist/storage.js');const { namespace } = await import('./dist/keys.js');const { rows: storedRows, sqlite } = await import('./dist/sqlite.js');
 const store = new HistoryStore(dir, 40);
 const conversations = [
   { name: 'ordinary-interest', turns: ['hey', 'i spent the afternoon making a tiny model train station', 'i based it on the one near my grandma’s place', 'she used to take me there after school'] },
@@ -32,6 +32,6 @@ try {
   }));
 } finally {
   stopLearning();await reminders.close();sandboxes.stop();
-  for(const name of ['history','facts','context_summaries','learning'])await(await collection(name)).deleteMany({ns:namespace(dir)});
-  await closeMongo();rmSync(dir,{recursive:true,force:true});
+  for(const name of ['history','facts','context_summaries','learning'])if (name !== 'learning') sqlite().prepare(`DELETE FROM ${name} WHERE ns=?`).run(namespace(dir));
+  await closeStorage();rmSync(dir,{recursive:true,force:true});
 }

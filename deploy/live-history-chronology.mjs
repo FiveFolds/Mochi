@@ -14,4 +14,4 @@ try{for(const owner of config.sandbox.allowed){const history=new HistoryStore(jo
  const quoted=await ask('quote the exact full text I sent at 2026-10-01T17:01:00Z, preserving its original capitalization and punctuation.');assert.ok(quoted.includes('Meet at the blue doorway.'));
  const absent=await ask('what did I say at 2025-01-01T00:00:00Z? Do not infer it from newer records.');casual(absent);assert.match(absent,/can.t|cannot|not|no|unavailable|don.t|doesn.t/i);assert.doesNotMatch(absent,/\bwsg\b|paper moon|blue doorway/);
  console.log('PASS actual first/next/timestamp/absent questions read exact owner-scoped history',owner);
-}}finally{stopLearning();await reminders.close();sandboxes.stop();await (await import('./dist/mongo.js')).closeMongo();rmSync(dir,{recursive:true,force:true});}
+}}finally{stopLearning();await reminders.close();sandboxes.stop();await (await import('./dist/storage.js')).closeStorage();rmSync(dir,{recursive:true,force:true});}

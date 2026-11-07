@@ -1,11 +1,9 @@
 import {dangerousLocal} from './action-safety.js';
-import {storageBackend} from './sqlite.js';
 import {SqliteLocalDeviceStore} from './local-device-storage.js';
 import { cuaOperationSchema } from './cua-tools.js';
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { createServer as httpServer, type Server } from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
-import { collection, namespace } from './mongo.js';
 import { redactCredentials, registerDesktopCapability } from './credentials.js';
 import { logger } from './logger.js';
 
@@ -18,18 +16,6 @@ export interface LocalDeviceStore {
  putDevice(row:DeviceRecord):Promise<void>; byToken(hash:string):Promise<DeviceRecord|null>;
  get(owner:string,id:string):Promise<DeviceRecord|null>; list(owner:string):Promise<DeviceRecord[]>;
  revoke(owner:string,id:string):Promise<boolean>; audit(row:ActionAudit):Promise<void>;
-}
-export class MongoLocalDeviceStore implements LocalDeviceStore {
- private ns:string;
- constructor(dataDir:string){this.ns=namespace(dataDir);}
- async putPair(row:PairRecord){const pairs=await collection('local_device_pairs');await pairs.createIndex({expiresDate:1},{expireAfterSeconds:0});await pairs.insertOne({...row,ns:this.ns,expiresDate:new Date(row.expiresAt)});}
- async consumePair(codeHash:string,now:number){return await (await collection('local_device_pairs')).findOneAndDelete({ns:this.ns,codeHash,expiresAt:{$gt:now}}) as PairRecord|null;}
- async putDevice(row:DeviceRecord){await (await collection('local_devices')).insertOne({...row,ns:this.ns});}
- async byToken(tokenHash:string){return await (await collection('local_devices')).findOne({ns:this.ns,tokenHash,revoked:false}) as DeviceRecord|null;}
- async get(ownerId:string,deviceId:string){return await (await collection('local_devices')).findOne({ns:this.ns,ownerId,deviceId,revoked:false}) as DeviceRecord|null;}
- async list(ownerId:string){return await (await collection('local_devices')).find({ns:this.ns,ownerId,revoked:false}).toArray() as unknown as DeviceRecord[];}
- async revoke(ownerId:string,deviceId:string){return (await (await collection('local_devices')).updateOne({ns:this.ns,ownerId,deviceId,revoked:false},{$set:{revoked:true}})).modifiedCount===1;}
- async audit(row:ActionAudit){await (await collection('local_device_audit')).insertOne({...row,ns:this.ns});}
 }
 const hash=(text:string)=>createHash('sha256').update(text).digest('hex');
 const secret=()=>randomBytes(32).toString('hex');
@@ -58,7 +44,7 @@ export class LocalDevices {
  }
  private notifier?: (owner:string,notice:ApprovalNotice)=>Promise<void>|void;
  private limits=new Map<string,{at:number;n:number}>();private servers=new Set<Server>();private closed=false;
- constructor(private options:LocalDevicesOptions){this.store=options.store??(storageBackend()==='sqlite'?new SqliteLocalDeviceStore(options.dataDir):new MongoLocalDeviceStore(options.dataDir));}
+ constructor(private options:LocalDevicesOptions){this.store=options.store??new SqliteLocalDeviceStore(options.dataDir);}
  setApprovalNotifier(callback:(owner:string,notice:ApprovalNotice)=>Promise<void>|void){this.notifier=callback;}
  private check(owner:string){if(this.closed||!this.options.authorized(owner))throw new Error('Local device owner unauthorized');}
  private rate(key:string,max:number){const now=Date.now();if(this.limits.size>10000)for(const [k,v] of this.limits)if(now-v.at>60000)this.limits.delete(k);if(this.limits.size>10000)throw new Error('Rate limit');let row=this.limits.get(key);if(!row||now-row.at>60000){row={at:now,n:0};this.limits.set(key,row);}if(++row.n>max)throw new Error('Rate limit');}

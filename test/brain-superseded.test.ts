@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { think, reminders } from '../src/brain.js';
 import { config } from '../src/config.js';
 import { sandboxes } from '../src/sandbox.js';
-import { closeMongo } from '../src/mongo.js';
 import { errorCode } from '../src/turn-trace.js';
 import type { HistoryStore } from '../src/history.js';
 
@@ -19,7 +18,7 @@ test('a turn superseded mid-delivery stops instead of retrying tools that can on
   await think([], incoming, undefined, undefined, { history: {} as HistoryStore, delivery: { current: () => current, send: async text => { sent.push(text); current = false; }, react: async () => {} } });
   assert.deepEqual(sent, ['bubble 1']);
   assert.equal(calls, 1, 'no further model steps after supersession');
- } finally { globalThis.fetch = original; sandboxes.authorized = auth; if (key === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = key; await reminders.close(); sandboxes.stop(); await closeMongo(); }
+ } finally { globalThis.fetch = original; sandboxes.authorized = auth; if (key === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = key; await reminders.close(); sandboxes.stop(); }
 });
 
 test('tool error codes keep only the class and short fixed-vocabulary messages', () => {

@@ -11,7 +11,7 @@ import {DangerousConfirmations} from '../src/dangerous-confirmations.js';
 import {chatTools} from '../src/chat-tools.js';
 import {historyLabel,historyProvenance,boundedOwnerMessages} from '../src/owner-history.js';
 import {storedRows,seedRecord,changeRecord} from './storage-inspection.js';
-import {namespace} from '../src/mongo.js';
+import {namespace} from '../src/keys.js';
 import type {IncomingMessage} from '../src/types.js';
 const owner='424242',other='434343',account='111111111111111111',isolated='discord-'+account;
 function msg(transport:IncomingMessage['transport'],who=owner,id='123'):IncomingMessage {

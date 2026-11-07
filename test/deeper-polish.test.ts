@@ -28,7 +28,7 @@ test('STT deadline covers hanging response stream; caller cancel and revoked own
 });
 test('disk warning scope is observed DATA filesystem only, rate limited and unreadable is not healthy',async()=>{
  const rows:any[]=[];let time=100000000;const report=(fields:any)=>rows.push(fields);
- await checkStorageDisk('/fixture',async()=>({bavail:1,bsize:4096}),()=>time,report);assert.equal(rows[0].event,'storage_disk_low');assert.match(rows[0].scope,/Mongo volume not observed/);
+ await checkStorageDisk('/fixture',async()=>({bavail:1,bsize:4096}),()=>time,report);assert.equal(rows[0].event,'storage_disk_low');assert.equal(rows[0].scope,'DATA_DIR filesystem');
  await checkStorageDisk('/fixture',async()=>({bavail:1,bsize:4096}),()=>time,report);assert.equal(rows.length,1);time+=300001;
  await checkStorageDisk('/fixture',async()=>{throw Error('private path');},()=>time,report);assert.equal(rows[1].event,'storage_disk_unknown');assert.doesNotMatch(JSON.stringify(rows),/private path/);
 });

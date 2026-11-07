@@ -9,7 +9,7 @@ import {HistoryStore} from '../src/history.js';
 import {SessionsStore} from '../src/sessions.js';
 import {bindDiscordDM} from '../src/discord-dm-context.js';
 import {historyRepository} from '../src/history-storage.js';
-import {namespace} from '../src/mongo.js';
+import {namespace} from '../src/keys.js';
 import type {IncomingMessage} from '../src/types.js';
 
 const owner='discord-111111111111111111',account='111111111111111111',key='discord:dm:'+account;

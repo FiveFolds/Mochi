@@ -20,7 +20,7 @@ test('Compose sandbox target and build arg load advanced explicitly with normal 
  const dir=mkdtempSync(join(tmpdir(),'distro-compose-'));
  try{
   copyFileSync('compose.yaml',join(dir,'compose.yaml'));
-  writeFileSync(join(dir,'.env'),'STORAGE=mongo\n');
+  writeFileSync(join(dir,'.env'),'OPENAI_MODEL=normal\n');
   const env={...process.env};for(const k of ['SANDBOX_DISTRO','COMPOSE_FILE','COMPOSE_ENV_FILES'])delete env[k];
   const run=(advanced=false)=>{const args=['compose',...(advanced?['--env-file','.env.advanced','--env-file','.env']:[]),'--profile','build','config','--format','json'];const r=spawnSync('docker',args,{cwd:dir,env,encoding:'utf8'});assert.equal(r.status,0,r.stderr);return JSON.parse(r.stdout).services['sandbox-image'].build;};
   assert.equal(run().target,'sandbox-ubuntu');

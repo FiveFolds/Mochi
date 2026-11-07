@@ -6,10 +6,7 @@ services:
         # Build-time dependency opt-in is separate from runtime enablement.
         DISCORD_VOICE_BUILD: ${DISCORD_VOICE_BUILD:-false}
     restart: unless-stopped
-    depends_on:
-      mongo:
-        condition: service_healthy
-    networks: [default, mongo-internal, search-internal]
+    networks: [default, search-internal]
     init: true
     # Provider, identity and prompt settings pass through unchanged.
     env_file:
@@ -23,16 +20,14 @@ services:
       DEFAULT_TIMEZONE: ${DEFAULT_TIMEZONE-UTC}
       NOVNC_PORT: ${NOVNC_PORT:-${DESKTOP_PORT:-47831}}
       LOCAL_DEVICES_PORT: ${LOCAL_DEVICES_PORT:-47943}
-      # Container storage paths (fixed to protected mounts).
+      # Container storage paths (fixed to protected mounts). SQLite under DATA_DIR is the only store.
       DATA_DIR: /app/data
+      STORAGE: sqlite
       # Optional transport; auth is never mounted into owner sandboxes.
       DISCORD_ENABLED: ${DISCORD_ENABLED:-false}
       DISCORD_VOICE_ENABLED: ${DISCORD_VOICE_ENABLED:-false}
       WHATSAPP_ENABLED: ${WHATSAPP_ENABLED:-false}
       WHATSAPP_AUTH_DIR: /run/kamakura-whatsapp
-      # Private database connection.
-      MONGODB_URI: ${MONGODB_URI:-mongodb://mongo:27017}
-      MONGODB_DATABASE: ${MONGODB_DATABASE:-kamakura}
       # Owner boxes, protected sockets and external egress enforcement.
       SANDBOX_IMAGE: ${SANDBOX_IMAGE:-kamakura-sandbox:local}
       DOCKER_SOCKET_PATH: /var/run/kamakura-sandbox.sock
@@ -84,7 +79,7 @@ services:
     image: ${SEARXNG_IMAGE:-searxng/searxng:latest}
     restart: unless-stopped
     # Private core link; separate egress bridge supplies outbound search traffic.
-    # No published ports, and never attached to the database network.
+    # No published ports.
     networks: [search-internal, search-egress]
     environment:
       SEARXNG_SECRET: ${SEARXNG_SECRET:-}
@@ -96,21 +91,6 @@ services:
     mem_limit: 512m
     cpus: 1
     pids_limit: 128
-  mongo:
-    # Official MongoDB-maintained Community image, pinned 8.0 stable major.
-    image: ${MONGODB_IMAGE:-mongodb/mongodb-community-server:8.0-ubi8}
-    restart: unless-stopped
-    command: [mongod, --bind_ip_all]
-    networks: [mongo-internal]
-    volumes:
-      - ./data/mongo:/data/db
-    healthcheck:
-      test: [CMD, mongosh, --quiet, --eval, "quit(db.adminCommand('ping').ok ? 0 : 1)"]
-      interval: 5s
-      timeout: 5s
-      retries: 20
-    mem_limit: 1g
-    cpus: 1
   sandbox-image:
     profiles: [build]
     build:
@@ -131,6 +111,4 @@ services:
 networks:
   search-egress: {}
   search-internal:
-    internal: true
-  mongo-internal:
     internal: true

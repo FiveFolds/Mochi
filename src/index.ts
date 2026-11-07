@@ -51,7 +51,7 @@ assertPlugins();
 const history=new HistoryStore(config.dataDir,config.historyLimit,sessions);const limit=pLimit(config.concurrency);const transports=new Map<string,Transport>();
 const mainVoiceBridge=startupVoice.bridge&&(startupVoice.bridge.context||startupVoice.bridge.delegate||startupVoice.bridge.transcript)?new VoiceBridge(startupVoice,history,facts,config.dataDir):undefined;
 const pause=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
-// Mongo remains canonical. Durable pending history permits degraded chat while claims stay fail closed.
+// SQLite is canonical. Durable pending history permits degraded chat while claims stay fail closed.
 validateStorage();
 const recoverStorage=async()=>{await checkStorageDisk(config.dataDir);try{await Promise.all([history.recover(),mainVoiceBridge?.recover(),facts.ready(),lessons.ready(),reminders.ready()]);}catch(error){if(!isStorageUnavailable(error))throw error;logger.warn({err:errorType(error)},'Storage unavailable; bounded pending history only, reminders paused');}};
 await recoverStorage();const storageRetry=setInterval(()=>void recoverStorage().catch(error=>error instanceof EmbeddingUnavailable?logger.warn({err:errorType(error)},'History save waiting for the embedding service; retrying'):logger.error({err:errorType(error)},'Storage recovery blocked; operator intervention required')),15000);storageRetry.unref();

@@ -10,7 +10,7 @@ A self-hosted AI cat for Telegram, with optional WhatsApp and Discord owner DMs.
 - Optional Discord DM voice with GPT Live or xAI Grok Voice 3.0, configured separately. See [voice setup](docs/DISCORD-VOICE.md).
 - Private Linux boxes and an optional paired computer-use CLI.
 - Optional in-repo code plugins that add tools, prompt context and lifecycle hooks. See [plugins](docs/PLUGINS.md).
-- Mongo storage by default, or SQLite without Mongo.
+- SQLite storage under `DATA_DIR`, with no database service to run.
 
 ## Prerequisites
 
@@ -37,17 +37,11 @@ docker compose up -d --build
 Channel access in `.env`: tokens for enabled channels and their owner IDs or allowlists.
 Main model in `.env`: model, base URL and API key.
 Embeddings in `.env`: independent model, base URL and API key.
-Storage and timezone in `.env`: `STORAGE` and `DEFAULT_TIMEZONE`.
+Timezone in `.env`: `DEFAULT_TIMEZONE`.
 
 For optional tuning, copy the root `.env.advanced.example` to `.env.advanced`. Tuning has sensible defaults; optional features may require their own credentials. See [CONFIGURATION.md](docs/CONFIGURATION.md) for all settings and precedence.
 
-Mongo is the default. For SQLite, set `STORAGE=sqlite` in `.env`, then run
-
-```sh
-docker compose -f compose.yaml -f compose.sqlite.yaml up -d --build
-```
-
-This runs without Mongo. SQLite starts empty; existing data is not migrated.
+Storage is SQLite in `DATA_DIR/storage-sqlite`; there is nothing to choose or run. MongoDB support was removed: an install still on Mongo starts empty, and the updater refuses to update one in place.
 
 ## Updates
 

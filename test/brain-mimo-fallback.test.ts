@@ -9,7 +9,6 @@ process.env.OPENAI_MODEL = 'mimo-v2.6-pro';
 const { think, reminders } = await import('../src/brain.js');
 const { config } = await import('../src/config.js');
 const { sandboxes } = await import('../src/sandbox.js');
-const { closeMongo } = await import('../src/mongo.js');
 
 const usage = { input_tokens: 10, output_tokens: 5 };
 const text = (model: string, value: string) => new Response(JSON.stringify({ id: 'resp_test', created_at: 1, model, status: 'completed', output: [{ type: 'message', id: 'msg_0', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: value, annotations: [] }] }], usage }), { status: 200, headers: { 'content-type': 'application/json' } });
@@ -30,5 +29,5 @@ test('MiMo chat asks for auto tool choice and delivers its plain text once', asy
   assert.equal(toolChoice, 'auto');
   assert.deepEqual(chat, ['doing great, thanks for asking!']);
   assert.ok(chatCalls >= 1 && chatCalls <= 3, `chat used ${chatCalls} calls`);
- } finally { globalThis.fetch = original; sandboxes.authorized = auth; await reminders.close(); sandboxes.stop(); await closeMongo(); }
+ } finally { globalThis.fetch = original; sandboxes.authorized = auth; await reminders.close(); sandboxes.stop(); }
 });

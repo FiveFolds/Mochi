@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {scopeRepository} from './scope-storage.js';
-import {namespace,hash} from './mongo.js';
+import {namespace,hash} from './keys.js';
 import {config} from './config.js';
 import {unsafeLesson,supportedExcerpt} from './learning.js';
 import type {HabitCapture,HabitAction} from './habits.js';

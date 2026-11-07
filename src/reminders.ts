@@ -1,13 +1,13 @@
 import type {Routine} from './routines.js';
 import {reminderRepository} from './reminder-storage.js';
-import {storageBackend,sqlite} from './sqlite.js';
+import {sqlite} from './sqlite.js';
 import {randomUUID} from 'node:crypto';
 import { preventCredentialStorage } from './credentials.js';
 import Database from 'better-sqlite3';
 import { existsSync, lstatSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { errorType, logger } from './logger.js';
-import { collection,hash,namespace,migrate,nextSequence } from './mongo.js';
+import { hash,namespace } from './keys.js';
 export interface Reminder {id:number;transport:string;chat:string;owner:string;text:string;due:number;state:string;leaseUntil?:number;claim?:string;kind?:'task';depth?:number;attempts?:number;tier?:'quick'|'deep';routine?:Routine;}
 /** Thrown by a task delivery that could not start yet (busy workers, destination not ready): retry later, never drop. Uncounted deferrals (waiting for related work to finish) never use up the retry budget. */
 export class DeferDelivery extends Error {constructor(readonly delayMs=300000,readonly counted=true){super('Delivery deferred');this.name='DeferDelivery';}}
@@ -21,21 +21,12 @@ interface Bucket {_id:string;ns:string;chat:string;items:Reminder[];}
 // Terminal audit retention follows scheduling order, not completion time; legacy backups are untouched.
 // Legacy claimed records remain uncertain and are never replayed. New sending records
 // use renewable work leases. Crash/send-ACK uncertainty may cause duplicates, not exactly-once.
-const terminalLimit=100;
-const retention=[{$set:{items:{$concatArrays:[{$filter:{input:'$items',as:'r',cond:{$in:['$$r.state',['pending','sending']]}}},{$slice:[{$sortArray:{input:{$filter:{input:'$items',as:'r',cond:{$not:[{$in:['$$r.state',['pending','sending']]}]}}},sortBy:{id:1}}},-terminalLimit]}]}}}];
 export type ReminderAuthorization=(reminder:Reminder)=>boolean;
-// One chat document makes the 100-pending limit, insertion and claims atomic on standalone Mongo.
+// One chat record makes the 100-pending limit, insertion and claims atomic.
 export class Reminders {
  private readonly repository=reminderRepository();private readonly ns:string;private timer?:NodeJS.Timeout;private busy=false;private active?:Promise<void>;
  constructor(private readonly path:string){this.ns=namespace(dirname(path));}
- async ready():Promise<void>{if(storageBackend()==='sqlite'){sqlite();return;}await migrate(this.ns,'reminders',async()=>{
-  if(!existsSync(this.path))return;if(lstatSync(this.path).isSymbolicLink()||!lstatSync(this.path).isFile())throw new Error('Unsafe legacy reminder file');
-  // SQLite exists solely for read-only migration. Never create, change pragmas or update legacy rows.
-  const db=new Database(this.path,{readonly:true,fileMustExist:true});let rows:Reminder[];try{rows=db.prepare('SELECT * FROM reminders ORDER BY id').all() as Reminder[];}finally{db.close();}
-  const coll=await collection<Bucket>('reminders');let maximum=0;
-  for(const row of rows){preventCredentialStorage(row.text);if(!Number.isSafeInteger(row.id)||!Number.isFinite(row.due))throw new Error('Invalid legacy reminder');maximum=Math.max(maximum,row.id);const _id=`${this.ns}:${hash(row.chat)}`;await coll.updateOne({_id},{$setOnInsert:{ns:this.ns,chat:row.chat,items:[]}},{upsert:true});await coll.updateOne({_id,'items.id':{$ne:row.id}},{$push:{items:row}});await coll.updateOne({_id},retention);}
-  await(await collection<{_id:string;value:number}>('counters')).updateOne({_id:`${this.ns}:reminders`},{$max:{value:maximum}},{upsert:true});
- });}
+ async ready():Promise<void>{sqlite();}
  async schedule(transport:string,chat:string,owner:string,text:string,due:number,options:{kind?:'task';depth?:number;tier?:'quick'|'deep';routine?:Routine}={}):Promise<number>{
   if(!Number.isSafeInteger(due)||due<Date.now()+1000||due>Date.now()+366*86400000)throw new Error('Due time must be within the next year');if(!text.trim()||text.length>1200)throw new Error('Reminder must be 1-1200 characters');preventCredentialStorage(text);await this.ready();
   await this.repository.initialize(this.ns,chat);const id=await this.repository.next(this.ns);

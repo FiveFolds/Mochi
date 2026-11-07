@@ -5,7 +5,6 @@ import { noteWorkerDelivery, workerNewsNote, workerDeliveriesSince, clearWorkerN
 import { workerTool, startWorkers, stopWorkers } from '../src/worker.js';
 import { config } from '../src/config.js';
 import { sandboxes } from '../src/sandbox.js';
-import { closeMongo } from '../src/mongo.js';
 import type { IncomingMessage } from '../src/types.js';
 
 const owner = '7000000032';
@@ -48,7 +47,7 @@ test('worker_status answers twice per reply, then tells the model to stop pollin
     assert.deepEqual(await status({}, opts), { workers: [] });
     await assert.rejects(Promise.resolve(status({}, opts)), /already checked in this reply.*do not poll/);
     assert.deepEqual(await workerTool(incoming()).worker_status!.execute!({}, opts), { workers: [] }, 'a new reply gets a fresh allowance');
-  } finally { stopWorkers(); sandboxes.authorized = auth; sandboxes.stop(); await closeMongo(); }
+  } finally { stopWorkers(); sandboxes.authorized = auth; sandboxes.stop(); }
 });
 
 test('song questions are recognised, plain links are not', async () => {

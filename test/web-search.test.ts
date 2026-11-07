@@ -47,7 +47,7 @@ test('web search is opt-in and is an executable tool for every provider',async()
 });
 test('compose search has no host ports and only verified engines configured',()=>{
  const compose=readFileSync('compose.yaml','utf8'),settings=readFileSync('deploy/searxng/settings.yml','utf8');
- const service=compose.split('  searxng:\n')[1].split('  mongo:\n')[0];
+ const service=compose.split('  searxng:\n')[1].split('  sandbox-image:\n')[0];
  assert.match(service,/searxng\/searxng/);assert.doesNotMatch(service,/\n    ports:/);assert.match(service,/settings.yml:ro/);assert.match(compose,/search-internal:\n    internal: true/);
  assert.match(settings,/keep_only: \[bing, mojeek\]/);assert.match(settings,/formats: \[json\]/);assert.match(settings,/limiter: false/);
  for(const file of ['src/brain.ts','src/worker.ts'])assert.match(readFileSync(file,'utf8'),/\.\.\.webSearchTools\(/);

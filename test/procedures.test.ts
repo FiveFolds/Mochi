@@ -9,7 +9,7 @@ import {ProceduresStore,type VectorPort} from '../src/procedures.js';
 import {captureHabit,type HabitAction} from '../src/habits.js';
 import {receiptSource} from '../src/receipt-model.js';
 import {bindLocalDM} from '../src/local-dm-context.js';
-import {hash} from '../src/mongo.js';
+import {hash} from '../src/keys.js';
 import {validatedVector,cosine} from '../src/embeddings.js';
 import type {IncomingMessage} from '../src/types.js';
 const owner='987650001',foreign='987650002',DAY=86400000;

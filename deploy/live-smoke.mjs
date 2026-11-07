@@ -27,4 +27,4 @@ if (process.env.LIVE_TEST_OPENAI === 'true') {
 }
 sandboxes.stop();
 await (await import('./dist/brain.js')).reminders.close();
-await (await import('./dist/mongo.js')).closeMongo();
+await (await import('./dist/storage.js')).closeStorage();

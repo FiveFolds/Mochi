@@ -5,7 +5,6 @@ import { think, reminders } from '../src/brain.js';
 import { startWorkers, stopWorkers } from '../src/worker.js';
 import { config } from '../src/config.js';
 import { sandboxes } from '../src/sandbox.js';
-import { closeMongo } from '../src/mongo.js';
 import type { HistoryStore } from '../src/history.js';
 
 const usage = { input_tokens: 10, output_tokens: 5 };
@@ -38,5 +37,5 @@ test('a handoff gets one note: a bubble already sent drops the reply, and the no
       await think([], incoming, undefined, undefined, { history: {} as HistoryStore, delivery: { current: () => true, send: async value => { chat.push(value); }, react: async () => {} } });
       assert.equal(chat.length, 1, `${name}: ${JSON.stringify(chat)}`);
     }
-  } finally { stopWorkers(); Object.assign(config, { workerConcurrency: concurrency, workerPerOwner: perOwner }); globalThis.fetch = original; sandboxes.authorized = auth; if (key === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = key; await reminders.close(); sandboxes.stop(); await closeMongo(); }
+  } finally { stopWorkers(); Object.assign(config, { workerConcurrency: concurrency, workerPerOwner: perOwner }); globalThis.fetch = original; sandboxes.authorized = auth; if (key === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = key; await reminders.close(); sandboxes.stop(); }
 });

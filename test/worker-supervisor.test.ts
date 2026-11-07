@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { runWorker } from '../src/worker.js';
 import { config } from '../src/config.js';
 import { sandboxes } from '../src/sandbox.js';
-import { closeMongo } from '../src/mongo.js';
 
 const usage = { input_tokens: 10, output_tokens: 5 };
 const json = (output: unknown[]) => new Response(JSON.stringify({ id: 'resp_test', created_at: 1, model: config.workerModel, status: 'completed', output, usage }), { status: 200, headers: { 'content-type': 'application/json' } });
@@ -28,7 +27,7 @@ async function scenario(verdicts: string[], firstReply: 'tools' | 'text' = 'tool
     };
     const result = await runWorker({ id: 'job-sup', task: 'Launch the app and report.', incoming }, new AbortController().signal);
     return { result, reviews, revisions, rewrites };
-  } finally { globalThis.fetch = original; sandboxes.run = run; sandboxes.authorized = auth; sandboxes.stop(); await closeMongo(); }
+  } finally { globalThis.fetch = original; sandboxes.run = run; sandboxes.authorized = auth; sandboxes.stop(); }
 }
 
 test('an unsupported report goes back to the worker once and the corrected report is delivered', async () => {
@@ -76,7 +75,7 @@ test('three identical tool errors end the run with a written report instead of b
     assert.ok(!(work[3]!.tools as unknown[] | undefined)?.length, 'the final step has no tools');
     assert.match(result, /^Blocked: the sandbox is locked/);
     assert.doesNotMatch(result, /step limit/, 'not reported as hitting the step cap');
-  } finally { globalThis.fetch = original; sandboxes.run = run; sandboxes.authorized = auth; sandboxes.stop(); await closeMongo(); }
+  } finally { globalThis.fetch = original; sandboxes.run = run; sandboxes.authorized = auth; sandboxes.stop(); }
 });
 
 test('a review with a long claim, extra problems or a capitalized verdict still counts', async () => {

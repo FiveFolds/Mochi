@@ -15,7 +15,7 @@ test('provider retries, bounded compaction preserves entities and no source muta
  const step=await options.prepareStep({messages:[...options.messages,old]} as Parameters<PrepareStepFunction<ToolSet>>[0]);
  assert.ok(step?.messages?.includes(pinned));assert.deepEqual(step?.activeTools,[]);
 });
-test('Mongo scopes are owner chat and job isolated, failed summarizer keeps last good advisory and recent request',async()=>{
+test('summary scopes are owner chat and job isolated, failed summarizer keeps last good advisory and recent request',async()=>{
  const scope=summaryScope('chat','compact-test','alice');
  assert.notEqual(scope,summaryScope('chat','compact-test','bob'));
  assert.notEqual(scope,summaryScope('chat','other','alice'));

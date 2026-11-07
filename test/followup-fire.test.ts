@@ -5,7 +5,6 @@ import {sandboxes} from '../src/sandbox.js';
 import {reminders} from '../src/reminder-store.js';
 import {DeferDelivery} from '../src/reminders.js';
 import {fireFollowup,followupTask,startFollowup,startWorkers,stopWorkers} from '../src/worker.js';
-import {closeMongo} from '../src/mongo.js';
 import type {IncomingMessage} from '../src/types.js';
 
 const owner='7000000032';
@@ -29,7 +28,7 @@ test('a fired follow-up starts its worker without a start notice, and waits whil
   await fireFollowup({...item,id:10,due:Date.now()-2*3600000},{scheduledOwnerMessage:(_c,_o,text,id)=>minted(text,id)});
   // No owner destination yet: defer.
   await assert.rejects(fireFollowup({...item,id:9},{scheduledOwnerMessage:()=>undefined}),DeferDelivery);
- }finally{stopWorkers();(config as {workerConcurrency:number}).workerConcurrency=concurrency;globalThis.fetch=original;sandboxes.authorized=auth;await reminders.close();sandboxes.stop();await closeMongo();}
+ }finally{stopWorkers();(config as {workerConcurrency:number}).workerConcurrency=concurrency;globalThis.fetch=original;sandboxes.authorized=auth;await reminders.close();sandboxes.stop();}
 });
 
 test('a follow-up whose outcome was already reported may stay silent',()=>{

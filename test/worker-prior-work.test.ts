@@ -4,7 +4,6 @@ import { runWorker, activityLog } from '../src/worker.js';
 import { sessions } from '../src/sessions.js';
 import { config } from '../src/config.js';
 import { sandboxes } from '../src/sandbox.js';
-import { closeMongo } from '../src/mongo.js';
 
 const usage = { input_tokens: 10, output_tokens: 5 };
 const reply = (text: string) => new Response(JSON.stringify({ id: 'resp_test', created_at: 1, model: config.workerModel, status: 'completed', output: [{ type: 'message', id: 'm1', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text, annotations: [] }] }], usage }), { status: 200, headers: { 'content-type': 'application/json' } });
@@ -23,7 +22,7 @@ test('a new worker is told what earlier workers in the chat reported and on whic
   assert.match(body, /ran on the paired computer \(local_shell, local_cua, send_file\)/);
   assert.match(body, /App is healthy on the emulator/);
    assert.ok(body.indexOf('Earlier worker runs') < body.indexOf('Original user request'), 'the original request stays the last, pinned message');
-  } finally { globalThis.fetch = original; sandboxes.authorized = auth; sandboxes.stop(); await closeMongo(); }
+  } finally { globalThis.fetch = original; sandboxes.authorized = auth; sandboxes.stop(); }
 });
 
 test('a /new session hides earlier worker reports from the next worker', async () => {
@@ -40,5 +39,5 @@ test('a /new session hides earlier worker reports from the next worker', async (
   await runWorker({ id: 'job-after-new', task: 'Download the anime.', incoming }, new AbortController().signal);
   assert.match(body, /library listed okay/);
   assert.ok(!body.includes('DRM-protected'), 'an earlier session refusal is not fed to the new worker');
- } finally { globalThis.fetch = original; sandboxes.authorized = auth; sandboxes.stop(); config.sandbox.allowed.delete(owner); await closeMongo(); }
+ } finally { globalThis.fetch = original; sandboxes.authorized = auth; sandboxes.stop(); config.sandbox.allowed.delete(owner); }
 });

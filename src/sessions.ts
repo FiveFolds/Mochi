@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {join} from 'node:path';
 import {z} from 'zod';
 import {scopeRepository} from './scope-storage.js';
-import {hash,namespace} from './mongo.js';
+import {hash,namespace} from './keys.js';
 import {config} from './config.js';
 
 const sessionSchema=z.object({id:z.string().max(64),title:z.string().max(80),createdAt:z.number().int().nonnegative(),lastAt:z.number().int().nonnegative(),count:z.number().int().nonnegative()}).strict();

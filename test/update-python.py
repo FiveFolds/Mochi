@@ -16,16 +16,16 @@ class FakeDocker:
         self.target="sha256:"+64*"b"
         hc={"Test":["CMD","true"]}
         self.old={"Id":"a"*64,"Name":"/fixture-core-1","Image":"sha256:"+64*"a",
-          "Config":{"Env":["AUTH=sentinel","QUOTED=a b ' \""],"Labels":{
+          "Config":{"Env":["AUTH=sentinel","QUOTED=a b ' \"","STORAGE=sqlite"],"Labels":{
              "com.docker.compose.service":"core","com.docker.compose.project.working_dir":str(root),
              "com.docker.compose.project.config_files":str(root/"compose.yaml")},"Healthcheck":hc},
           "State":{"Running":True,"StartedAt":"old","Health":{"Status":"healthy"}},
           "HostConfig":{"NetworkMode":"fixture_default"},
           "Mounts":[{"Destination":"/app/data","Source":str(root/"data")}],
           "NetworkSettings":{"Networks":{"fixture_default":{"Aliases":["core"]}}}}
-        self.mongo=copy.deepcopy(self.old);self.mongo["Id"]="m"*64;self.mongo["Name"]="/fixture-mongo-1";self.mongo["Config"]["Labels"]={}
-        self.c={self.old["Id"]:copy.deepcopy(self.old),self.mongo["Id"]:self.mongo}
-        self.healthy=True;self.pullFail=False;self.compat="1";self.revision="b"*40;self.backends="mongo,sqlite"
+        self.other=copy.deepcopy(self.old);self.other["Id"]="m"*64;self.other["Name"]="/fixture-other-1";self.other["Config"]["Labels"]={}
+        self.c={self.old["Id"]:copy.deepcopy(self.old),self.other["Id"]:self.other}
+        self.healthy=True;self.pullFail=False;self.compat="1";self.revision="b"*40;self.backends="sqlite"
     def run(self,args,seconds=60):
         self.ops.append(args)
         if args[:2]==["image","pull"] and self.pullFail:raise u.UpdateError("fixture pull failure")
@@ -78,12 +78,15 @@ class UpdateTests(unittest.TestCase):
     (self.root/".env.advanced").write_text("NEW=added\n")
     with self.assertRaisesRegex(u.UpdateError,"Configuration changed"):u.update(self.d,self.root,self.a(rollback=True))
  def test_sqlite_compatibility_contract_and_preservation(self):
-    self.d.c[self.d.old["Id"]]["Config"]["Env"].append("STORAGE=sqlite")
-    self.d.old["Config"]["Env"].append("STORAGE=sqlite")
     u.update(self.d,self.root,self.a());u.update(self.d,self.root,self.a(rollback=True))
     self.d.backends="mongo"
     with self.assertRaisesRegex(u.UpdateError,"SQLite compatibility"):u.update(self.d,self.root,self.a())
     self.assertTrue(self.d.c[self.d.old["Id"]]["State"]["Running"])
+ def test_mongo_core_is_never_updated_in_place(self):
+    for env in (["AUTH=sentinel"],["AUTH=sentinel","STORAGE=mongo"]):
+        self.d.c[self.d.old["Id"]]["Config"]["Env"]=list(env);self.d.old["Config"]["Env"]=list(env)
+        with self.assertRaisesRegex(u.UpdateError,"MongoDB support was removed"):u.update(self.d,self.root,self.a())
+        self.assertTrue(self.d.c[self.d.old["Id"]]["State"]["Running"])
  def test_unhealthy_failure_rollback_and_suppression(self):
     self.d.healthy=False
     with self.assertRaisesRegex(u.UpdateError,"rolled back"):u.update(self.d,self.root,self.a())

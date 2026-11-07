@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { think, reminders } from '../src/brain.js';
 import { config } from '../src/config.js';
 import { sandboxes } from '../src/sandbox.js';
-import { closeMongo } from '../src/mongo.js';
 import type { HistoryStore } from '../src/history.js';
 test('actual SDK quick work is available first; premature end after progress continues within same turn',async()=>{
  const original=globalThis.fetch;const run=sandboxes.run;const auth=sandboxes.authorized;const key=process.env.OPENAI_API_KEY;
@@ -24,5 +23,5 @@ test('actual SDK quick work is available first; premature end after progress con
    await think([],incoming,undefined,undefined,{history,delivery:{current:()=>true,send:async text=>{events.push(text);},react:async()=>{}}});
    assert.deepEqual(events,progress?["i'll check the box",'work','it printed done']:['work','it printed done']);assert.equal(phase,progress?4:3);
   }
- }finally{globalThis.fetch=original;sandboxes.run=run;sandboxes.authorized=auth;if(key===undefined)delete process.env.OPENAI_API_KEY;else process.env.OPENAI_API_KEY=key;await reminders.close();sandboxes.stop();await closeMongo();}
+ }finally{globalThis.fetch=original;sandboxes.run=run;sandboxes.authorized=auth;if(key===undefined)delete process.env.OPENAI_API_KEY;else process.env.OPENAI_API_KEY=key;await reminders.close();sandboxes.stop();}
 });

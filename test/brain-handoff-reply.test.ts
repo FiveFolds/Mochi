@@ -5,7 +5,6 @@ import { think, reminders } from '../src/brain.js';
 import { startWorkers, stopWorkers } from '../src/worker.js';
 import { config } from '../src/config.js';
 import { sandboxes } from '../src/sandbox.js';
-import { closeMongo } from '../src/mongo.js';
 import type { HistoryStore } from '../src/history.js';
 
 const usage = { input_tokens: 10, output_tokens: 5 };
@@ -36,6 +35,6 @@ test('a handoff with a reply note starts the worker, delivers the note and ends 
     assert.equal(chatCalls, 1, 'no follow-up send_message or end_turn call');
     for (let i = 0; i < 100 && !delivered.length; i++) await delay(20);
     assert.deepEqual(delivered, ['3 of 12 episodes done'], 'the worker gets only the task and reports as usual');
-  } finally { stopWorkers(); globalThis.fetch = original; sandboxes.authorized = auth; if (key === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = key; await reminders.close(); sandboxes.stop(); await closeMongo(); }
+  } finally { stopWorkers(); globalThis.fetch = original; sandboxes.authorized = auth; if (key === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = key; await reminders.close(); sandboxes.stop(); }
 });
 

@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { think, reminders } from '../src/brain.js';
 import { config } from '../src/config.js';
 import { sandboxes } from '../src/sandbox.js';
-import { closeMongo } from '../src/mongo.js';
 import { bindDiscordDM } from '../src/discord-dm-context.js';
 import type { HistoryStore } from '../src/history.js';
 import type { IncomingMessage } from '../src/types.js';
@@ -22,5 +21,5 @@ test('authenticated Discord owner DMs can schedule, list and cancel reminders', 
   };
   await think([], message, undefined, undefined, { history: {} as HistoryStore, delivery: { current: () => true, send: async () => {}, react: async () => {} } });
   for (const name of ['schedule_reminder', 'list_reminders', 'cancel_reminder']) assert.ok(names.includes(name), name);
- } finally { globalThis.fetch = original; sandboxes.authorized = auth; if (key === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = key; await reminders.close(); sandboxes.stop(); await closeMongo(); }
+ } finally { globalThis.fetch = original; sandboxes.authorized = auth; if (key === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = key; await reminders.close(); sandboxes.stop(); }
 });

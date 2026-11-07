@@ -10,8 +10,8 @@ import { TypingActivity } from '../typing.js';
 import { logger } from '../logger.js';
 import type { IncomingMessage, MediaInput, Transport } from '../types.js';
 
-import {MongoDiscordClaims,type DiscordClaims} from '../discord-claims.js';
-export {MongoDiscordClaims,type DiscordClaims} from '../discord-claims.js';
+import {StoredDiscordClaims,type DiscordClaims} from '../discord-claims.js';
+export {StoredDiscordClaims,type DiscordClaims} from '../discord-claims.js';
 export class DiscordTransport implements Transport {
  readonly name='discord' as const;
  private stopped=true;
@@ -23,7 +23,7 @@ export class DiscordTransport implements Transport {
  private pending=0;
  private queue=Promise.resolve();
  private readonly typing:TypingActivity;
- constructor(private cfg:DiscordConfig=discordConfig(),readonly client=new Client({intents:[GatewayIntentBits.DirectMessages],partials:[Partials.Channel],allowedMentions:{parse:[],repliedUser:false},rest:{retries:0,timeout:15000}}),private download=downloadAttachment,private claims:DiscordClaims=new MongoDiscordClaims()){
+ constructor(private cfg:DiscordConfig=discordConfig(),readonly client=new Client({intents:[GatewayIntentBits.DirectMessages],partials:[Partials.Channel],allowedMentions:{parse:[],repliedUser:false},rest:{retries:0,timeout:15000}}),private download=downloadAttachment,private claims:DiscordClaims=new StoredDiscordClaims()){
   this.typing=new TypingActivity(async(chat,signal)=>{signal.throwIfAborted();await this.destination(chat).sendTyping();});
  }
  async start(onMessage:(message:IncomingMessage)=>void):Promise<void>{

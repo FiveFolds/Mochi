@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { runWorker } from '../src/worker.js';
 import { config } from '../src/config.js';
 import { sandboxes } from '../src/sandbox.js';
-import { closeMongo } from '../src/mongo.js';
 
 const usage = { input_tokens: 10, output_tokens: 5 };
 const json = (output: unknown[]) => new Response(JSON.stringify({ id: 'resp_test', created_at: 1, model: config.workerModel, status: 'completed', output, usage }), { status: 200, headers: { 'content-type': 'application/json' } });
@@ -24,7 +23,7 @@ test('a worker stopped by the step cap says so instead of passing a progress lin
   assert.match(text, /splitting the search/);
   assert.match(text, /stopped at the 2-step limit before finishing/);
   assert.match(text, /tell me to continue/);
- } finally { globalThis.fetch = original; sandboxes.run = run; sandboxes.authorized = auth; config.workerMaxSteps = steps; sandboxes.stop(); await closeMongo(); }
+ } finally { globalThis.fetch = original; sandboxes.run = run; sandboxes.authorized = auth; config.workerMaxSteps = steps; sandboxes.stop(); }
 });
 
 test('a step that runs past the output cap is reported as unfinished, not as a vague token budget', async () => {
@@ -38,7 +37,7 @@ test('a step that runs past the output cap is reported as unfinished, not as a v
   assert.match(text, /ran past the \d+-token output limit before finishing/);
   assert.match(text, /tell me to continue/);
   assert.equal(flagged, 'output-limited');
- } finally { globalThis.fetch = original; sandboxes.authorized = auth; sandboxes.stop(); await closeMongo(); }
+ } finally { globalThis.fetch = original; sandboxes.authorized = auth; sandboxes.stop(); }
 });
 
 test('the tool-free last step is told to write the result, and reaching the cap is still flagged', async () => {
@@ -62,5 +61,5 @@ test('the tool-free last step is told to write the result, and reaching the cap 
   assert.match(text, /^APK builds; the app was not launched yet/);
   assert.match(text, /stopped at the 2-step limit before finishing/);
   assert.equal(flagged, 'step-limited');
- } finally { globalThis.fetch = original; sandboxes.run = run; sandboxes.authorized = auth; config.workerMaxSteps = steps; sandboxes.stop(); await closeMongo(); }
+ } finally { globalThis.fetch = original; sandboxes.run = run; sandboxes.authorized = auth; config.workerMaxSteps = steps; sandboxes.stop(); }
 });

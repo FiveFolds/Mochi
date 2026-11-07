@@ -80,7 +80,7 @@ test("auth atomic private buffers, app state, restart, lock, symlinks", async ()
     await rm(root, { recursive: true, force: true });
   }
 });
-test("authorization precedes claims, forwards provenance, stale history, duplicates and Mongo fail closed", async () => {
+test("authorization precedes claims, forwards provenance, stale history, duplicates and storage failures fail closed", async () => {
   const cfg = whatsappConfig(env);
   const seen = new Set<string>();
   let claims = 0;

@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import {config} from './config.js';
 import {logger} from './logger.js';
-import {namespace} from './mongo.js';
+import {namespace} from './keys.js';
 import {chatKey,type IncomingMessage} from './types.js';
 export const contentHash=(text:string)=>createHash('sha256').update(text).digest('hex').slice(0,32);
 export function turnFields(m:IncomingMessage){

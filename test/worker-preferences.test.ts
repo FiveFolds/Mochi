@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { facts } from '../src/brain.js';
 import { ownerPreferences } from '../src/worker.js';
 import { config } from '../src/config.js';
-import { closeMongo } from '../src/mongo.js';
 import type { IncomingMessage } from '../src/types.js';
 
 test('a preference the owner stated reaches every worker for that owner', async () => {
@@ -17,5 +16,5 @@ test('a preference the owner stated reaches every worker for that owner', async 
     await facts.update(`telegram:${owner}`, owner, 'From now on, always file anime like the rest of my library.', false, incoming);
     const later = { ...incoming, id: '2', text: 'download kaguya season 2' };
     assert.match(await ownerPreferences(later), /always file anime like the rest of my library/);
-  } finally { await closeMongo(); }
+  } finally { }
 });

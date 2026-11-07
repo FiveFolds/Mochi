@@ -19,4 +19,4 @@ try{for(const owner of config.sandbox.allowed){
  const words=await turn('Read the exact text along the top of that same image.');assert.match(words,/orbit\s*731/i);assert.doesNotMatch(words,/resend|send.*again|distract/i);
  const bottom=await turn('What day is printed at the bottom of that same image, and what shape is to the left of the circle?');assert.match(bottom,/friday/i);assert.match(bottom,/square/i);assert.doesNotMatch(bottom,/resend|send.*again|distract/i);
  console.log('PASS actual retained image with three text-only visual/OCR follow-ups',owner);
-}}finally{stopLearning();await reminders.close();sandboxes.stop();await (await import('./dist/mongo.js')).closeMongo();rmSync(dir,{recursive:true,force:true});}
+}}finally{stopLearning();await reminders.close();sandboxes.stop();await (await import('./dist/storage.js')).closeStorage();rmSync(dir,{recursive:true,force:true});}

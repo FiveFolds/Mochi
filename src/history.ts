@@ -5,10 +5,10 @@ import { config } from './config.js';
 import { randomUUID } from 'node:crypto';
 import {historyRepository,type HistorySelection,type HistoryRow} from './history-storage.js';
 import type {SessionsStore} from './sessions.js';
-import {storageBackend,sqlite} from './sqlite.js';
+import {sqlite} from './sqlite.js';
 import { captureCredentials, redactStoredCredentials as redactCredentials } from './credentials.js';
 import {isStorageUnavailable} from './storage.js';
-import { hash, namespace } from './mongo.js';
+import {hash,namespace} from './keys.js';
 export interface StoredMessage {provenance?:HistoryProvenance;voiceCall?:string;voiceCoverage?:string;voiceStartMs?:number;voiceEndMs?:number;sourceChat?:string;role:'user'|'assistant';sender?:string;senderId?:string;id?:string;credentialEligible?:boolean;text:string;at:number;}
 export interface HistoryQuery {query?:string;limit?:number;order?:'earliest'|'latest';role?:'user'|'assistant'|'all';afterId?:string;beforeId?:string;from?:number;to?:number;exact?:boolean;session?:string;}
 import {contextOwner} from './owner-context.js';
@@ -19,7 +19,7 @@ const message=(r:Row):StoredMessage=>{const {_id,ns,chat,owner,sequence,embeddin
 /** Exactly one active store owns each DATA_DIR journal. Stop it before constructing its recovery replacement. */
 export class HistoryStore {
  private readonly repository=historyRepository(); private readonly ns:string; private readonly buffer:DurableBuffer<Row>;private recent=new Map<string,StoredMessage[]>();private sequence=0;
- constructor(private readonly dir:string,private readonly limit:number,private readonly sessions?:SessionsStore){if(storageBackend()==='sqlite')sqlite();this.ns=namespace(dir);this.buffer=new DurableBuffer<Row>(dir,undefined,storageBackend()==='sqlite'?'history-pending-sqlite.json':'history-pending.json');this.sequence=this.buffer.pending().reduce((max,r)=>Math.max(max,r.sequence),0);}
+ constructor(private readonly dir:string,private readonly limit:number,private readonly sessions?:SessionsStore){sqlite();this.ns=namespace(dir);this.buffer=new DurableBuffer<Row>(dir,undefined,'history-pending-sqlite.json');this.sequence=this.buffer.pending().reduce((max,r)=>Math.max(max,r.sequence),0);}
  /** A session is scoped like the history it partitions: the authenticated owner across channels, else the chat. */
  private scopeOf(m:IncomingMessage):string{const owner=contextOwner(m);return owner?'owner:'+owner:chatKey(m);}
  private async activeSession(scope:string):Promise<string>{return (await this.sessions?.active(scope))??'';}

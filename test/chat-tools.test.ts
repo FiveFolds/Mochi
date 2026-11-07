@@ -1,7 +1,7 @@
 import {storedRows,storedCount} from './storage-inspection.js';
 import test from 'node:test';import assert from 'node:assert/strict';
 import {HistoryStore} from '../src/history.js';import {chatTools} from '../src/chat-tools.js';import {config} from '../src/config.js';
-import {mkdtempSync,rmSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';import {collection,namespace} from '../src/mongo.js';
+import {mkdtempSync,rmSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';import {namespace} from '../src/keys.js';
 const options={toolCallId:'t',messages:[]};
 test('explicit tools serialize bubbles and validate reactions/reply targets; owner search finds beyond recent window',async()=>{
  const dir=mkdtempSync(join(tmpdir(),'chattools-'));const owner='7000000032';config.sandbox.allowed.add(owner);

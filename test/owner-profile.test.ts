@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { config } from '../src/config.js';
 import { reminders } from '../src/reminder-store.js';
-import { closeMongo } from '../src/mongo.js';
 import { wallClock, nextRun, routineTask, QUIET_REPLY } from '../src/routines.js';
 import { BackgroundJobs } from '../src/jobs.js';
 import {
@@ -93,7 +92,7 @@ test('her own checks are one set across the owner\'s chats, and her messages wai
     await takeInitiative(owner, done.chat!, done.initiative, s, now, done.lastOwnerAt);
     const offer = (await reminders.list('dedupe@lid', owner)).find(r => !r.kind);
     assert.ok(offer && offer.due >= done.lastOwnerAt! + 45 * 60000, 'the offer waits until the conversation has been quiet for a while');
-  } finally { await reminders.close(); await closeMongo(); }
+  } finally { await reminders.close(); }
 });
 
 test('profile context is short, advisory and empty until something is learned', () => {
@@ -127,7 +126,7 @@ test('a reflection reads new messages, updates the profile and books its checks 
     assert.equal(stopped.stoppedChecks, 1);
     assert.equal((await reminders.list(owner, owner)).filter(r => r.routine?.auto).length, 0);
     assert.equal(profileStore().get(owner)!.suppressed.length, 1, 'the tool records the no in the live profile');
-  } finally { await reminders.close(); await closeMongo(); }
+  } finally { await reminders.close(); }
 });
 
 test('her own daily checks follow the owner when their rhythm shifts, and a sleep shift of hours asks about timezone', async () => {
@@ -165,7 +164,7 @@ test('her own daily checks follow the owner when their rhythm shifts, and a slee
     assert.equal(set.routinesMoved, 2);
     assert.equal(config.time.ownerTimeZones[owner], 'Asia/Kolkata');
     assert.equal((await reminders.list(owner, owner)).find(r => r.routine?.key === 'a1')!.routine!.tz, 'Asia/Kolkata');
-  } finally { delete config.time.ownerTimeZones[owner]; await reminders.close(); await closeMongo(); }
+  } finally { delete config.time.ownerTimeZones[owner]; await reminders.close(); }
 });
 
 test('self-made checks that keep finding nothing retire, and a real report resets the count', () => {
@@ -253,7 +252,7 @@ test('"stop looking at my whatsapp" stops the skim and keeps it stopped', async 
     const r = await tools.forget_about_me!.execute!({ text: 'looking at my whatsapp', stop_doing: true }, { toolCallId: 't', messages: [] }) as { stoppedChecks: number };
     assert.equal(r.stoppedChecks, 1);
     assert.equal(planInitiative(profileStore().get(owner)!, [], Date.now(), () => 'k', true).length, 0);
-  } finally { await reminders.close(); await closeMongo(); }
+  } finally { await reminders.close(); }
 });
 
 test('a computer left on that becomes unreachable is reported once per outage and day, after 10 minutes, outside quiet hours; a sleeping laptop is not', async () => {
