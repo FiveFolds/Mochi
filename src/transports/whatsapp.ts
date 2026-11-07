@@ -1,5 +1,5 @@
 import {validateUpload} from '../file-upload.js';
-import {bindGroupUpload,bindLocalDM} from '../local-dm-context.js';
+import {bindGroupControl,bindGroupUpload,bindLocalDM} from '../local-dm-context.js';
 import {sttConfig} from '../voice-note.js';
 import {whatsappMedia} from '../whatsapp-image.js';
 import {config} from '../config.js';
@@ -87,6 +87,8 @@ export class WhatsAppTransport implements Transport {
   private onMessage?: (m: IncomingMessage) => void;
   /** When she last said something in each group: people often answer her without replying or naming her. */
   private lastSpoke = new Map<string, number>();
+  /** The chat each owner's private messages last arrived on: where group approvals and private output go. */
+  private ownerDM = new Map<string, string>();
   constructor(
     private cfg: WhatsAppConfig = whatsappConfig(),
     private store: ClaimStore = new StoredWhatsAppClaims(cfg.authDir),
@@ -276,6 +278,7 @@ export class WhatsAppTransport implements Transport {
     const direct = Boolean(text && !attachment && !context);
     const id = msg.key.id;
     this.destinations.set(remote, pn);
+    if (!GROUP_JID.test(remote)) this.ownerDM.set(owner, remote);
     this.accepted.set(remote + ":" + id, { ...msg.key });
     for (const [key, entry] of this.quotes)
       if (entry.expires <= Date.now()) this.quotes.delete(key);
@@ -402,7 +405,17 @@ export class WhatsAppTransport implements Transport {
     if (owner && text && !context?.isForwarded && !context?.forwardingScore && (!context?.quotedMessage || quotedHer)) {
       const generation = this.localGeneration;
       const active = () => current() && this.connected && this.localGeneration === generation && this.groups.has(remote) && this.cfg.owners.get(pn ?? "") === owner && config.sandbox.allowed.has(owner);
-      if (active()) bindGroupUpload(incoming, active, async file => { if (!active()) throw new Error("Group unavailable"); return this.uploadFile(remote, file); });
+      if (active()) {
+        bindGroupUpload(incoming, active, async file => { if (!active()) throw new Error("Group unavailable"); return this.uploadFile(remote, file); });
+        // Their computer from the group, with approvals and private output in their DM: where their DMs arrive, else
+        // their own chat as the authenticated socket resolved it for this message.
+        let dm = this.ownerDM.get(owner);
+        if (!dm && pn) { dm = jidNormalizedUser(participant); this.destinations.set(dm, pn); }
+        if (dm && this.ownerChat(dm, owner)) {
+          const chat = dm, live = () => this.connected && !this.stopped && this.ownerChat(chat, owner);
+          bindGroupControl(incoming, { chat, transport: "whatsapp", send: async t => { if (!live()) throw new Error("DM unavailable"); await this.send(chat, t); }, upload: async f => { if (!live()) throw new Error("DM unavailable"); return this.uploadFile(chat, f); } });
+        }
+      }
     }
     this.onMessage?.(incoming);
   }
@@ -456,7 +469,8 @@ export class WhatsAppTransport implements Transport {
     return message;
   }
   async send(chat: string, text: string, options?: { replyTo?: string }) {
-    text = outgoingText(text);
+    // A group is not private: keys, tokens and passwords never go there, whoever's turn it was.
+    text = outgoingText(GROUP_JID.test(chat) ? redactCredentials(text) : text);
     if (!text) return;
     await this.ensureDestination(chat);
     this.preflight(chat,"send",options?.replyTo);

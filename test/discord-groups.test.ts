@@ -7,7 +7,7 @@ import { config } from '../src/config.js';
 import { discordConfig } from '../src/discord-config.js';
 import { DiscordSelfTransport } from '../src/transports/discord-self.js';
 import { discordGroups } from '../src/whatsapp-groups.js';
-import { localDMOwner, uploadScope } from '../src/local-dm-context.js';
+import { groupControl, localDMOwner, uploadScope } from '../src/local-dm-context.js';
 import { contextOwner } from '../src/owner-context.js';
 import { canWork } from '../src/work-tools.js';
 import type { IncomingMessage } from '../src/types.js';
@@ -36,6 +36,7 @@ test('Discord groups: an owner /join opens a channel to everyone for chat; only 
     await f.say(a, '/join');
     assert.ok(f.groups.has(chat)); assert.deepEqual(f.writes.at(-1), { type: 'groups', self, channels: [channel] }, 'the sidecar learns the joined channel');
     assert.deepEqual(f.commands.at(-1)!.slice(0, 2), [chat, 'send']);
+    f.tr.destinations.set('dm:' + a, { account: a, owner, channel: '999999999999999999' });
     await f.say(guest, 'nino what do you think');
     await f.say(guest, 'random chatter');
     await f.say(a, 'nino send the screenshot here');
@@ -49,6 +50,8 @@ test('Discord groups: an owner /join opens a channel to everyone for chat; only 
     for (const m of [g!, chatter!, mention!]) assert.equal(canWork(m, () => true), false, 'a guest only chats');
     assert.ok(uploadScope(mine!)?.upload, 'files for the owner go into the group');
     for (const m of [g!, forwarded!]) assert.equal(uploadScope(m), undefined, m.text);
+    assert.equal(groupControl(mine!)?.dm.chat, 'dm:' + a, 'computer approvals and private output go to the owner DM');
+    for (const m of [g!, forwarded!, mention!]) assert.equal(groupControl(m), undefined, m.text);
     for (const m of [g!, mine!]) { assert.equal(localDMOwner(m), undefined, 'no DM or computer scope from a group'); assert.equal(contextOwner(m), undefined); }
     for (const m of f.received) { assert.equal(m.credentialEligible, false); assert.equal(m.learningEligible, false); }
     await uploadScope(mine!)!.upload!({ data: Buffer.from('%PDF-1.7'), filename: 'report.pdf' });
@@ -62,6 +65,7 @@ test('Discord groups: an owner /join opens a channel to everyone for chat; only 
     await f.say(a, '/leave');
     assert.equal(f.groups.has(chat), false); assert.deepEqual(f.writes.at(-1), { type: 'groups', self, channels: [] });
     assert.equal(uploadScope(mine!), undefined, 'file sends end when she leaves');
+    assert.equal(groupControl(mine!), undefined);
     assert.throws(() => f.tr.preflight(chat, 'send'), /not joined/);
     const before = f.received.length; await f.say(guest, 'nino?'); assert.equal(f.received.length, before);
   } finally { config.sandbox.allowed.delete(owner); f.done(); }

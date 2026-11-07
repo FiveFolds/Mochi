@@ -1,5 +1,5 @@
 import {validateUpload} from '../file-upload.js';
-import {bindGroupUpload,bindLocalDM} from '../local-dm-context.js';
+import {bindGroupControl,bindGroupUpload,bindLocalDM} from '../local-dm-context.js';
 import {DISCORD_GROUP,FOLLOW_UP_MS,discordGroups,namesHer,type GroupStore} from '../whatsapp-groups.js';
 import {redactCredentials} from '../credentials.js';
 import {sttConfig} from '../voice-note.js';
@@ -133,6 +133,9 @@ export class DiscordSelfTransport implements Transport {
   if(owner&&text&&m.snapshots===false&&(m.reference===false||m.repliedToSelf===true)&&!/^\s*>/m.test(text)){
    const active=()=>current()&&this.groups.has(chat)&&this.cfg.owners.get(author)===owner&&config.sandbox.allowed.has(owner);
    bindGroupUpload(message,active,async file=>{if(!active())throw new Error('Group unavailable');return this.uploadFile(chat,file);});
+   // Their computer from the group, with approvals and private output in their DM, once that DM channel is known.
+   const dm='dm:'+author;
+   if(this.destinations.get(dm)?.owner===owner)bindGroupControl(message,{chat:dm,transport:'discord',account:author,send:async t=>{if(!active())throw new Error('DM unavailable');await this.send(dm,t);},upload:async f=>{if(!active())throw new Error('DM unavailable');return this.uploadFile(dm,f);}});
   }
   this.callback?.(message);
  }
@@ -181,7 +184,8 @@ export class DiscordSelfTransport implements Transport {
   });
  }
  async send(chat:string,text:string,options?:{replyTo?:string}){
-  text=outgoingText(text);if(!text)return;if(text.length>2000)throw new Error('Discord text exceeds 2000 characters');this.preflight(chat,'send',options?.replyTo);await this.command(chat,'send',{text,...(options?.replyTo?{replyTo:options.replyTo}:{})});
+  // A group is not private: keys, tokens and passwords never go there, whoever's turn it was.
+  text=outgoingText(DISCORD_GROUP.test(chat)?redactCredentials(text):text);if(!text)return;if(text.length>2000)throw new Error('Discord text exceeds 2000 characters');this.preflight(chat,'send',options?.replyTo);await this.command(chat,'send',{text,...(options?.replyTo?{replyTo:options.replyTo}:{})});
   if(DISCORD_GROUP.test(chat))this.lastSpoke.set(chat,Date.now());
  }
  async uploadFile(chat:string,file:{data:Buffer;filename:string}){

@@ -3,7 +3,7 @@
 // uploads it to this DM. The picture goes straight to the owner; no model has to look at it.
 import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
-import { localDMScope } from './local-dm-context.js';
+import { groupControl, localDMScope, type FileUpload } from './local-dm-context.js';
 import { localDMControl } from './local-device-dm.js';
 import { localModelOutput, pickDevice } from './local-device-output.js';
 import type { LocalDevices } from './local-devices.js';
@@ -39,8 +39,18 @@ export function pickWindow(windows: WindowInfo[], name: string): WindowInfo | un
   return windows.filter(w => score(w) > 0 && w.area >= 200 * 150).sort((a, b) => score(b) - score(a) || Number(b.onScreen) - Number(a.onScreen) || b.area - a.area)[0];
 }
 
+/**
+ * Whether the owner's own message asks for the picture in the group itself ("send it here", "show us", "post it").
+ * Decided from the owner's words, never by the model, so a guest asking cannot put the owner's screen in the group.
+ */
+export const postInGroup = (text: string) => /\b(?:here|in (?:the|this|our) (?:group|gc|chat)|to (?:the|this) (?:group|gc)|post (?:it|that|one|a)|drop (?:it|that|one|a)|show (?:us|everyone|them|y'?all|the (?:group|gc))|for (?:us|everyone|y'?all|the (?:group|gc)))\b/i.test(text);
+
 export function screenshotTools(incoming: IncomingMessage, devices: LocalDevices | undefined, authorized: (owner: string) => boolean, signal?: AbortSignal): ToolSet {
-  const scope = localDMScope(incoming), owner = incoming.senderId;
+  const dm = localDMScope(incoming), group = dm ? undefined : groupControl(incoming), owner = incoming.senderId;
+  // In a group the screenshot goes to the owner's DM unless their own message asks for it in the group.
+  const here = group ? postInGroup(incoming.text) : true;
+  const scope: { owner: string; upload?: FileUpload } | undefined = dm ?? (group ? { owner: group.owner, upload: here ? group.upload : group.dm.upload } : undefined);
+  const live = () => dm ? localDMScope(incoming) === dm : !!groupControl(incoming);
   if (!devices || !scope?.upload || !owner || !authorized(owner) || scope.owner !== owner) return {};
   return {
     send_screenshot: tool({
@@ -67,9 +77,10 @@ export function screenshotTools(incoming: IncomingMessage, devices: LocalDevices
         }
         if (!image) throw new Error('The computer returned no picture (screen recording may be off for CuaDriver)');
         signal?.throwIfAborted();
+        if (!live()) throw new Error('This chat can no longer receive it');
         const sent = await scope.upload!({ data: Buffer.from(image, 'base64'), filename: 'screenshot.png' });
         logger.info({ event: 'screenshot_sent', window: Boolean(window), ms: Date.now() - started }, 'Sent a screenshot of the owner computer');
-        return { sent: true, computer: device.name.replace(/\.local$/, ''), showing: shown, ...(onScreen.length ? { windowsOnScreen: onScreen } : {}), receipt: sent.receipt, seconds: Math.round((Date.now() - started) / 100) / 10 };
+        return { sent: true, ...(group ? { sentTo: here ? 'this group' : 'the owner\'s DM (say so; their message did not ask to post it in the group)' } : {}), computer: device.name.replace(/\.local$/, ''), showing: shown, ...(onScreen.length ? { windowsOnScreen: onScreen } : {}), receipt: sent.receipt, seconds: Math.round((Date.now() - started) / 100) / 10 };
       },
     }),
   };

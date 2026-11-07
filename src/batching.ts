@@ -1,5 +1,5 @@
 import { ownedGroup } from './whatsapp-groups.js';
-import {localDMOwner,removeLocalDM} from './local-dm-context.js';
+import {copyGroupControl,localDMOwner,removeLocalDM,uploadScope} from './local-dm-context.js';
 import {traceTurn,contentHash} from './turn-trace.js';
 import {copyDiscordDM} from './discord-dm-context.js';
 import { measureTurn, monotonicNow } from './latency.js';
@@ -17,6 +17,7 @@ export const HOLD_MS = 45000;
  */
 export const batchKey = (message: IncomingMessage) => ownedGroup(message) ? `${chatKey(message)}#${message.senderId}` : chatKey(message);
 /** Serialize each chat, and discard a generated answer if a newer message arrived. */
+const withGroupControl=(source:IncomingMessage,copy:IncomingMessage)=>{copyGroupControl(source,copy);return copy;};
 export class ReplyBatches {
   private batches = new Map<string, Batch>();
   private seen = new Set<string>();
@@ -34,7 +35,9 @@ export class ReplyBatches {
     this.seen.add(id);
     if (this.seen.size > 256) this.seen.delete(this.seen.values().next().value!);
     const recording=Promise.resolve(this.record(message));
+    const original = message;
     message = copyDiscordDM(message,{ ...message, text: message.text.slice(0, this.maxChars) });
+    copyGroupControl(original, message);
     void recording.catch(()=>undefined);
     const existing = this.batches.get(key);
     // A turn doing quick computer work finishes first; the new message becomes the next turn.
@@ -53,13 +56,16 @@ export class ReplyBatches {
       void existing.recording.catch(()=>undefined);
       if (existing.last.senderId === message.senderId && existing.deliveredRevision !== existing.revision) {
         const localTrusted=!!localDMOwner(message)&&!!localDMOwner(existing.last);
+        // Two typed owner messages in a group stay the owner's; anything else in the merge (a forward) drops the scopes.
+        const groupTrusted=message.isGroup&&!!uploadScope(message)&&!!uploadScope(existing.last);
+        const source=message,previous=existing.last;
         message = copyDiscordDM(message,{ ...message,
           text: `${existing.last.text}\n${message.text}`.slice(-this.maxChars),
           media: [...(existing.last.media ?? []), ...(message.media ?? [])].slice(-4),
           addressed: Boolean(message.addressed || existing.last.addressed),
           credentialEligible: message.credentialEligible === true && existing.last.credentialEligible === true,
           learningEligible: message.learningEligible === true && existing.last.learningEligible === true });
-        if(!localTrusted)removeLocalDM(message);
+        if(!localTrusted&&!groupTrusted)removeLocalDM(message);else copyGroupControl(source,message,previous);
       }
       existing.last = message;
       existing.revision++;
@@ -86,7 +92,7 @@ export class ReplyBatches {
     traceTurn(tracedMessage,'turn_batch_start',{revision,inputHash:contentHash(batch.last.text)});
     const current = () => this.batches.get(key) === batch && batch.revision === revision;
     const hold = () => { if (!current() || batch.heldUntil) return; batch.heldUntil = Date.now() + this.holdMs; batch.holdTimer = setTimeout(() => { if (this.batches.get(key) === batch && batch.queued?.length) this.release(key, batch); }, this.holdMs); batch.holdTimer.unref?.(); };
-    try { await batch.recording; if(!current())return; await measureTurn(monotonicNow()-batch.receivedAt,()=>this.reply(copyDiscordDM(batch.last,{ ...batch.last }), current,()=>{if(current())batch.deliveredRevision=revision;},hold)); }
+    try { await batch.recording; if(!current())return; await measureTurn(monotonicNow()-batch.receivedAt,()=>this.reply(withGroupControl(batch.last,copyDiscordDM(batch.last,{ ...batch.last })), current,()=>{if(current())batch.deliveredRevision=revision;},hold)); }
     catch (error) { this.failed(error); }
     finally {
       traceTurn(tracedMessage,'turn_batch_end',{revision,current:current(),delivered:batch.deliveredRevision===revision});

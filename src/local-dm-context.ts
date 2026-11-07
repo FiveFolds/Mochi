@@ -22,6 +22,30 @@ function groupUploadScope(message:IncomingMessage){
  const s=groupUploads.get(message);
  return s&&s.current()&&config.sandbox.allowed.has(s.owner)&&message.isGroup&&message.senderId===s.owner&&message.chatId===s.chat&&message.transport===s.transport&&message.authenticatedOwner===true?s:undefined;
 }
+/** The owner's private chat on the same transport, for what a group must not see: approvals and private output. */
+export type OwnerDMRoute={chat:string;transport:string;account?:string;send:(text:string)=>Promise<void>;upload:FileUpload};
+/**
+ * The owner's own typed message in a joined group may also drive their paired computer from the chat turn, under the
+ * group upload conditions. Every action but a read-only screenshot waits for an exact-action approval sent to the
+ * owner's DM, and private output goes there. Kept apart from the upload scope: it is never copied into a worker, and a
+ * batch keeps it only when every merged message had it.
+ */
+const groupControls=new WeakMap<IncomingMessage,{dm:OwnerDMRoute}>();
+export function bindGroupControl(message:IncomingMessage,dm:OwnerDMRoute){
+ const g=groupUploadScope(message);
+ if(!g||dm.transport!==message.transport||!dm.chat)throw new Error('Invalid group control');
+ groupControls.set(message,{dm});
+}
+export function groupControl(message:IncomingMessage){
+ const c=groupControls.get(message),g=groupUploadScope(message);
+ return c&&g?{...g,dm:c.dm}:undefined;
+}
+/** The batcher's copy of a message keeps computer control; a merged batch only when the earlier message had it too. */
+export function copyGroupControl(source:IncomingMessage,copy:IncomingMessage,previous:IncomingMessage=source){
+ const c=groupControls.get(source);
+ if(c&&groupControl(source)&&groupControl(previous))groupControls.set(copy,c);
+ if(!groupControl(copy))groupControls.delete(copy);
+}
 /** Where this message may upload files: the owner's DM scope, or the owner's own message in a joined group. */
 export function uploadScope(message:IncomingMessage){const dm=localDMScope(message);return dm?.upload?dm:groupUploadScope(message);}
 export function localDMScope(message:IncomingMessage){
@@ -34,7 +58,7 @@ export function copyLocalDM(source:IncomingMessage,copy:IncomingMessage){
  const g=groupUploadScope(source);if(g){groupUploads.set(copy,g);if(!groupUploadScope(copy))groupUploads.delete(copy);}
  return copy;
 }
-export function removeLocalDM(message:IncomingMessage){scopes.delete(message);groupUploads.delete(message);}
+export function removeLocalDM(message:IncomingMessage){scopes.delete(message);groupUploads.delete(message);groupControls.delete(message);}
 const uploadDeadlines=new WeakMap<IncomingMessage,number>();
 /**
  * A background worker's own copy of the owner's message may upload files to that same owner DM until the worker's
