@@ -10,6 +10,14 @@ const input=z.object({query:z.string().trim().min(1).max(1000),limit:z.number().
 const result=z.object({title:z.string(),url:z.string(),content:z.string().optional().default(''),publishedDate:z.string().nullable().optional()});
 const readInput=z.object({url:z.string().trim().min(1).max(8192),offset:z.number().int().min(0).default(0)});
 const response=z.object({results:z.array(z.unknown()),unresponsive_engines:z.array(z.unknown()).optional()});
+/** Engines often put the date in the snippet ("Oct 28, 2025 · ...") rather than the date field; surface it so stale results stand out. */
+export function snippetDate(snippet:string,now=Date.now()):string|undefined{
+ const m=/^\s*(?:([A-Z][a-z]{2}) (\d{1,2}), (\d{4})|(\d{1,2}) (hour|day|week)s? ago)\s*·/.exec(snippet);
+ if(!m)return undefined;
+ if(m[1]){const t=Date.parse(`${m[1]} ${m[2]}, ${m[3]} UTC`);return Number.isNaN(t)?undefined:new Date(t).toISOString().slice(0,10);}
+ const unit={hour:3600000,day:86400000,week:7*86400000}[m[5] as 'hour'|'day'|'week'];
+ return new Date(now-Number(m[4])*unit).toISOString().slice(0,10);
+}
 export async function searchWeb(query:string,limit=5,send:typeof fetch=fetch,signal?:AbortSignal){
  const args=input.parse({query,limit});
  const url=new URL(config.searxngUrl);
@@ -36,7 +44,7 @@ async function searchUnchecked(args:z.infer<typeof input>,url:URL,send:typeof fe
    const item=result.safeParse(raw);if(!item.success)continue;
    let link:URL;try{link=new URL(item.data.url);}catch{continue;}
    if(!['http:','https:'].includes(link.protocol)||link.username||link.password||seen.has(link.href))continue;
-   seen.add(link.href);const published=item.data.publishedDate?.slice(0,10);results.push({title:item.data.title.slice(0,300),url:link.href,snippet:item.data.content.slice(0,2000),...(published?{published}:{})});
+   seen.add(link.href);const published=item.data.publishedDate?.slice(0,10)||snippetDate(item.data.content);results.push({title:item.data.title.slice(0,300),url:link.href,snippet:item.data.content.slice(0,2000),...(published?{published}:{})});
    if(results.length===args.limit)break;
   }
   if(!results.length&&body.unresponsive_engines?.length)throw new Error('Search engine unavailable');

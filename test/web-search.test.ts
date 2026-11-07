@@ -4,7 +4,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {config} from '../src/config.js';
-import {searchWeb,webSearchTools} from '../src/web-search.js';
+import {searchWeb,webSearchTools,snippetDate} from '../src/web-search.js';
 test('private search encodes queries, fixes engine, caps and filters results',async()=>{
  let requests=0;
  const results=await searchWeb('cats & dogs !google',2,async(url,options)=>{
@@ -54,4 +54,9 @@ test('compose search has no host ports and only verified engines configured',()=
  assert.match(service,/searxng\/searxng/);assert.doesNotMatch(service,/\n    ports:/);assert.match(service,/settings.yml:ro/);assert.match(compose,/search-internal:\n    internal: true/);
  assert.match(settings,/keep_only: \[brave, yahoo, wikipedia\]/);assert.match(settings,/formats: \[json\]/);assert.match(settings,/limiter: false/);
  for(const file of ['src/brain.ts','src/worker.ts'])assert.match(readFileSync(file,'utf8'),/\.\.\.webSearchTools\(/);
+});
+test('a date at the start of a snippet becomes the result date, so a stale result stands out',()=>{
+ assert.equal(snippetDate('Oct 28, 2025 · This release marks the transition of Node.js 24.x into LTS'),'2025-10-28');
+ assert.equal(snippetDate('2 days ago · Security: Old yt-dlp executables',Date.UTC(2026,10,7)),'2026-11-05');
+ assert.equal(snippetDate('Get the latest Node.js version'),undefined);
 });

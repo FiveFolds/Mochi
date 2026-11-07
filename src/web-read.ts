@@ -107,7 +107,8 @@ export async function readPage(raw: string, offset = 0, signal?: AbortSignal, ti
     }
     if (!response) throw new WebReadError('Too many redirects');
     page = /html|xml/i.test(response.type) ? htmlText(response.body) : { title: '', text: response.body.trim() };
-    if (!page.text) throw new WebReadError('The page has no readable text (it may need JavaScript)');
+    // A JavaScript app serves a shell ("loading", a cookie notice): too little text to be the page.
+    if (page.text.length < 200) throw new WebReadError('The page has no readable text (it needs JavaScript)');
     pages.set(key, page); while (pages.size > 32) pages.delete(pages.keys().next().value!);
   }
   const start = Math.min(Math.max(0, offset), page.text.length), end = Math.min(page.text.length, start + PAGE_CHARS);

@@ -28,4 +28,5 @@ test('every redirect is checked again, and long pages are read in pages', async 
   const second = await readPage('https://long.example/p', first.nextOffset!, undefined, 5000, async () => { throw new Error('cached pages are not fetched again'); });
   assert.equal(second.offset, first.nextOffset); assert.ok(second.text.startsWith('line') || second.text.length > 0);
   await assert.rejects(readPage('https://empty.example/', 0, undefined, 5000, async () => ({ status: 200, type: 'text/html', body: '<div id="app"></div><script>render()</script>' })), /no readable text/);
+  await assert.rejects(readPage('https://spa.example/', 0, undefined, 5000, async () => ({ status: 200, type: 'text/html', body: '<main><p>loading</p></main>' })), /needs JavaScript/, 'a JavaScript shell is not the page');
 });
