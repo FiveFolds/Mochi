@@ -325,6 +325,20 @@ export function startWorkers(deliver: (job: WorkJob, text: string) => Promise<vo
     });
 }
 export function stopWorkers(): void { jobs?.stop(); }
+/** The owner's workers still running in this chat, or none when the sender cannot see them. */
+export function runningWorkers(incoming: IncomingMessage) {
+  try { return jobs?.status(incoming).workers.filter(w => w.status === 'running') ?? []; } catch { return []; }
+}
+/**
+ * What she has running in this chat, for every turn: without it, "been a min" about a screenshot already being taken
+ * started a second and a third worker, and she told the owner she had no way to take it (Nov 7).
+ */
+export function runningWorkersNote(incoming: IncomingMessage): string {
+  const running = runningWorkers(incoming);
+  if (!running.length) return '';
+  const lines = running.map(w => `- "${w.task.replace(/\s+/g, ' ').slice(0, 160)}" (running ${w.elapsedSeconds}s, ${w.steps} steps${w.latestNote ? `, its latest note: ${w.latestNote.slice(0, 160)}` : ''})`);
+  return `\nWORK ALREADY RUNNING IN THIS CHAT. Your workers are on it and will message this chat themselves when they finish:\n${lines.join('\n')}\nA nudge about this work ("been a min", "where is it", "is it coming") is not a new task: say it is still going in a few words, from these facts, and end the turn. Do not start another worker for it, do not promise again, and never claim you cannot do it.`;
+}
 
 const MAX_FOLLOWUP_DEPTH = 3, MAX_PENDING_FOLLOWUPS = 5;
 /** Owner-chat check-backs: after a delay a new worker runs a self-contained task and reports here. */
@@ -495,8 +509,13 @@ export function workerTool(incoming: IncomingMessage) {
     },
   }), start_worker: tool({
     description: 'Hand off any sandbox, desktop, computer or in-depth research task this user asks you to do. Returns immediately with a job ID; the worker messages this chat with progress and always with its result or failure. Several jobs may run at once. Do not delegate ambient conversation or risky actions lacking user approval. Supply a short, literal, self-contained task without credentials: the goal, the details from the chat it needs, and what to report back. Never add steps, checks or deliverables the owner did not ask for. The worker has sandbox tools and optionally web search but cannot create other workers.',
-    inputSchema: z.object({ task: z.string().trim().min(1).max(8000), reply: z.string().trim().min(1).max(600).optional().describe('Your short note to the owner that the work is underway, texted like a person: a few words, varied ("ok", "on it", "yeah one sec", "lemme check", "bet"), not "checking X now" every time and never the same opener as your last reply. It is sent as soon as the worker starts and ends your turn, so do not also call send_message for it.'), tier: z.enum(['quick', 'deep']).default('quick').describe('quick: fast and cheap, for well-defined work (convert or send a file, check or install something, a known sequence of commands). deep: slower and stronger, for research, debugging, unfamiliar websites, clicking through apps on a paired computer, multi-stage builds, or anything a quick worker already failed at.') }),
-    execute: async ({ task, tier }) => jobs!.start(incoming, task, { tier }),
+    inputSchema: z.object({ task: z.string().trim().min(1).max(8000), reply: z.string().trim().min(1).max(600).optional().describe('Your short note to the owner that the work is underway, texted like a person: a few words, varied ("ok", "on it", "yeah one sec", "lemme check", "bet"), not "checking X now" every time and never the same opener as your last reply. It is sent as soon as the worker starts and ends your turn, so do not also call send_message for it.'), separate: z.boolean().optional().describe('Only when a worker is already running in this chat and this is a genuinely different task from it.'), tier: z.enum(['quick', 'deep']).default('quick').describe('quick: fast and cheap, for well-defined work (convert or send a file, check or install something, a known sequence of commands). deep: slower and stronger, for research, debugging, unfamiliar websites, clicking through apps on a paired computer, multi-stage builds, or anything a quick worker already failed at.') }),
+    execute: async ({ task, tier, separate }) => {
+      // A second worker for what one is already doing reports twice (two screenshots, two downloads).
+      const running = separate ? [] : runningWorkers(incoming);
+      if (running.length) return { status: 'not started', reason: 'A worker in this chat is already doing this or something close to it. If this is the same request, do not start another: tell the owner it is still going and end the turn. Only if it is a genuinely different task, call start_worker again with separate true.', running: running.map(w => ({ task: w.task, elapsedSeconds: w.elapsedSeconds })) };
+      return jobs!.start(incoming, task, { tier });
+    },
   }),
   worker_status: tool({
     description: 'List this owner\'s running workers in this chat: ID, task, elapsed seconds, steps, recent tools, the worker\'s latest own note and last progress update. Answer progress questions only from these fields, quoting what the worker actually wrote; never infer intent from tool names (exec_py does not mean logging in). An empty list means nothing is running. Never lists other users\' jobs. Check once per reply: workers message the owner themselves when they finish, so never poll or wait for one.',
