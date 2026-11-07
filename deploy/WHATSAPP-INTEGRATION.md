@@ -18,3 +18,9 @@ PN-only text setup needs only the explicitly verified personal international +E1
 Current receive behavior supports linked-owner self-chat only when the authenticated socket account resolves to the same allowlisted canonical phone number as the destination. Text and reaction sends durably reserve generated IDs before transmission. Inbound canonical-phone/message-ID claims suppress duplicate PN/LID aliases, racing bot-send echoes and restart echoes; failed reservation prevents sending. No calls or voice are enabled.
 
 Static JPEG/PNG/WebP input now uses bounded authenticated WhatsApp media downloads. Inbound audio/video and outgoing voice remain disabled. See [image limits](../docs/VISION.md).
+
+## Groups
+
+Add her number to a WhatsApp group, then send `/join` in that group from an owner number; `/leave` takes her out again. Until then she ignores the group entirely, and only an owner (resolved through the authenticated socket's own phone mapping, never a display name) can join or leave her. Joined groups are kept in `DATA_DIR/whatsapp-groups.json`.
+
+In a joined group she answers only when addressed: an @mention, a reply to one of her messages, or her name. Other messages are kept as conversation context and cost no model call. Everyone except the owner is a guest, labelled "(guest)": guests can chat with her but get no tools (no workers, computer, web search, history search, memory, reminders or files), at most 20 turns per group an hour, and never supersede the owner's turn. The owner in a joined group can hand her work as in the DM; computer control and anything scheduled (reminders, follow-ups, routines) stay in the private chat. Group history never counts as the owner's private history, so her own notices and the owner profile never draw from it.

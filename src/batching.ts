@@ -10,6 +10,11 @@ type Batch = { last: IncomingMessage; revision: number; due: number; busy: boole
 /** Longest a running turn may keep newer messages waiting; after that they interrupt it as usual. */
 export const HOLD_MS = 45000;
 
+/**
+ * Turns are serialised per chat; in a WhatsApp group per sender too, so a guest's message never supersedes (cancels)
+ * the owner's turn, or merges into it and runs with the guest's permissions.
+ */
+export const batchKey = (message: IncomingMessage) => message.transport === 'whatsapp' && message.isGroup ? `${chatKey(message)}#${message.senderId}` : chatKey(message);
 /** Serialize each chat, and discard a generated answer if a newer message arrived. */
 export class ReplyBatches {
   private batches = new Map<string, Batch>();
@@ -21,7 +26,7 @@ export class ReplyBatches {
     private readonly holdMs = HOLD_MS) {}
 
   receive(message: IncomingMessage): void {
-    const key = chatKey(message);
+    const key = batchKey(message);
     const id = `${key}:${message.id}`;
     if (this.seen.has(id)) {traceTurn(message,'turn_inbound_duplicate');return;}
     traceTurn(message,'turn_inbound',{inputHash:contentHash(message.text),priorInflight:this.batches.get(key)?.busy??false,priorRevision:this.batches.get(key)?.revision??0});

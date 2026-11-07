@@ -1,0 +1,91 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { config } from '../src/config.js';
+import { WhatsAppTransport } from '../src/transports/whatsapp.js';
+import { whatsappConfig } from '../src/whatsapp-config.js';
+import { canWork } from '../src/work-tools.js';
+import { followupTool, routineTools } from '../src/worker.js';
+import { batchKey } from '../src/batching.js';
+import { HistoryStore } from '../src/history.js';
+import { whatsappGroups } from '../src/whatsapp-groups.js';
+import type { IncomingMessage } from '../src/types.js';
+
+const owner = '7000000032', ownerPhone = '15551234567@s.whatsapp.net', guestPhone = '15550000000@s.whatsapp.net', group = '120363000000000001@g.us';
+const env = { WHATSAPP_ENABLED: 'true', WHATSAPP_AUTH_DIR: '/run/private/wa', WHATSAPP_OWNER_NUMBERS: JSON.stringify({ '+15551234567': owner }), WHATSAPP_ALLOWED_NUMBERS: '+15551234567', SANDBOX_ALLOWED_USERS: owner };
+const bot = { id: '15550001111:3@s.whatsapp.net', lid: '424242:3@lid' };
+
+function fixture() {
+  config.sandbox.allowed.add(owner);
+  const joined = new Set<string>(), received: IncomingMessage[] = [], sent: unknown[][] = [];
+  const groups = { has: (j: string) => joined.has(j), enable: (j: string) => { joined.add(j); }, disable: (j: string) => joined.delete(j) };
+  const tr: any = new WhatsAppTransport(whatsappConfig(env), { claim: async () => true }, undefined, undefined, undefined, groups);
+  tr.stopped = false; tr.connected = true;
+  tr.socket = { user: bot, end: () => {}, sendMessage: async (...args: unknown[]) => { sent.push(args); }, signalRepository: { lidMapping: { getPNForLID: async (lid: string) => lid === '555@lid' ? ownerPhone : lid === '777@lid' ? guestPhone : null } } };
+  tr.onMessage = (m: IncomingMessage) => received.push(m);
+  let n = 0;
+  const say = (participant: string, message: Record<string, unknown>, extra: Record<string, unknown> = {}) => tr.receive({ key: { remoteJid: group, id: 'G' + n++, participant, ...extra }, pushName: (extra.pushName as string) ?? 'Tunde', messageTimestamp: Math.floor(Date.now() / 1000), message }, tr.socket);
+  return { tr, joined, received, sent, say };
+}
+
+test('a group is hers only after the owner sends /join, and /leave ends it; guests cannot join her', async () => {
+  const f = fixture();
+  await f.say(guestPhone, { conversation: '/join' });
+  await f.say(guestPhone, { conversation: 'hey nino' });
+  assert.equal(f.joined.size, 0); assert.equal(f.received.length, 0, 'nothing from a group she was not joined to');
+  await f.say('555@lid', { conversation: '/join' });
+  assert.ok(f.joined.has(group)); assert.match(String((f.sent[0]![1] as { text: string }).text), /i'm in/);
+  await f.say('555@lid', { conversation: '/leave' });
+  assert.equal(f.joined.size, 0);
+  await f.say(guestPhone, { conversation: 'nino you there' });
+  assert.equal(f.received.length, 0, 'gone after /leave');
+});
+
+test('senders are resolved through the socket, never their display name; only mentions, replies and her name address her', async () => {
+  const f = fixture(); f.joined.add(group);
+  await f.say('777@lid', { conversation: 'lol whatever' }, { pushName: 'owner' });
+  await f.say('777@lid', { conversation: 'Nino what do you think' }, { pushName: 'the owner' });
+  await f.say('555@lid', { extendedTextMessage: { text: 'check this', contextInfo: { mentionedJid: ['424242@lid'] } } });
+  await f.say(guestPhone, { extendedTextMessage: { text: 'fr?', contextInfo: { participant: '15550001111@s.whatsapp.net', stanzaId: 'B1', quotedMessage: { conversation: 'her earlier line' } } } });
+  await f.say('ninoshka@lid', { conversation: 'ninoshka is my name' });
+  await f.tr.receive({ key: { remoteJid: group, id: 'MINE', participant: bot.id, fromMe: true }, messageTimestamp: Math.floor(Date.now() / 1000), message: { conversation: 'nino echo' } }, f.tr.socket);
+  const [plain, named, mention, reply, unknown] = f.received;
+  assert.equal(f.received.length, 5, 'her own echo is dropped');
+  assert.equal(unknown!.addressed, false, '"ninoshka" is not her name'); assert.equal(unknown!.authenticatedOwner, false, 'an unresolvable sender is a guest'); assert.match(unknown!.senderId!, /^wa-guest:/);
+  assert.deepEqual([plain!.addressed, named!.addressed, mention!.addressed, reply!.addressed], [false, true, true, true]);
+  for (const m of [plain!, named!, reply!]) { assert.equal(m.authenticatedOwner, false); assert.equal(m.senderId, 'wa-guest:' + guestPhone); assert.match(m.sender, /\(guest\)$/); assert.equal(m.isGroup, true); }
+  assert.equal(named!.sender, 'the owner (guest)', 'a guest called the owner is still a guest');
+  assert.equal(mention!.senderId, owner); assert.equal(mention!.authenticatedOwner, true);
+  for (const m of f.received) { assert.equal(m.credentialEligible, false); assert.equal(m.learningEligible, false); }
+  // She can answer in the group she joined, and nowhere she did not.
+  await f.tr.send(group, 'hi'); assert.equal(f.sent.at(-1)![0], group);
+  await assert.rejects(f.tr.send('120363000000000099@g.us', 'hi'), /not joined/);
+});
+
+test('in a joined group only the verified owner can work; nothing can be scheduled there; guests never cancel the owner', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wa-groups-'));
+  try {
+    whatsappGroups().enable(group, owner);
+    const base = { transport: 'whatsapp' as const, chatId: group, id: '1', text: 'nino start a download', isGroup: true, addressed: true, timestamp: 0 };
+    const ownerMsg: IncomingMessage = { ...base, sender: 'owner', senderId: owner, authenticatedOwner: true };
+    const guestMsg: IncomingMessage = { ...base, sender: 'Tunde (guest)', senderId: 'wa-guest:' + guestPhone, authenticatedOwner: false };
+    const spoof: IncomingMessage = { ...guestMsg, senderId: owner, authenticatedOwner: false };
+    assert.equal(canWork(ownerMsg, () => true), true);
+    assert.equal(canWork(guestMsg, () => true), false);
+    assert.equal(canWork(spoof, () => true), false, 'the owner id without the socket\'s verification is not the owner');
+    assert.equal(canWork({ ...ownerMsg, chatId: '120363000000000099@g.us' }, () => true), false, 'not in a group she was not joined to');
+    assert.deepEqual(followupTool(ownerMsg, 1), {}); assert.deepEqual(routineTools(ownerMsg), {});
+    assert.notEqual(batchKey(ownerMsg), batchKey(guestMsg));
+  } finally { whatsappGroups().disable(group); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('the owner self-review never reads a WhatsApp group', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wa-group-history-'));
+  try {
+    const history = new HistoryStore(dir, 20);
+    await history.add('whatsapp:' + group, { role: 'assistant', senderId: owner, text: 'said in the group', at: Date.now() - 1000 });
+    assert.deepEqual((await history.ownerConversation(owner, 0)).map(m => m.text), []);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

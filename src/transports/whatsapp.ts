@@ -4,6 +4,7 @@ import {sttConfig} from '../voice-note.js';
 import {whatsappMedia} from '../whatsapp-image.js';
 import {config} from '../config.js';
 import {outgoingText} from '../outgoing-text.js';
+import {GROUP_JID,whatsappGroups,type WhatsAppGroups} from '../whatsapp-groups.js';
 import makeWASocket, {
   DisconnectReason,
   jidNormalizedUser,
@@ -78,6 +79,7 @@ export class WhatsAppTransport implements Transport {
       event: "auth-persistence-failed" | "receive-failed" | "queue-overflow" | "session-stopped",
     ) => void = () => {},
     private mediaDownload:typeof whatsappMedia=whatsappMedia,
+    private groups:Pick<WhatsAppGroups,'has'|'enable'|'disable'>=whatsappGroups(),
   ) {}
   private event(event: Parameters<typeof this.operatorEvent>[0]) { try { this.operatorEvent(event); } catch {} }
   async start(onMessage: (m: IncomingMessage) => void) {
@@ -196,7 +198,9 @@ export class WhatsAppTransport implements Transport {
   async receive(msg: WAMessage, socket: WASocket = this.socket!) {
     const current = () =>
       !this.stopped && (!this.socket || this.socket === socket);
-    if (!current() || !socket || msg.key.participant) return;
+    if (!current() || !socket) return;
+    if (msg.key.remoteJid && GROUP_JID.test(msg.key.remoteJid)) return this.receiveGroup(msg, socket, current);
+    if (msg.key.participant) return;
     const remote = msg.key.remoteJid;
     if (!remote || !msg.key.id || !msg.message) return;
     const pn = await this.phone(remote, socket);
@@ -303,7 +307,80 @@ export class WhatsAppTransport implements Transport {
     if(direct&&!/^\s*>/m.test(text)&&routineContextInfo(m.messageContextInfo)&&active())bindLocalDM(incoming,active,async text=>{if(!active())throw new Error("DM unavailable");await this.send(remote,text);},async file=>{if(!active())throw new Error("DM unavailable");return this.uploadFile(remote,file);});
     this.onMessage?.(incoming);
   }
+  /** The bot's own identities in a group: its phone JID and its LID, both normalised. */
+  private selfIds(socket: WASocket): Set<string> {
+    const ids = new Set<string>();
+    for (const id of [socket.user?.id, (socket.user as { lid?: string } | undefined)?.lid]) if (id) ids.add(jidNormalizedUser(id));
+    return ids;
+  }
+  /**
+   * A message in a WhatsApp group. Only groups an owner joined with /join reach her. The sender is resolved through the
+   * authenticated socket's own phone mapping, never the display name: an owner is recognised only that way, everyone
+   * else is a guest who can chat but never use tools. Messages that do not address her (an @mention, a reply to her, or
+   * her name) are passed on unaddressed so she can follow the conversation without answering it.
+   */
+  private async receiveGroup(msg: WAMessage, socket: WASocket, current: () => boolean) {
+    const remote = msg.key.remoteJid!, id = msg.key.id, participant = msg.key.participant ?? msg.participant ?? undefined;
+    if (!id || !msg.message || msg.key.fromMe || !participant) return;
+    const pn = await this.phone(participant, socket);
+    if (!current()) return;
+    const ownerId = pn ? this.cfg.owners.get(pn) : undefined;
+    const owner = ownerId && config.sandbox.allowed.has(ownerId) ? ownerId : undefined;
+    const m = msg.message;
+    const context = m.extendedTextMessage?.contextInfo ?? m.imageMessage?.contextInfo ?? m.videoMessage?.contextInfo ?? m.audioMessage?.contextInfo;
+    const text = m.conversation ?? m.extendedTextMessage?.text ?? m.imageMessage?.caption ?? m.videoMessage?.caption ?? "";
+    const command = text.trim().toLowerCase();
+    if (owner && (command === "/join" || command === "/leave")) {
+      if (!(await this.store.claim(remote + ":" + participant + ":" + id)) || !current()) return;
+      if (command === "/join") { this.groups.enable(remote, owner); await this.send(remote, "ok i'm in. say my name or @ me when you want me").catch(() => {}); }
+      else if (this.groups.has(remote)) { await this.send(remote, "ok, i'm out").catch(() => {}); this.groups.disable(remote); }
+      return;
+    }
+    if (!this.groups.has(remote)) return;
+    const timestamp = Number(msg.messageTimestamp) * 1000;
+    if (!Number.isFinite(timestamp) || Date.now() - timestamp > this.cfg.maxAgeMs || timestamp > Date.now() + 30000) return;
+    const attachment = m.imageMessage ?? m.audioMessage ?? m.videoMessage;
+    if ((!text && !attachment) || text.length > 8000) return;
+    const self = this.selfIds(socket), name = config.botName.split(/\s+/)[0]?.toLowerCase();
+    const addressed = Boolean(context?.mentionedJid?.some(j => self.has(jidNormalizedUser(j)))
+      || (context?.participant && self.has(jidNormalizedUser(context.participant)))
+      || (name && new RegExp(`(^|[^\\p{L}])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^\\p{L}]|$)`, "iu").test(text)));
+    if (!(await this.store.claim(remote + ":" + participant + ":" + id)) || !current()) return;
+    // Media only when she is asked, and a guest's voice note is never transcribed.
+    const media: MediaInput[] = []; let suffix = "";
+    const kind: MediaInput["kind"] | undefined = m.imageMessage ? "image" : m.audioMessage ? "audio" : m.videoMessage ? "video" : undefined;
+    if (addressed && (m.imageMessage || m.videoMessage || (m.audioMessage && owner && sttConfig().enabled))) {
+      try {
+        const item = m.imageMessage ?? m.videoMessage ?? m.audioMessage!, type = m.imageMessage ? "image" as const : m.videoMessage ? "video" as const : "audio" as const;
+        const data = await this.mediaDownload(item, type, this.cfg.maxMediaBytes, AbortSignal.any([this.mediaAbort.signal, AbortSignal.timeout(config.mediaTimeoutMs)]));
+        if (!current()) return;
+        media.push({ kind: type, mime: item.mimetype ?? "application/octet-stream", data });
+      } catch { suffix = " [Image/video unavailable, unsupported or over limit. Do not pretend to have seen it.]"; }
+    } else if (attachment) suffix = addressed ? " [Attachment not opened.]" : "";
+    if (!current()) return;
+    this.accepted.set(remote + ":" + id, { ...msg.key });
+    this.quotes.set(remote + ":" + id, { message: { key: { ...msg.key }, message: { conversation: redactCredentials(text).slice(0, 2000) }, messageTimestamp: msg.messageTimestamp }, expires: Date.now() + 300000 });
+    while (this.quotes.size > 256) this.quotes.delete(this.quotes.keys().next().value!);
+    while (this.accepted.size > 256) this.accepted.delete(this.accepted.keys().next().value!);
+    const display = (msg.pushName ?? "").replace(/[\u0000-\u001f\[\]]/g, "").trim().slice(0, 40) || "someone";
+    const incoming: IncomingMessage = {
+      transport: "whatsapp", chatId: remote, id,
+      // A guest picks their own display name, so it is always marked as a guest: "owner" or a real name there proves nothing.
+      sender: owner ? "owner" : `${display} (guest)`,
+      senderId: owner ?? `wa-guest:${pn ?? jidNormalizedUser(participant)}`,
+      isGroup: true, addressed, authenticatedOwner: Boolean(owner), timestamp,
+      text: (text || "[" + kind + " attachment]") + suffix, media,
+      credentialEligible: false, learningEligible: false,
+      ...(context?.stanzaId && context.quotedMessage ? { replyContext: { id: context.stanzaId.slice(0, 200), text: redactCredentials(context.quotedMessage.conversation ?? context.quotedMessage.extendedTextMessage?.text ?? "").slice(0, 2000) } } : {}),
+    };
+    this.onMessage?.(incoming);
+  }
   private destination(chat: string) {
+    // A group only once an owner joined it; every other destination is a private owner chat.
+    if (GROUP_JID.test(chat)) {
+      if (this.stopped || !this.connected || !this.socket || !this.groups.has(chat)) throw new Error("WhatsApp group not joined");
+      return this.socket;
+    }
     if (!/^[0-9]+(?::[0-9]+)?@(s[.]whatsapp[.]net|lid)$/.test(chat))
       throw new Error("Private destination required");
     if (
@@ -323,7 +400,7 @@ export class WhatsAppTransport implements Transport {
    * authenticated socket's own mapping store; only an allowlisted owner phone is accepted.
    */
   async ensureDestination(chat: string): Promise<void> {
-    if (this.destinations.has(chat) || !this.socket || !this.connected) return;
+    if (GROUP_JID.test(chat) || this.destinations.has(chat) || !this.socket || !this.connected) return;
     const pn = await this.phone(chat, this.socket).catch(() => null);
     if (pn && this.cfg.owners.has(pn)) this.destinations.set(chat, pn);
   }

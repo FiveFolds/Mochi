@@ -1,3 +1,4 @@
+import {joinedGroup} from './whatsapp-groups.js';
 import {sendFileTools,executionArtifacts,consumeArtifact} from './send-file.js';
 import {screenshotTools} from './screenshot-tool.js';
 import {agentSessionTools} from './agent-sessions.js';
@@ -30,6 +31,8 @@ export function withoutWorkerOnly<T extends Record<string, unknown>>(tools: T): 
 export function canWork(incoming: IncomingMessage, authorized = (id: string) => sandboxes.authorized(id)): boolean {
   if(localDMOwner(incoming))return !!incoming.senderId&&authorized(incoming.senderId);
   if(incoming.transport==='discord')return Boolean((discordDMOwner(incoming)||internalVoiceOwner(incoming))&&incoming.senderId&&authorized(incoming.senderId));
+  // An owner in a WhatsApp group they joined her to: identity from the authenticated socket, never a display name.
+  if(incoming.transport==='whatsapp'&&incoming.isGroup)return Boolean(incoming.authenticatedOwner===true&&incoming.senderId&&config.sandbox.allowed.has(incoming.senderId)&&joinedGroup(incoming.chatId)&&authorized(incoming.senderId));
   return incoming.transport === 'telegram' && Boolean(incoming.senderId && (incoming.isGroup || incoming.chatId === incoming.senderId) && allowed(config.telegramAllowed, incoming.chatId) && authorized(incoming.senderId));
 }
 
