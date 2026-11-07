@@ -15,7 +15,7 @@ import { fastRoute, casualTools } from './fast-route.js';
 import { monotonicNow, promptBuilt, timedModel, toolMeasured } from './latency.js';
 import {finalResultText} from './chat-final-text.js';
 import { chatCompletion } from './chat-completion.js';
-import { replyLengthHint, reviewChatReply } from './reply-review.js';
+import { isBarePhatic, replyLengthHint, reviewChatReply } from './reply-review.js';
 import { turnWork } from './turn-work.js';
 import { currentTimeContext, messageTimestamp, ownerTimeZone } from './time-context.js';
 import { runtimeCapabilities } from './runtime-capabilities.js';
@@ -375,8 +375,9 @@ export function recordMacWork(tools:ToolSet,done:string[],started?:()=>void):Too
 const requestWords=/\b(?:open|close|launch|quit|send|show|check|find|search|look|download|install|run|start|stop|cancel|set|make|fix|build|play|pause|skim|screenshot|remind|schedule|every|watch|tell me when|what(?:'s| is) (?:on|my|the)|how (?:much|many|long)|can you|could you|please|pls|do it|try|continue|again|status|progress|forget|remember|move|delete|rename|copy|upload|convert|summari[sz]e|translate|write|draft|explain|why|how do)\b/i;
 /** Casual messages get casual-sized replies: the general style rule alone did not stop "yo" -> a sentence. */
 export function brevityHint(text:string):string{
+ if(isBarePhatic(text))return 'LENGTH: the owner sent a bare greeting, goodbye, laugh or acknowledgment. Reply with exactly one word, the way someone texts back without looking up: no punctuation, no second word, no question, no comment on your day. Match their register, vary the word, and never reuse one from your recent replies.';
  const words=text.trim().split(/\s+/).filter(Boolean).length;
- if(words<=3)return 'LENGTH: the owner sent a tiny casual message. Reply with one to five words, the way you would text back; a quick dry jab is welcome if it fits ("yo" -> "yo. alive finally", "hru" -> "better than your sleep schedule", "gn" -> "at 4am. sure"). These only show the length and tone: vary the wording. Never a second sentence, no question, no comment on your own day.';
+ if(words<=3)return 'LENGTH: the owner sent a tiny casual message. Reply with one to three words, the way you would text back; a quick dry jab is welcome if it fits ("hru" -> "sleep deprived", "what" -> "nothing, forget it"). These only show the length and tone: vary the wording. Never a second sentence, no question, no comment on your own day.';
  return `LENGTH: casual message of ${words} words. Reply in about as many words as they sent, one short sentence at most. No extra commentary or follow-up question unless it is the point.`;
 }
 
