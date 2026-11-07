@@ -30,7 +30,7 @@ test('review uses replacement, keeps originals on invalid edit or network failur
  for(const edited of ['', 'Critique: not good','x'.repeat(5000),'```data'])assert.equal(await reviewDraft(input,async()=>edited),'original');
  assert.equal(await reviewDraft(input,async()=>{throw Error('network');}),'original');
  assert.equal(await reviewDraft({...input,draft:'here https://example.test'},async()=>'here'),'here https://example.test');
- assert.match(replyLengthHint('hello'),/small conversational/);assert.match(replyLengthHint('explain in detail'),/requested depth/);
+ assert.match(replyLengthHint('hello'),/bare greeting/);assert.match(replyLengthHint('nice, that worked'),/small conversational/);assert.match(replyLengthHint('explain in detail'),/requested depth/);
 });
 test('review cancellation before or after rewrite never returns a deliverable draft',async()=>{
  const c=new AbortController();c.abort();await assert.rejects(()=>reviewDraft({draft:'x',latest:'x',evidence:'',signal:c.signal},async()=>'y'));
