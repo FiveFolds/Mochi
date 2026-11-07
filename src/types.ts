@@ -9,6 +9,8 @@ export interface MediaInput {
 export interface IncomingMessage {
   transport: 'telegram' | 'whatsapp' | 'discord';
   addressed?: boolean;
+  /** A group message right after hers in an active exchange: maybe for her, she decides (WhatsApp groups). */
+  followUp?: boolean;
   /** Adapter-only verified canonical owner identity, not message-supplied. */
   authenticatedOwner?: boolean;
   /** Verified platform account ID supplied by the Discord adapter only. */

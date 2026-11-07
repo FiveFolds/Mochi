@@ -52,6 +52,21 @@ export function routineContextInfo(info: unknown): boolean {
   if (unknown.length) logger.info({ event: "whatsapp_context_untrusted", keys: unknown.slice(0, 8).map(k => k.slice(0, 40)) }, "WhatsApp message kept untrusted");
   return unknown.length === 0;
 }
+const DOC_TYPES: Record<string, string> = { pdf: "application/pdf", txt: "text/plain", csv: "text/csv", json: "application/json", zip: "application/zip", md: "text/markdown", html: "text/html", apk: "application/vnd.android.package-archive", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation" };
+/** A file as WhatsApp content: images, video and audio by their bytes, as inline media; the rest as a typed document. */
+export function mediaContent(file: { data: Buffer; filename: string }) {
+  const b = file.data, ext = file.filename.toLowerCase().split(".").at(-1) ?? "";
+  const ascii = (from: number, to: number) => b.subarray(from, to).toString("latin1");
+  const image = b[0] === 0x89 && ascii(1, 4) === "PNG" ? "image/png" : b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff ? "image/jpeg" : ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP" ? "image/webp" : undefined;
+  if (image) return { image: file.data, mimetype: image };
+  if (ascii(0, 4) === "GIF8") return { video: file.data, gifPlayback: true, mimetype: "image/gif" };
+  if (ascii(4, 8) === "ftyp" && !/^(m4a|m4b)$/.test(ext)) return { video: file.data, mimetype: "video/mp4" };
+  const audio = ascii(0, 4) === "OggS" ? "audio/ogg; codecs=opus" : ascii(0, 3) === "ID3" || (b[0] === 0xff && (b[1]! & 0xe0) === 0xe0) ? "audio/mpeg" : ascii(4, 8) === "ftyp" ? "audio/mp4" : undefined;
+  if (audio) return { audio: file.data, mimetype: audio };
+  return { document: file.data, mimetype: DOC_TYPES[ext] ?? "application/octet-stream", fileName: file.filename };
+}
+/** How long after her last group message a plain message may still be meant for her. */
+export const FOLLOW_UP_MS = 3 * 60000;
 export const reconnectDelay = (attempt: number) =>
   Math.min(30000, 1000 * 2 ** Math.min(attempt, 5));
 export class WhatsAppTransport implements Transport {
@@ -71,6 +86,8 @@ export class WhatsAppTransport implements Transport {
   private closing?: Promise<void>;
   private quotes = new Map<string, { message: WAMessage; expires: number }>();
   private onMessage?: (m: IncomingMessage) => void;
+  /** When she last said something in each group: people often answer her without replying or naming her. */
+  private lastSpoke = new Map<string, number>();
   constructor(
     private cfg: WhatsAppConfig = whatsappConfig(),
     private store: ClaimStore = new StoredWhatsAppClaims(cfg.authDir),
@@ -304,7 +321,12 @@ export class WhatsAppTransport implements Transport {
     };
     const generation=this.localGeneration;
     const active=()=>current()&&this.connected&&this.localGeneration===generation&&this.cfg.owners.get(pn)===owner&&config.sandbox.allowed.has(owner);
-    if(direct&&!/^\s*>/m.test(text)&&routineContextInfo(m.messageContextInfo)&&active())bindLocalDM(incoming,active,async text=>{if(!active())throw new Error("DM unavailable");await this.send(remote,text);},async file=>{if(!active())throw new Error("DM unavailable");return this.uploadFile(remote,file);});
+    // The owner's own typed message, also as a reply to one of HER messages or with a caption: it can carry file sends and
+    // computer work ("send me that file" as a reply used to get nothing). A quote of anything else, or forwarded content,
+    // never can, and credentials and learning still need a plain direct message (see direct).
+    const quotedHer=Boolean(context?.quotedMessage&&context.participant&&this.selfIds(socket).has(jidNormalizedUser(context.participant)));
+    const ownTyped=Boolean(text)&&!context?.isForwarded&&!context?.forwardingScore&&(!context?.quotedMessage||quotedHer);
+    if(ownTyped&&!/^\s*>/m.test(text)&&routineContextInfo(m.messageContextInfo)&&active())bindLocalDM(incoming,active,async text=>{if(!active())throw new Error("DM unavailable");await this.send(remote,text);},async file=>{if(!active())throw new Error("DM unavailable");return this.uploadFile(remote,file);});
     this.onMessage?.(incoming);
   }
   /** The bot's own identities in a group: its phone JID and its LID, both normalised. */
@@ -345,11 +367,13 @@ export class WhatsAppTransport implements Transport {
     const addressed = Boolean(context?.mentionedJid?.some(j => self.has(jidNormalizedUser(j)))
       || (context?.participant && self.has(jidNormalizedUser(context.participant)))
       || (name && new RegExp(`(^|[^\\p{L}])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^\\p{L}]|$)`, "iu").test(text)));
+    // Within a few minutes of her last message a plain message may be an answer to her; the turn decides, silence is fine.
+    const followUp = !addressed && Date.now() - (this.lastSpoke.get(remote) ?? 0) < FOLLOW_UP_MS;
     if (!(await this.store.claim(remote + ":" + participant + ":" + id)) || !current()) return;
     // Media only when she is asked, and a guest's voice note is never transcribed.
     const media: MediaInput[] = []; let suffix = "";
     const kind: MediaInput["kind"] | undefined = m.imageMessage ? "image" : m.audioMessage ? "audio" : m.videoMessage ? "video" : undefined;
-    if (addressed && (m.imageMessage || m.videoMessage || (m.audioMessage && owner && sttConfig().enabled))) {
+    if ((addressed || followUp) && (m.imageMessage || m.videoMessage || (m.audioMessage && owner && sttConfig().enabled))) {
       try {
         const item = m.imageMessage ?? m.videoMessage ?? m.audioMessage!, type = m.imageMessage ? "image" as const : m.videoMessage ? "video" as const : "audio" as const;
         const data = await this.mediaDownload(item, type, this.cfg.maxMediaBytes, AbortSignal.any([this.mediaAbort.signal, AbortSignal.timeout(config.mediaTimeoutMs)]));
@@ -368,7 +392,7 @@ export class WhatsAppTransport implements Transport {
       // A guest picks their own display name, so it is always marked as a guest: "owner" or a real name there proves nothing.
       sender: owner ? "owner" : `${display} (guest)`,
       senderId: owner ?? `wa-guest:${pn ?? jidNormalizedUser(participant)}`,
-      isGroup: true, addressed, authenticatedOwner: Boolean(owner), timestamp,
+      isGroup: true, addressed, ...(followUp ? { followUp: true } : {}), authenticatedOwner: Boolean(owner), timestamp,
       text: (text || "[" + kind + " attachment]") + suffix, media,
       credentialEligible: false, learningEligible: false,
       ...(context?.stanzaId && context.quotedMessage ? { replyContext: { id: context.stanzaId.slice(0, 200), text: redactCredentials(context.quotedMessage.conversation ?? context.quotedMessage.extendedTextMessage?.text ?? "").slice(0, 2000) } } : {}),
@@ -441,6 +465,7 @@ export class WhatsAppTransport implements Transport {
       if (socket !== this.destination(chat)) throw new Error("WhatsApp destination unavailable");
       await socket.sendMessage(chat, { text: chunk }, { ...(quoted ? { quoted } : {}), messageId });
     }
+    if (GROUP_JID.test(chat)) this.lastSpoke.set(chat, Date.now());
   }
   private quote(chat: string, id?: string) {
     if (!id) return;
@@ -454,7 +479,8 @@ export class WhatsAppTransport implements Transport {
     validateUpload(file);this.preflight(chat,'send');
     const socket=this.destination(chat),messageId=await this.outboundId(chat,socket);
     if(socket!==this.destination(chat))throw new Error('DM session changed');
-    const sent=await socket.sendMessage(chat,{document:file.data,mimetype:'application/octet-stream',fileName:file.filename},{messageId});
+    // Photos, videos and audio go as WhatsApp media (shown inline), everything else as a document with its real type.
+    const sent=await socket.sendMessage(chat,mediaContent(file),{messageId});
     if(!sent?.key?.id||sent.key.id!==messageId||sent.key.remoteJid!==chat)throw new Error('Document delivery unconfirmed, do not retry');
     return {receipt:sent.key.id};
   }

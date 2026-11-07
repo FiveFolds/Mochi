@@ -16,6 +16,7 @@ test('unaddressed group messages are only recorded, guests get a bounded number 
   await delay(5);
   assert.deepEqual(turns, ['nino a', 'nino b', 'nino d', 'nino e', 'nino f', 'nino later']);
   assert.deepEqual(recorded, ['just chatting', 'nino c'], 'over the limit is kept as context');
+  turns.length = 0; route(msg({ text: 'fr? mine is mushy', followUp: true, senderId: 'wa-guest:9' })); assert.deepEqual(turns, ['fr? mine is mushy'], 'a follow-up right after her message is a turn');
   assert.equal(route({ ...msg({}), isGroup: false }), false, 'DMs take the normal path');
   assert.equal(route({ ...msg({}), transport: 'telegram' }), false);
 });

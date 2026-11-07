@@ -104,3 +104,13 @@ test('a guest in a group gets the first paragraph of a reply, never a tutorial; 
     assert.deepEqual(sent, [expected]);
   }
 });
+
+test('right after she speaks in a group, a plain message may be for her: it becomes a follow-up turn, for a few minutes', async () => {
+  const f = fixture(); f.joined.add(group);
+  await f.say('777@lid', { conversation: 'anyway' });
+  await f.tr.send(group, 'day-old rice, trust me');
+  await f.say('777@lid', { conversation: 'fr? mine always comes out mushy' });
+  f.tr.lastSpoke.set(group, Date.now() - 4 * 60000);
+  await f.say('777@lid', { conversation: 'ok later' });
+  assert.deepEqual(f.received.map(m => [m.addressed, m.followUp ?? false]), [[false, false], [false, true], [false, false]]);
+});
