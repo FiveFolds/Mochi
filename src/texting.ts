@@ -11,7 +11,8 @@ const STARTERS = new Set(['ok', 'okay', 'k', 'yeah', 'yea', 'yes', 'yep', 'no', 
  */
 export function textLike(text: string, keep = false): string {
   if (keep || !text || text.includes('\n') || /```|`|https?:\/\//.test(text)) return text;
-  let out = text.replace(/(?<![.\s])\.(\s*)$/, '$1').trimEnd();
+  // Empty tails a model hangs on a line ("…eat a lot of shit, honestly", "…still are, funny that").
+  let out = text.replace(/,\s*(?:honestly|funny that)[.!]?\s*$/i, '').replace(/(?<![.\s])\.(\s*)$/, '$1').trimEnd();
   const first = /^([A-Z][a-z']*)(?=[\s,!?.]|$)/.exec(out)?.[1];
   if (first && STARTERS.has(first.toLowerCase())) out = first.toLowerCase() + out.slice(first.length);
   return out;

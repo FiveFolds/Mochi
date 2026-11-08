@@ -41,3 +41,19 @@ test('once she mutes someone their messages stop starting turns until it ends; t
     route(msg('wa-guest:1', 'Kai (guest)', 'nino sorry')); assert.equal(turns.at(-1), 'nino sorry', 'the mute ends on its own');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('a long back-and-forth with one guest is counted for her and then cools; the owner is never cooled', async () => {
+  const { EXCHANGE_LIMIT } = await import('../src/group-routing.js');
+  const dir = mkdtempSync(join(tmpdir(), 'mutes-')); let now = Date.now();
+  const turns: IncomingMessage[] = [];
+  const route = groupRouter(m => turns.push(m), () => {}, 60, () => now, new GroupMutes(join(dir, 'm.json'), () => now));
+  try {
+    for (let i = 0; i < EXCHANGE_LIMIT + 2; i++) { route(msg('wa-guest:9', 'ariaisabot (guest)', `rat ${i}`)); now += 5000; }
+    assert.equal(turns.length, EXCHANGE_LIMIT, 'the bot stops getting turns');
+    assert.deepEqual(turns.map(t => t.exchangeStreak), Array.from({ length: EXCHANGE_LIMIT }, (_, i) => i + 1));
+    for (let i = 0; i < EXCHANGE_LIMIT + 2; i++) route(msg('7000000032', 'owner', `nino ${i}`, { authenticatedOwner: true }));
+    assert.equal(turns.length, EXCHANGE_LIMIT * 2 + 2, 'the owner always gets through');
+    now += 4 * 60000; route(msg('wa-guest:9', 'ariaisabot (guest)', 'back'));
+    assert.equal(turns.at(-1)!.exchangeStreak, 1, 'cooled down after a few quiet minutes');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

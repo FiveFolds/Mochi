@@ -11,6 +11,8 @@ export interface IncomingMessage {
   addressed?: boolean;
   /** A group message right after hers in an active exchange: maybe for her, she decides (WhatsApp and Discord groups). */
   followUp?: boolean;
+  /** Group chats: this guest's turns with her in the last few minutes, this one included. */
+  exchangeStreak?: number;
   /** Adapter-only verified canonical owner identity, not message-supplied. */
   authenticatedOwner?: boolean;
   /** Verified platform account ID supplied by the Discord adapter only. */

@@ -20,6 +20,8 @@ export const batchKey = (message: IncomingMessage) => ownedGroup(message) ? `${c
 const withGroupControl=(source:IncomingMessage,copy:IncomingMessage)=>{copyGroupControl(source,copy);return copy;};
 export class ReplyBatches {
   private batches = new Map<string, Batch>();
+  /** Group turns run one at a time per chat, so each sees the reply before it (two at once sent two answers to one moment). */
+  private chatTurns = new Map<string, Promise<void>>();
   private seen = new Set<string>();
   constructor(private readonly debounceMs: number, private readonly maxChars: number,
     private readonly reply: (message: IncomingMessage, current: () => boolean, delivered?:()=>void, hold?:()=>void) => Promise<void>,
@@ -92,9 +94,15 @@ export class ReplyBatches {
     traceTurn(tracedMessage,'turn_batch_start',{revision,inputHash:contentHash(batch.last.text)});
     const current = () => this.batches.get(key) === batch && batch.revision === revision;
     const hold = () => { if (!current() || batch.heldUntil) return; batch.heldUntil = Date.now() + this.holdMs; batch.holdTimer = setTimeout(() => { if (this.batches.get(key) === batch && batch.queued?.length) this.release(key, batch); }, this.holdMs); batch.holdTimer.unref?.(); };
-    try { await batch.recording; if(!current())return; await measureTurn(monotonicNow()-batch.receivedAt,()=>this.reply(withGroupControl(batch.last,copyDiscordDM(batch.last,{ ...batch.last })), current,()=>{if(current())batch.deliveredRevision=revision;},hold)); }
+    const chat = key.includes('#') ? key.slice(0, key.indexOf('#')) : undefined, previous = chat ? this.chatTurns.get(chat) : undefined;
+    let finished!: () => void; const mine = new Promise<void>(resolve => { finished = resolve; });
+    const chained = chat ? (previous ?? Promise.resolve()).then(() => mine) : undefined;
+    if (chat) this.chatTurns.set(chat, chained!);
+    try { await batch.recording; if (previous) await previous; if(!current())return; await measureTurn(monotonicNow()-batch.receivedAt,()=>this.reply(withGroupControl(batch.last,copyDiscordDM(batch.last,{ ...batch.last })), current,()=>{if(current())batch.deliveredRevision=revision;},hold)); }
     catch (error) { this.failed(error); }
     finally {
+      finished();
+      if (chat && this.chatTurns.get(chat) === chained) this.chatTurns.delete(chat);
       traceTurn(tracedMessage,'turn_batch_end',{revision,current:current(),delivered:batch.deliveredRevision===revision});
       batch.busy = false;
       if (batch.heldUntil || batch.queued?.length) this.release(key, batch);
