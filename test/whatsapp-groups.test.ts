@@ -90,18 +90,18 @@ test('the owner self-review never reads a WhatsApp group', async () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('a guest in a group gets the first paragraph of a reply, never a tutorial; the owner gets it all', async () => {
+test('a guest in a group gets the first paragraph of a reply, never a tutorial; the owner gets it all, as separate bubbles', async () => {
   const { chatTools } = await import('../src/chat-tools.js');
   const base = { transport: 'whatsapp' as const, chatId: group, id: 'q1', text: 'nino how to make fried rice', isGroup: true, addressed: true, timestamp: 0 };
   const recipe = 'day-old cold rice, that\'s the whole trick\n\negg first in a screaming hot pan, then garlic, rice last with soy';
   for (const [incoming, expected] of [
-    [{ ...base, sender: 'Kai (guest)', senderId: 'wa-guest:1', authenticatedOwner: false }, "day-old cold rice, that's the whole trick"],
-    [{ ...base, sender: 'owner', senderId: owner, authenticatedOwner: true }, recipe],
+    [{ ...base, sender: 'Kai (guest)', senderId: 'wa-guest:1', authenticatedOwner: false }, ["day-old cold rice, that's the whole trick"]],
+    [{ ...base, sender: 'owner', senderId: owner, authenticatedOwner: true }, recipe.split('\n\n')],
   ] as const) {
     const sent: string[] = [];
     const tools = chatTools(incoming as IncomingMessage, {} as never, { current: () => true, send: async (t: string) => { sent.push(t); }, react: async () => {} }, [], () => {});
     await tools.send_message.execute!({ text: recipe, purpose: 'answer', finish_turn: true }, { toolCallId: 't', messages: [] });
-    assert.deepEqual(sent, [expected]);
+    assert.deepEqual(sent, expected);
   }
 });
 

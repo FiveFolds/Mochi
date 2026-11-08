@@ -16,3 +16,14 @@ export function textLike(text: string, keep = false): string {
   if (first && STARTERS.has(first.toLowerCase())) out = first.toLowerCase() + out.slice(first.length);
   return out;
 }
+
+/**
+ * Two short lines in one bubble ("depends who's asking\nnot you tho") read as one stiff message: a person sends them
+ * as two. Lists, code, labelled lines and longer multi-line answers stay one bubble.
+ */
+export function bubbleParts(text: string): string[] {
+  if (!text.includes('\n') || /`/.test(text)) return [text];
+  const parts = text.split(/\n+/).map(part => part.trim()).filter(Boolean);
+  if (parts.length < 2 || parts.length > 3 || parts.some(part => part.length > 220 || /^(?:[-*•>]|\d+[.)])\s/.test(part) || /:$/.test(part))) return [text];
+  return parts;
+}
