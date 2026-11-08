@@ -45,13 +45,33 @@ export async function jpeg(input: MediaInput): Promise<Buffer> {
   return decoder.rotate().resize({ width: 1280, height: 1280, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 80 }).toBuffer();
 }
 
+/**
+ * An image as the model sees it: a still as one JPEG; an animated GIF, WebP or PNG (a reaction GIF, an animated sticker)
+ * as its first, middle and last frames, instead of declining it. Each frame is decoded on its own, under the same pixel
+ * and time bounds as a still.
+ */
+export async function imageFrames(input: MediaInput): Promise<{ images: Buffer[]; note: string }> {
+  const data = input.data;
+  if (data.length > config.maxMediaBytes) throw new Error('Attachment too large');
+  if (/hei[cf]|avif/i.test(input.mime) || data.subarray(4, 8).toString('ascii') === 'ftyp') return { images: [await jpeg(input)], note: '' };
+  const seconds = Math.max(1, Math.ceil(config.mediaTimeoutMs / 1000));
+  const metadata = await sharp(data, { limitInputPixels: 20000000, failOn: 'error' }).timeout({ seconds }).metadata();
+  const pages = metadata.pages ?? 1;
+  if (metadata.format !== 'gif' && pages === 1) return { images: [await jpeg(input)], note: '' };
+  if (!['gif', 'webp', 'png'].includes(metadata.format ?? '') || pages < 1 || pages > 2000) throw new Error('Unsupported image. Please send a static JPEG, PNG or WebP.');
+  const picks = [...new Set([0, Math.floor(pages / 2), pages - 1])];
+  const images: Buffer[] = [];
+  for (const page of picks) images.push(await sharp(data, { page, limitInputPixels: 20000000, failOn: 'error' }).timeout({ seconds }).resize({ width: 1280, height: 1280, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 80 }).toBuffer());
+  return { images, note: pages > 1 ? `\n[Animated image, ${pages} frames: the first, middle and last are shown, in order.]` : '' };
+}
+
 export async function prepareMedia(inputs: MediaInput[]): Promise<PreparedMedia> {
   return mediaLimit(async () => {
     const result: PreparedMedia = { images: [], text: '' };
     for (const input of inputs.slice(0, 4)) {
       if (input.data.length > config.maxMediaBytes) throw new Error('Attachment too large');
       if(input.kind==='audio'){result.text+='\n[Voice notes require authenticated incoming-media transcription, no legacy provider fallback.]';continue;}
-      if (input.kind === 'image') { result.images.push(await jpeg(input)); continue; }
+      if (input.kind === 'image') { const frames = await imageFrames(input); result.images.push(...frames.images); result.text += frames.note; continue; }
       const dir = await mkdtemp(join(tmpdir(), 'kamakura-media-'));
       try {
         const source = join(dir, 'input');

@@ -8,7 +8,8 @@ export function attachmentUrl(raw:string,platform:AttachmentPlatform):URL {
  const url=new URL(raw);
  const hosts={telegram:['api.telegram.org'],discord:['cdn.discordapp.com','media.discordapp.net'],whatsapp:['mmg.whatsapp.net']}[platform];
  if(url.protocol!=='https:'||url.port&&url.port!=='443'||url.username||url.password||url.hash||!hosts.includes(url.hostname))throw new Error('Attachment origin denied');
- if(platform==='discord'&&!url.pathname.startsWith('/attachments/'))throw new Error('Attachment path denied');
+ // Uploads, and on Discord's own media proxy the still preview of a GIF or linked image (from the authenticated sidecar).
+ if(platform==='discord'&&!url.pathname.startsWith('/attachments/')&&!(url.hostname==='media.discordapp.net'&&url.pathname.startsWith('/external/')))throw new Error('Attachment path denied');
  if(platform==='telegram'&&!/^\/file\/bot[^/]+\/.+/.test(url.pathname))throw new Error('Attachment path denied');
  if(platform==='whatsapp'&&!url.pathname.startsWith('/'))throw new Error('Attachment path denied');
  return url;

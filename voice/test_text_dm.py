@@ -163,3 +163,13 @@ class GroupTests(unittest.IsolatedAsyncioTestCase):
         a.groups=set()
         with self.assertRaises(ValueError):await a.command({**m,'request':'1'*32})
         with self.assertRaises(ValueError):await a.command({**m,'request':'2'*32,'group':False})
+
+class EmbedTests(unittest.TestCase):
+    def test_gif_picker_embeds_become_preview_images_from_the_discord_proxy_only(self):
+        gif=SimpleNamespace(type='gifv',thumbnail=SimpleNamespace(proxy_url='https://media.discordapp.net/external/a/https/media.tenor.com/x.png'),image=None)
+        link=SimpleNamespace(type='rich',thumbnail=SimpleNamespace(proxy_url='https://media.discordapp.net/external/b/x.png'),image=None)
+        foreign=SimpleNamespace(type='image',thumbnail=SimpleNamespace(proxy_url='https://evil.example/x.png'),image=None)
+        out=TextDM.embed_media(SimpleNamespace(embeds=[gif,link],attachments=[]))
+        self.assertEqual([a['url'] for a in out],['https://media.discordapp.net/external/a/https/media.tenor.com/x.png'])
+        self.assertEqual(TextDM.embed_media(SimpleNamespace(embeds=[foreign],attachments=[])),[])
+        self.assertEqual(TextDM.embed_media(SimpleNamespace(embeds=[gif],attachments=[1,2,3,4])),[],'four attachments already')

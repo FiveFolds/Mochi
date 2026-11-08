@@ -73,6 +73,21 @@ class TextDM:
                 and self.owners.get(account) is not None
                 and self.client.user and str(self.client.user.id) == self.self_id)
 
+    @staticmethod
+    def embed_media(m):
+        """A GIF from the picker or a linked image is an embed, not an attachment: its still preview, from Discord's own
+        media proxy, so she sees what was sent."""
+        out = []
+        for e in (getattr(m, "embeds", None) or [])[:2]:
+            if getattr(e, "type", None) not in ("gifv", "image"):
+                continue
+            for part in (getattr(e, "thumbnail", None), getattr(e, "image", None)):
+                url = getattr(part, "proxy_url", None) if part is not None else None
+                if isinstance(url, str) and url.startswith("https://media.discordapp.net/external/") and len(url) < 2000:
+                    out.append({"url": url, "mime": "image/png", "size": 0, "filename": "gif-preview"})
+                    break
+        return out[:max(0, 4 - len(m.attachments))]
+
     def group_channel(self, channel):
         d = self.discord
         kinds = tuple(k for k in (getattr(d, "GroupChannel", None), getattr(d, "TextChannel", None), getattr(d, "Thread", None)) if k)
@@ -102,7 +117,7 @@ class TextDM:
         name = re.sub(r"[\x00-\x1f\[\]]", "", str(getattr(m.author, "display_name", None) or getattr(m.author, "name", "") or "")).strip()[:40]
         attachments = [{"url": a.url, "mime": a.content_type or "", "size": a.size,
                         "filename": str(getattr(a, "filename", "") or "attachment")[:255]}
-                       for a in m.attachments[:4]] if joined else []
+                       for a in m.attachments[:4]] + self.embed_media(m) if joined else []
         await self.write({"type": "group_message", "self": self.self_id, "channel": cid, "id": mid,
                           "author": account, "owner": self.owners.get(account), "name": name or "someone",
                           "text": text, "at": at,
@@ -141,7 +156,7 @@ class TextDM:
         self.accepted[(cid, mid)] = now + 300
         attachments = [{"url": a.url, "mime": a.content_type or "", "size": a.size,
                         "filename": str(getattr(a, "filename", "") or "attachment")[:255]}
-                       for a in m.attachments[:4]]
+                       for a in m.attachments[:4]] + self.embed_media(m)
         await self.write({"type": "message", "self": self.self_id, "account": account,
                           "owner": self.owners[account], "channel": cid, "id": mid,
                           "text": m.content, "at": at, "recipient": account,

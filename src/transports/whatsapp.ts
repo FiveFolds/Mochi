@@ -21,6 +21,14 @@ import { whatsappConfig, type WhatsAppConfig } from "../whatsapp-config.js";
 import type { IncomingMessage, Transport, MediaInput } from "../types.js";
 import { atomic, insert, remove, rows } from "../sqlite.js";
 import { logger } from "../logger.js";
+/**
+ * A sticker (static or animated WebP) is read as an image labelled "[sticker]": same keys, same bounded download and
+ * decoding, animated ones as three frames. Before this she never saw stickers at all.
+ */
+export function withSticker<T extends { stickerMessage?: unknown; imageMessage?: unknown } | null | undefined>(m: T): T {
+  if (!m?.stickerMessage || m.imageMessage) return m;
+  return { ...m, imageMessage: { ...(m.stickerMessage as object), caption: "[sticker]" } };
+}
 export interface ClaimStore {
   claim(id: string): Promise<boolean>;
 }
@@ -240,7 +248,7 @@ export class WhatsAppTransport implements Transport {
       timestamp > Date.now() + 30000
     )
       return;
-    const m = msg.message; // No wrapper unwrapping: view-once, ephemeral and edits are deferred.
+    const m = withSticker(msg.message); // No wrapper unwrapping: view-once, ephemeral and edits are deferred.
     const context =
       m.extendedTextMessage?.contextInfo ??
       m.imageMessage?.contextInfo ??
@@ -352,7 +360,7 @@ export class WhatsAppTransport implements Transport {
     if (!current()) return;
     const ownerId = pn ? this.cfg.owners.get(pn) : undefined;
     const owner = ownerId && config.sandbox.allowed.has(ownerId) ? ownerId : undefined;
-    const m = msg.message;
+    const m = withSticker(msg.message);
     const context = m.extendedTextMessage?.contextInfo ?? m.imageMessage?.contextInfo ?? m.videoMessage?.contextInfo ?? m.audioMessage?.contextInfo;
     const text = m.conversation ?? m.extendedTextMessage?.text ?? m.imageMessage?.caption ?? m.videoMessage?.caption ?? "";
     const command = text.trim().toLowerCase();
