@@ -22,7 +22,8 @@ export async function imageResults(query: string, gif: boolean, signal: AbortSig
   const body = await response.json() as { results?: { img_src?: unknown }[] };
   const urls = (body.results ?? []).map(r => typeof r.img_src === 'string' ? r.img_src : '').filter(u => /^https?:\/\//.test(u) && u.length < 2000);
   const isGif = (u: string) => { try { return /\.gif(?:$|[?#])/i.test(u) || /(?:^|\.)giphy\.com$/i.test(new URL(u).hostname); } catch { return false; } };
-  return [...new Set(gif ? [...urls.filter(isGif), ...urls.filter(u => !isGif(u))] : urls)].slice(0, 8);
+  // GIFs first when one is wanted, stills first otherwise (giphy answers every image search).
+  return [...new Set(gif ? [...urls.filter(isGif), ...urls.filter(u => !isGif(u))] : [...urls.filter(u => !isGif(u)), ...urls.filter(isGif)])].slice(0, 8);
 }
 
 function fetchOnce(url: URL, signal: AbortSignal): Promise<{ location?: string; data?: Buffer }> {
@@ -70,12 +71,12 @@ export async function imageFile(raw: string, label: string, signal: AbortSignal,
 export async function findImage(query: string, gif: boolean, signal?: AbortSignal, search = imageResults, download = imageFile): Promise<FoundImage> {
   const abort = signal ? AbortSignal.any([signal, AbortSignal.timeout(20000)]) : AbortSignal.timeout(20000);
   const candidates = await search(query, gif, abort);
-  // A GIF was asked for: the first animated one, else the first still that loaded.
-  let still: FoundImage | undefined;
+  // The first of the kind asked for (animated or still); else the first that loaded.
+  let other: FoundImage | undefined;
   for (const url of candidates) {
-    try { const found = await download(url, query, abort); if (!gif || found.gif) return found; still ??= found; } catch { abort.throwIfAborted(); }
+    try { const found = await download(url, query, abort); if (found.gif === gif) return found; other ??= found; } catch { abort.throwIfAborted(); }
   }
-  if (still) return still;
+  if (other) return other;
   throw new Error(candidates.length ? 'None of the images could be fetched' : 'No images found');
 }
 

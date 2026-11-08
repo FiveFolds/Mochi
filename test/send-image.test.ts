@@ -15,6 +15,7 @@ test('image search asks SearXNG for safe images and puts real GIFs first when a 
   const fetcher = (async (url: URL) => { asked = String(url); return new Response(JSON.stringify({ results: [{ img_src: 'https://x.example/a.jpg' }, { img_src: 'https://media2.giphy.com/media/abc/giphy.gif' }, { img_src: 'javascript:alert(1)' }, {}] })); }) as typeof fetch;
   assert.deepEqual(await imageResults('facepalm', true, AbortSignal.timeout(1000), fetcher), ['https://media2.giphy.com/media/abc/giphy.gif', 'https://x.example/a.jpg']);
   assert.match(asked, /safesearch=2/); assert.match(asked, /categories=images/); assert.match(asked, /q=facepalm\+gif/);
+  assert.deepEqual(await imageResults('grass', false, AbortSignal.timeout(1000), fetcher), ['https://x.example/a.jpg', 'https://media2.giphy.com/media/abc/giphy.gif'], 'stills first for a picture');
 });
 
 test('only bytes that decode as a real image of sane size are sent, after bounded redirects', async () => {
