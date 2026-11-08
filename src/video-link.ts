@@ -15,6 +15,12 @@ import {chatKey} from './types.js';
 import type {IncomingMessage} from './types.js';
 import {config} from './config.js';
 import {contextOwner} from './owner-context.js';
+import {uploadScope} from './local-dm-context.js';
+/**
+ * Whose video request this is: the owner in a private chat, or the owner's own typed message in a group they joined her
+ * to (a link sent there went to web_read and failed, Nov 8). Guests never: a video costs a model call per watch.
+ */
+const videoOwner=(incoming:IncomingMessage)=>contextOwner(incoming)??(incoming.isGroup?uploadScope(incoming)?.owner:undefined);
 import {sandboxes} from './sandbox.js';
 import OpenAI, {toFile} from 'openai';
 import {readProvider,validateProvider,providerFetch} from './provider-settings.js';
@@ -127,11 +133,11 @@ const postSlideHandles=new Map<string,{owner:string;scope:string;entry:Inspectio
 const postCache=new Map<string,{post:MediaPost;expires:number}>();
 const cleanup=setInterval(()=>{inspectionCache.sweep();sweepNativeSources();for(const [h,s] of postSlideHandles)if(Date.now()>=s.expires)postSlideHandles.delete(h);for(const [key,e] of postCache)if(Date.now()>=e.expires)postCache.delete(key);},30000);cleanup.unref();
 export function videoLinkTools(incoming:IncomingMessage,signal?:AbortSignal) {
- const owner=contextOwner(incoming);
+ const owner=videoOwner(incoming);
  if(process.env.VIDEO_LINK_ENABLED!=='true'||!owner||!sandboxes.authorized(owner))return {} as Record<string, never>;
  // The authenticated request/call capability, never a caller-supplied owner/session key.
  const session=incoming;
- const check=()=>{signal?.throwIfAborted();if(contextOwner(incoming)!==owner||!sandboxes.authorized(owner))throw new Error('Video owner is not authorized');};
+ const check=()=>{signal?.throwIfAborted();if(videoOwner(incoming)!==owner||!sandboxes.authorized(owner))throw new Error('Video owner is not authorized');};
  const settings=geminiVideoSettings();
  if(settings?.grounding&&!groundingPages)throw new Error('Gemini grounding result gateway unavailable');
  const nativeTools:ToolSet=settings?{watch_video:tool({
@@ -312,7 +318,7 @@ export function videoLinkTools(incoming:IncomingMessage,signal?:AbortSignal) {
 const preparedUploads=new WeakMap<IncomingMessage,Map<string,Promise<Inspection>>>();
 /** All transport uploads enter one authenticated, bounded adaptive path. */
 export async function prepareUploadedVideo(incoming:IncomingMessage,data:Buffer,current:()=>boolean) {
- const owner=contextOwner(incoming);
+ const owner=videoOwner(incoming);
  if(!current()||!owner||process.env.VIDEO_LINK_ENABLED!=='true'||!sandboxes.authorized(owner))throw new Error('Uploaded video inspection unavailable');
  const {createHash}=await import('node:crypto');const digest=createHash('sha256').update(data).digest('hex');
  let ledger=preparedUploads.get(incoming);if(!ledger){ledger=new Map();preparedUploads.set(incoming,ledger);}
@@ -322,7 +328,7 @@ export async function prepareUploadedVideo(incoming:IncomingMessage,data:Buffer,
   preparation=(async()=>{
    const upload=await sandboxes.stageVideoUpload(owner,data);
    try {
-    if(!current()||contextOwner(incoming)!==owner)throw new Error('Upload turn revoked');
+    if(!current()||videoOwner(incoming)!==owner)throw new Error('Upload turn revoked');
     return inspectionCache.createUpload(owner,incoming,upload);
    } catch(error){await sandboxes.removeVideoUpload(owner,upload.id).catch(()=>{});throw error;}
   })();ledger.set(digest,preparation);

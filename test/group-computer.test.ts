@@ -175,3 +175,17 @@ test('a bare /approve or /deny answers the only waiting request; with none or a 
     assert.match(replies.at(-1)!, /Nothing is waiting/, 'answered once only');
   } finally { config.sandbox.allowed.delete(owner); }
 });
+
+test('the owner\'s own link in a group can be watched; a guest\'s cannot', async () => {
+  const { videoLinkTools } = await import('../src/video-link.js');
+  const { sandboxes } = await import('../src/sandbox.js');
+  const f = fixture(), enabled = process.env.VIDEO_LINK_ENABLED, auth = sandboxes.authorized;
+  process.env.VIDEO_LINK_ENABLED = 'true'; sandboxes.authorized = () => true;
+  try {
+    await f.say('555@lid', { conversation: 'https://youtu.be/-F-1s4mnt_s' });
+    await f.say('777@lid', { conversation: 'nino watch https://youtu.be/-F-1s4mnt_s' });
+    const [mine, guest] = f.received;
+    assert.ok(Object.keys(videoLinkTools(mine!)).includes('inspect_video_url'), 'the owner can have her watch it');
+    assert.deepEqual(Object.keys(videoLinkTools(guest!)), [], 'a guest cannot spend a video call');
+  } finally { if (enabled === undefined) delete process.env.VIDEO_LINK_ENABLED; else process.env.VIDEO_LINK_ENABLED = enabled; sandboxes.authorized = auth; config.sandbox.allowed.delete(owner); }
+});
