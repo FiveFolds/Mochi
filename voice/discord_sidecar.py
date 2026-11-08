@@ -323,6 +323,8 @@ async def main():
         def __init__(self):
             super().__init__(max_messages=100, enable_debug_events=True)
             self.active = None
+            # Text-only mode: the operator explicitly disabled Discord voice calls.
+            self.calls_enabled = os.environ.get("DISCORD_VOICE_CALLS_ENABLED", "true") == "true"
             self.voice_blocked = False
             from text_dm import TextDM
             self.text_dm = TextDM(self, discord, owners, self_id)
@@ -484,7 +486,7 @@ async def main():
 
         async def accept(self, call):
             caller = self.event_entry("accept_entry", call)
-            gate = "already_active" if self.active else "voice_blocked" if self.voice_blocked else self.valid_reason(call)
+            gate = "already_active" if self.active else "voice_calls_disabled" if not self.calls_enabled else "voice_blocked" if self.voice_blocked else self.valid_reason(call)
             diagnostic("call_gate", caller=caller, gate=gate)
             if gate != "valid":
                 return

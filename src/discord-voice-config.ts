@@ -3,11 +3,15 @@ import {ownerId,discordOwner} from './owner-id.js';
 import {snowflake} from './discord-config.js';
 export interface VoiceBridgeConfig {context:boolean;delegate:boolean;transcript:boolean;chats:Map<string,string>;contextBytes:number;transcriptBytes:number}
 import {isAbsolute} from 'node:path';
-export interface VoiceConfig {bridge?:VoiceBridgeConfig;provider?:'gpt-live'|'xai';backendProvider?:'openai'|'xai';enabled:boolean;owners:Map<string,string>;selfId:string;token:string;python:string;directory:string;apiKey:string;baseUrl:string;endpoint:string;model:string;backendModel:string;backendBaseUrl:string;backendApiKey:string;voice:string;durationMs:number}
+export interface VoiceConfig {bridge?:VoiceBridgeConfig;provider?:'gpt-live'|'xai';backendProvider?:'openai'|'xai';enabled:boolean;calls?:boolean;owners:Map<string,string>;selfId:string;token:string;python:string;directory:string;apiKey:string;baseUrl:string;endpoint:string;model:string;backendModel:string;backendBaseUrl:string;backendApiKey:string;voice:string;durationMs:number}
+/** Text-only self-account mode: the sidecar runs for DMs/groups but Discord voice calls are explicitly off. */
 export function voiceConfig(env:NodeJS.ProcessEnv=process.env):VoiceConfig {
  if(env.DISCORD_VOICE_ENABLED&&!['true','false'].includes(env.DISCORD_VOICE_ENABLED))throw new Error('Invalid voice flag');
- const cfg:VoiceConfig={enabled:env.DISCORD_VOICE_ENABLED==='true',owners:new Map(),selfId:env.DISCORD_VOICE_SELF_ID??'',token:env.DISCORD_VOICE_USER_TOKEN??'',python:env.DISCORD_VOICE_PYTHON??'/app/voice-venv/bin/python',directory:env.DISCORD_VOICE_IPC_DIR??'/tmp/kamakura-discord-voice',apiKey:env.OPENAI_LIVE_API_KEY??'',baseUrl:env.OPENAI_LIVE_BASE_URL??'',endpoint:env.OPENAI_LIVE_ENDPOINT??'',model:env.OPENAI_LIVE_MODEL??'',backendModel:env.DISCORD_VOICE_BACKEND_MODEL??'',backendBaseUrl:env.DISCORD_VOICE_BACKEND_BASE_URL??'',backendApiKey:env.DISCORD_VOICE_BACKEND_API_KEY??'',voice:env.DISCORD_VOICE_VOICE??'marin',durationMs:Number(env.DISCORD_VOICE_MAX_SECONDS??300)*1000};
+ if(env.DISCORD_VOICE_CALLS_ENABLED&&!['true','false'].includes(env.DISCORD_VOICE_CALLS_ENABLED))throw new Error('Invalid voice calls flag');
+ const cfg:VoiceConfig={enabled:env.DISCORD_VOICE_ENABLED==='true',calls:env.DISCORD_VOICE_CALLS_ENABLED!=='false',owners:new Map(),selfId:env.DISCORD_VOICE_SELF_ID??'',token:env.DISCORD_VOICE_USER_TOKEN??'',python:env.DISCORD_VOICE_PYTHON??'/app/voice-venv/bin/python',directory:env.DISCORD_VOICE_IPC_DIR??'/tmp/kamakura-discord-voice',apiKey:env.OPENAI_LIVE_API_KEY??'',baseUrl:env.OPENAI_LIVE_BASE_URL??'',endpoint:env.OPENAI_LIVE_ENDPOINT??'',model:env.OPENAI_LIVE_MODEL??'',backendModel:env.DISCORD_VOICE_BACKEND_MODEL??'',backendBaseUrl:env.DISCORD_VOICE_BACKEND_BASE_URL??'',backendApiKey:env.DISCORD_VOICE_BACKEND_API_KEY??'',voice:env.DISCORD_VOICE_VOICE??'marin',durationMs:Number(env.DISCORD_VOICE_MAX_SECONDS??300)*1000};
  if(!cfg.enabled)return cfg;
+ // Text-only is explicit and never silent: a realtime or tools-free backend setting must be removed, not ignored.
+ if(!cfg.calls){refuseVoiceProviderConfiguration(env);authorizeVoice(cfg,env,false);return cfg;}
  cfg.provider=(env.DISCORD_VOICE_PROVIDER??'gpt-live') as VoiceConfig['provider'];
  cfg.backendProvider=(env.DISCORD_VOICE_BACKEND_PROVIDER??'openai') as VoiceConfig['backendProvider'];
  if(cfg.provider==='xai'){
@@ -15,10 +19,21 @@ export function voiceConfig(env:NodeJS.ProcessEnv=process.env):VoiceConfig {
   cfg.endpoint=env.XAI_VOICE_ENDPOINT??'';cfg.model=env.XAI_VOICE_MODEL??'grok-voice-3.0';cfg.voice=env.XAI_VOICE_VOICE??'Eve';
  }
  validateVoiceProviders(cfg);
+ authorizeVoice(cfg,env,true);
+ return cfg;
+}
+
+/** A text-only start refuses to silently ignore any operator-supplied realtime or voice-backend variable. */
+export function refuseVoiceProviderConfiguration(env:NodeJS.ProcessEnv):void {
+ for(const name of Object.keys(env))if(name==='DISCORD_VOICE_PROVIDER'||name.startsWith('OPENAI_LIVE_')||name.startsWith('XAI_VOICE_')||name.startsWith('DISCORD_VOICE_BACKEND_'))throw new Error('DISCORD_VOICE_CALLS_ENABLED=false refuses voice provider configuration: '+name);
+}
+
+/** Canonical owners, the internal owner mapping and the private bridge destinations. The realtime key is required only when calls are on. */
+export function authorizeVoice(cfg:VoiceConfig,env:NodeJS.ProcessEnv,requireProviderKey:boolean):void {
  const canonical=new Set((env.SANDBOX_ALLOWED_USERS??'').split(',').map(s=>s.trim()));
  const allowed=new Set((env.DISCORD_VOICE_ALLOWED_USERS??'').split(',').map(s=>s.trim()).filter(Boolean));
  const rows:unknown=JSON.parse(env.DISCORD_VOICE_OWNER_IDS??'{}');
- if(!rows||typeof rows!=='object'||Array.isArray(rows)||!allowed.size||canonical.has('*')||!snowflake(cfg.selfId)||!cfg.token||!cfg.apiKey||!isAbsolute(cfg.directory)||!isAbsolute(cfg.python)||!Number.isInteger(cfg.durationMs)||cfg.durationMs<10000||cfg.durationMs>300000)throw new Error('Invalid voice configuration');
+ if(!rows||typeof rows!=='object'||Array.isArray(rows)||!allowed.size||canonical.has('*')||!snowflake(cfg.selfId)||!cfg.token||(requireProviderKey&&!cfg.apiKey)||!isAbsolute(cfg.directory)||!isAbsolute(cfg.python)||!Number.isInteger(cfg.durationMs)||cfg.durationMs<10000||cfg.durationMs>300000)throw new Error('Invalid voice configuration');
  for(const [id,owner]of Object.entries(rows)){
   if(!snowflake(id)||id===cfg.selfId||!allowed.has(id)||typeof owner!=='string'||!ownerId(owner)||owner.startsWith('discord-')&&owner!==discordOwner(id)||!canonical.has(owner))throw new Error('Invalid voice owner mapping');
   cfg.owners.set(id,owner);
@@ -43,12 +58,11 @@ export function voiceConfig(env:NodeJS.ProcessEnv=process.env):VoiceConfig {
  const contextBytes=Number(env.DISCORD_VOICE_CONTEXT_BYTES??4000),transcriptBytes=Number(env.DISCORD_VOICE_TRANSCRIPT_BYTES??1048576);
  if(!Number.isInteger(contextBytes)||contextBytes<256||contextBytes>5000||!Number.isInteger(transcriptBytes)||transcriptBytes<12000||transcriptBytes>4194304)throw new Error('Invalid voice bridge budget');
  cfg.bridge={context,delegate,transcript,chats,contextBytes,transcriptBytes};
- return cfg;
 }
 
 /** Validate both parts before IPC, login or any provider request, even with endpoint override. */
 export function validateVoiceProviders(cfg:VoiceConfig):void {
- if(!cfg.enabled)return;
+ if(!cfg.enabled||cfg.calls===false)return;
  if(!['gpt-live','xai'].includes(cfg.provider??'gpt-live'))throw new ProviderConfigError('DISCORD_VOICE_PROVIDER');
  if(!['openai','xai'].includes(cfg.backendProvider??'openai'))throw new ProviderConfigError('DISCORD_VOICE_BACKEND_PROVIDER');
  if(cfg.provider==='xai'){

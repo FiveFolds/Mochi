@@ -18,6 +18,6 @@ export function discordConfig(env:NodeJS.ProcessEnv=process.env):DiscordConfig {
   cfg.owners.set(id,owner);
  }
  if(cfg.owners.size!==allowed.size)throw new Error('Every Discord user requires an explicit owner mapping');
- if(self){const voice=JSON.parse(env.DISCORD_VOICE_OWNER_IDS??'{}');if([...cfg.owners].some(([id,owner])=>voice[id]!==owner))throw new Error('DM and voice owner mismatch');}
+ if(self){const voice:unknown=JSON.parse(env.DISCORD_VOICE_OWNER_IDS??'{}');if(voice&&typeof voice==='object'&&!Array.isArray(voice)&&env.DISCORD_VOICE_SELF_ID&&Object.prototype.hasOwnProperty.call(voice,env.DISCORD_VOICE_SELF_ID))throw new Error('Voice owner mapping must not include the self account');if([...cfg.owners].some(([id,owner])=>(voice as Record<string,unknown>)[id]!==owner))throw new Error('DM and voice owner mismatch');}
  return cfg;
 }

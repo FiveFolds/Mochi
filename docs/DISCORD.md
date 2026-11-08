@@ -19,4 +19,4 @@ Messages older than two minutes, bots, webhook/system messages, partial messages
 
 For images and provider verification, see [VISION.md](VISION.md). Test with a synthetic picture first. Revoking a mapping prevents further delivery. Revoking/changing it in `.env` requires the normal operator restart to take effect; `.env` is not hot-reloaded.
 
-This is the bot-account mode. The self-account mode (`DISCORD_SELF_DM_ENABLED`) also joins group DMs and server channels on the owner's `/join`; see [Discord DMs and groups](../voice/DISCORD-DMS.md).
+This is the bot-account mode. The self-account mode (`DISCORD_SELF_DM_ENABLED`) also joins group DMs and server channels on the owner's `/join`; see [Discord DMs and groups](../voice/DISCORD-DMS.md). Self-account mode can run text-only without a realtime voice provider by setting `DISCORD_VOICE_CALLS_ENABLED=false` (voice calls are then unavailable and refused); with calls on, or the flag absent, the strict provider validation is unchanged.
