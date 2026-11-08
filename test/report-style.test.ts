@@ -41,3 +41,16 @@ test('model errors, empty or longer rewrites fall back to the original', async (
   const short = 'done: 4 episodes added.';
   assert.equal(await condenseReport(short, 'q', { model: model('should not be called') }), short);
 });
+
+test('a report carrying the output the owner asked for is sent as written, never condensed to a summary', async () => {
+  const { condenseReport, keepVerbatim } = await import('../src/report-style.js');
+  const { outgoingText } = await import('../src/outgoing-text.js');
+  const report = 'ran it on the box:\n\n```\nOS: Fedora Linux 44 x86_64\nKernel: 6.17\nUptime: 7 days, 21 hours\nMemory: 3.1 GiB / 5 GiB (62%)\nDisk (/): 9 GiB / 30 GiB (29%)\n```';
+  let called = false;
+  const model = { specificationVersion: 'v3', provider: 'x', modelId: 'x', supportedUrls: {}, doGenerate: async () => { called = true; throw new Error('should not run'); }, doStream: async () => { throw new Error('no'); } } as never;
+  assert.equal(await condenseReport(report, 'run fastfetch and send terminal output', { model }), report);
+  assert.equal(called, false, 'no rewrite at all');
+  assert.ok(keepVerbatim('long plain report '.repeat(30), 'no send the output'), 'asked for the output');
+  assert.equal(keepVerbatim('long plain report '.repeat(30), 'is the box up?'), false, 'a status question still gets the short version');
+  assert.equal(outgoingText('\u001b[1m\u001b[34mOS\u001b[0m: Fedora'), 'OS: Fedora', 'terminal colour codes stripped');
+});

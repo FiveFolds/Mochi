@@ -8,7 +8,8 @@ export function stripHistoryLabels(text: string): string {
   return out === text ? text : out.trimStart();
 }
 export function outgoingText(text: string): string {
-  return stripHistoryLabels(text).split(/(```[\s\S]*?```|`[^`\n]*`|https?:\/\/[^\s<>]+|\[[^\]\n]*\]\([^\s)]*\))/g).map((part, index) => index % 2 ? part : part
+  // Terminal colour codes (fastfetch, ls --color) show as junk in a chat message.
+  return stripHistoryLabels(text.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '')).split(/(```[\s\S]*?```|`[^`\n]*`|https?:\/\/[^\s<>]+|\[[^\]\n]*\]\([^\s)]*\))/g).map((part, index) => index % 2 ? part : part
     .replace(/\uE200cite\uE202[^\uE201]*\uE201/g, '')
     .replace(/\bcite(?:turn\d+(?:search|news|fetch|view)\d+)+\b/g, '')
     // Mochi labels history rows with "[message <id>, source chat <chat>, sender <sender>]". A model that

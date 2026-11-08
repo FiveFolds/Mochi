@@ -8,6 +8,14 @@ import { logger, errorType, errorDetail } from './logger.js';
 const STRUCTURED = /^\s*(?:#{1,6}\s|[-*•]\s|\d+[.)]\s|\*\*[^*\n]{2,80}\*\*)/m;
 export const CONDENSE_CHARS = 220;
 
+/**
+ * The owner asked for the output itself ("run fastfetch and send the output", "paste the log"), or the report carries
+ * it in a code block: sent as written. Condensing it gave "ran it, all fine, disk 29%" and then "the only output was
+ * an OS and system info report, not what you asked for" for a fastfetch run (Nov 8).
+ */
+const WANTS_OUTPUT = /\b(?:output|verbatim|raw|paste|word for word|full log|logs?|dump|print(?:out)?|contents? of|exact (?:text|output|error))\b/i;
+export function keepVerbatim(body: string, request: string): boolean { return /```/.test(body) || WANTS_OUTPUT.test(request); }
+
 /** Long or formatted like a document rather than a chat message. */
 export function needsCondense(text: string): boolean {
   return text.length > CONDENSE_CHARS || STRUCTURED.test(text);
@@ -36,6 +44,7 @@ export async function condenseReport(text: string, request: string, options: { m
   const { body, notes } = splitNotes(text);
   const problems = options.unsupported?.length ? options.unsupported : undefined;
   if (!body || (!problems && !needsCondense(body))) return text;
+  if (keepVerbatim(body, request)) return problems ? unconfirmed(body, problems) : text;
   try {
     const timeout = AbortSignal.timeout(options.timeoutMs ?? 20000);
     const result = await generateText({
