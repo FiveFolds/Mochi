@@ -403,7 +403,8 @@ These are template values, not runtime fallbacks. Every used part needs all thre
 
 - She sees the workers already running in a chat on every turn, so a nudge ("been a min") gets "still going" instead of a second worker; `start_worker` refuses a duplicate in the same chat unless the task is marked separate.
 - A turn ends at the first bubble refused for `MAX_REPLY_MESSAGES`, instead of retrying until the step limit.
-- Two or three short lines in one bubble go as separate bubbles; lists, code and longer answers stay one. A bubble that starts by repeating the one just sent sends only what is new.
+- Two or three short lines in one bubble go as separate bubbles; lists, code and longer answers stay one. A bubble that starts by repeating the one just sent sends only what is new, and another draft of a bubble already sent in the turn (two or more of the same words, at least half of the shorter one's) is refused and ends the turn.
+- Worker reports are condensed into one short chat message, except when the report carries a code block or the owner asked for output, logs, raw text or a paste: then it is sent as written. Terminal colour codes are stripped from everything she sends.
 - Replying is her choice: she may leave a message on read (or only react) when annoyed, spammed or with nothing to add, but never on a real question, a request or someone who is upset.
 
 ### Independent speech and media
