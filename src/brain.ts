@@ -166,11 +166,14 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   const newURLs=canWork(incoming)&&Object.hasOwn(availableWork,'inspect_video_url')?newVideoURLs(incoming.text):[];
   const videoGate=videoRequestGate(newURLs.length===1?newURLs:[],Object.hasOwn(availableWork,'watch_video')?'watch_video':'inspect_video_url',[...(delegating?['start_worker']:[]),...(Object.hasOwn(availableWork,'identify_song')&&asksAboutMusic(incoming.text)?['identify_song']:[])]);
   traceTurn(incoming,'turn_context',{latestHash:contentHash(request),historyRows:history.length,historyLastHash:history.at(-1)?contentHash(history.at(-1)!.text):null,newVideoCount:newURLs.length,videoGate:videoGate.pending});
+  // Quick things on the owner's paired computer run here, at chat speed; long work still goes to a worker.
+  const macDone:string[]=[];
+  const macTools=localDevices?recordMacWork(localDeviceTools(incoming,localDevices,owner=>config.sandbox.allowed.has(owner),conversation?.signal),macDone,conversation?.hold):{};
   const pairedDevices = localDevices && incoming.senderId ? await localDevices.list(incoming.senderId).catch(() => []) : [];
   const recentRuns = await recentSessionRuns(incoming, 2).catch(() => []);
   const capabilityInput = {
     transport: incoming.transport,
-    toolNames: [...Object.keys(availableWork), ...Object.keys(availableWorkers)],
+    toolNames: [...Object.keys(availableWork), ...Object.keys(availableWorkers), ...Object.keys(macTools)],
     isGroup: incoming.isGroup,
     sandbox: config.sandbox,
     desktopPublicBaseUrl: config.desktopPublicBaseUrl,
@@ -234,8 +237,7 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   // hints, the clock) rides in the trailing system message prepareStep adds anyway.
   const turnInstructions = `${turnStyle}${config.replyReview.enabled?'\n'+replyLengthHint(incoming.text):''}${quickReply?'\n'+brevityHint(incoming.text):'\nRELAYING: when you pass on what a tool, worker, coding agent or web page said, give the gist in one short sentence of your own (two at most), the way a person would tell a friend ("it\'s basically an ai companion like meta\'s muse, runs on your mac and chats over discord"). No lists, file paths, stacks, ids or session names unless the owner asks for the full thing; offer more if it matters.'}`;
   // Quick things on the owner's paired computer run here, at chat speed; long work still goes to a worker.
-  const macDone:string[]=[];
-  const generationWork:ToolSet={...chatWork(workTools(incoming,conversation?.signal)),...(localDevices?recordMacWork(localDeviceTools(incoming,localDevices,owner=>config.sandbox.allowed.has(owner),conversation?.signal),macDone,conversation?.hold):{})};
+  const generationWork:ToolSet={...chatWork(workTools(incoming,conversation?.signal)),...macTools};
   // A successful handoff answers a task request; the turn may end after a short note.
   const generationWorkers:ToolSet=workerTool(incoming);
   if(generationWorkers.start_worker?.execute){
