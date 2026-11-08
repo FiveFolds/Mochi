@@ -3,7 +3,9 @@ import type {LocalDevices,ApprovalNotice} from './local-devices.js';
 import {consumeLocalCommand,groupControl,localDMScope} from './local-dm-context.js';
 import {outgoingText} from './outgoing-text.js';
 import {config} from './config.js';
+import {logger} from './logger.js';
 
+const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 export class LocalDMControl {
  private routes=new Map<string,{owner:string;chat:string;transport:string;account?:string;current:()=>boolean;expires:number;scope:object;fromGroup?:boolean}>();
  /** An approval is settled from the DM it was sent to; one asked for in a group, from any of that owner's DMs on that app (never the group). */
@@ -20,7 +22,7 @@ export class LocalDMControl {
    this.prune();if(owner!==s.owner||!live()||this.routes.size>=4096)throw new Error('Approval unavailable');
    this.routes.set(n.approvalId,{owner,chat:s.chat,transport:s.transport,account:s.account,current:live,expires:Date.now()+60000,scope,...(group?{fromGroup:true}:{})});
    // Exact bytes must fit one message. Never split or truncate approvals.
-   const text=['Local device action approval',...(group?['Requested from a group chat by your message there']:[]),'Device '+n.deviceId,'Action '+n.action,n.preview,'Request '+n.digest,'Approve only if this exact action is yours.','/approve '+n.approvalId,'/deny '+n.approvalId].join('\n');
+   const text=['Local device action approval',...(group?['Requested from a group chat by your message there']:[]),'Device '+n.deviceId,'Action '+n.action,n.preview,'Request '+n.digest,'Approve only if this exact action is yours.','Reply /approve to allow or /deny to stop (expires in a minute).','If more than one is waiting: /approve '+n.approvalId+' or /deny '+n.approvalId].join('\n');
    if(outgoingText(text)!==text||Buffer.byteLength(text)>1900){this.routes.delete(n.approvalId);throw new Error('Approval too long');}
    try{await s.send(text);}catch{this.routes.delete(n.approvalId);throw new Error('Approval delivery failed');}
   }};
@@ -55,19 +57,28 @@ export class LocalDMControl {
     if(!localDMScope(message))throw new Error('Session changed');
     const text=list.length?list.map(d=>[d.deviceId,d.name,d.connected?'connected':'offline',d.paused?'paused':'ready'].join(' ')).join('\n'):'No paired local devices.';
     await s.send(text.length>1800?text.slice(0,1800).split('\n').slice(0,-1).join('\n')+'\nMore devices omitted.':text);
+   }else if(kind==='revoke'){
+    if(!UUID.test(arg))throw new Error('Invalid ID');
+    await devices.revoke(s.owner,arg);await s.send('Device revoked. Active connections and pending actions are stopped.');
    }else{
-    if(!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(arg))throw new Error('Invalid ID');
-    if(kind==='revoke'){
-     await devices.revoke(s.owner,arg);await s.send('Device revoked. Active connections and pending actions are stopped.');
-    }else{
-     this.prune();const route=this.routes.get(arg);
-     const valid=route&&this.matches(route,s)&&route.current()&&localDMScope(message);
-     const accepted=!!valid&&await devices.approve(s.owner,arg,kind==='approve',route.scope);
-     if(valid)this.routes.delete(arg);
-     await s.send(accepted?'Recorded for this action only.':'Unavailable, expired or unauthorized.');
+    // A bare /approve or /deny settles the only request waiting for this owner, like /confirm; an ID picks one of several.
+    let id=arg.toLowerCase();
+    if(!id){
+     const waiting=this.eligible(message,devices);
+     if(waiting.length!==1){await s.send(waiting.length?'More than one request is waiting: reply with its ID, e.g. /'+kind+' '+waiting[0]!.id:'Nothing is waiting for approval. A request expires after a minute; ask again.');return true;}
+     id=waiting[0]!.id;
     }
+    if(!UUID.test(id)){await s.send('That is not a request ID. Reply /'+kind+' on its own to answer the only waiting request.');return true;}
+    this.prune();const route=this.routes.get(id);
+    const valid=route&&this.matches(route,s)&&route.current()&&localDMScope(message);
+    const accepted=!!valid&&await devices.approve(s.owner,id,kind==='approve',route.scope);
+    if(valid)this.routes.delete(id);
+    await s.send(accepted?(kind==='approve'?'Approved, running it now.':'Denied.'):'That request expired or was already answered. A request expires after a minute; ask again.');
    }
-  }catch{if(localDMScope(message))await s.send('Local device command unavailable.');}
+  }catch(error){
+   logger.warn({event:'local_device_command_failed',command:kind,error:String((error as Error)?.message??error).slice(0,160)},'Local device command failed');
+   if(localDMScope(message))await s.send('Local device command unavailable.');
+  }
   return true;
  }
 }

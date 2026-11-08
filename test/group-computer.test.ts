@@ -154,3 +154,24 @@ test('through the real path (group router, batcher, reply callback) the owner\'s
     assert.deepEqual(Object.keys(screenshotTools(guest!, d, () => true)), []);
   } finally { config.sandbox.allowed.delete(owner); }
 });
+
+test('a bare /approve or /deny answers the only waiting request; with none or a bad ID she says what is wrong', async () => {
+  const f = fixture();
+  try {
+    await f.say('555@lid', { conversation: 'nino run uptime on my mac' });
+    const mine = f.received[0]!, control = new LocalDMControl(), replies: string[] = [], approved: [string, boolean][] = [];
+    const fake = { eligibleApproval: () => true, approve: async (_o: string, id: string, allow: boolean) => { approved.push([id, allow]); return true; } } as unknown as LocalDevices;
+    let n = 0;
+    const dm = (text: string) => { const m: IncomingMessage = { transport: 'whatsapp', chatId: '555@lid', id: 'D' + n++, sender: owner, senderId: owner, isGroup: false, authenticatedOwner: true, text, timestamp: Date.now(), credentialEligible: true, learningEligible: true }; bindLocalDM(m, () => true, async t => { replies.push(t); }); return m; };
+    await control.handle(dm('/approve'), fake);
+    assert.match(replies.at(-1)!, /Nothing is waiting/);
+    await control.handle(dm('/approve nonsense'), fake);
+    assert.match(replies.at(-1)!, /not a request ID/);
+    const id = '33333333-3333-4333-8333-333333333333';
+    await control.approvalContext(mine).notify(owner, { approvalId: id, deviceId: 'd', action: 'shell', preview: 'uptime', digest: 'abc' } as never);
+    await control.handle(dm('/approve'), fake);
+    assert.deepEqual(approved, [[id, true]]); assert.match(replies.at(-1)!, /Approved/);
+    await control.handle(dm('/approve'), fake);
+    assert.match(replies.at(-1)!, /Nothing is waiting/, 'answered once only');
+  } finally { config.sandbox.allowed.delete(owner); }
+});
