@@ -2,6 +2,7 @@ import {validateUpload} from '../file-upload.js';
 import {bindGroupControl,bindGroupUpload,bindLocalDM} from '../local-dm-context.js';
 import {sttConfig} from '../voice-note.js';
 import {whatsappMedia} from '../whatsapp-image.js';
+import {gifToMp4} from '../media.js';
 import {config} from '../config.js';
 import {outgoingText} from '../outgoing-text.js';
 import {FOLLOW_UP_MS,GROUP_JID,namesHer,replyLabel,whatsappGroups,type WhatsAppGroups} from '../whatsapp-groups.js';
@@ -516,7 +517,10 @@ export class WhatsAppTransport implements Transport {
     const socket=this.destination(chat),messageId=await this.outboundId(chat,socket);
     if(socket!==this.destination(chat))throw new Error('DM session changed');
     // Photos, videos and audio go as WhatsApp media (shown inline), everything else as a document with its real type.
-    const sent=await socket.sendMessage(chat,mediaContent(file),{messageId});
+    // A GIF plays on WhatsApp only as a gifPlayback MP4.
+    const content=file.data.subarray(0,4).toString('latin1')==='GIF8'?{video:await gifToMp4(file.data),gifPlayback:true,mimetype:'video/mp4'}:mediaContent(file);
+    if(socket!==this.destination(chat))throw new Error('DM session changed');
+    const sent=await socket.sendMessage(chat,content,{messageId});
     if(!sent?.key?.id||sent.key.id!==messageId||sent.key.remoteJid!==chat)throw new Error('Document delivery unconfirmed, do not retry');
     return {receipt:sent.key.id};
   }

@@ -65,6 +65,17 @@ export async function imageFrames(input: MediaInput): Promise<{ images: Buffer[]
   return { images, note: pages > 1 ? `\n[Animated image, ${pages} frames: the first, middle and last are shown, in order.]` : '' };
 }
 
+/** An animated GIF as a short silent MP4: WhatsApp plays GIFs only as gifPlayback video. */
+export async function gifToMp4(gif: Buffer): Promise<Buffer> {
+  const dir = await mkdtemp(join(tmpdir(), 'kamakura-gif-'));
+  try {
+    const source = join(dir, 'in.gif'), out = join(dir, 'out.mp4');
+    await writeFile(source, gif, { mode: 0o600 });
+    await ffmpeg(['-i', source, '-t', '15', '-an', '-movflags', '+faststart', '-pix_fmt', 'yuv420p', '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', '-c:v', 'libx264', out]);
+    return await readFile(out);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}
+
 export async function prepareMedia(inputs: MediaInput[]): Promise<PreparedMedia> {
   return mediaLimit(async () => {
     const result: PreparedMedia = { images: [], text: '' };

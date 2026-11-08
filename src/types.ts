@@ -39,6 +39,8 @@ export interface Transport {
   sendVoice?(chatId:string,audio:Buffer,options?:{replyTo?:string}):Promise<void>;
   react?(message: IncomingMessage, emoji: string): Promise<void>;
   startTyping?(chatId: string): () => void;
+  /** One file into this chat, as the platform's media where it is a picture, GIF or video. */
+  uploadFile?(chatId: string, file: { data: Buffer; filename: string }): Promise<{ receipt: string }>;
   /** Adapter-minted owner message for a scheduler-fired task, under the same owner checks as an inbound DM. Never from model input. */
   scheduledOwnerMessage?(chatId: string, owner: string, text: string, id: string): IncomingMessage | undefined;
   stop(): Promise<void>;

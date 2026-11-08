@@ -8,6 +8,8 @@ export function chatDelivery(transport:Transport,message:IncomingMessage,hooks:{
  return {
   current:hooks.current,preflight,
   send:async(text,replyTo)=>{text=outgoingText(text);if(!text)return;preflight('send',replyTo);await hooks.pace(text);preflight('send',replyTo);traceTurn(message,'turn_send_start',{textHash:contentHash(text),current:hooks.current()});hooks.deliveryStarted();await transport.send(message.chatId,text,{replyTo});traceTurn(message,'turn_send_confirmed',{textHash:contentHash(text),current:hooks.current()});await hooks.delivered(text);},
+  // A picture or GIF as a reply bubble: paced like text, and remembered in history by what it shows.
+  ...(transport.uploadFile?{image:async(file:{data:Buffer;filename:string},label:string)=>{preflight('send');await hooks.pace(label);preflight('send');hooks.deliveryStarted();await transport.uploadFile!(message.chatId,file);await hooks.delivered(label);}}:{}),
   react:async(emoji,id)=>{preflight('react',id??message.id);if(!transport.react)throw new Error('Reactions unavailable');hooks.deliveryStarted();await transport.react({...message,id:id??message.id},emoji);await hooks.delivered();},
   ...(message.transport==='telegram'&&hooks.voice&&transport.sendVoice?{voice:async(text:string,replyTo?:string)=>{text=outgoingText(text);if(!text)return;preflight('voice',replyTo);const audio=await hooks.voice!.synthesize(text);await hooks.pace(text);preflight('voice',replyTo);traceTurn(message,'turn_send_start',{textHash:contentHash(text),current:hooks.current()});hooks.deliveryStarted();await transport.sendVoice!(message.chatId,audio,{replyTo});await hooks.delivered(text);}}:{}),
  };
