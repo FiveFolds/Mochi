@@ -1,4 +1,5 @@
 import { ownedGroup } from './whatsapp-groups.js';
+import { groupMutes, type GroupMutes } from './group-mutes.js';
 import { logger } from './logger.js';
 import type { IncomingMessage } from './types.js';
 
@@ -7,11 +8,13 @@ import type { IncomingMessage } from './types.js';
  * follow-up right after her message) is kept as context and costs no model call; one that does becomes a turn, with guests held to a bounded number of turns per
  * group an hour. Returns false for anything that is not such a group message.
  */
-export function groupRouter(turn: (m: IncomingMessage) => void, record: (m: IncomingMessage) => unknown, guestTurnsPerHour = 60, now = () => Date.now()) {
+export function groupRouter(turn: (m: IncomingMessage) => void, record: (m: IncomingMessage) => unknown, guestTurnsPerHour = 60, now = () => Date.now(), mutes: GroupMutes = groupMutes()) {
   const guestTurns = new Map<string, number[]>();
   return (message: IncomingMessage): boolean => {
     if (!ownedGroup(message)) return false;
-    let allowed = message.addressed === true || message.followUp === true;
+    mutes.noteSender(message);
+    // Someone she muted is only kept as context until the mute ends, however they address her.
+    let allowed = (message.addressed === true || message.followUp === true) && !mutes.muted(message);
     if (allowed && message.authenticatedOwner !== true) {
       const at = now(), recent = (guestTurns.get(message.chatId) ?? []).filter(t => at - t < 3600000);
       allowed = recent.length < guestTurnsPerHour;
