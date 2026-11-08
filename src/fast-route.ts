@@ -12,4 +12,5 @@ export function fastRoute(history:StoredMessage[], incoming:IncomingMessage, has
     !incoming.media?.length && !hasPreparedMedia && casual.test(incoming.text.trim()) &&
     history.every(message=>casual.test(message.text.trim())));
 }
-export const casualTools = ['send_message','react','end_turn'] as const;
+// Banter is where a picture or reaction GIF lands, so send_image rides with the casual tools.
+export const casualTools = ['send_message','send_image','react','end_turn'] as const;

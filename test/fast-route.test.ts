@@ -12,6 +12,6 @@ test('FAST_MODEL off by default and only isolated plain casual turns qualify',()
  assert.equal(fastRoute([],{...incoming,replyContext:'pending task'}),false);
  assert.equal(fastRoute([],incoming,true),false);
  assert.equal(fastRoute([],{...incoming,media:[{type:'image',fileId:'x'}] as never}),false);
- assert.deepEqual(casualTools,['send_message','react','end_turn']);
+ assert.deepEqual(casualTools,['send_message','send_image','react','end_turn']);
  }finally{config.fastModel=old;}
 });
