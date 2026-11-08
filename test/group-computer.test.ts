@@ -189,3 +189,21 @@ test('the owner\'s own link in a group can be watched; a guest\'s cannot', async
     assert.deepEqual(Object.keys(videoLinkTools(guest!)), [], 'a guest cannot spend a video call');
   } finally { if (enabled === undefined) delete process.env.VIDEO_LINK_ENABLED; else process.env.VIDEO_LINK_ENABLED = enabled; sandboxes.authorized = auth; config.sandbox.allowed.delete(owner); }
 });
+
+test('/new in a group: only the owner\'s own typed message gives her a clean slate there, scoped to that group', async () => {
+  const { handleGroupSessionCommand } = await import('../src/session-commands.js');
+  const f = fixture();
+  try {
+    await f.say('555@lid', { conversation: '/new' });
+    await f.say('777@lid', { conversation: '/new' });
+    await f.say('555@lid', { extendedTextMessage: { text: '/new', contextInfo: { isForwarded: true, forwardingScore: 1 } } });
+    await f.say('555@lid', { conversation: 'nino hi' });
+    const [mine, guest, forwarded, chat] = f.received;
+    const started: string[] = [], replies: string[] = [];
+    const store = { start: async (scope: string) => { started.push(scope); } } as never;
+    for (const m of [mine!, guest!, forwarded!]) assert.equal(await handleGroupSessionCommand(m, async t => { replies.push(t); }, store), true, 'never becomes a turn');
+    assert.equal(await handleGroupSessionCommand(chat!, async () => {}, store), false, 'ordinary messages pass through');
+    assert.deepEqual(started, ['whatsapp:' + group], 'only the owner\'s typed /new, for this group only');
+    assert.deepEqual(replies, ['ok, clean slate in here']);
+  } finally { config.sandbox.allowed.delete(owner); }
+});

@@ -1,6 +1,6 @@
 # Commands
 
-Owner-only chat commands. Send them from your own private DM (except `/join` and `/leave`, which go in the group). A
+Owner-only chat commands. Send them from your own private DM (except `/join`, `/leave` and a group's own `/new`, which go in the group). A
 group, a forward, a quote, a stale replay or a message from anyone else is ignored, and a command never reaches the
 model.
 
@@ -22,8 +22,8 @@ Send /resume <number> to switch.
 `/resume <n>` switches back to one and restores its context.
 
 A session belongs to **you across every channel**, so `/new` in Discord also resets what it uses when
-you message it on Telegram. A group has no authenticated owner, so each group chat keeps its own
-sessions.
+you message it on Telegram. Each group chat keeps its own sessions, which `/new` in that group resets (see
+Groups).
 
 Explicit recall is the exception: `search_history` still spans every session, so `/new` clears the
 running context without hiding the record. "What did I say earlier" can still find older
@@ -56,6 +56,9 @@ through the model. Credentials, unsafe text and over-long entries are still reje
 `/leave` takes her out. Only the owner's own account can send either. In a joined group your own typed messages can
 hand her work, have files sent into the group and reach your paired computer (each action approved in your DM).
 Everyone else chats only.
+
+`/new` in a joined group, from your own typed message, gives her a clean slate in that group only: each group keeps
+its own sessions, and your DM sessions are untouched. Anyone else's `/new` there is ignored.
 
 ## Computer approvals
 
