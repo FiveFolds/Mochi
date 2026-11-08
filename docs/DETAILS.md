@@ -399,6 +399,13 @@ These are template values, not runtime fallbacks. Every used part needs all thre
 | LOG_LEVEL | info | Log level. |
 | TZ | (blank) | Legacy timezone fallback when DEFAULT_TIMEZONE is absent; blank uses UTC. |
 
+### How replies are delivered
+
+- She sees the workers already running in a chat on every turn, so a nudge ("been a min") gets "still going" instead of a second worker; `start_worker` refuses a duplicate in the same chat unless the task is marked separate.
+- A turn ends at the first bubble refused for `MAX_REPLY_MESSAGES`, instead of retrying until the step limit.
+- Two or three short lines in one bubble go as separate bubbles; lists, code and longer answers stay one. A bubble that starts by repeating the one just sent sends only what is new.
+- Replying is her choice: she may leave a message on read (or only react) when annoyed, spammed or with nothing to add, but never on a real question, a request or someone who is upset.
+
 ### Independent speech and media
 
 | Variable | Template default | Purpose |

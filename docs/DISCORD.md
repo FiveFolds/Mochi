@@ -18,3 +18,5 @@ The model sends only through explicit `send_message`/`react` tools; completion p
 Messages older than two minutes, bots, webhook/system messages, partial messages, group/guild messages and unknown owners are ignored. Inbound buffering is bounded to 32 messages and dedup claims to 4096 IDs within the accepted age window. Authenticated inbound IDs are durably claimed in SQLite before attachment downloads/dispatch, with a ten-minute TTL. A restart replay inside the two-minute age window cannot dispatch twice; claims fail closed if storage is unavailable.
 
 For images and provider verification, see [VISION.md](VISION.md). Test with a synthetic picture first. Revoking a mapping prevents further delivery. Revoking/changing it in `.env` requires the normal operator restart to take effect; `.env` is not hot-reloaded.
+
+This is the bot-account mode. The self-account mode (`DISCORD_SELF_DM_ENABLED`) also joins group DMs and server channels on the owner's `/join`; see [Discord DMs and groups](../voice/DISCORD-DMS.md).

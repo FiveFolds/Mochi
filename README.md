@@ -5,6 +5,8 @@ A self-hosted AI cat for Telegram, with optional WhatsApp and Discord owner DMs.
 ## Features
 
 - Conversation history, facts and reminders.
+- WhatsApp groups and Discord group DMs/channels on the owner's `/join`: everyone can chat with her, only the owner gets work done. See [WhatsApp](deploy/WHATSAPP-INTEGRATION.md#groups) and [Discord](voice/DISCORD-DMS.md).
+- Replies with a picture or reaction GIF from the web now and then. See [search setup](docs/web-search.md#pictures-and-gifs).
 - Owner commands: `/new`, `/resume` and `/memories`. See [commands](docs/COMMANDS.md).
 - Images, voice notes and bounded video inspection with separately configured providers.
 - Optional Discord DM voice with GPT Live or xAI Grok Voice 3.0, configured separately. See [voice setup](docs/DISCORD-VOICE.md).
@@ -59,4 +61,4 @@ Wait for the chosen commit's CI to publish its GHCR image and CLI release before
 - [Plugins](docs/PLUGINS.md)
 - [Commands](docs/COMMANDS.md)
 
-Optional Bing and Mojeek search works with every LLM provider. See [search setup](docs/web-search.md).
+Optional private SearXNG search (web and images) works with every LLM provider. See [search setup](docs/web-search.md).
