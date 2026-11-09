@@ -31,3 +31,16 @@ test('documents from an authorized owner are saved in the box and the path is to
   assert.deepEqual(saved,[]);assert.match(denied.text,/not stored/);
  }finally{sandboxes.saveInboxFile=save;sandboxes.authorized=auth;}
 });
+
+test('the owner\'s videos are saved in the box for a worker to edit, even when inspecting them fails', async () => {
+ const owner = '7000000032', save = sandboxes.saveInboxFile, auth = sandboxes.authorized; const saved: string[] = [];
+ sandboxes.saveInboxFile = async (_user, name) => { saved.push(name); return '/work/inbox/2026-11-08T20-23-17-000Z-' + name; };
+ config.telegramAllowed.add(owner);
+ const incoming: IncomingMessage = { transport: 'telegram', chatId: owner, senderId: owner, sender: 'owner', id: '2', text: 'remove the first 29 seconds', isGroup: false, timestamp: Date.now() };
+ try {
+  sandboxes.authorized = () => true;
+  const out = await prepareIncomingMedia([{ kind: 'video', mime: 'video/mp4', data: Buffer.alloc(4096) }], () => true, incoming);
+  assert.deepEqual(saved, ['video.mp4']);
+  assert.match(out.text, /Owner video saved in the box at \/work\/inbox\/.*video\.mp4.*start a worker/);
+ } finally { sandboxes.saveInboxFile = save; sandboxes.authorized = auth; }
+});

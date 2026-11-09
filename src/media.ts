@@ -1,3 +1,4 @@
+import {logger} from './logger.js';
 import {prepareVoiceNote} from './voice-note.js';
 import {prepareUploadedVideo} from './video-link.js';
 import type {IncomingMessage} from './types.js';
@@ -122,11 +123,21 @@ export async function prepareIncomingMedia(inputs:MediaInput[],current:()=>boole
    catch{result.text+='\n[Document attachment could not be stored in the box. Do not pretend to have it.]';}
    continue;
   }
+  // The owner's videos and photos also go into their box, like documents, so a worker can trim, convert or send them on
+  // ("remove the first 29 seconds" had nothing to work on, Nov 8). Inspection below is separate and may still fail.
+  if((input.kind==='video'||input.kind==='image')&&incoming&&canWork(incoming)){
+   try{
+    const ext=input.kind==='image'?(input.mime.split('/')[1]?.replace('jpeg','jpg')||'jpg'):(input.mime.includes('quicktime')?'mov':input.mime.includes('webm')?'webm':'mp4');
+    const path=await sandboxes.saveInboxFile(incoming.senderId!,`${input.kind==='image'?'photo':'video'}.${ext.replace(/[^a-z0-9]/g,'')||'bin'}`,input.data);
+    if(!current())return {images:[],text:''};
+    result.text+=`\n[Owner ${input.kind==='image'?'photo':'video'} saved in the box at ${path} (${Math.max(1,Math.round(input.data.length/1024))} KB). To edit, trim, convert or send it on, start a worker with that path.]`;
+   }catch{result.text+=`\n[The ${input.kind} could not be saved in the box.]`;}
+  }
   try{
    const prepared=input.kind==='audio'?(incoming?await prepareVoiceNote(incoming,input.data,current):{images:[],text:'[Voice note requires authenticated private owner.]'}):input.kind==='video'?await (incoming?prepareUploadedVideo(incoming,input.data,current):Promise.reject(new Error('Video requires authenticated owner'))):await prepareMedia([input]);
    if(!current())return {images:[],text:''};
    result.images.push(...prepared.images);result.text+=prepared.text;
-  }catch(error){if(error instanceof ProviderConfigError)throw error;result.text+='\n[Attachment unavailable, malformed, unsupported or over the inspection limit. Do not pretend to have seen or heard it. Ask for a static JPEG, PNG or WebP for images.]';}
+  }catch(error){if(error instanceof ProviderConfigError)throw error;logger.warn({event:'media_inspection_failed',kind:input.kind,bytes:input.data.length,error:String((error as Error)?.message??error).slice(0,160)},'Attachment inspection failed');result.text+='\n[Attachment unavailable, malformed, unsupported or over the inspection limit. Do not pretend to have seen or heard it. Ask for a static JPEG, PNG or WebP for images.]';}
  }
  result.images=result.images.slice(0,20);
  if(inputs.length>4)result.text+='\n[Only the first four attachments were inspected.]';
