@@ -338,7 +338,9 @@ export class WhatsAppTransport implements Transport {
     // computer work ("send me that file" as a reply used to get nothing). A quote of anything else, or forwarded content,
     // never can, and credentials and learning still need a plain direct message (see direct).
     const quotedHer=Boolean(context?.quotedMessage&&context.participant&&this.selfIds(socket).has(jidNormalizedUser(context.participant)));
-    const ownTyped=Boolean(text)&&!context?.isForwarded&&!context?.forwardingScore&&(!context?.quotedMessage||quotedHer);
+    // A photo or video the owner sends without a caption is theirs too: "[video]" then "cut the first 29 seconds" merged
+    // into a batch without their scope, so the box never got the video (Nov 9). Forwarded media still is not.
+    const ownTyped=(Boolean(text)||Boolean(attachment))&&!context?.isForwarded&&!context?.forwardingScore&&(!context?.quotedMessage||quotedHer);
     if(ownTyped&&!/^\s*>/m.test(text)&&routineContextInfo(m.messageContextInfo)&&active())bindLocalDM(incoming,active,async text=>{if(!active())throw new Error("DM unavailable");await this.send(remote,text);},async file=>{if(!active())throw new Error("DM unavailable");return this.uploadFile(remote,file);});
     this.onMessage?.(incoming);
   }

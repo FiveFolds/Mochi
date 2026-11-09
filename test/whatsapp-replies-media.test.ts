@@ -41,3 +41,24 @@ test('photos, video and audio go as inline WhatsApp media; other files as typed 
   assert.deepEqual(mediaContent({ data: Buffer.from('%PDF-1.7'), filename: 'report.pdf' }), { document: Buffer.from('%PDF-1.7'), mimetype: 'application/pdf', fileName: 'report.pdf' });
   assert.equal((mediaContent({ data: Buffer.from('PK..'), filename: 'app.apk' }) as { mimetype: string }).mimetype, 'application/vnd.android.package-archive');
 });
+
+test('a photo or video the owner sends without a caption is theirs (box, workers); forwarded media is not; a batch with their next message keeps it', async () => {
+  const { ReplyBatches } = await import('../src/batching.js');
+  config.sandbox.allowed.add(owner);
+  const got: IncomingMessage[] = [], tr: any = new WhatsAppTransport(whatsappConfig(env), { claim: async () => true }, undefined, undefined, async () => Buffer.from('mp4'));
+  tr.stopped = false; tr.connected = true; tr.socket = { user: bot, signalRepository: { lidMapping: { getPNForLID: async () => null } } }; tr.onMessage = (m: IncomingMessage) => got.push(m);
+  const video = (extra: Record<string, unknown> = {}) => ({ videoMessage: { mimetype: 'video/mp4', fileLength: 3, mediaKey: Buffer.alloc(32), fileSha256: Buffer.alloc(32), fileEncSha256: Buffer.alloc(32), directPath: '/v/x', ...extra } });
+  const send = async (message: unknown) => { await tr.receive({ key: { remoteJid: chat, id: randomUUID() }, messageTimestamp: Date.now() / 1000, message }, tr.socket); return got.at(-1)!; };
+  try {
+    const mine = await send(video());
+    assert.equal(localDMOwner(mine), owner, 'the owner\'s own video');
+    const forwarded = await send(video({ contextInfo: { isForwarded: true, forwardingScore: 1 } }));
+    assert.equal(localDMOwner(forwarded), undefined, 'forwarded media');
+    const text = await send({ conversation: 'remove the first 29 seconds' });
+    const turns: IncomingMessage[] = [];
+    const queue = new ReplyBatches(10, 4000, async m => { turns.push(m); }, () => {}, error => { throw error; });
+    try { queue.receive(mine); queue.receive(text); await new Promise(r => setTimeout(r, 50)); } finally { queue.stop(); }
+    assert.equal(turns.length, 1); assert.equal(localDMOwner(turns[0]!), owner, 'the merged video + instruction is still the owner\'s');
+    assert.equal(turns[0]!.media?.[0]?.kind, 'video');
+  } finally { config.sandbox.allowed.delete(owner); }
+});
