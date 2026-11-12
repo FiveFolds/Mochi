@@ -16,7 +16,10 @@ import type { OwnerAsked } from './group-intent.js';
 export const GROUP_GRANT_MS=10*60000;
 const groupGrants=new Map<string,number>();
 export function resetGroupGrants(){groupGrants.clear();}
-export function localDeviceTools(incoming:IncomingMessage,devices:LocalDevices,authorized:(owner:string)=>boolean,signal?:AbortSignal,group?:{/** What the owner typed themselves in this group lately, newest last; never a guest's words. */ownerSaid:()=>readonly string[];asked:OwnerAsked}){
+const grantKeyOf=(incoming:IncomingMessage)=>`${incoming.senderId}:${incoming.transport}:${incoming.chatId}`;
+export const groupGranted=(incoming:IncomingMessage)=>(groupGrants.get(grantKeyOf(incoming))??0)>Date.now();
+export const grantGroup=(incoming:IncomingMessage)=>{groupGrants.set(grantKeyOf(incoming),Date.now()+GROUP_GRANT_MS);};
+export function localDeviceTools(incoming:IncomingMessage,devices:LocalDevices,authorized:(owner:string)=>boolean,signal?:AbortSignal,group?:{/** What the owner typed themselves in this group lately, newest last; never a guest's words. */ownerSaid:()=>readonly string[];asked:OwnerAsked;/** Shared with the rest of the turn: an approval the owner denied or left unanswered. */state?:{denied:boolean}}){
  const owner=incoming.senderId;
  const fromGroup=!localDMOwner(incoming)&&groupControl(incoming)?.owner===owner;
  const allowed=()=>!!owner&&authorized(owner)&&(fromGroup?groupControl(incoming)?.owner===owner:localDMOwner(incoming)===owner);
@@ -28,7 +31,7 @@ export function localDeviceTools(incoming:IncomingMessage,devices:LocalDevices,a
  // the command itself, whatever the model says), and a no stops the rest of the turn instead of asking again.
  const grantKey=`${owner}:${incoming.transport}:${incoming.chatId}`;
  const granted=()=>(groupGrants.get(grantKey)??0)>Date.now();
- let denied=false;
+ const turn=group?.state??{denied:false};
  const confirmed=(asked?:boolean)=>asked===true||(fromGroup&&!granted());
  // ani-cli needs fzf menus and a terminal and runs for hours; the owner's Mac has a wrapper (extras/mac/anime).
 const localAnimeRecipe=' For anime downloads on the owner\'s Mac, use the anime helper (it wraps ani-cli without menus): anime search "<title>" [--dub] lists numbered matches; anime get "<title>" --pick N --episodes 1-12 --series "<Library Folder Name>" --season N [--dub] starts a background download into the owner\'s library as <Series>/Season N/Episode N.mp4 and returns at once; anime status [job] shows progress; anime stop <job>. Match --series to the existing folder name (ls /Volumes/Anime/Anime). Report the job id and check progress later with anime status or schedule_followup; never wait on it in one command.';
@@ -39,7 +42,7 @@ const localCuaRecipe='If a shell command does the job (open -b <bundle id>, open
  // Only a computer the model named sets it: one picked because it was alone must not become a silent default when a second connects.
  const resolve=async(deviceId?:string)=>{const d=pickDevice(await devices.list(owner!),deviceId,lastDevice);if(deviceId)lastDevice=d.deviceId;return d;};
  const execute=async(deviceId:string|undefined,action:'shell'|'cua'|'snapshot',args:unknown,requiresConfirmation=false)=>(async()=>{const d=await resolve(deviceId);
-  if(fromGroup&&denied&&action!=='snapshot')throw new Error('The owner said no to this in their DM. Do not try again this turn: tell them in a few words that you stopped.');
+  if(fromGroup&&turn.denied&&action!=='snapshot')throw new Error('The owner did not approve this in their DM. Do not try again or another way this turn: tell them in a few words that it needs their approval there.');
   // Covered by an earlier yes: it still has to be something the owner's own words ask for, judged without the guests'
   // messages in view. If not, it goes back to an approval instead of running.
   if(fromGroup&&action!=='snapshot'&&!requiresConfirmation&&group){
@@ -50,7 +53,7 @@ const localCuaRecipe='If a shell command does the job (open -b <bundle id>, open
   const asking=fromGroup&&action!=='snapshot'&&requiresConfirmation&&!granted();
   let raw;
   try{raw=await devices.execute(owner!,d.deviceId,action,args,signal,localDMControl.approvalContext(incoming),requiresConfirmation);}
-  catch(error){if(asking&&/Owner denied/.test(String((error as Error)?.message)))denied=true;throw error;}
+  catch(error){if(asking&&/Owner denied|Request expired|Approval/.test(String((error as Error)?.message)))turn.denied=true;throw error;}
   if(asking)groupGrants.set(grantKey,Date.now()+GROUP_GRANT_MS);
   const out=localModelOutput(raw);
   // Every result names the computer it ran on, so a reply cannot say "on the Air" about the other Mac.

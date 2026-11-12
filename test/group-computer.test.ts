@@ -72,7 +72,7 @@ test('in a group, only the owner\'s own typed message reaches their computer; th
     const refusing = { list: (d as any).list, execute: async () => { asked++; throw new Error('Owner denied'); } } as unknown as LocalDevices;
     const refused = localDeviceTools(mine!, refusing, () => true) as typeof tools;
     await assert.rejects(refused.local_shell!.execute({ command: 'open -a Spotify', risk: 'normal' }, call), /Owner denied/);
-    await assert.rejects(refused.local_shell!.execute({ command: 'open -a Music', risk: 'normal' }, call), /said no/);
+    await assert.rejects(refused.local_shell!.execute({ command: 'open -a Music', risk: 'normal' }, call), /did not approve/);
     assert.equal(asked, 1);
 
     // The approval: sent to the DM route only, settled only from an authenticated owner DM.

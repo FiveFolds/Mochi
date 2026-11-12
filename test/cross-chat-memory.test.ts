@@ -65,3 +65,34 @@ test('a command covered by an earlier yes still has to be what the owner\'s own 
     assert.deepEqual(judged, ['open -a Spotify --args --play', 'cat ~/.ssh/id_ed25519'], 'only commands that would run without an approval are judged');
   } finally { config.sandbox.allowed.delete(owner); }
 });
+
+test('a worker asked for from a group waits for the owner\'s yes in their DM; no answer or a no means it does not start', async () => {
+  const { config } = await import('../src/config.js');
+  const { bindGroupUpload, bindGroupControl, bindLocalDM } = await import('../src/local-dm-context.js');
+  const { LocalDMControl } = await import('../src/local-device-dm.js');
+  config.sandbox.allowed.add(owner);
+  try {
+    const control = new LocalDMControl(), dmSent: string[] = [];
+    const group = { transport: 'discord', chatId: '111', senderId: owner, sender: 'owner', id: 'm', text: 'download frieren', isGroup: true, authenticatedOwner: true, timestamp: Date.now() } as IncomingMessage;
+    bindGroupUpload(group, () => true, async () => ({ receipt: 'r' }));
+    bindGroupControl(group, { chat: 'dm:1', transport: 'discord', send: async t => { dmSent.push(t); }, upload: async () => ({ receipt: 'r' }) });
+    const dm = (text: string, id: string): IncomingMessage => { const m = { transport: 'discord', chatId: 'dm:1', id, sender: owner, senderId: owner, isGroup: false, authenticatedOwner: true, text, timestamp: Date.now(), credentialEligible: true, learningEligible: true } as IncomingMessage; bindLocalDM(m, () => true, async t => { dmSent.push(t); }); return m; };
+    const devices = { eligibleApproval: () => false, approve: async () => false } as never;
+
+    const first = control.requestTask(group, 'Download Frieren season 1 dub to the server Mac');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(dmSent[0]!, /Background work approval[\s\S]*Download Frieren season 1 dub[\s\S]*\/approve/);
+    await control.handle({ ...group, text: '/approve' }, devices);
+    await control.handle(dm('/approve', 'D1'), devices);
+    assert.equal(await first, true, 'only the owner DM settles it');
+
+    const second = control.requestTask(group, 'another task');
+    await new Promise(resolve => setImmediate(resolve));
+    await control.handle(dm('/deny', 'D2'), devices);
+    assert.equal(await second, false);
+
+    assert.equal(await control.requestTask(group, 'never answered', 30), false, 'no answer is a no');
+    const guest = { ...group, senderId: 'discord-guest:9', authenticatedOwner: false } as IncomingMessage;
+    assert.equal(await control.requestTask(guest, 'guest task'), false, 'a guest message has no route to ask');
+  } finally { config.sandbox.allowed.delete(owner); }
+});

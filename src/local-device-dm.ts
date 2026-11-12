@@ -3,6 +3,7 @@ import type {LocalDevices,ApprovalNotice} from './local-devices.js';
 import {consumeLocalCommand,groupControl,localDMScope} from './local-dm-context.js';
 import {outgoingText} from './outgoing-text.js';
 import {config} from './config.js';
+import {randomUUID} from 'node:crypto';
 import {logger} from './logger.js';
 
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -11,6 +12,26 @@ export class LocalDMControl {
  /** An approval is settled from the DM it was sent to; one asked for in a group, from any of that owner's DMs on that app (never the group). */
  private matches(r:{owner:string;chat:string;transport:string;account?:string;fromGroup?:boolean},s:{owner:string;chat:string;transport:string;account?:string}){return r.owner===s.owner&&r.transport===s.transport&&(r.fromGroup||r.chat===s.chat&&r.account===s.account);}
  private prune(){for(const [id,r] of this.routes)if(r.expires<=Date.now()||!r.current())this.routes.delete(id);}
+ /** Background work asked for from a group, waiting on the owner's yes in their DM. */
+ private tasks=new Map<string,{owner:string;transport:string;expires:number;done:(allow:boolean)=>void}>();
+ /**
+  * A worker started from a group runs on the owner's machines over ssh with no per-command approval, so the task itself
+  * is approved first, in the owner's DM (Nov 12: a shell approval went unanswered and she started a worker for the same
+  * thing instead). Resolves false when denied, unanswered after two minutes, or the DM cannot be reached.
+  */
+ async requestTask(message:IncomingMessage,task:string,ttlMs=120000):Promise<boolean>{
+  const group=groupControl(message);if(!group)return false;
+  for(const [id,t] of this.tasks)if(t.expires<=Date.now())this.tasks.delete(id);
+  if(this.tasks.size>=64)return false;
+  const id=randomUUID(),preview=outgoingText(task.replace(/\s+/g,' ').trim().slice(0,900));
+  return new Promise<boolean>(resolve=>{
+   const timer=setTimeout(()=>done(false),ttlMs);timer.unref?.();
+   const done=(allow:boolean)=>{if(!this.tasks.delete(id))return;clearTimeout(timer);resolve(allow);};
+   this.tasks.set(id,{owner:group.owner,transport:group.dm.transport,expires:Date.now()+ttlMs,done});
+   group.dm.send(['Background work approval','Requested from a group chat by your message there','Task: '+preview,'Reply /approve to start it or /deny to stop (expires in two minutes).','Approving also lets ordinary commands from your own messages in that group run for the next 10 minutes; anything destructive still asks.'].join('\n')).catch(()=>done(false));
+  });
+ }
+ private waitingTasks(s:{owner:string;transport:string}){return [...this.tasks].filter(([,t])=>t.expires>Date.now()&&t.owner===s.owner&&t.transport===s.transport).map(([id])=>id);}
  approvalContext(message:IncomingMessage){
   const dm=localDMScope(message),group=dm?undefined:groupControl(message);
   // From a group the approval goes to the owner's DM: guests never see it and cannot answer it.
@@ -65,10 +86,15 @@ export class LocalDMControl {
     let id=arg.toLowerCase();
     if(!id){
      const waiting=this.eligible(message,devices);
+     const tasks=this.waitingTasks(s);
+     if(tasks.length===1&&!waiting.length){this.tasks.get(tasks[0]!)!.done(kind==='approve');await s.send(kind==='approve'?'Approved, starting it now.':'Denied.');return true;}
+     if(tasks.length&&(tasks.length>1||waiting.length)){await s.send('More than one request is waiting: reply with its ID, e.g. /'+kind+' '+(waiting[0]?.id??tasks[0]));return true;}
      if(waiting.length!==1){await s.send(waiting.length?'More than one request is waiting: reply with its ID, e.g. /'+kind+' '+waiting[0]!.id:'Nothing is waiting for approval. A request expires after a minute; ask again.');return true;}
      id=waiting[0]!.id;
     }
     if(!UUID.test(id)){await s.send('That is not a request ID. Reply /'+kind+' on its own to answer the only waiting request.');return true;}
+    const task=this.tasks.get(id);
+    if(task&&task.owner===s.owner&&task.transport===s.transport&&task.expires>Date.now()){task.done(kind==='approve');await s.send(kind==='approve'?'Approved, starting it now.':'Denied.');return true;}
     this.prune();const route=this.routes.get(id);
     const valid=route&&this.matches(route,s)&&route.current()&&localDMScope(message);
     const accepted=!!valid&&await devices.approve(s.owner,id,kind==='approve',route.scope);
