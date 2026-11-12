@@ -29,7 +29,7 @@ test('only bytes that decode as a real image of sane size are sent, after bounde
   await assert.rejects(imageFile('ftp://x.example/a', 'x', AbortSignal.timeout(1000)), 'only http(s)');
   const animated = await imageFile('https://x.example/g', 'lol', AbortSignal.timeout(1000), (async () => ({ data: await gifAnim() })) as never);
   assert.deepEqual([animated.filename, animated.gif], ['lol.gif', true]);
-  const first = await findImage('lol', true, undefined, async () => ['https://a/1', 'https://a/2'], async (url, label) => { if (url.endsWith('1')) throw new Error('404'); return { data, filename: label + '.png', gif: false, source: 'a' }; });
+  const first = await findImage('lol', true, undefined, async () => ['https://a/1', 'https://a/2'], async (url, label) => { if (url.endsWith('1')) throw new Error('404'); return { data, filename: label + '.png', gif: false, source: 'a' }; }, async () => []);
   assert.equal(first.filename, 'lol.png');
 });
 
@@ -37,7 +37,7 @@ test('send_image sends one picture as the reply bubble, remembered by what it sh
   const original = imageFinder.find, data = await png();
   imageFinder.find = async () => ({ data, filename: 'green-grass.png', gif: false, source: 'x.example' });
   try {
-    const incoming: IncomingMessage = { transport: 'whatsapp', chatId: '1203@g.us', id: 'm', sender: 'Kai (guest)', senderId: 'wa-guest:1', text: 'nino you never touched grass', isGroup: true, timestamp: 0 };
+    const incoming: IncomingMessage = { transport: 'whatsapp', chatId: '1203@g.us', id: 'm', sender: 'Kai (guest)', senderId: 'wa-guest:1', text: 'nino send a pic of grass then', isGroup: true, timestamp: 0 };
     const images: [string, string][] = [], done: [string, string | undefined, boolean | undefined][] = [];
     const tools = chatTools(incoming, {} as never, { current: () => true, send: async () => {}, react: async () => {}, image: async (file, label) => { images.push([file.filename, label]); } }, [], (text, purpose, finish) => done.push([text, purpose, finish])) as Record<string, { execute: (i: object, o: object) => Promise<Record<string, unknown>> }>;
     assert.equal((await tools.send_image!.execute({ query: 'green grass field', gif: false, finish_turn: true }, { toolCallId: 't', messages: [] })).sent, true);
@@ -54,4 +54,31 @@ test('send_image sends one picture as the reply bubble, remembered by what it sh
 test('a GIF becomes a short MP4 for WhatsApp', async () => {
   const mp4 = await gifToMp4(await gifAnim());
   assert.equal(mp4.subarray(4, 8).toString('latin1'), 'ftyp');
+});
+
+test('a GIF comes from Tenor in its own ranking, with what it shows; pictures nobody asked for are not sent', async () => {
+  const { tenorHits, gifLinks, openGifLink, linkedMedia } = await import('../src/image-search.js');
+  const { imageNotAsked } = await import('../src/chat-tools.js');
+  const page = '{"mediumgif":{"url":"https:\\u002F\\u002Fmedia1.tenor.com\\u002Fm\\u002FAAA\\u002Fside-eye.gif","dims":[1,1]},"x":1,"content_description":"a cat giving side eye"} {"mediumgif":{"url":"https:\\u002F\\u002Fevil.example\\u002Fx.gif"},"content_description":"nope"} {"mediumgif":{"url":"https:\\u002F\\u002Fmedia.tenor.com\\u002FBBB\\u002Fstare.gif"},"content_description":"a dog staring"}';
+  assert.deepEqual(tenorHits(page), [{ url: 'https://media1.tenor.com/m/AAA/side-eye.gif', description: 'a cat giving side eye' }, { url: 'https://media.tenor.com/BBB/stare.gif', description: 'a dog staring' }]);
+  const anim = await gifAnim();
+  const found = await findImage('side eye', true, undefined, async () => { throw new Error('general search not needed'); }, async (url, label) => ({ data: anim, filename: label + '.gif', gif: true, source: new URL(url).hostname }), async () => tenorHits(page));
+  assert.deepEqual([found.source, found.description], ['media1.tenor.com', 'a cat giving side eye']);
+
+  assert.deepEqual(gifLinks('lol https://tenor.com/view/black-cat-stare-gif-69189 and https://example.com/x.gif https://klipy.com/gifs/trump-china-5 https://cdn.discordapp.com/attachments/1/2/caption.gif'), ['https://tenor.com/view/black-cat-stare-gif-69189', 'https://klipy.com/gifs/trump-china-5'], 'only GIF sites and Discord media, two at most');
+  const opened = await openGifLink('https://tenor.com/view/black-cat-stare-gif-69189', AbortSignal.timeout(1000), { page: async () => '<meta property="og:title" content="Black Cat Stare GIF"><meta class="dynamic" property="og:image" content="https://media1.tenor.com/m/Y/black-cat-stare.gif">', download: async (url, label) => ({ data: anim, filename: label + '.gif', gif: true, source: new URL(url).hostname }) });
+  assert.match(opened.note, /A GIF posted as a link, titled "Black Cat Stare GIF": its frames are attached/); assert.ok(opened.image);
+  const blocked = await openGifLink('https://klipy.com/gifs/trump-china-5', AbortSignal.timeout(1000), { page: async () => { throw new Error('Not a page (403)'); } });
+  assert.match(blocked.note, /could not open \(its link says "trump china"\)\. You have not seen it/); assert.equal(blocked.image, undefined);
+  assert.deepEqual(await linkedMedia('no links here'), { inputs: [], note: '' });
+
+  const sent = [{ role: 'assistant' as const, text: '[sent a picture: white mansion]', at: 1 }];
+  assert.match(imageNotAsked('bro wtf is this', false, sent)!, /asking about the picture you already sent/);
+  assert.match(imageNotAsked('i meant the pic you sent of donald collecting mcdonalds', false, sent)!, /asking about the picture/);
+  assert.match(imageNotAsked('tqq retro girl cafe', false, [])!, /Nobody asked for a picture/);
+  assert.equal(imageNotAsked('pic of his house especially', false, []), undefined);
+  assert.equal(imageNotAsked('send another one thats wrong', false, sent), undefined, 'asked for a different one');
+  assert.equal(imageNotAsked('you are so dumb', true, []), undefined, 'a reaction GIF now and then');
+  assert.match(imageNotAsked('you are so dumb', true, sent)!, /a moment ago/);
+  assert.equal(outgoingText('<｜DSML｜ invoke name="end_turn" />'), '', 'leaked tool markup is never sent');
 });

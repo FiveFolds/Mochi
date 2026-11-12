@@ -21,6 +21,8 @@ export function outgoingText(text: string): string {
     // A model that cannot call a tool may print the call as text instead.
     .replace(/<\s*tool_call\s*>[\s\S]*?<\s*\/\s*tool_call\s*>/gi, '')
     .replace(/<\s*\/?\s*(?:tool_call|function|parameter)\b[^>]*>/gi, '')
+    // DeepSeek's own tool markup, printed instead of called ("<｜DSML｜ invoke name=\"end_turn\" />" reached a group, Nov 12).
+    .replace(/<\s*\/?\s*[｜|]\s*DSML\s*[｜|][^>]*>/gi, '')
     // Internal routine sentinels are control words, never a reply.
     .replace(/\b(?:NOTHING_TO_REPORT|UNAVAILABLE)\b/g, '')
     .replace(/[ \t]{2,}/g, ' ')
