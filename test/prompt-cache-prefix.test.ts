@@ -28,3 +28,13 @@ test('two turns in a chat share the whole prompt up to the new message, and the 
   assert.match(a.messages[0].content, /DELIVERY OVERRIDE/, 'the delivery rules are in the cached system prompt');
   await reminders.close(); sandboxes.stop();
 });
+
+test('a full history window starts at an anchor, so sliding by one message keeps the same first message', async () => {
+  const { stableWindow } = await import('../src/brain.js');
+  const all = Array.from({ length: 60 }, (_, i) => ({ at: 1794000000000 + i * 1003, n: i }));
+  const firsts: number[] = [];
+  for (let end = 40; end <= 60; end++) { const w = stableWindow(all.slice(end - 40, end)); firsts.push(w[0]!.n); assert.ok(w.length >= 27 && w.at(-1)!.n === end - 1); }
+  assert.ok(new Set(firsts).size <= 5, `the window start moved ${new Set(firsts).size} times in 21 turns`);
+  const short = all.slice(0, 20);
+  assert.equal(stableWindow(short), short, 'a short history is left whole');
+});
