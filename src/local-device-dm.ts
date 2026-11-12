@@ -22,7 +22,7 @@ export class LocalDMControl {
    this.prune();if(owner!==s.owner||!live()||this.routes.size>=4096)throw new Error('Approval unavailable');
    this.routes.set(n.approvalId,{owner,chat:s.chat,transport:s.transport,account:s.account,current:live,expires:Date.now()+60000,scope,...(group?{fromGroup:true}:{})});
    // Exact bytes must fit one message. Never split or truncate approvals.
-   const text=['Local device action approval',...(group?['Requested from a group chat by your message there']:[]),'Device '+n.deviceId,'Action '+n.action,n.preview,'Request '+n.digest,'Approve only if this exact action is yours.','Reply /approve to allow or /deny to stop (expires in a minute).','If more than one is waiting: /approve '+n.approvalId+' or /deny '+n.approvalId].join('\n');
+   const text=['Local device action approval',...(group?['Requested from a group chat by your message there']:[]),'Device '+n.deviceId,'Action '+n.action,n.preview,'Request '+n.digest,'Approve only if this exact action is yours.','Reply /approve to allow or /deny to stop (expires in a minute).',...(group?['Approving also lets ordinary commands from your own messages in that group run for the next 10 minutes; anything destructive still asks.']:[]),'If more than one is waiting: /approve '+n.approvalId+' or /deny '+n.approvalId].join('\n');
    if(outgoingText(text)!==text||Buffer.byteLength(text)>1900){this.routes.delete(n.approvalId);throw new Error('Approval too long');}
    try{await s.send(text);}catch{this.routes.delete(n.approvalId);throw new Error('Approval delivery failed');}
   }};

@@ -5,17 +5,44 @@
 // Ordinary words that only start with a capital because they start the bubble; names, acronyms and code keep theirs.
 const STARTERS = new Set(['ok', 'okay', 'k', 'yeah', 'yea', 'yes', 'yep', 'no', 'nah', 'nope', 'sure', 'fine', 'fair', 'done', 'on', 'checking', 'better', 'what', 'why', 'how', 'who', 'where', 'when', 'that', 'this', 'it', "it's", 'its', 'i', "i'm", 'im', "i'll", "i've", "i'd", 'you', "you're", 'your', 'we', 'they', 'he', 'she', 'just', 'still', 'not', 'nothing', 'all', 'only', 'also', 'and', 'but', 'so', 'then', 'now', 'well', 'wait', 'oh', 'ah', 'lol', 'lmao', 'bro', 'girl', 'one', 'got', 'give', 'let', "let's", 'lemme', 'gimme', 'go', 'good', 'great', 'nice', 'sorry', 'thanks', 'hey', 'hi', 'yo', 'morning', 'night', 'too', 'very', 'pretty', 'almost', 'already', 'maybe', 'probably', 'there', "there's", 'here', "here's", 'my', 'mine', 'the', 'a', 'an', 'if', 'do', "don't", 'did', "didn't", 'can', "can't", 'will', "won't", 'is', "isn't", 'was', "wasn't", 'are', 'have', "haven't", 'had', 'pulling', 'grabbing', 'rechecking', 'symlinking', 'committing', 'looking', 'trying', 'working', 'starting', 'getting', 'reading', 'running', 'sending', 'deleting', 'downloading', 'installing', 'resuming']);
 
+// The owner's own texts (Nov 2026, 670 messages): 9% contain a comma and 15% an apostrophe; hers were 63% and 49%. People
+// texting drop the comma after an opener ("nah im not doing that") and before a tag ("told you dumbass"), and a pause is
+// a new message rather than a comma (McCulloch, Because Internet). Contractions lose their apostrophe about half the time.
+const OPENER = /^(nah|yeah|yea|yep|nope|no|ok|okay|bet|god|bro|bruh|damn|fine|sure|wait|oh|lol|lmao|well|so|ngl|tbh|honestly|man|girl|babe|right|shit|fuck|hell|look|listen|please|still|also|anyway|actually)\s*,\s+(?=\S)/i;
+const TAG = /\s*,\s+(dumbass|idiot|dipshit|weirdo|clown|loser|nerd|bro|bruh|man|babe|bitch|dog|tho|though|lol|lmao|huh|too|ngl|tbh|fr|yeah|right|honestly|actually|genius|asshole|shithead)([!?]*)$/i;
+const CONTRACTIONS: Record<string, string> = { "i'm": 'im', "don't": 'dont', "can't": 'cant', "that's": 'thats', "you're": 'youre', "didn't": 'didnt', "isn't": 'isnt', "what's": 'whats', "doesn't": 'doesnt', "won't": 'wont', "ain't": 'aint', "wasn't": 'wasnt', "haven't": 'havent', "couldn't": 'couldnt', "wouldn't": 'wouldnt', "shouldn't": 'shouldnt', "there's": 'theres', "i've": 'ive', "aren't": 'arent' };
+/** Commas and apostrophes the way a short text carries them. Only short single-clause bubbles: longer ones keep their punctuation to stay readable. */
+export function loosePunctuation(text: string, split = false): string {
+  if (text.length > 90 || /["“”]/.test(text)) return text;
+  let out = text.replace(OPENER, '$1 ').replace(TAG, ' $1$2');
+  // One comma between two short clauses: joined by a conjunction it just goes ("x but y"); otherwise the pause is a new
+  // message ("muted" / "have fun"), which bubbleParts sends as two bubbles.
+  const clauses = /^([^,.;:!?\n]+),\s+([^,.;:\n]+)$/.exec(out);
+  if (split && clauses) {
+    const [, left, right] = clauses as unknown as [string, string, string];
+    const count = (part: string) => part.trim().split(/\s+/).length;
+    if (count(left) <= 6 && count(right) <= 6) {
+      if (/^(?:and|but|or|so|cause|because|which|who|that|if|when|though|while|then|not|just|even)\b/i.test(right) || /^(?:if|when|since|unless|once|after|before|while|as)\b/i.test(left)) out = `${left} ${right}`;
+      else if (count(right) >= 2) out = `${left}\n${right}`;
+    }
+  }
+  // The same bubble always comes out the same way, and about half of them keep their apostrophes, like a real phone does.
+  let sum = 0; for (const ch of out) sum = (sum * 31 + ch.charCodeAt(0)) >>> 0;
+  if (sum % 2 === 0) out = out.replace(/\b[A-Za-z]+'[a-z]+\b/g, word => CONTRACTIONS[word.toLowerCase()] ?? word);
+  return out;
+}
+
 /**
  * A casual chat bubble as a person would text it: no closing full stop, and an ordinary first word in lowercase.
  * Code, links, ellipses, multi-line text, spoken replies and full answers are left alone.
  */
-export function textLike(text: string, keep = false): string {
+export function textLike(text: string, keep = false, split = false): string {
   if (keep || !text || text.includes('\n') || /```|`|https?:\/\//.test(text)) return text;
   // Empty tails a model hangs on a line ("…eat a lot of shit, honestly", "…still are, funny that").
   let out = text.replace(/,\s*(?:honestly|funny that)[.!]?\s*$/i, '').replace(/(?<![.\s])\.(\s*)$/, '$1').trimEnd();
   const first = /^([A-Z][a-z']*)(?=[\s,!?.]|$)/.exec(out)?.[1];
   if (first && STARTERS.has(first.toLowerCase())) out = first.toLowerCase() + out.slice(first.length);
-  return out;
+  return loosePunctuation(out, split);
 }
 
 /**

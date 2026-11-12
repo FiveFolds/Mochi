@@ -11,13 +11,24 @@ import type { LocalDevices } from './local-devices.js';
 // every shell command and computer action waits for the owner's exact-action approval in their DM, whatever the model
 // says about risk: guests' messages are in the same context and could be steering it. Only the read-only snapshot and
 // the device list run without one.
+/** How long the owner's yes to a group request covers ordinary commands from their own messages in that group. */
+export const GROUP_GRANT_MS=10*60000;
+const groupGrants=new Map<string,number>();
+export function resetGroupGrants(){groupGrants.clear();}
 export function localDeviceTools(incoming:IncomingMessage,devices:LocalDevices,authorized:(owner:string)=>boolean,signal?:AbortSignal){
  const owner=incoming.senderId;
  const fromGroup=!localDMOwner(incoming)&&groupControl(incoming)?.owner===owner;
  const allowed=()=>!!owner&&authorized(owner)&&(fromGroup?groupControl(incoming)?.owner===owner:localDMOwner(incoming)===owner);
  if(!allowed())return {} as Record<string,never>;
  const check=()=>{signal?.throwIfAborted();if(!allowed())throw new Error('Local tools require an authorized private owner DM');};
- const confirmed=(asked?:boolean)=>fromGroup||asked===true;
+ // From a group the first action of a request asks the owner in their DM. Their yes then covers the ordinary commands
+ // their own messages in that group ask for over the next ten minutes: an anime download used to ask before every single
+ // command, fifty approvals for one request. Anything destructive still asks each time (dangerousLocal decides that from
+ // the command itself, whatever the model says), and a no stops the rest of the turn instead of asking again.
+ const grantKey=`${owner}:${incoming.transport}:${incoming.chatId}`;
+ const granted=()=>(groupGrants.get(grantKey)??0)>Date.now();
+ let denied=false;
+ const confirmed=(asked?:boolean)=>asked===true||(fromGroup&&!granted());
  // ani-cli needs fzf menus and a terminal and runs for hours; the owner's Mac has a wrapper (extras/mac/anime).
 const localAnimeRecipe=' For anime downloads on the owner\'s Mac, use the anime helper (it wraps ani-cli without menus): anime search "<title>" [--dub] lists numbered matches; anime get "<title>" --pick N --episodes 1-12 --series "<Library Folder Name>" --season N [--dub] starts a background download into the owner\'s library as <Series>/Season N/Episode N.mp4 and returns at once; anime status [job] shows progress; anime stop <job>. Match --series to the existing folder name (ls /Volumes/Anime/Anime). Report the job id and check progress later with anime status or schedule_followup; never wait on it in one command.';
 const localCuaRecipe='If a shell command does the job (open -b <bundle id>, open -a App, open URL, open "x-apple.systempreferences:<pane id>", defaults, df), use local_shell instead; drive the GUI when the owner asks for it or no command exists. deviceId is top level, never inside args; args are the driver tool\'s own. Loop: launch_app {bundle_id} returns pid and windows[].window_id (list_windows {pid} finds them later). Read with get_window_state {pid, window_id, include_screenshot: false}: a compact Markdown tree whose row [N] is addressed by element_token "<snapshot_id>:N" (snapshot_id is in the response); add query: "text" to find one control in a big window. Ask for the screenshot (include_screenshot true) only when the tree is empty, looks wrong (Electron, canvas, video) or the question is visual. Act with that snapshot\'s tokens: click {element_token}, type_text {element_token, text}, set_value {pid, element_token, value}, press_key {pid, key}, hotkey {pid, keys: ["cmd","f"]}, invoke_menu {pid, window_id, path: ["File","Open"]}. Every new snapshot stales earlier tokens. After acting, re-read with since: "latest" and include_screenshot: false: it returns only what changed and a new snapshot_id. Batch what you can and stop as soon as the result is visible.';
@@ -26,7 +37,14 @@ const localCuaRecipe='If a shell command does the job (open -b <bundle id>, open
  let lastDevice:string|undefined;
  // Only a computer the model named sets it: one picked because it was alone must not become a silent default when a second connects.
  const resolve=async(deviceId?:string)=>{const d=pickDevice(await devices.list(owner!),deviceId,lastDevice);if(deviceId)lastDevice=d.deviceId;return d;};
- const execute=async(deviceId:string|undefined,action:'shell'|'cua'|'snapshot',args:unknown,requiresConfirmation=false)=>(async()=>{const d=await resolve(deviceId);const out=localModelOutput(await devices.execute(owner!,d.deviceId,action,args,signal,localDMControl.approvalContext(incoming),requiresConfirmation));
+ const execute=async(deviceId:string|undefined,action:'shell'|'cua'|'snapshot',args:unknown,requiresConfirmation=false)=>(async()=>{const d=await resolve(deviceId);
+  if(fromGroup&&denied&&action!=='snapshot')throw new Error('The owner said no to this in their DM. Do not try again this turn: tell them in a few words that you stopped.');
+  const asking=fromGroup&&action!=='snapshot'&&requiresConfirmation&&!granted();
+  let raw;
+  try{raw=await devices.execute(owner!,d.deviceId,action,args,signal,localDMControl.approvalContext(incoming),requiresConfirmation);}
+  catch(error){if(asking&&/Owner denied/.test(String((error as Error)?.message)))denied=true;throw error;}
+  if(asking)groupGrants.set(grantKey,Date.now()+GROUP_GRANT_MS);
+  const out=localModelOutput(raw);
   // Every result names the computer it ran on, so a reply cannot say "on the Air" about the other Mac.
   return {...out,text:`[ran on ${d.name.replace(/\.local$/,'')}] ${out.text}`};})();
  const toModelOutput:NonNullable<Tool<unknown,{text:string;images:string[]}>['toModelOutput']>=({output})=>({type:'content' as const,value:[{type:'text' as const,text:output.text},...output.images.map(data=>({type:'file' as const,mediaType:'image/png',data:{type:'data' as const,data}}))]});

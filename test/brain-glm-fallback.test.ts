@@ -27,7 +27,7 @@ test('GLM chat asks for auto tool choice and delivers its plain text once', asyn
   };
   await think([], incoming, undefined, undefined, { history: {} as HistoryStore, delivery: { current: () => true, send: async value => { chat.push(value); }, react: async () => {} } });
   assert.equal(toolChoice, 'auto');
-  assert.deepEqual(chat, ['doing great, thanks for asking!']);
+  assert.deepEqual(chat, ['doing great', 'thanks for asking!']);
   assert.ok(chatCalls >= 1 && chatCalls <= 3, `chat used ${chatCalls} calls`);
  } finally { globalThis.fetch = original; sandboxes.authorized = auth; await reminders.close(); sandboxes.stop(); }
 });

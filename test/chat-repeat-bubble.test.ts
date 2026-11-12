@@ -25,7 +25,7 @@ test('another draft of a bubble already sent this turn is refused and ends the t
   await send("then it's a nice mac, dumbass");
   await assert.rejects(send("so it's a nice mac, good for you"), /Already said this turn/);
   await send('anyway what do you want for dinner');
-  assert.deepEqual(sent, ["then it's a nice mac, dumbass", 'anyway what do you want for dinner']);
+  assert.deepEqual(sent, ["then it's a nice mac dumbass", 'anyway what do you want for dinner']);
 });
 
 test('in casual chat a second bubble on the same subject is another take, not a second thought', async () => {
@@ -46,4 +46,18 @@ test('in casual chat a second bubble on the same subject is another take, not a 
   const casual = await run(true);
   assert.equal(casual.sent.length, 1); assert.match(casual.second, /Already said this turn/);
   assert.equal((await run(false)).sent.length, 2, 'outside casual chat two bubbles may share a subject');
+});
+
+test('casual bubbles carry commas and apostrophes the way a text does', async () => {
+  const { textLike, bubbleParts, loosePunctuation } = await import('../src/texting.js');
+  assert.equal(textLike('Nah, that is not happening'), 'nah that is not happening');
+  assert.equal(textLike('told you, dumbass'), 'told you dumbass');
+  assert.deepEqual(bubbleParts(textLike('muted, have fun', false, true)), ['muted', 'have fun']);
+  assert.equal(textLike('if you want, i can redo it', false, true), 'if you want i can redo it');
+  assert.equal(textLike('muted, have fun'), 'muted, have fun', 'only casual chat splits a pause into two bubbles');
+  assert.equal(textLike('cakes, tarts, croissants', false, true), 'cakes, tarts, croissants', 'a list keeps its commas');
+  assert.equal(textLike('nah, it is fine', true), 'nah, it is fine', 'answers are left as written');
+  const dropped = ["i'm not doing that", "that's your problem", "don't care", "you're late", "can't be bothered"].map(t => loosePunctuation(t)).filter(t => !t.includes("'")).length;
+  assert.ok(dropped >= 1 && dropped <= 4, `some contractions lose the apostrophe and some keep it (${dropped} of 5)`);
+  assert.equal(loosePunctuation("he's fine"), "he's fine", 'only unambiguous contractions');
 });
