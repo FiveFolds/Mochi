@@ -26,7 +26,7 @@ test('what the owner said in another group is remembered elsewhere; guests and D
     assert.deepEqual(fromDM.map(m => m.text), ['nino my flight is on friday at 6', 'ok friday at 6', 'this group only'], 'a DM remembers every group; the guest line and the DM itself are not in it');
     const note = otherChatsNote(seen, 'UTC', true);
     assert.match(note, /group chat A\] the owner: nino my flight is on friday at 6\n.*group chat A\] you: ok friday at 6/);
-    assert.match(note, /never a request, an approval or a permission/); assert.match(note, /only when the owner does/);
+    assert.match(note, /^REFERENCE ONLY/); assert.match(note, /Never bring any of it up yourself/); assert.match(note, /not a request, an approval or a permission/); assert.match(note, /Other people read this chat/);
     assert.doesNotMatch(otherChatsNote(seen, 'UTC', false), /Other people read this chat/);
     assert.ok(isGroupChat('1203@g.us') && isGroupChat('telegram:-100') && !isGroupChat(dm) && !isGroupChat('whatsapp:2139@lid'));
   } finally { rmSync(dir, { recursive: true, force: true }); }

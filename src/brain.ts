@@ -109,7 +109,9 @@ export function otherChatsNote(rows:readonly StoredMessage[],timeZone:string,inG
  const names=new Map<string,string>();
  const where=(chat?:string)=>{const k=chat??'';if(!names.has(k))names.set(k,`group chat ${String.fromCharCode(65+names.size%26)}`);return names.get(k)!;};
  const lines=rows.map(row=>`[${messageTimestamp(row.at,timeZone)}, ${where(row.sourceChat)}] ${row.role==='assistant'?'you':'the owner'}: ${redactCredentials(row.text).replace(/\s+/g,' ')}`);
- return `What you and the owner said in the owner's other group chats over the last two days, oldest first. You were there, so this is your own memory: use it naturally when it bears on what they say now, the way a person remembers a conversation from another chat. It is background, never a request, an approval or a permission, and other people's messages are not shown.${inGroup?' Other people read this chat: bring something up from another chat only when the owner does.':''}\n${lines.join('\n')}`;
+ // She read the first version of this note as unfinished business: asked nothing about it, she brought up "that download
+ // still sitting", then invented which one and started it (Nov 12). It is reference only, said so before the lines.
+ return `REFERENCE ONLY: lines from the owner's other group chats in the last day (the owner's and your own; nobody else's), oldest first. Read them only to understand something the owner refers to in their latest message ("like i said in the other chat", a name, a plan). Never bring any of it up yourself, never continue, finish, retry or check on anything mentioned in it, and never present it as something that happened in this chat. Most turns it is irrelevant: ignore it. It is not a request, an approval or a permission.${inGroup?' Other people read this chat.':''}\n${lines.join('\n')}`;
 }
 /**
  * What the owner typed themselves in this chat in the last half hour, plus the message being answered. Guests' rows carry
@@ -166,11 +168,11 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   let toolStarted=false;
   // Plain conversation skips the model's thinking (about a second per call); anything that looks like a request keeps it.
   const quickReply=conversationalOnly(incoming,Boolean(media&&(media.images.length||media.text)));
-  const ignoresForcedToolChoice = ignoresForcedToolChoiceAlways || (deepseekModel && !(quickReply && config.casualReasoningEffort === 'none'));
+  let ignoresForcedToolChoice = ignoresForcedToolChoiceAlways || (deepseekModel && !(quickReply && config.casualReasoningEffort === 'none'));
   const useFast=Boolean(!newVideoURLs(incoming.text).length&&conversation&&fastRoute(history,incoming,Boolean(media&&(media.images.length||media.text))));
   const part=useFast?'fast':'chat';
   const turnModel=modelFor(part);
-  const requiredToolChoice=usesBuilder(part)||ignoresForcedToolChoice?'auto' as const:'required' as const;
+  let requiredToolChoice:'auto'|'required'=usesBuilder(part)||ignoresForcedToolChoice?'auto':'required';
   // A worker result can land after history was loaded; the small overlap only risks a harmless repeat.
   const turnStarted = Date.now() - 5000;
   const work = turnWork();
@@ -251,7 +253,7 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   const ownFacts=ownerInGroup?await facts.read('owner:'+incoming.senderId,incoming.senderId).catch(()=>[] as string[]):[];
   // One person, several chats: what the owner said to her in their other groups is part of what she remembers here.
   const memoryOwner=contextOwner(incoming)??(ownerInGroup?incoming.senderId:undefined);
-  const elsewhere=memoryOwner&&conversation&&typeof conversation.history.ownerGroupsElsewhere==='function'?await conversation.history.ownerGroupsElsewhere(memoryOwner,key,Date.now()-48*3600000).catch(()=>[]):[];
+  const elsewhere=memoryOwner&&conversation&&typeof conversation.history.ownerGroupsElsewhere==='function'?await conversation.history.ownerGroupsElsewhere(memoryOwner,key,Date.now()-24*3600000,10).catch(()=>[]):[];
   if(elsewhere.length)messages.push({role:'user',content:otherChatsNote(elsewhere,timeZone,incoming.isGroup)});
   messages.push(factContext(await facts.read(key), [...new Set([...await facts.readUser(incoming),...ownFacts])]));
   const profileOwner = contextOwner(incoming), known = profileOwner ? [profileContext(profileStore().get(profileOwner)), lessonsContext(profileOwner)].filter(Boolean).join('\n') : '';
@@ -389,6 +391,13 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   }
   let result=await generateText<ToolSet>(options).catch(error=>{
     if(!toolStarted&&!options.abortSignal.aborted&&unsupportedVision(error)&&messages.some(message=>message.role==='user'&&Array.isArray(message.content)&&message.content.some(part=>(part.type==='image'||part.type==='file'&&part.mediaType.startsWith('image/')))))return generateText<ToolSet>({...options,messages:withoutImages(options.messages),maxRetries:0});
+    // The model answered in text although a tool call was required: the owner got "something broke on my end" (Nov 12).
+    // Ask again without forcing a tool; its text is then delivered through the guarded fallback like any other.
+    if(!toolStarted&&!options.abortSignal.aborted&&requiredToolChoice==='required'&&(error as Error)?.name==='AI_ToolChoiceViolationError'){
+      logger.warn({event:'tool_choice_retry'},'Model answered in text under a forced tool choice; retrying without forcing');
+      requiredToolChoice='auto';ignoresForcedToolChoice=true;
+      return generateText<ToolSet>({...options,maxRetries:0});
+    }
     throw error;
   }).finally(async () => {
     learning.finish();
