@@ -27,3 +27,23 @@ test('another draft of a bubble already sent this turn is refused and ends the t
   await send('anyway what do you want for dinner');
   assert.deepEqual(sent, ["then it's a nice mac, dumbass", 'anyway what do you want for dinner']);
 });
+
+test('in casual chat a second bubble on the same subject is another take, not a second thought', async () => {
+  const { sameSubject } = await import('../src/chat-tools.js');
+  assert.equal(sameSubject("mimo's efficient the way a bot lobby is", "mimo's a spreadsheet with a prompt box"), true);
+  assert.equal(sameSubject("mimo's efficient the way a bot lobby is", 'efficient at being a glorified search bar'), true);
+  assert.equal(sameSubject("nothing's playing, sent you the screen", 'every free tier runs out the second you actually need it'), false);
+  assert.equal(sameSubject('fucking hopeless', 'that was fucking embarrassing'), false, 'a shared swear is not a subject');
+  const incoming: IncomingMessage = { transport: 'telegram', chatId: '1', senderId: '1', sender: 'owner', id: 'm1', text: 'mimo way more efficient', isGroup: false, timestamp: 0 };
+  const run = async (casual: boolean) => {
+    const sent: string[] = [];
+    const tools = chatTools(incoming, {} as never, { current: () => true, send: async (t: string) => { sent.push(t); }, react: async () => {} }, [], () => {}, () => {}, () => true, undefined, undefined, undefined, casual);
+    const send = (text: string) => tools.send_message.execute!({ text, purpose: 'chat', finish_turn: false }, { toolCallId: 't', messages: [] });
+    await send("mimo's efficient the way a bot lobby is");
+    const second = await Promise.resolve(send("mimo's a spreadsheet with a prompt box")).then(() => 'sent', error => String((error as Error).message));
+    return { sent, second };
+  };
+  const casual = await run(true);
+  assert.equal(casual.sent.length, 1); assert.match(casual.second, /Already said this turn/);
+  assert.equal((await run(false)).sent.length, 2, 'outside casual chat two bubbles may share a subject');
+});

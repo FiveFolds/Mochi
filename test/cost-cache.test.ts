@@ -84,7 +84,9 @@ test('static delivery style is in the cached system prompt ahead of volatile his
  const s=readFileSync(new URL('../src/brain.ts',import.meta.url),'utf8');
  // Fixed rules join the cached system prompt; only per-turn context rides after the history (see prompt-cache-prefix.test.ts).
  assert(s.includes('const turnRules = `${chatStyle(config.maxReplyMessages)}${deliveryRules}\\n${staticCapabilities}`;'));
- assert(s.includes(':`\\n${turnRules}`}`,'));
+ // Style and delivery rules sit before anything that changes per chat or per sender (the sender line is last).
+ assert(s.includes("${perTurnInSystem?'':`\\n${chatStyle(config.maxReplyMessages)}${deliveryRules}`}"));
+ assert(s.indexOf('${deliveryRules}`}')<s.indexOf('. Current sender ID: ${owner}.')&&s.indexOf('${staticCapabilities}`}${known')<s.indexOf('\\nTransport: ${incoming.transport}'));
  assert(s.includes('${recallStyle}\\n${recentChatStyle(history)}'));
  assert(s.includes("role: 'user', content: \x60Previously learned advisory notes"));
  assert(s.includes("role: 'system' as const, content: \x60\x24{turnInstructions}"));

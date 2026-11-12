@@ -67,6 +67,12 @@ export function stopNotice(kind: 'timed out' | 'cancelled' | 'interrupted' | 'fa
   return `stopped that after ${entry.minutes} min before it finished${entry.last}. say continue if you want it picked back up`;
 }
 
+/** The task for a worker that takes over from one that crashed: same goal, check what already happened first. */
+export function crashRetryTask(task: string, steps: number, notes: readonly string[]): string {
+  const where = notes.length ? `\n\nIts last notes (unverified):\n${notes.map(note => `- ${note.replace(/\s+/g, ' ').slice(0, 300)}`).join('\n')}` : '';
+  return `Pick up a task whose previous worker crashed after ${steps} step${steps === 1 ? '' : 's'}, before finishing. Some of it may already be done: check the current state first (files it made, running processes, logs), do not redo finished work or relaunch something still running, then finish the task.\n\nOriginal handoff task:\n${task.slice(0, 6500)}${where}`.slice(0, 8000);
+}
+
 // "I can't verify it's English" is a caveat on finished work, not a failed approach.
 const HEDGE = /\b(?:couldn'?t|could not|can'?t|cannot|unable to|wasn'?t able to|was not able to)\s+(?:actually\s+|fully\s+)?(?:verify|confirm|check whether|tell (?:if|whether)|be sure|listen|hear)\b[^.!?\n]*/gi;
 /**
@@ -149,6 +155,8 @@ export class BackgroundJobs {
       const timer = setTimeout(() => { entry.abortReason ??= 'timed out'; controller.abort(); }, this.settings.timeoutMs);
       let text: string;
       let outcome: ActivityOutcome = 'done';
+      // Failed on its own (a dropped connection, a provider hiccup), not cancelled, out of credits or misconfigured.
+      let crashed = false;
       try {
         if (!this.authorize(job.incoming)) throw new Error('Authorization revoked');
         controller.signal.throwIfAborted();
@@ -162,6 +170,7 @@ export class BackgroundJobs {
         if (!controller.signal.aborted) logger.warn({ event: 'worker_failed', job: job.id.slice(0, 8), steps: entry.steps, err: errorType(error), detail: redactCredentials(String((error as Error)?.message ?? error)).replace(/\s+/g, ' ').slice(0, 300) }, 'Worker failed');
         // Never send provider/tool error bodies, which may contain secrets.
         outcome = controller.signal.aborted ? entry.abortReason ?? 'cancelled' : 'failed';
+        crashed = outcome === 'failed' && !outOfCredits(error) && !(error instanceof ProviderConfigError);
         const minutes = Math.max(1, Math.round((Date.now() - entry.startedAt) / 60000));
         text = stopNotice(outcome === 'timed out' ? 'timed out' : controller.signal.aborted ? (entry.abortReason === 'interrupted' ? 'interrupted' : 'cancelled') : outOfCredits(error) ? 'credits' : 'failed', { steps: entry.steps, minutes, last: lastWord(entry) }, Math.max(1, Math.round(this.settings.timeoutMs / 60000)));
       } finally { clearTimeout(timer); clearTimeout(entry.holdTimer); entry.holdTimer = undefined; entry.finished = true; }
@@ -185,6 +194,11 @@ export class BackgroundJobs {
       else if (!job.quiet && !job.capture && outcome === 'done' && this.settings.recover && reportsFailure(text) && (job.continuation ?? 0) < (this.settings.autoContinue ?? 0) && !this.stopped && !entry.cancelled && this.authorize(job.incoming)) {
         const plan = await this.settings.recover(job, { steps: entry.steps, minutes: Math.max(1, Math.round((Date.now() - entry.startedAt) / 60000)), notes: [...entry.notes], tools: [...entry.toolsUsed], errors: [...entry.errors], report: text }).catch(() => undefined);
         if (plan?.continue && !entry.cancelled && !this.stopped) { next = { task: plan.task, tier: plan.tier }; handedOn = plan.note; }
+      }
+      // A run that crashed partway is picked up again without the owner having to say "continue" (Nov 9: a form fill died
+      // three steps into its continuation and waited twenty minutes for "yes obv"). Same budget as the other continuations.
+      else if (!job.quiet && !job.capture && crashed && (job.continuation ?? 0) < (this.settings.autoContinue ?? 0) && !this.stopped && !entry.cancelled && this.authorize(job.incoming)) {
+        next = { task: crashRetryTask(job.task, entry.steps, entry.notes), tier: entry.tier }; handedOn = 'crashed partway; picked up again automatically';
       }
       // A quiet routine's report goes out only when it tells the owner something new they need; the judge fails open.
       if (job.quiet && job.worthTelling && outcome === 'done' && !next && !isQuietReply(text) && unavailableReason(text) === undefined) {

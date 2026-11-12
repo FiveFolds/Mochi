@@ -169,7 +169,8 @@ export class WhatsAppTransport implements Transport {
       if (u.connection === "close") {
         if (this.timer) return;
         this.connected = false;
-        this.localGeneration++;
+        // A reconnect of the same linked account keeps the owner's standing: bumping the generation here killed every
+        // running worker with "Authorization revoked" whenever the socket blinked (Nov 9). stop() ends it for good.
         const code = (
           u.lastDisconnect?.error as { output?: { statusCode?: number } }
         )?.output?.statusCode;
@@ -333,7 +334,7 @@ export class WhatsAppTransport implements Transport {
         : {}),
     };
     const generation=this.localGeneration;
-    const active=()=>current()&&this.connected&&this.localGeneration===generation&&this.cfg.owners.get(pn)===owner&&config.sandbox.allowed.has(owner);
+    const active=()=>!this.stopped&&this.localGeneration===generation&&this.cfg.owners.get(pn)===owner&&config.sandbox.allowed.has(owner);
     // The owner's own typed message, also as a reply to one of HER messages or with a caption: it can carry file sends and
     // computer work ("send me that file" as a reply used to get nothing). A quote of anything else, or forwarded content,
     // never can, and credentials and learning still need a plain direct message (see direct).
@@ -422,7 +423,7 @@ export class WhatsAppTransport implements Transport {
     // only: computer work and commands stay in the private chat.
     if (owner && text && !context?.isForwarded && !context?.forwardingScore && (!context?.quotedMessage || quotedHer)) {
       const generation = this.localGeneration;
-      const active = () => current() && this.connected && this.localGeneration === generation && this.groups.has(remote) && this.cfg.owners.get(pn ?? "") === owner && config.sandbox.allowed.has(owner);
+      const active = () => !this.stopped && this.localGeneration === generation && this.groups.has(remote) && this.cfg.owners.get(pn ?? "") === owner && config.sandbox.allowed.has(owner);
       if (active()) {
         bindGroupUpload(incoming, active, async file => { if (!active()) throw new Error("Group unavailable"); return this.uploadFile(remote, file); });
         // Their computer from the group, with approvals and private output in their DM: where their DMs arrive, else
@@ -481,7 +482,7 @@ export class WhatsAppTransport implements Transport {
   scheduledOwnerMessage(chat: string, owner: string, text: string, id: string): IncomingMessage | undefined {
     if (this.stopped || !this.connected || !this.ownerChat(chat, owner)) return undefined;
     const generation = this.localGeneration;
-    const active = () => !this.stopped && this.connected && this.localGeneration === generation && this.ownerChat(chat, owner);
+    const active = () => !this.stopped && this.localGeneration === generation && this.ownerChat(chat, owner);
     const message: IncomingMessage = { transport: "whatsapp", chatId: chat, id, senderId: owner, sender: "owner", text, isGroup: false, addressed: true, authenticatedOwner: true, credentialEligible: false, learningEligible: false, timestamp: Date.now() };
     bindLocalDM(message, active, async t => { if (!active()) throw new Error("DM unavailable"); await this.send(chat, t); }, async file => { if (!active()) throw new Error("DM unavailable"); return this.uploadFile(chat, file); });
     return message;
@@ -558,6 +559,7 @@ export class WhatsAppTransport implements Transport {
     if (this.closing) return this.closing;
     this.event("session-stopped");
     this.stopped = true;
+    this.localGeneration++;
     this.mediaAbort.abort();
     this.connected = false;
     clearTimeout(this.timer);
