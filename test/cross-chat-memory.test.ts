@@ -96,3 +96,22 @@ test('a worker asked for from a group waits for the owner\'s yes in their DM; no
     assert.equal(await control.requestTask(guest, 'guest task'), false, 'a guest message has no route to ask');
   } finally { config.sandbox.allowed.delete(owner); }
 });
+
+test('the work log gives her the results of her background work instead of leaving her to guess', async () => {
+  const { workLogNote, activityLog } = await import('../src/worker.js');
+  const { config } = await import('../src/config.js');
+  const { sandboxes } = await import('../src/sandbox.js');
+  const id = '7000000032', authorized = sandboxes.authorized;
+  config.telegramAllowed.add(id); sandboxes.authorized = () => true;
+  try {
+    const now = Date.now(), base = { owner: id, transport: 'telegram', chat: id, tier: 'quick' as const, steps: 3, tools: [] };
+    activityLog.record({ ...base, id: 'w1', task: 'Download the dub of Frieren season 1', startedAt: now - 3700000, endedAt: now - 3600000, outcome: 'done', summary: 'all 28 episodes are in the library' });
+    activityLog.record({ ...base, id: 'w2', task: 'quiet check', startedAt: now - 200000, endedAt: now - 100000, outcome: 'quiet', summary: 'nothing' });
+    const dm = { transport: 'telegram', chatId: id, senderId: id, sender: 'owner', id: '1', text: 'did it download', isGroup: false, timestamp: now } as IncomingMessage;
+    const note = workLogNote(dm, now);
+    assert.match(note, /WORK LOG[\s\S]*- 60 min ago, done: "Download the dub of Frieren season 1" -> all 28 episodes are in the library/);
+    assert.doesNotMatch(note, /quiet check/);
+    assert.match(note, /Never fill in what was done/);
+    assert.equal(workLogNote({ ...dm, senderId: 'stranger', chatId: 'stranger' }, now), '', 'nothing for someone who cannot ask for work');
+  } finally { config.telegramAllowed.delete(id); sandboxes.authorized = authorized; }
+});

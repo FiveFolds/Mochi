@@ -343,6 +343,20 @@ export function runningWorkersNote(incoming: IncomingMessage): string {
   return `\nWORK ALREADY RUNNING IN THIS CHAT. Your workers are on it and will message this chat themselves when they finish:\n${lines.join('\n')}\nA nudge about this work ("been a min", "where is it", "is it coming") is not a new task: say it is still going in a few words, from these facts, and end the turn. Do not start another worker for it, do not promise again, and never claim you cannot do it.`;
 }
 
+/**
+ * What her background work actually did lately, with its results, for every owner turn. Without it she knew only that
+ * a run existed, and filled in the rest: "the anime from yesterday is still not downloaded", "you told me the downloader
+ * was missing" (Nov 12), neither of which had happened. In a group only work started in that group is listed.
+ */
+export function workLogNote(incoming: IncomingMessage, now = Date.now()): string {
+  if (!canWork(incoming) || !incoming.senderId) return '';
+  const all = incoming.isGroup ? activityLog.recent(incoming.senderId, incoming.transport, incoming.chatId, 12) : [...activityLog.forOwner(incoming.senderId)].reverse();
+  const runs = all.filter(entry => entry.outcome !== 'quiet' && now - entry.endedAt < 72 * 3600000).slice(0, 4);
+  const ago = (ms: number) => { const m = Math.max(0, Math.round(ms / 60000)); return m < 90 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
+  const line = (entry: ActivityEntry) => `- ${ago(now - entry.endedAt)}, ${entry.outcome}${!incoming.isGroup && (entry.transport !== incoming.transport || entry.chat !== incoming.chatId) ? ', asked in another chat' : ''}: "${entry.task.replace(/\s+/g, ' ').slice(0, 80)}" -> ${redactCredentials(entry.summary).replace(/\s+/g, ' ').slice(0, 160) || 'no result recorded'}`;
+  return `\nWORK LOG. What your background work actually did, newest first${runs.length ? '' : ' (nothing in the last three days)'}. When the owner asks what happened, or whether something is done, downloaded, sent, running or missing, answer from these lines or look with a tool first. If it is not here and you have not looked, say you do not know yet and check. Never fill in what was done, what anyone said or why from guesswork, and never say you cannot see or reach something before a tool has told you so.${runs.length ? '\n' + runs.map(line).join('\n') : ''}`;
+}
+
 const MAX_FOLLOWUP_DEPTH = 3, MAX_PENDING_FOLLOWUPS = 5;
 /** Owner-chat check-backs: after a delay a new worker runs a self-contained task and reports here. */
 /** The scheduler delivers only to private owner chats, so a WhatsApp or Discord group (and a worker started there) cannot book anything. */

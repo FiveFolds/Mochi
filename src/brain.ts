@@ -41,7 +41,7 @@ import { pluginTools, pluginContext, pluginHooks } from './plugins/runtime.js';
 import { chatStyle, recentChatStyle } from './chat-style.js';
 import { FactsStore, factContext } from './facts.js';
 import { workTools } from './work-tools.js';
-import { workerTool, activityLog, recentSessionRuns, runningWorkers, runningWorkersNote } from './worker.js';
+import { workerTool, activityLog, recentSessionRuns, runningWorkers, runningWorkersNote, workLogNote } from './worker.js';
 import { localDevices } from './local-device-service.js';
 import { localDeviceTools, groupGranted, grantGroup } from './local-device-tools.js';
 import { localDMControl } from './local-device-dm.js';
@@ -386,7 +386,7 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
       ...(ignoresForcedToolChoice&&videoGate.pending?{toolChoice:'auto' as const}:{}),
       messages: [
       ...stepMessages.filter(message => !(message.role === 'system' && typeof message.content === 'string' && (message.content === turnInstructions || message.content.startsWith(turnInstructions + '\n')))),
-      { role: 'system' as const, content: `${turnInstructions}\n${videoGate.instructions()}\n${currentTimeContext(owner, config.time)}${conversation?workerNewsNote(incoming,turnStarted):''}${alreadyRunning?runningWorkersNote(incoming):''}` },
+      { role: 'system' as const, content: `${turnInstructions}\n${videoGate.instructions()}\n${currentTimeContext(owner, config.time)}${conversation?workLogNote(incoming):''}${conversation?workerNewsNote(incoming,turnStarted):''}${alreadyRunning?runningWorkersNote(incoming):''}` },
     ] }),
     // A newer message superseded this turn: stop instead of retrying tools that can only fail.
     stopWhen: [isStepCount(config.chatMaxSteps), budgetSpent, ()=>Boolean(conversation&&!conversation.delivery.current()), ()=>casual.canStop(work.pending), ({steps}:{steps:import('ai').StepResult<ToolSet>[]})=>!work.pending&&steps.at(-1)!.toolResults.some(result=>result.toolName==='end_turn'&&(result.output as {finished?:boolean})?.finished===true)],
