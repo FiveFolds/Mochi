@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { localModelOutput, pickDevice } from './local-device-output.js';
 import type { IncomingMessage } from './types.js';
 import type { LocalDevices } from './local-devices.js';
+import type { OwnerAsked } from './group-intent.js';
 
 // For workers and the chat turn of the owner's DM, and of the owner's own typed message in a joined group. From a group
 // every shell command and computer action waits for the owner's exact-action approval in their DM, whatever the model
@@ -15,7 +16,7 @@ import type { LocalDevices } from './local-devices.js';
 export const GROUP_GRANT_MS=10*60000;
 const groupGrants=new Map<string,number>();
 export function resetGroupGrants(){groupGrants.clear();}
-export function localDeviceTools(incoming:IncomingMessage,devices:LocalDevices,authorized:(owner:string)=>boolean,signal?:AbortSignal){
+export function localDeviceTools(incoming:IncomingMessage,devices:LocalDevices,authorized:(owner:string)=>boolean,signal?:AbortSignal,group?:{/** What the owner typed themselves in this group lately, newest last; never a guest's words. */ownerSaid:()=>readonly string[];asked:OwnerAsked}){
  const owner=incoming.senderId;
  const fromGroup=!localDMOwner(incoming)&&groupControl(incoming)?.owner===owner;
  const allowed=()=>!!owner&&authorized(owner)&&(fromGroup?groupControl(incoming)?.owner===owner:localDMOwner(incoming)===owner);
@@ -39,6 +40,13 @@ const localCuaRecipe='If a shell command does the job (open -b <bundle id>, open
  const resolve=async(deviceId?:string)=>{const d=pickDevice(await devices.list(owner!),deviceId,lastDevice);if(deviceId)lastDevice=d.deviceId;return d;};
  const execute=async(deviceId:string|undefined,action:'shell'|'cua'|'snapshot',args:unknown,requiresConfirmation=false)=>(async()=>{const d=await resolve(deviceId);
   if(fromGroup&&denied&&action!=='snapshot')throw new Error('The owner said no to this in their DM. Do not try again this turn: tell them in a few words that you stopped.');
+  // Covered by an earlier yes: it still has to be something the owner's own words ask for, judged without the guests'
+  // messages in view. If not, it goes back to an approval instead of running.
+  if(fromGroup&&action!=='snapshot'&&!requiresConfirmation&&group){
+   const a=(args??{}) as {command?:unknown;tool?:unknown;args?:unknown;purpose?:unknown};
+   const what=action==='shell'?String(a.command??''):`${String(a.tool??'')} ${JSON.stringify(a.args??{})}`;
+   if(!await group.asked(group.ownerSaid(),{kind:action,what,purpose:typeof a.purpose==='string'?a.purpose:undefined},signal))requiresConfirmation=true;
+  }
   const asking=fromGroup&&action!=='snapshot'&&requiresConfirmation&&!granted();
   let raw;
   try{raw=await devices.execute(owner!,d.deviceId,action,args,signal,localDMControl.approvalContext(incoming),requiresConfirmation);}

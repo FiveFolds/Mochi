@@ -14,6 +14,8 @@ export interface HistoryQuery {query?:string;limit?:number;order?:'earliest'|'la
 import {contextOwner} from './owner-context.js';
 import {chatKey,type IncomingMessage} from './types.js';
 type Row=HistoryRow;
+/** A WhatsApp group, a Discord channel or group DM, or a Telegram group, by its chat key. */
+export const isGroupChat=(chat:string)=>chat.endsWith('@g.us')||chat.startsWith('discord:channel:')||chat.startsWith('telegram:-');
 const clean=(m:StoredMessage):StoredMessage=>{captureCredentials(m.text);return {...m,text:redactCredentials(m.text),credentialEligible:false};};
 const message=(r:Row):StoredMessage=>{const {_id,ns,chat,owner,sequence,embedding,session,...m}=r;return clean({...m,sourceChat:chat});};
 /** Exactly one active store owns each DATA_DIR journal. Stop it before constructing its recovery replacement. */
@@ -108,5 +110,20 @@ export class HistoryStore {
  async ownerMessages(owner:string,from:number,limit=600):Promise<{text:string;at:number;chat:string}[]>{await this.ready();return (await this.repository.select({ns:this.ns,owner,role:'user',verified:true,from},'newest',limit)).reverse().map(r=>({text:redactCredentials(r.text),at:r.at,chat:r.chat}));}
  /** Both sides of the owner's conversation since `from`, oldest first: owner rows only with verified provenance, never a WhatsApp or Discord group; for her self-review. */
  async ownerConversation(owner:string,from:number,limit=200):Promise<StoredMessage[]>{await this.ready();return (await this.repository.select({ns:this.ns,owner,from},'newest',limit)).filter(r=>!r.chat.endsWith('@g.us')&&!r.chat.startsWith('discord:channel:')&&(r.role==='assistant'||r.provenance?.owner===owner)).reverse().map(r=>({role:r.role,text:redactCredentials(r.text),at:r.at}));}
+ /**
+  * What the owner typed in their other group chats lately and what she answered them there, oldest first: her memory of
+  * those chats when the owner talks to her somewhere else. Other people's messages are never included. Owner DMs are
+  * already one shared conversation (ownerRecent), so only groups are read here.
+  */
+ private elsewhere=new Map<string,{at:number;rows:StoredMessage[]}>();
+ async ownerGroupsElsewhere(owner:string,except:string,from:number,limit=14):Promise<StoredMessage[]>{
+  const key=owner+'\u0000'+except,hit=this.elsewhere.get(key);
+  if(hit&&Date.now()-hit.at<45000)return hit.rows;
+  let rows:StoredMessage[]=[];
+  try{await this.ready();rows=(await this.repository.select({ns:this.ns,owner,from},'newest',400)).filter(r=>r.chat!==except&&isGroupChat(r.chat)&&(r.role==='assistant'||r.senderId===owner)&&!r.text.startsWith('[')).slice(0,limit).reverse().map(r=>({role:r.role,text:redactCredentials(r.text).slice(0,240),at:r.at,sourceChat:r.chat}));}
+  catch(error){if(!isStorageUnavailable(error))throw error;}
+  this.elsewhere.set(key,{at:Date.now(),rows});while(this.elsewhere.size>32)this.elsewhere.delete(this.elsewhere.keys().next().value!);
+  return rows;
+ }
  async search(key:string,owner:string,query:string,limit=8):Promise<StoredMessage[]>{return (await this.lookup(key,owner,{query,limit})).messages;}
 }
