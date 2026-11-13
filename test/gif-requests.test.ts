@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { imageNotAsked } from '../src/chat-tools.js';
+import { imageNotAsked, imageRequested } from '../src/chat-tools.js';
 import { HistoryStore } from '../src/history.js';
 import { gifLinks } from '../src/image-search.js';
 import { jobOverlap } from '../src/worker.js';
@@ -29,6 +29,13 @@ test('the owner\'s picture and GIF requests from Nov 12-13 get the right verdict
     ['pic of his house especially', noGif, false],
   ];
   for (const [text, recent, gif] of allowed) assert.equal(imageNotAsked(text, gif, recent), undefined, text);
+  // The same lines are the turns that get the list of GIF links he posted ("the one i sent in the other chat").
+  for (const [text, recent] of allowed.filter(([text]) => text !== 'nino throw rose gid')) assert.equal(imageRequested(text, recent), true, text);
+  // Reactions to her picture are not requests for another one.
+  for (const text of ['nice gif', 'lmao that pic', 'who made this meme', 'that gif is fire 😭']) {
+    assert.equal(imageRequested(text, sentGif), false, text);
+    assert.match(imageNotAsked(text, true, sentGif)!, /a moment ago/, text);
+  }
   const refused: [string, StoredMessage[], boolean, RegExp][] = [
     ['trump time', sentGif, true, /a moment ago/],
     ['bro wtf is this', sentGif, false, /asking about the picture you already sent/],
@@ -71,4 +78,25 @@ test('a file over the send limit says how big it is and what to do', () => {
   assert.match(workspaceReadRefusal('{"error":"too_large","bytes":9122611}', 8 * 1024 * 1024)!, /8\.7 MB and chat uploads are limited to 8\.0 MB\. Make a smaller copy/);
   assert.equal(workspaceReadRefusal('{"error":"Workspace file read denied or unavailable"}', 8388608), undefined);
   assert.equal(workspaceReadRefusal('garbage', 8388608), undefined);
+});
+
+test('in a group the work log has his work from his other groups, never from his DM', async () => {
+  const { workLogNote, activityLog } = await import('../src/worker.js');
+  const { config } = await import('../src/config.js');
+  const { sandboxes } = await import('../src/sandbox.js');
+  const id = '6612253938', authorized = sandboxes.authorized;
+  for (const chat of [id, '-1001', '-1002']) config.telegramAllowed.add(chat);
+  sandboxes.authorized = () => true;
+  try {
+    const now = Date.now(), base = { owner: id, transport: 'telegram', tier: 'quick' as const, steps: 2, tools: [], outcome: 'done' as const };
+    activityLog.record({ ...base, id: 'dm1', chat: id, task: 'Fill in the bank form from the DM', startedAt: now - 900000, endedAt: now - 800000, summary: 'private result' });
+    activityLog.record({ ...base, id: 'ga1', chat: '-1001', task: 'Download the ad lib song as mp3', startedAt: now - 700000, endedAt: now - 600000, summary: 'sent ad_lib.mp3' });
+    activityLog.record({ ...base, id: 'gb1', chat: '-1002', task: 'Run fastfetch', startedAt: now - 500000, endedAt: now - 400000, summary: 'fastfetch output sent' });
+    const inB = workLogNote({ transport: 'telegram', chatId: '-1002', senderId: id, sender: 'owner', id: 'm', text: 'send the one you just downloaded', isGroup: true, timestamp: now } as never, now);
+    assert.match(inB, /asked in another chat: "Download the ad lib song as mp3" -> sent ad_lib\.mp3/);
+    assert.match(inB, /done: "Run fastfetch"/);
+    assert.doesNotMatch(inB, /bank form|private result/, 'DM work never reaches a group');
+    const inDM = workLogNote({ transport: 'telegram', chatId: id, senderId: id, sender: 'owner', id: 'm', text: 'what did you do', isGroup: false, timestamp: now } as never, now);
+    assert.match(inDM, /bank form/); assert.match(inDM, /ad lib/);
+  } finally { for (const chat of [id, '-1001', '-1002']) config.telegramAllowed.delete(chat); sandboxes.authorized = authorized; }
 });

@@ -61,7 +61,13 @@ export function sameThought(a:string,b:string):boolean{
 }
 /** Pictures and GIFs recently sent per chat, by address, so "not that one" gets a different one. */
 const sentImages=new Map<string,string[]>();
-export const ASKS_IMAGE=/\b(?:pics?|pictures?|photos?|images?|img|gifs?|memes?|wallpapers?|selfies?|show (?:me|us|him|her|them)|send (?:me |us |him |her |them )?(?:a|an|the|that|one|some)\b)/i;
+const IMAGE_WORD='(?:pics?|pictures?|photos?|images?|img|gifs?|memes?|wallpapers?|selfies?)';
+const IMAGE_VERB='(?:send|throw|drop|use|post|show|give|gimme|get|find|pull up|share|want|need)';
+/**
+ * A request for a picture or GIF, not a mention of one: "send a pic", "throw rose gif", "pic of his house", "the gif i'm
+ * saying you should send". "nice gif" and "lmao that pic" right after hers are reactions, not requests.
+ */
+export const ASKS_IMAGE=new RegExp(`\\b${IMAGE_VERB}\\b[^.?!\\n]{0,40}\\b${IMAGE_WORD}\\b|\\b${IMAGE_WORD}\\b[^.?!\\n]{0,40}\\b${IMAGE_VERB}\\b|\\b${IMAGE_WORD} of\\b|\\bshow (?:me|us|him|her|them)\\b|\\bsend (?:me |us |him |her |them )?(?:a|an|the|that|one|some)\\b`,'i');
 /** Asking about the picture she already sent: "wtf is this", "i meant the pic you sent of donald". */
 const REFERS_TO_SENT=/\b(?:you (?:just )?(?:sent|posted)|(?:wtf|what)(?:'s| is| was)?(?: is| was)? (?:this|that)\b|this is so random|why (?:did|would) you send)/i;
 /** Asking for a different one: "not that one, the hykaika one", "i meant the one with you throwing a rose", "the one i sent". */
@@ -73,12 +79,16 @@ const CORRECTION=/\b(?:not (?:that|this)(?: one)?|wrong (?:one|gif|pic)|another|
  * last one; a question about the one she sent gets words; a reaction GIF nobody asked for is fine only when none of her
  * last eight messages was a picture or GIF.
  */
+const sentImageLately=(recent:readonly StoredMessage[])=>recent.filter(m=>m.role==='assistant').slice(-8).some(m=>/^\[sent an? (?:GIF|picture):/.test(m.text));
+/** Whether the latest message asks for a picture or GIF: by asking, by pasting a link, or by correcting the last one. */
+export function imageRequested(latest:string,recent:readonly StoredMessage[]):boolean{
+ return gifLinks(latest).length>0||ASKS_IMAGE.test(latest)||sentImageLately(recent)&&CORRECTION.test(latest);
+}
 export function imageNotAsked(latest:string,gif:boolean,recent:readonly StoredMessage[]):string|undefined{
- const lastMine=recent.filter(m=>m.role==='assistant').slice(-8);
- const sentBefore=lastMine.some(m=>/^\[sent an? (?:GIF|picture):/.test(m.text));
+ const sentBefore=sentImageLately(recent);
  const link=gifLinks(latest).length>0,correction=CORRECTION.test(latest);
  if(sentBefore&&REFERS_TO_SENT.test(latest)&&!correction&&!link)return 'Not sent: they are asking about the picture you already sent, not for another one. Answer in words about that picture. Never tell them a picture was blocked, refused or that you were told to wait.';
- if(link||ASKS_IMAGE.test(latest)||sentBefore&&correction)return undefined;
+ if(imageRequested(latest,recent))return undefined;
  if(!gif)return 'Not sent: nobody asked for a picture in this message. Just reply in words, and never mention that a picture was not sent.';
  if(sentBefore)return 'Not sent: you used a picture or GIF a moment ago and nobody asked for another. Just reply in words, and never mention that a picture was not sent, blocked or rate limited.';
  return undefined;

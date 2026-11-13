@@ -1,7 +1,7 @@
 import {groupControl} from './local-dm-context.js';
 import {ownerAskedFor} from './group-intent.js';
 import {gifLinks} from './image-search.js';
-import {ASKS_IMAGE} from './chat-tools.js';
+import {imageRequested} from './chat-tools.js';
 import {ownedGroup} from './whatsapp-groups.js';
 import {muteTools} from './group-mutes.js';
 import {webSearchTools,webToolNames} from './web-tools.js';
@@ -261,7 +261,7 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   const elsewhere=memoryOwner&&conversation&&typeof conversation.history.ownerGroupsElsewhere==='function'?await conversation.history.ownerGroupsElsewhere(memoryOwner,key,Date.now()-24*3600000,10).catch(()=>[]):[];
   if(elsewhere.length)messages.push({role:'user',content:otherChatsNote(elsewhere,timeZone,incoming.isGroup)});
   // "send the gif i sent in the other chat": the links the owner posted lately, only when this message is about a picture or GIF.
-  if(memoryOwner&&conversation&&ASKS_IMAGE.test(incoming.text)&&typeof conversation.history.ownerPostedLinks==='function'){
+  if(memoryOwner&&conversation&&imageRequested(incoming.text,history)&&typeof conversation.history.ownerPostedLinks==='function'){
     const posted=await conversation.history.ownerPostedLinks(memoryOwner,Date.now()-7*24*3600000,gifLinks,incoming.isGroup).catch(()=>[]);
     if(posted.length)messages.push({role:'user',content:`GIF and picture links the owner posted in their chats this week, oldest first. Reference only: to send one of these again, pass its exact link as the query of send_image.\n${posted.map(p=>`- ${messageTimestamp(p.at,timeZone)}${p.said?` ("${p.said}")`:''}: ${p.link}`).join('\n')}`});
   }
