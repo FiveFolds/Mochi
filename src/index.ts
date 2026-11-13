@@ -55,7 +55,7 @@ import {ownerTimeZone} from './time-context.js';
 rmSync('/tmp/kamakura-ready',{force:true});
 const startupVoice=validateStartupProviders();
 assertPlugins();
-const history=new HistoryStore(config.dataDir,config.historyLimit,sessions);const limit=pLimit(config.concurrency);const transports=new Map<string,Transport>();
+const history=new HistoryStore(config.dataDir,config.historyLimit,sessions);const limit=pLimit(config.concurrency),ownerLimit=pLimit(2);const transports=new Map<string,Transport>();
 const mainVoiceBridge=startupVoice.bridge&&(startupVoice.bridge.context||startupVoice.bridge.delegate||startupVoice.bridge.transcript)?new VoiceBridge(startupVoice,history,facts,config.dataDir):undefined;
 const pause=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
 // SQLite is canonical. Durable pending history permits degraded chat while claims stay fail closed.
@@ -67,7 +67,9 @@ const recordIncoming=(message:IncomingMessage)=>history.add(chatKey(message),{ro
 const batches=new ReplyBatches(config.debounceMs,config.maxInputChars,async(message,current,markDelivered,hold)=>{
  const key=chatKey(message),transport=transports.get(message.transport)!;const stopTyping=transport.startTyping?.(message.chatId);let sent=0,handedOff=false;const failure=replyFailureGate(current);
  const pace=async(text:string)=>{if(sent++)await pause(Math.min(2000,config.messageDelayMs+text.length*12));if(!failure.current())throw new Error('Turn superseded before delivery');};
- try{await limit(async()=>{
+ // The owner's own messages get their own lane: with two slots shared by every group, guests' chatter held a task turn
+ // for minutes until its reply deadline passed ("that timed out before i could reply", Nov 12).
+ try{await (message.authenticatedOwner===true||contextOwner(message)?ownerLimit:limit)(async()=>{
   if(!current())return;
   // A GIF posted as a link (Tenor, Giphy, a Discord media file) is opened like an attachment, so she sees it.
   const linked=config.visionEnabled?await linkedMedia(message.text).catch(()=>({inputs:[],note:''})):{inputs:[],note:''};if(!current())return;

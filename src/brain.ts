@@ -279,6 +279,26 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   const generationWork:ToolSet={...chatWork(workTools(incoming,conversation?.signal)),...macTools};
   // A successful handoff answers a task request; the turn may end after a short note.
   const generationWorkers:ToolSet=workerTool(incoming);
+  // Pictures the owner attached (now, or just before when they say "this pic"), saved into their box once per turn so a
+  // worker can open them. Only when work is actually handed over: saving wakes the box.
+  let picturesNote:string|undefined;
+  const attachedPictures=async():Promise<string>=>{
+    if(picturesNote!==undefined)return picturesNote;
+    picturesNote='';
+    const mine=media?.images?.length?media.images:/\b(?:pic|pics|picture|screenshot|image|photo|this|that|it)\b/i.test(incoming.text)?attachments.filter(a=>a.id!==incoming.id).at(-1)?.images??[]:[];
+    if(!mine.length||!canWork(incoming)||!incoming.senderId)return '';
+    const paths:string[]=[];
+    for(const [index,image] of mine.slice(0,3).entries()){try{paths.push(await sandboxes.saveInboxFile(incoming.senderId,`chat-picture-${index+1}.jpg`,image));}catch{/* the task still runs without it */}}
+    if(paths.length)picturesNote=`The owner attached ${paths.length===1?'a picture':`${paths.length} pictures`} to this request, saved in your box: ${paths.join(', ')}. Look at ${paths.length===1?'it':'them'} before acting on what the owner says about ${paths.length===1?'it':'them'} (exec_py: from PIL import Image; display(Image.open(path))). To hand one to something on the owner's computer, copy it there first.`;
+    return picturesNote;
+  };
+  if(generationWorkers.message_worker?.execute){
+    const execute=generationWorkers.message_worker.execute;
+    generationWorkers.message_worker={...generationWorkers.message_worker,execute:async(args,opts)=>{
+      const a=args as {id:string;text:string},pictures=await attachedPictures();
+      return execute(pictures?{...a,text:`${a.text.slice(0,2000-pictures.length-2)}\n\n${pictures}`}:a,opts);
+    }};
+  }
   if(generationWorkers.start_worker?.execute){
     const execute=generationWorkers.start_worker.execute;
     // The "on it" note rides on the handoff: one model call instead of start_worker, then send_message, then end_turn.
@@ -308,6 +328,9 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
           grantGroup(incoming);
         }
       }
+      // A picture sent with the request goes with the work: the worker "never saw your screenshot" (Nov 12).
+      const pictures=await attachedPictures();
+      if(pictures)handoff.task=`${handoff.task}\n\n${pictures}`.slice(0,8000);
       const note=Boolean(reply&&sendNote&&!bubbleStarted&&!sentIntent);
       if(note)handoffNote=true;
       let result;

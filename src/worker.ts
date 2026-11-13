@@ -493,6 +493,15 @@ export function startFollowup(message: IncomingMessage, task: string, depth: num
   try { jobs.start(message, task, { depth, tier, ...options }); }
   catch (error) { if (/busy|already have|shutting down/i.test((error as Error).message)) throw new DeferDelivery(); throw error; }
 }
+/** Whether two worker tasks are about the same job: they share most of their distinctive words (names, paths, tools). */
+export function sameJob(a: string, b: string): boolean {
+  const words = (text: string) => new Set((text.toLowerCase().match(/[a-z0-9][a-z0-9._/~-]{3,}/g) ?? []).filter(w => !JOB_FILLER.has(w)));
+  const x = words(a), y = words(b);
+  if (x.size < 3 || y.size < 3) return false;
+  let shared = 0; for (const w of x) if (y.has(w)) shared++;
+  return shared >= 4 && shared / Math.min(x.size, y.size) >= 0.4;
+}
+const JOB_FILLER = new Set('owner owners that this with from into then them they their there when what where which while will should would could have been being already still also only just make sure report back tell using used need needs task work worker done doing does each every other another about after before over under'.split(' '));
 const STATUS_CHECKS_PER_REPLY = 2;
 export function workerTool(incoming: IncomingMessage) {
   if (isDiscordVoiceDM(incoming) || internalVoiceOwner(incoming) || !jobs || !canWork(incoming)) return {} as Record<string, never>;
@@ -529,6 +538,10 @@ export function workerTool(incoming: IncomingMessage) {
     inputSchema: z.object({ task: z.string().trim().min(1).max(8000), reply: z.string().trim().min(1).max(600).optional().describe('Your short note to the owner that the work is underway, texted like a person: a few words, varied ("ok", "on it", "yeah one sec", "lemme check", "bet"), not "checking X now" every time and never the same opener as your last reply. It is sent as soon as the worker starts and ends your turn, so do not also call send_message for it.'), separate: z.boolean().optional().describe('Only when a worker is already running in this chat and this is a genuinely different task from it.'), tier: z.enum(['quick', 'deep']).default('quick').describe('quick: fast and cheap, for well-defined work (convert or send a file, check or install something, a known sequence of commands). deep: slower and stronger, for research, debugging, unfamiliar websites, clicking through apps on a paired computer, multi-stage builds, or anything a quick worker already failed at.') }),
     execute: async ({ task, tier, separate }) => {
       // A second worker for what one is already doing reports twice (two screenshots, two downloads).
+      // "separate" is the model's word for it. An update to the running job ("skip the notarization", "also fix the
+      // sizing") started a second worker on the same task, and the two worked against each other (Nov 12).
+      const twin = separate ? runningWorkers(incoming).find(w => sameJob(w.task, task)) : undefined;
+      if (twin) return { status: 'not started', reason: 'This is the same job a worker here is already doing, not a separate task. Pass the new details to it with message_worker and tell the owner in a few words that you passed them on. Do not start a second worker for it.', running: [{ id: twin.id, task: twin.task, elapsedSeconds: twin.elapsedSeconds }] };
       const running = separate ? [] : runningWorkers(incoming);
       if (running.length) return { status: 'not started', reason: 'A worker in this chat is already doing this or something close to it. If this is the same request, do not start another: tell the owner it is still going and end the turn. Only if it is a genuinely different task, call start_worker again with separate true.', running: running.map(w => ({ task: w.task, elapsedSeconds: w.elapsedSeconds })) };
       return jobs!.start(incoming, task, { tier });
