@@ -151,7 +151,7 @@ export function unsentFinalText(steps:readonly {toolCalls:readonly {toolName:str
 }
 
 /** What a guest in a WhatsApp or Discord group can make her do: answer, react, or stay quiet. */
-const GUEST_TOOLS=new Set(['send_message','send_image','react','end_turn','mute_person']);
+const GUEST_TOOLS=new Set(['send_message','send_image','react','end_turn','mute_person','delete_message']);
 /** A send refused because the turn's bubbles are used up ends the turn: the model retried nine times (Nov 7). */
 export const budgetSpent=({steps}:{steps:readonly import('ai').StepResult<ToolSet>[]})=>Boolean(steps.at(-1)?.content.some(part=>part.type==='tool-error'&&part.toolName==='send_message'&&/Message budget reached|Already said this turn/.test(String((part.error as Error)?.message??part.error))));
 /** The owner's turn in a group, with their computer in reach: guests are in the same conversation. */

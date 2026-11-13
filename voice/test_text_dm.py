@@ -164,6 +164,22 @@ class GroupTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):await a.command({**m,'request':'1'*32})
         with self.assertRaises(ValueError):await a.command({**m,'request':'2'*32,'group':False})
 
+    async def test_unsend_deletes_only_her_own_newest_messages(self):
+        a=self.make();g=Group();a.groups={'777777777777777777'}
+        await a.message(self.gmsg(99,'nino',g))
+        def row(author,content):return SimpleNamespace(author=SimpleNamespace(id=author),content=content,delete=AsyncMock())
+        rows=[row(33,'third'),row(99,'a guest line'),row(33,'second thing'),row(33,'first thing'),row(11,'the owner')]
+        async def history(limit=60):
+            for r in rows:yield r
+        g.history=history
+        m={'request':'a'*32,'type':'unsend','group':True,'channel':'777777777777777777','self':'33','count':2}
+        await a.command(m)
+        self.assertEqual([r.delete.await_count for r in rows],[1,0,1,0,0])
+        await a.command({**m,'request':'b'*32,'count':5,'contains':'FIRST'})
+        self.assertEqual([r.delete.await_count for r in rows],[1,0,1,1,0])
+        with self.assertRaises(ValueError):await a.command({**m,'request':'c'*32,'count':1,'contains':'nothing like this'})
+        with self.assertRaises(ValueError):await a.command({**m,'request':'d'*32,'count':50})
+
 class EmbedTests(unittest.TestCase):
     def test_gif_picker_embeds_become_preview_images_from_the_discord_proxy_only(self):
         gif=SimpleNamespace(type='gifv',thumbnail=SimpleNamespace(proxy_url='https://media.discordapp.net/external/a/https/media.tenor.com/x.png'),image=None)

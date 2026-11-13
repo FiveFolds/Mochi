@@ -192,6 +192,7 @@ export class DiscordSelfTransport implements Transport {
   text=outgoingText(DISCORD_GROUP.test(chat)?redactCredentials(text):text);if(!text)return;if(text.length>2000)throw new Error('Discord text exceeds 2000 characters');this.preflight(chat,'send',options?.replyTo);await this.command(chat,'send',{text,...(options?.replyTo?{replyTo:options.replyTo}:{})});
   if(DISCORD_GROUP.test(chat))this.lastSpoke.set(chat,Date.now());
  }
+ async unsend(chat:string,options:{count:number;contains?:string}){this.preflight(chat,'send');await this.command(chat,'unsend',{count:Math.min(10,Math.max(1,Math.round(options.count))),...(options.contains?{contains:options.contains.slice(0,200)}:{})});}
  async uploadFile(chat:string,file:{data:Buffer;filename:string}){
   validateUpload(file);this.preflight(chat,'send');
   const generation=this.generation,upload=randomBytes(16).toString('hex');

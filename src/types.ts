@@ -41,6 +41,8 @@ export interface Transport {
   sendVoice?(chatId:string,audio:Buffer,options?:{replyTo?:string}):Promise<void>;
   react?(message: IncomingMessage, emoji: string): Promise<void>;
   startTyping?(chatId: string): () => void;
+  /** Delete her own most recent messages in this chat (never anyone else's): the newest `count`, or only those containing `contains`. */
+  unsend?(chatId: string, options: { count: number; contains?: string }): Promise<void>;
   /** One file into this chat, as the platform's media where it is a picture, GIF or video. */
   uploadFile?(chatId: string, file: { data: Buffer; filename: string }): Promise<{ receipt: string }>;
   /** Adapter-minted owner message for a scheduler-fired task, under the same owner checks as an inbound DM. Never from model input. */

@@ -96,6 +96,9 @@ export class WhatsAppTransport implements Transport {
   private onMessage?: (m: IncomingMessage) => void;
   /** When she last said something in each group: people often answer her without replying or naming her. */
   private lastSpoke = new Map<string, number>();
+  /** Her own recent messages per chat (newest last), so she can delete them. In memory: gone after a restart. */
+  private mine = new Map<string, { id: string; text: string }[]>();
+  private sentMine(chat: string, id: string, text: string) { const list = this.mine.get(chat) ?? []; list.push({ id, text }); while (list.length > 40) list.shift(); this.mine.delete(chat); this.mine.set(chat, list); while (this.mine.size > 200) this.mine.delete(this.mine.keys().next().value!); }
   /** The chat each owner's private messages last arrived on: where group approvals and private output go. */
   private ownerDM = new Map<string, string>();
   /** Group members' labels by group and JID (both the LID and phone forms), to say whose message a reply quotes. */
@@ -504,6 +507,7 @@ export class WhatsAppTransport implements Transport {
       const messageId = await this.outboundId(chat, socket);
       if (socket !== this.destination(chat)) throw new Error("WhatsApp destination unavailable");
       await socket.sendMessage(chat, { text: chunk }, { ...(quoted ? { quoted } : {}), messageId });
+      this.sentMine(chat, messageId, chunk);
     }
     if (GROUP_JID.test(chat)) this.lastSpoke.set(chat, Date.now());
   }
@@ -525,7 +529,20 @@ export class WhatsAppTransport implements Transport {
     if(socket!==this.destination(chat))throw new Error('DM session changed');
     const sent=await socket.sendMessage(chat,content,{messageId});
     if(!sent?.key?.id||sent.key.id!==messageId||sent.key.remoteJid!==chat)throw new Error('Document delivery unconfirmed, do not retry');
+    this.sentMine(chat,sent.key.id,'');
     return {receipt:sent.key.id};
+  }
+  /** Delete her own newest messages in this chat for everyone: only ones this process sent, never anyone else's. */
+  async unsend(chat: string, options: { count: number; contains?: string }) {
+    await this.ensureDestination(chat);
+    const list = this.mine.get(chat) ?? [], needle = options.contains?.trim().toLowerCase();
+    const picked = [...list].reverse().filter(m => !needle || m.text.toLowerCase().includes(needle)).slice(0, Math.min(10, Math.max(1, Math.round(options.count))));
+    if (!picked.length) throw new Error('Nothing to unsend');
+    for (const m of picked) {
+      const socket = this.destination(chat);
+      await socket.sendMessage(chat, { delete: { remoteJid: chat, fromMe: true, id: m.id } });
+      list.splice(list.indexOf(m), 1);
+    }
   }
   async sendVoice(_chat: string, _audio: Buffer, _options?: {replyTo?:string}): Promise<void> { throw new Error("WhatsApp outgoing voice disabled"); }
   preflight(chat:string,kind:"send"|"react"|"voice",id?:string) {

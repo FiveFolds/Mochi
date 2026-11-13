@@ -238,6 +238,24 @@ class TextDM:
             if self.accepted.get((cid, mid), 0) <= time.monotonic() or not isinstance(emoji, str) or not emoji or len(emoji) > 16:
                 raise ValueError("Reaction denied")
             await channel.get_partial_message(int(mid)).add_reaction(emoji)
+        elif m.get("type") == "unsend":
+            # Her own recent messages in this chat only: found by author in the channel itself, so it survives a restart.
+            count, contains = m.get("count"), m.get("contains")
+            if not isinstance(count, int) or not 1 <= count <= 10 or (contains is not None and (not isinstance(contains, str) or len(contains) > 200)):
+                raise ValueError("Unsend budget")
+            needle = contains.strip().lower() if contains else None
+            removed = 0
+            async for message in channel.history(limit=60):
+                if removed >= count:
+                    break
+                if str(getattr(message.author, "id", "")) != str(self.self_id):
+                    continue
+                if needle and needle not in (message.content or "").lower():
+                    continue
+                await message.delete()
+                removed += 1
+            if not removed:
+                raise ValueError("Nothing to unsend")
         else:
             raise ValueError("Command denied")
 
