@@ -222,7 +222,9 @@ export class BackgroundJobs {
         // Every transport gets the result or failure; a finished worker is never silent unless it is a quiet routine.
         // A failing provider or connector can fail many runs in a row, so a failure speaks once until a run succeeds.
         const noticeKey = `${job.incoming.transport}:${job.incoming.chatId}`;
-        if (!silent && !next && !this.stopped && this.authorize(job.incoming) && (outcome === 'done' || failureNoticeAllowed(noticeKey))) {
+        // A cancel the owner asked for needs no notice: she already said she stopped it, and "say continue if you want it
+        // picked back up" contradicted them (Nov 13).
+        if (!silent && !next && !(entry.cancelled && outcome === 'cancelled') && !this.stopped && this.authorize(job.incoming) && (outcome === 'done' || failureNoticeAllowed(noticeKey))) {
           await this.deliver(job, text.slice(0, 12000));
           if (outcome === 'done') failureNoticeCleared(noticeKey);
           if (outcome === 'done' && !next) { try { await job.onReported?.(); } catch (error) { logger.warn({ event: 'routine_end_failed', err: errorType(error) }, 'Could not end a one-time routine'); } }

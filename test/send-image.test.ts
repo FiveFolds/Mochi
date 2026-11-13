@@ -75,7 +75,7 @@ test('a GIF comes from Tenor in its own ranking, with what it shows; pictures no
   const sent = [{ role: 'assistant' as const, text: '[sent a picture: white mansion]', at: 1 }];
   assert.match(imageNotAsked('bro wtf is this', false, sent)!, /asking about the picture you already sent/);
   assert.match(imageNotAsked('i meant the pic you sent of donald collecting mcdonalds', false, sent)!, /asking about the picture/);
-  assert.match(imageNotAsked('tqq retro girl cafe', false, [])!, /Nobody asked for a picture/);
+  assert.match(imageNotAsked('tqq retro girl cafe', false, [])!, /nobody asked for a picture/);
   assert.equal(imageNotAsked('pic of his house especially', false, []), undefined);
   assert.equal(imageNotAsked('send another one thats wrong', false, sent), undefined, 'asked for a different one');
   assert.equal(imageNotAsked('you are so dumb', true, []), undefined, 'a reaction GIF now and then');

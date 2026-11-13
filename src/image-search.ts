@@ -11,7 +11,7 @@ import { readableUrl } from './web-read.js';
 // pinned and re-checked on every redirect, bounded), and only bytes that decode as a real image are sent.
 
 const MAX_BYTES = 8 * 1024 * 1024, MAX_REDIRECTS = 3;
-export type FoundImage = { data: Buffer; filename: string; gif: boolean; source: string; /** What it shows, when the source says (Tenor does). */ description?: string };
+export type FoundImage = { data: Buffer; filename: string; gif: boolean; source: string; /** Where it came from, so the same one is not sent twice in a row. */ url?: string; /** What it shows, when the source says (Tenor does). */ description?: string };
 
 // Stock libraries (watermarked previews) and AI-image sites: the first result for "trump mcdonalds drive thru" was a generated one.
 const JUNK_HOST = /(?:^|\.)(?:ipic\.ai|freepik\.com|shutterstock\.com|alamy\.com|dreamstime\.com|istockphoto\.com|123rf\.com|depositphotos\.com|vecteezy\.com|craiyon\.com|lexica\.art|civitai\.com|openart\.ai|nightcafe\.studio|playground\.com|stablediffusionweb\.com|pixai\.art|seaart\.ai)$/i;
@@ -145,13 +145,14 @@ export async function imageFile(raw: string, label: string, signal: AbortSignal,
 }
 
 /** The first result that downloads and decodes, within a time budget. A GIF comes from Tenor's own ranking first. */
-export async function findImage(query: string, gif: boolean, signal?: AbortSignal, search: (query: string, gif: boolean, signal: AbortSignal) => Promise<(string | ImageHit)[]> = imageHits, download = imageFile, tenor: typeof tenorSearch = tenorSearch): Promise<FoundImage> {
+export async function findImage(query: string, gif: boolean, signal?: AbortSignal, search: (query: string, gif: boolean, signal: AbortSignal) => Promise<(string | ImageHit)[]> = imageHits, download = imageFile, tenor: typeof tenorSearch = tenorSearch, skip: ReadonlySet<string> = new Set()): Promise<FoundImage> {
   const abort = signal ? AbortSignal.any([signal, AbortSignal.timeout(20000)]) : AbortSignal.timeout(20000);
   if (gif) {
     // The general image search returned whatever matched the words; Tenor returns what people use as that reaction.
     const hits = await tenor(query, abort).catch(() => { abort.throwIfAborted(); return [] as GifHit[]; });
-    for (const hit of hits.slice(0, 4)) {
-      try { const found = await download(hit.url, query, abort); if (found.gif) return { ...found, description: hit.description }; } catch { abort.throwIfAborted(); }
+    // "not that one" asks for a different GIF: one already sent in this chat is passed over.
+    for (const hit of hits.filter(h => !skip.has(h.url)).slice(0, 4)) {
+      try { const found = await download(hit.url, query, abort); if (found.gif) return { ...found, url: hit.url, description: hit.description }; } catch { abort.throwIfAborted(); }
     }
   }
   const candidates = await search(query, gif, abort);
@@ -159,12 +160,13 @@ export async function findImage(query: string, gif: boolean, signal?: AbortSigna
   let other: FoundImage | undefined;
   for (const candidate of candidates) {
     const hit = typeof candidate === 'string' ? { url: candidate, title: '' } : candidate;
+    if (skip.has(hit.url)) continue;
     // The page's title for the picture is the only account of what it shows: she does not see it before it goes out.
-    try { const found = { ...await download(hit.url, query, abort), ...(hit.title ? { description: hit.title } : {}) }; if (found.gif === gif) return found; other ??= found; } catch { abort.throwIfAborted(); }
+    try { const found = { ...await download(hit.url, query, abort), url: hit.url, ...(hit.title ? { description: hit.title } : {}) }; if (found.gif === gif) return found; other ??= found; } catch { abort.throwIfAborted(); }
   }
   if (other) return other;
   throw new Error(candidates.length ? 'None of the images could be fetched' : 'No images found');
 }
 
 /** The finder send_image uses; swapped in tests. */
-export const imageFinder = { find: findImage };
+export const imageFinder = { find: (query: string, gif: boolean, signal?: AbortSignal, skip?: ReadonlySet<string>): Promise<FoundImage> => findImage(query, gif, signal, undefined, undefined, undefined, skip) };

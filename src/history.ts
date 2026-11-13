@@ -125,5 +125,14 @@ export class HistoryStore {
   this.elsewhere.set(key,{at:Date.now(),rows});while(this.elsewhere.size>32)this.elsewhere.delete(this.elsewhere.keys().next().value!);
   return rows;
  }
+ /** GIF and picture links the owner posted in any of their chats lately, newest last: "send the one i sent in the other chat". */
+ async ownerPostedLinks(owner:string,from:number,pick:(text:string)=>string[],groupsOnly:boolean,limit=8):Promise<{link:string;at:number;said:string}[]>{
+  try{await this.ready();const rows=await this.repository.select({ns:this.ns,owner,role:'user',from},'newest',600);
+   const out:{link:string;at:number;said:string}[]=[],seen=new Set<string>();
+   // From a group, never a link he posted in a private chat ("no DM to group").
+   for(const r of rows){if(r.senderId!==owner||groupsOnly&&!isGroupChat(r.chat))continue;for(const link of pick(r.text)){if(seen.has(link))continue;seen.add(link);out.push({link,at:r.at,said:redactCredentials(r.text.replace(link,'').replace(/^\[replying[^\]]*\]\s*/,'').replace(/\s+/g,' ').trim()).slice(0,80)});if(out.length>=limit)return out.reverse();}}
+   return out.reverse();
+  }catch(error){if(!isStorageUnavailable(error))throw error;return [];}
+ }
  async search(key:string,owner:string,query:string,limit=8):Promise<StoredMessage[]>{return (await this.lookup(key,owner,{query,limit})).messages;}
 }

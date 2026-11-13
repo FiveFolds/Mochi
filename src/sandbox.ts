@@ -1,4 +1,4 @@
-import {transferPath,workspaceReadPython,decodeWorkspaceBytes,TRANSFER_MAX_BYTES} from './workspace-bytes.js';
+import {transferPath,workspaceReadPython,decodeWorkspaceBytes,workspaceReadRefusal,TRANSFER_MAX_BYTES} from './workspace-bytes.js';
 import {parseMediaPost,type PostCaps} from './media-post.js';
 import {songAudioPython,parseSongAudio,SONG_WINDOW_SECONDS,type SongAudio} from './song-audio.js';
 import {instagramPostURI,youtubeVideoURI,youtubePostURI} from './video-url.js';
@@ -331,7 +331,7 @@ print(json.dumps(files))
       const container=await this.container(userId);const info=await container.inspect();
       if(info.Config.Labels?.['kamakura.owner']!==userId)throw new Error('Workspace owner mismatch');
       const result=await this.execute(container,'',Math.ceil(cap/3)*4+2048,['python3','-I','-c',workspaceReadPython,path,String(cap)],30000);
-      if(result.exitCode!==0||result.timedOut||result.truncated)throw new Error('Workspace file read failed');
+      if(result.exitCode!==0||result.timedOut||result.truncated)throw new Error((!result.timedOut&&workspaceReadRefusal(result.output,cap))||'Workspace file read failed');
       return decodeWorkspaceBytes(result.output,path,info.Id,cap);
     });
   }

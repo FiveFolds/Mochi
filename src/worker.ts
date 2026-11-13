@@ -39,6 +39,7 @@ import { sessionStore } from './agent-sessions.js';
 import { modelsInUse, selfHealth, usageSummary } from './self-status.js';
 import { contextOwner } from './owner-context.js';
 import { sessions } from './sessions.js';
+import { isGroupChat } from './history.js';
 import { guardVideoSources } from './video-url.js';
 import { condenseReport } from './report-style.js';
 import { errorType, logger } from './logger.js';
@@ -350,10 +351,12 @@ export function runningWorkersNote(incoming: IncomingMessage): string {
  */
 export function workLogNote(incoming: IncomingMessage, now = Date.now()): string {
   if (!canWork(incoming) || !incoming.senderId) return '';
-  const all = incoming.isGroup ? activityLog.recent(incoming.senderId, incoming.transport, incoming.chatId, 12) : [...activityLog.forOwner(incoming.senderId)].reverse();
+  // In a group: work started from any of the owner's groups ("send the one you just downloaded", asked for in the other
+  // group), never work from a private chat.
+  const all = [...activityLog.forOwner(incoming.senderId)].reverse().filter(entry => !incoming.isGroup || isGroupChat(`${entry.transport}:${entry.chat}`));
   const runs = all.filter(entry => entry.outcome !== 'quiet' && now - entry.endedAt < 72 * 3600000).slice(0, 4);
   const ago = (ms: number) => { const m = Math.max(0, Math.round(ms / 60000)); return m < 90 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
-  const line = (entry: ActivityEntry) => `- ${ago(now - entry.endedAt)}, ${entry.outcome}${!incoming.isGroup && (entry.transport !== incoming.transport || entry.chat !== incoming.chatId) ? ', asked in another chat' : ''}: "${entry.task.replace(/\s+/g, ' ').slice(0, 80)}" -> ${redactCredentials(entry.summary).replace(/\s+/g, ' ').slice(0, 160) || 'no result recorded'}`;
+  const line = (entry: ActivityEntry) => `- ${ago(now - entry.endedAt)}, ${entry.outcome}${entry.transport !== incoming.transport || entry.chat !== incoming.chatId ? ', asked in another chat' : ''}: "${entry.task.replace(/\s+/g, ' ').slice(0, 80)}" -> ${redactCredentials(entry.summary).replace(/\s+/g, ' ').slice(0, 160) || 'no result recorded'}`;
   return `\nWORK LOG. What your background work actually did, newest first${runs.length ? '' : ' (nothing in the last three days)'}. When the owner asks what happened, or whether something is done, downloaded, sent, running or missing, answer from these lines or look with a tool first. If it is not here and you have not looked, say you do not know yet and check. Never fill in what was done, what anyone said or why from guesswork, and never say you cannot see or reach something before a tool has told you so.${runs.length ? '\n' + runs.map(line).join('\n') : ''}`;
 }
 
@@ -493,15 +496,33 @@ export function startFollowup(message: IncomingMessage, task: string, depth: num
   try { jobs.start(message, task, { depth, tier, ...options }); }
   catch (error) { if (/busy|already have|shutting down/i.test((error as Error).message)) throw new DeferDelivery(); throw error; }
 }
+/**
+ * Whether two worker tasks are the same job, clearly different jobs, or too close to tell, from their distinctive words
+ * (names, paths, sites, tools).
+ */
+export function jobOverlap(a: string, b: string): 'same' | 'different' | 'unclear' {
+  // Two tasks about different links are different jobs, however alike the rest reads ("download this video" twice).
+  const links = (text: string) => new Set((text.match(/https?:\/\/[^\s"'<>)]+/g) ?? []).map(link => link.replace(/[.,;:!?]+$/, '').toLowerCase()));
+  const la = links(a), lb = links(b);
+  if (la.size && lb.size && ![...la].some(link => lb.has(link))) return 'different';
+  const x = jobWords(a), y = jobWords(b);
+  let shared = 0; for (const w of x) if (y.has(w)) shared++;
+  const ratio = shared / Math.max(1, Math.min(x.size, y.size));
+  if (x.size >= 3 && y.size >= 3 && shared >= 4 && ratio >= 0.4) return 'same';
+  if (x.size >= 5 && y.size >= 5 && ratio < 0.25) return 'different';
+  return 'unclear';
+}
+/** Distinctive words of a task: paths and links split into their parts, a plural folded into its singular. */
+const jobWords = (text: string) => new Set((text.toLowerCase().match(/[a-z0-9][a-z0-9_-]{3,}/g) ?? []).map(w => w.length > 4 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w).filter(w => !JOB_FILLER.has(w)));
 /** Whether two worker tasks are about the same job: they share most of their distinctive words (names, paths, tools). */
 export function sameJob(a: string, b: string): boolean {
-  const words = (text: string) => new Set((text.toLowerCase().match(/[a-z0-9][a-z0-9._/~-]{3,}/g) ?? []).filter(w => !JOB_FILLER.has(w)));
-  const x = words(a), y = words(b);
+  const x = jobWords(a), y = jobWords(b);
   if (x.size < 3 || y.size < 3) return false;
   let shared = 0; for (const w of x) if (y.has(w)) shared++;
   return shared >= 4 && shared / Math.min(x.size, y.size) >= 0.4;
 }
-const JOB_FILLER = new Set('owner owners that this with from into then them they their there when what where which while will should would could have been being already still also only just make sure report back tell using used need needs task work worker done doing does each every other another about after before over under'.split(' '));
+// Words every task on the owner's machines shares ("on the owner's Mac, ssh alias mac in /work/.ssh/config") say nothing about the job.
+const JOB_FILLER = new Set('owner owners that this with from into then them they their there when what where which while will should would could have been being already still also only just make sure report back tell using used need needs task work worker done doing does each every other another about after before over under chat send sent file alias aliase config paired local computer device'.split(' '));
 const STATUS_CHECKS_PER_REPLY = 2;
 export function workerTool(incoming: IncomingMessage) {
   if (isDiscordVoiceDM(incoming) || internalVoiceOwner(incoming) || !jobs || !canWork(incoming)) return {} as Record<string, never>;
@@ -538,12 +559,13 @@ export function workerTool(incoming: IncomingMessage) {
     inputSchema: z.object({ task: z.string().trim().min(1).max(8000), reply: z.string().trim().min(1).max(600).optional().describe('Your short note to the owner that the work is underway, texted like a person: a few words, varied ("ok", "on it", "yeah one sec", "lemme check", "bet"), not "checking X now" every time and never the same opener as your last reply. It is sent as soon as the worker starts and ends your turn, so do not also call send_message for it.'), separate: z.boolean().optional().describe('Only when a worker is already running in this chat and this is a genuinely different task from it.'), tier: z.enum(['quick', 'deep']).default('quick').describe('quick: fast and cheap, for well-defined work (convert or send a file, check or install something, a known sequence of commands). deep: slower and stronger, for research, debugging, unfamiliar websites, clicking through apps on a paired computer, multi-stage builds, or anything a quick worker already failed at.') }),
     execute: async ({ task, tier, separate }) => {
       // A second worker for what one is already doing reports twice (two screenshots, two downloads).
-      // "separate" is the model's word for it. An update to the running job ("skip the notarization", "also fix the
-      // sizing") started a second worker on the same task, and the two worked against each other (Nov 12).
-      const twin = separate ? runningWorkers(incoming).find(w => sameJob(w.task, task)) : undefined;
-      if (twin) return { status: 'not started', reason: 'This is the same job a worker here is already doing, not a separate task. Pass the new details to it with message_worker and tell the owner in a few words that you passed them on. Do not start a second worker for it.', running: [{ id: twin.id, task: twin.task, elapsedSeconds: twin.elapsedSeconds }] };
-      const running = separate ? [] : runningWorkers(incoming);
-      if (running.length) return { status: 'not started', reason: 'A worker in this chat is already doing this or something close to it. If this is the same request, do not start another: tell the owner it is still going and end the turn. Only if it is a genuinely different task, call start_worker again with separate true.', running: running.map(w => ({ task: w.task, elapsedSeconds: w.elapsedSeconds })) };
+      // Whether this is the job a worker here is already doing is decided from the two tasks, not left to the model's
+      // "separate" flag. Both ways went wrong: an update to the running job started a second worker on it (Nov 12), and an
+      // unrelated request (CBSE papers) was pushed into the running Gmail job because start_worker refused (Nov 13).
+      const running = runningWorkers(incoming);
+      const twin = running.find(w => jobOverlap(w.task, task) === 'same');
+      if (twin) return { status: 'not started', reason: 'A worker here is already doing this same job. Pass any new details to it with message_worker and tell the owner in a few words that you passed them on. Do not start a second worker for it.', running: [{ id: twin.id, task: twin.task, elapsedSeconds: twin.elapsedSeconds }] };
+      if (running.length && !separate && !running.every(w => jobOverlap(w.task, task) === 'different')) return { status: 'not started', reason: 'A worker in this chat is doing something close to this. If the owner is only asking how it is going, tell them it is still going and end the turn. If this is a different request, call start_worker again with separate true. Never pass a different request to the running worker with message_worker.', running: running.map(w => ({ task: w.task, elapsedSeconds: w.elapsedSeconds })) };
       return jobs!.start(incoming, task, { tier });
     },
   }),
@@ -556,7 +578,7 @@ export function workerTool(incoming: IncomingMessage) {
     },
   }),
   message_worker: tool({
-    description: 'Send this owner\'s follow-up context to their running worker. Delivered between model steps. Cannot grant permission for new risky actions, change owners, or revive a finished job.',
+    description: 'Only for corrections or extra details about that worker\'s own task ("use the dub", "skip the notarization"); never hand a running worker a different request, which is a new start_worker. Send this owner\'s follow-up context to their running worker. Delivered between model steps. Cannot grant permission for new risky actions, change owners, or revive a finished job.',
     inputSchema: z.object({ id: z.string().uuid(), text: z.string().trim().min(1).max(2000) }),
     execute: async ({ id, text }) => jobs!.message(incoming, id, text),
   }),
