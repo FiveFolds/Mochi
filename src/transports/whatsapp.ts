@@ -360,7 +360,16 @@ export class WhatsAppTransport implements Transport {
    * else is a guest who can chat but never use tools. Messages that do not address her (an @mention, a reply to her, or
    * her name) are passed on unaddressed so she can follow the conversation without answering it.
    */
+  /** Group subjects ("the boys"), looked up once per group from WhatsApp itself. */
+  private titles = new Map<string, string>();
+  groupTitle(chat: string) { return this.titles.get(chat); }
+  private noteTitle(jid: string, socket: WASocket) {
+    if (this.titles.has(jid) || this.titles.size > 256) return;
+    this.titles.set(jid, '');
+    void Promise.resolve().then(() => socket.groupMetadata(jid)).then(meta => { const subject = String(meta?.subject ?? '').replace(/[\u0000-\u001f\[\]]/g, '').trim().slice(0, 60); if (subject) this.titles.set(jid, subject); else this.titles.delete(jid); }).catch(() => this.titles.delete(jid));
+  }
   private async receiveGroup(msg: WAMessage, socket: WASocket, current: () => boolean) {
+    if (msg.key.remoteJid && this.groups.has(msg.key.remoteJid)) this.noteTitle(msg.key.remoteJid, socket);
     const remote = msg.key.remoteJid!, id = msg.key.id, participant = msg.key.participant ?? msg.participant ?? undefined;
     if (!id || !msg.message || msg.key.fromMe || !participant) return;
     const pn = await this.phone(participant, socket);

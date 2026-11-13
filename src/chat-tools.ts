@@ -14,7 +14,7 @@ import {redactCredentials} from './credentials.js';
 import type {IncomingMessage} from './types.js';
 import type {HistoryStore, StoredMessage} from './history.js';
 import {chatKey} from './types.js';
-import {DeliveryPreflightError} from './delivery-preflight.js';
+import {DeliveryPreflightError,DeliveryRefusedError} from './delivery-preflight.js';
 import {contextOwner} from './owner-context.js';
 import {cleanHistoryReply} from './history-reply.js';
 export interface ChatDelivery {
@@ -125,7 +125,12 @@ export function chatTools(incoming:IncomingMessage, history:HistoryStore, delive
  const autoQuote=!id&&!voice&&bubbles===0&&purpose!=='progress'&&busyGroup(incoming,recent);
  if(autoQuote)id=incoming.id;
  try{delivery.preflight?.(voice?"voice":"send",id);}catch(error){if(!autoQuote)throw error;id=undefined;delivery.preflight?.("send");}
- bubbles++;deliveredTexts.add(cleaned);const priorBubbleKey=lastBubbleKey;lastBubbleKey=bubbleKey;try{await measureSend(async()=>{if(voice)return delivery.voice!(cleaned,id);const parts=bubbleParts(cleaned);for(const [index,part] of parts.entries())await delivery.send(parts.length>1?textLike(part,purpose==='answer'):part,index?undefined:id);});}catch(error){if(error instanceof DeliveryPreflightError){bubbles--;deliveredTexts.delete(cleaned);lastBubbleKey=priorBubbleKey;}throw error;}didSend(cleaned,purpose,finishTurn);return {sent:true};});
+ bubbles++;deliveredTexts.add(cleaned);const priorBubbleKey=lastBubbleKey;lastBubbleKey=bubbleKey;const deliver=(quote?:string)=>measureSend(async()=>{if(voice)return delivery.voice!(cleaned,quote);const parts=bubbleParts(cleaned);for(const [index,part] of parts.entries())await delivery.send(parts.length>1?textLike(part,purpose==='answer'):part,index?undefined:quote);});
+ try{
+  try{await deliver(id);}
+  // The platform refused the quote itself (a deleted or unreachable message): nothing went out, so send it plain once.
+  catch(error){if(!(autoQuote&&id&&error instanceof DeliveryRefusedError))throw error;await deliver(undefined);}
+ }catch(error){if(error instanceof DeliveryPreflightError||error instanceof DeliveryRefusedError){bubbles--;deliveredTexts.delete(cleaned);lastBubbleKey=priorBubbleKey;}throw error;}didSend(cleaned,purpose,finishTurn);return {sent:true};});
  // The fallback delivers final text that cannot be rewritten: no length bounce there.
  onFallback?.((text,messages,signal)=>send(text,undefined,false,'chat',messages,signal,true,false).then(result=>result.sent));
  const replyTo=(incoming.transport==='discord'?z.string().regex(/^[1-9][0-9]{16,19}$/):incoming.transport==='telegram'?z.string().regex(/^\d+$/):z.string().min(1).max(200).regex(/^[^\x00-\x20\x7f]+$/)).optional().describe('Exact known message ID in this chat. WhatsApp quotes require accepted inbound keys cached for five minutes (256 entries); reactions require the 256-entry accepted cache. History and quoted-body references do not extend those capabilities.');

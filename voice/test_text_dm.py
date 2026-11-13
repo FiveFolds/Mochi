@@ -183,6 +183,18 @@ class GroupTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):await a.command({**m,'request':'c'*32,'count':1,'contains':'nothing like this'})
         with self.assertRaises(ValueError):await a.command({**m,'request':'d'*32,'count':50})
 
+    async def test_results_say_when_nothing_was_sent(self):
+        a=self.make();g=Group();a.groups={'777777777777777777'}
+        await a.message(self.gmsg(99,'nino',g))
+        lines=[{'request':'1'*32,'type':'send','group':True,'channel':'777777777777777777','self':'33','text':'hi','replyTo':'404'},
+               {'request':'2'*32,'type':'send','group':True,'channel':'777777777777777777','self':'33','text':'hi'}]
+        g.send=AsyncMock(side_effect=[asyncio.TimeoutError()])
+        reader=asyncio.StreamReader();[reader.feed_data((__import__('json').dumps(l)+'\n').encode()) for l in lines];reader.feed_eof()
+        a.reader=reader;a.writer=SimpleNamespace(close=lambda:None)
+        await a.commands()
+        results=[c.args[0] for c in a.write.call_args_list if c.args[0].get('type')=='result']
+        self.assertEqual([(r['ok'],r.get('refused',False)) for r in results],[(False,True),(False,False)],'an unknown reply target is refused before sending; a timeout after sending started is unconfirmed')
+
 class EmbedTests(unittest.TestCase):
     def test_gif_picker_embeds_become_preview_images_from_the_discord_proxy_only(self):
         gif=SimpleNamespace(type='gifv',thumbnail=SimpleNamespace(proxy_url='https://media.discordapp.net/external/a/https/media.tenor.com/x.png'),image=None)

@@ -1,6 +1,8 @@
 import {groupControl} from './local-dm-context.js';
 import {ownerAskedFor} from './group-intent.js';
 import {gifLinks} from './image-search.js';
+import {otherChatTools} from './other-chats.js';
+import {isGroupChat} from './history.js';
 import {imageRequested} from './chat-tools.js';
 import {ownedGroup} from './whatsapp-groups.js';
 import {muteTools} from './group-mutes.js';
@@ -9,6 +11,7 @@ import { logger, errorType } from './logger.js';
 import { workerNewsNote } from './worker-news.js';
 import { TURN_CONTEXT_MARKER } from './anthropic-model.js';
 import { stripHistoryLabels } from './outgoing-text.js';
+import { DeliveryRefusedError } from './delivery-preflight.js';
 import {sandboxes} from './sandbox.js';
 import {cacheIncoming} from './cost-cache.js';
 import {habitLocalTools} from './habit-runtime.js';
@@ -368,6 +371,8 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
       ...pluginTools(incoming),
       ...messaging,
       ...(conversation&&ownedGroup(incoming)?muteTools(incoming):{}),
+      // Posting into another of her chats with the owner: his own turns only, never a guest's.
+      ...(conversation&&canWork(incoming)&&(Boolean(contextOwner(incoming))||incoming.isGroup&&incoming.authenticatedOwner===true)&&typeof conversation.history.ownerChats==='function'?otherChatTools(incoming,conversation.history,owner,async(key,text)=>{const channel=key.slice(0,key.indexOf(':')) as IncomingMessage['transport'];await conversation.history.add(key,{role:'assistant',senderId:owner,text,at:Date.now()},undefined,isGroupChat(key)?undefined:{version:1,owner,channel,chat:key,author:owner});}):{}),
       ...(conversation ? {} : progress.tools),
       ...work.guard(progress.guard({
       ...generationWork,
@@ -462,6 +467,9 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
     const said=result.steps.some(step=>step.toolCalls.some(call=>deliveryTools.includes(call.toolName)))||Boolean(result.steps.at(-1)?.text.trim());
     if(!said)throw new Error('Reply ran out of output before saying anything');
   }
+  // Every send the platform refused and nothing got through: fail the turn so the owner hears "something broke" instead of
+  // silence (Nov 13: a refused quote left a group without any answer and no notice).
+  if(conversation&&!sentIntent&&result.steps.some(step=>step.content.some(part=>part.type==='tool-error'&&deliveryTools.includes(part.toolName)&&(part.error as Error)?.name==='DeliveryRefusedError')))throw new DeliveryRefusedError('Reply could not be delivered');
   const finalStepText=result.steps.at(-1)?.text.trim()??'';
   if(ignoresForcedToolChoice&&conversation&&!deliveredAnswer&&finalStepText&&unsentFinalText(result.steps)){
     // After an earlier note the bubble budget may be spent; that must not turn a delivered turn into a failure.

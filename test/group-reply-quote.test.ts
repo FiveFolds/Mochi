@@ -34,3 +34,23 @@ test('her first bubble quotes the message; her own reply_to wins; an expired quo
   await quiet.send_message!.execute({ text: 'nah', purpose: 'chat' }, call);
   assert.deepEqual(sent, [['nah', undefined]]);
 });
+
+test('a quote the platform refuses is sent again plain; a turn where every send was refused gets the failure notice', async () => {
+  const { DeliveryRefusedError } = await import('../src/delivery-preflight.js');
+  const { replyFailureGate } = await import('../src/reply-failure.js');
+  const sent: [string, string | undefined][] = [];
+  const delivery = { current: () => true, react: async () => {}, send: async (t: string, id?: string) => { if (id) throw new DeliveryRefusedError(); sent.push([t, id]); } };
+  const tools = chatTools(msg(), {} as never, delivery, [row('discord-guest:7'), row('discord-guest:9')], () => {}) as Record<string, { execute: (i: object, o: object) => Promise<unknown> }>;
+  await tools.send_message!.execute({ text: 'here', purpose: 'chat' }, call);
+  assert.deepEqual(sent, [['here', undefined]]);
+
+  const gate = replyFailureGate(() => true);
+  gate.deliveryStarted(); gate.deliveryRefused();
+  assert.equal(gate.noticeKind(new Error('Reply could not be delivered')), 'failure', 'nothing went out: say something broke');
+  const partly = replyFailureGate(() => true);
+  partly.deliveryStarted(); partly.deliveryRefused(); partly.deliveryStarted(); partly.deliveryConfirmed();
+  assert.equal(partly.noticeKind(new Error('x')), undefined, 'something went out: no notice');
+  const unsure = replyFailureGate(() => true);
+  unsure.deliveryStarted();
+  assert.equal(unsure.noticeKind(new Error('Discord delivery unconfirmed, do not retry')), undefined, 'unconfirmed delivery is never followed by a notice');
+});

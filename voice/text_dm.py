@@ -118,7 +118,8 @@ class TextDM:
         attachments = [{"url": a.url, "mime": a.content_type or "", "size": a.size,
                         "filename": str(getattr(a, "filename", "") or "attachment")[:255]}
                        for a in m.attachments[:4]] + self.embed_media(m) if joined else []
-        await self.write({"type": "group_message", "self": self.self_id, "channel": cid, "id": mid,
+        title = re.sub(r"[\x00-\x1f\[\]]", "", str(getattr(m.channel, "name", None) or "")).strip()[:60]
+        await self.write({"type": "group_message", "self": self.self_id, "channel": cid, "id": mid, "title": title,
                           "author": account, "owner": self.owners.get(account), "name": name or "someone",
                           "text": text, "at": at,
                           "mentioned": self.self_id in mentions,
@@ -198,6 +199,7 @@ class TextDM:
                 raise ValueError("Reply denied")
             # A MessageReference works in every channel kind; GroupChannel has no get_partial_message in this library, so
             # every reply in a group DM failed before it was sent (Nov 13). A deleted target sends as a plain message.
+            m["_sent"] = True
             reference = self.discord.MessageReference(message_id=int(reply), channel_id=int(cid), fail_if_not_exists=False) if reply else None
             await channel.send(text, allowed_mentions=self.discord.AllowedMentions.none(),
                                **({"reference": reference, "mention_author": False} if reference else {}))
@@ -229,6 +231,7 @@ class TextDM:
                     if len(entry["data"])!=entry["size"]:
                         raise ValueError("Incomplete upload")
                     f = self.discord.File(io.BytesIO(entry["data"]),filename=entry["filename"])
+                    m["_sent"] = True
                     try:
                         sent = await channel.send(file=f,allowed_mentions=self.discord.AllowedMentions.none())
                         if not sent or not getattr(sent,"id",None) or len(getattr(sent,"attachments",[]))!=1 or str(sent.channel.id)!=cid:
@@ -242,6 +245,7 @@ class TextDM:
             get = getattr(channel, "get_partial_message", None)
             # Group DMs cannot build a partial message here: fetch the real one (it is a recent, accepted message).
             target = get(int(mid)) if get else await channel.fetch_message(int(mid))
+            m["_sent"] = True
             await target.add_reaction(emoji)
         elif m.get("type") == "unsend":
             # Her own recent messages in this chat only: found by author in the channel itself, so it survives a restart.
@@ -257,6 +261,7 @@ class TextDM:
                     continue
                 if needle and needle not in (message.content or "").lower():
                     continue
+                m["_sent"] = True
                 await message.delete()
                 removed += 1
             if not removed:
@@ -279,10 +284,14 @@ class TextDM:
                     continue
                 try:
                     await asyncio.wait_for(self.command(m), 12)
-                    ok = True
-                except Exception:
+                    ok, refused = True, False
+                except Exception as error:
+                    # Certain that nothing was posted: it failed before any network call, or Discord answered with a
+                    # client error. A timeout or connection error after sending started stays unconfirmed.
+                    http = getattr(self.discord, "HTTPException", None)
                     ok = False
-                await self.write({"type": "result", "request": m.get("request"), "ok": ok})
+                    refused = not m.get("_sent") or bool(http and isinstance(error, http) and getattr(error, "status", 500) < 500)
+                await self.write({"type": "result", "request": m.get("request"), "ok": ok, **({"refused": True} if refused else {})})
         except Exception:
             pass  # Do not log text, tokens, signed URLs or raw HTTP errors.
         finally:

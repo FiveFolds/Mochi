@@ -22,13 +22,18 @@ export function failureNotice(kind: 'timeout' | 'failure', handedOff: boolean, c
 export function replyFailureGate(current: () => boolean) {
   let attempted = false;
   let open = true;
+  // Deliveries started, refused outright by the platform, and whether any was confirmed. Only when every attempt was
+  // refused and none confirmed is the turn still undelivered for certain, so a notice cannot duplicate anything.
+  let started = 0, refused = 0, confirmed = false;
   return {
     current() { return open && current(); },
     close() { open = false; },
     deliveryStarted() {
       if (!open || !current()) throw new Error('Turn unavailable before delivery');
-      attempted = true;
+      attempted = true; started++;
     },
+    deliveryRefused() { refused++; if (!confirmed && refused >= started) attempted = false; },
+    deliveryConfirmed() { confirmed = true; attempted = true; },
     noticeStarted() {
       if (attempted || !current()) throw new Error('Failure notice unavailable');
       attempted = true;

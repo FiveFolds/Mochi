@@ -1,4 +1,5 @@
 import {validateUpload} from '../file-upload.js';
+import {DeliveryRefusedError} from '../delivery-preflight.js';
 import {bindGroupControl,bindGroupUpload,bindLocalDM} from '../local-dm-context.js';
 import {DISCORD_GROUP,FOLLOW_UP_MS,discordGroups,namesHer,replyLabel,type GroupStore} from '../whatsapp-groups.js';
 import {redactCredentials} from '../credentials.js';
@@ -21,7 +22,10 @@ export class DiscordSelfTransport implements Transport {
  private token=randomBytes(32).toString('hex');private directory=(process.env.DISCORD_VOICE_IPC_DIR??'/tmp/kamakura-discord-voice')+'-text';
  private self=process.env.DISCORD_VOICE_SELF_ID??'';private callback?:(message:IncomingMessage)=>void;
  private destinations=new Map<string,{account:string;owner:string;channel:string}>();
- private accepted=new Map<string,number>();private pending=new Map<string,{resolve:()=>void;reject:()=>void;timer:ReturnType<typeof setTimeout>}>();private queue=Promise.resolve();private queued=0;private abort=new AbortController();
+ /** Group names as Discord shows them ("CCP"), learned from messages there. */
+ private titles=new Map<string,string>();
+ groupTitle(chat:string){return this.titles.get(chat);}
+ private accepted=new Map<string,number>();private pending=new Map<string,{resolve:()=>void;reject:(refused?:boolean)=>void;timer:ReturnType<typeof setTimeout>}>();private queue=Promise.resolve();private queued=0;private abort=new AbortController();
  private lastSpoke=new Map<string,number>();
  constructor(private cfg:DiscordConfig,private download=downloadAttachment,private claims:DiscordClaims=new StoredDiscordClaims(),private groups:GroupStore=discordGroups()){}
  sidecarEnv():NodeJS.ProcessEnv{return {DISCORD_SELF_DM_ENABLED:'true',DISCORD_TEXT_IPC_PATH:join(this.directory,'text.sock'),DISCORD_TEXT_IPC_TOKEN:this.token};}
@@ -40,7 +44,7 @@ export class DiscordSelfTransport implements Transport {
       const m=JSON.parse(line.toString());
       if(!this.authenticated){if(m.type!=='hello'||m.self!==this.self||typeof m.token!=='string'||m.token.length!==64||!timingSafeEqual(Buffer.from(m.token),Buffer.from(this.token)))throw new Error('IPC auth');this.authenticated=true;clearTimeout(timer);this.write({type:'hello'});this.pushGroups();continue;}
       if(m.type==='ready'){if(m.self!==this.self)throw new Error('Identity');logger.info({event:'discord_text_ready'},'Discord self DM listener ready');continue;}
-      if(m.type==='result'){const p=this.pending.get(m.request);if(p){clearTimeout(p.timer);this.pending.delete(m.request);if(m.ok===true)p.resolve();else p.reject();}continue;}
+      if(m.type==='result'){const p=this.pending.get(m.request);if(p){clearTimeout(p.timer);this.pending.delete(m.request);if(m.ok===true)p.resolve();else p.reject(m.refused===true);}continue;}
       if(m.type==='destination'){this.restore(m);continue;}
       if((m.type!=='message'&&m.type!=='group_message')||this.queued>=32)throw new Error('IPC type/budget');
       const generation=this.generation;this.queued++;this.queue=this.queue.then(()=>m.type==='group_message'?this.receiveGroup(m,generation):this.receive(m,generation)).catch(()=>logger.warn('Discord DM unavailable')).finally(()=>this.queued--);
@@ -92,6 +96,7 @@ export class DiscordSelfTransport implements Transport {
   const current=()=>!this.stopped&&this.authenticated&&this.generation===generation;
   if(!current()||m.self!==this.self||!snowflake(m.channel)||!snowflake(m.id)||!snowflake(m.author)||m.author===this.self||typeof m.text!=='string'||m.text.length>8000||typeof m.at!=='number'||!Number.isFinite(m.at)||Date.now()-m.at>this.cfg.maxAgeMs||m.at>Date.now()+30000)return;
   const author=m.author,channel=m.channel,id=m.id,text=m.text,chat='channel:'+channel;
+  if(typeof m.title==='string'&&m.title.trim()){this.titles.delete(chat);this.titles.set(chat,m.title.replace(/[\u0000-\u001f\[\]]/g,'').trim().slice(0,60));while(this.titles.size>256)this.titles.delete(this.titles.keys().next().value!);}
   const ownerId=this.cfg.owners.get(author),owner=ownerId&&m.owner===ownerId&&config.sandbox.allowed.has(ownerId)?ownerId:undefined;
   const command=text.trim().toLowerCase();
   if(owner&&(command==='/join'||command==='/leave')){
@@ -182,7 +187,7 @@ export class DiscordSelfTransport implements Transport {
  private async command(chat:string,type:string,data:Record<string,unknown>){
   const d=DISCORD_GROUP.test(chat)?{group:true,channel:chat.slice(8)}:this.destinations.get(chat)!;const request=randomBytes(16).toString('hex');
   await new Promise<void>((resolve,reject)=>{
-   const fail=()=>reject(new Error('Discord delivery unconfirmed, do not retry'));
+   const fail=(refused?:boolean)=>reject(refused===true?new DeliveryRefusedError('Discord refused the message; nothing was sent'):new Error('Discord delivery unconfirmed, do not retry'));
    const timer=setTimeout(()=>{this.pending.delete(request);fail();},15000);this.pending.set(request,{resolve,reject:fail,timer});
    try{this.write({type,request,self:this.self,...d,...data});}catch{clearTimeout(timer);this.pending.delete(request);fail();}
   });

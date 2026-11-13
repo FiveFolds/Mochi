@@ -125,6 +125,22 @@ export class HistoryStore {
   this.elsewhere.set(key,{at:Date.now(),rows});while(this.elsewhere.size>32)this.elsewhere.delete(this.elsewhere.keys().next().value!);
   return rows;
  }
+ /** The chats the owner and she have talked in lately, newest first, each with who else spoke there and its last line. */
+ async ownerChats(owner:string,from:number,limit=16):Promise<{chat:string;lastAt:number;people:string[];last:string}[]>{
+  try{
+   await this.ready();
+   const mine=await this.repository.select({ns:this.ns,owner,from},'newest',800);
+   const seen=new Map<string,number>();for(const r of mine)if(!seen.has(r.chat))seen.set(r.chat,r.at);
+   const out:{chat:string;lastAt:number;people:string[];last:string}[]=[];
+   for(const [chat,lastAt] of [...seen].slice(0,limit)){
+    const rows=await this.repository.select({ns:this.ns,chat,from},'newest',30);
+    const people=[...new Set(rows.filter(r=>r.role==='user'&&r.senderId!==owner&&r.sender).map(r=>String(r.sender).replace(/\s*\(guest\)$/,'')))].slice(0,6);
+    const lastRow=rows.find(r=>!r.text.startsWith('['));
+    out.push({chat,lastAt,people,last:lastRow?`${lastRow.role==='assistant'?'you':lastRow.senderId===owner?'the owner':String(lastRow.sender??'someone').replace(/\s*\(guest\)$/,'')}: ${redactCredentials(lastRow.text).replace(/\s+/g,' ').slice(0,90)}`:''});
+   }
+   return out;
+  }catch(error){if(!isStorageUnavailable(error))throw error;return [];}
+ }
  /** GIF and picture links the owner posted in any of their chats lately, newest last: "send the one i sent in the other chat". */
  async ownerPostedLinks(owner:string,from:number,pick:(text:string)=>string[],groupsOnly:boolean,limit=8):Promise<{link:string;at:number;said:string}[]>{
   try{await this.ready();const rows=await this.repository.select({ns:this.ns,owner,role:'user',from},'newest',600);

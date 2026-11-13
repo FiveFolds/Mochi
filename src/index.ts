@@ -1,3 +1,4 @@
+import {registerChatTransports} from './other-chats.js';
 import {linkedMedia} from './image-search.js';
 import {ownerId} from './owner-id.js';
 import {redactCredentials} from './credentials.js';
@@ -81,7 +82,8 @@ const batches=new ReplyBatches(config.debounceMs,config.maxInputChars,async(mess
   const recent=contextOwner(message)?await history.ownerRecent(message):await history.get(key);
   await think(recent,message,media,undefined,{history,onHandoff:()=>{handedOff=true;},...(hold?{hold}:{}),delivery:chatDelivery(transport,message,{
    current:()=>failure.current(),deliveryStarted:()=>failure.deliveryStarted(),pace,
-   delivered:async(text)=>{markDelivered?.();if(text){await history.add(key,{role:'assistant',senderId:message.senderId,text,at:Date.now()},message);selfCheck(contextOwner(message),text);}},
+   deliveryRefused:()=>failure.deliveryRefused(),
+   delivered:async(text)=>{failure.deliveryConfirmed();markDelivered?.();if(text){await history.add(key,{role:'assistant',senderId:message.senderId,text,at:Date.now()},message);selfCheck(contextOwner(message),text);}},
    ...(voiceEnabled?{voice:{synthesize:synthesizeVoice}}:{}),
   })});
  });failureNoticeCleared(key);}catch(error){
@@ -95,6 +97,7 @@ const batches=new ReplyBatches(config.debounceMs,config.maxInputChars,async(mess
  }finally{failure.close();stopTyping?.();}
 },message=>recordIncoming(message),error=>logger.error({err:errorType(error)},'reply failed'));
 registerTelegram(transports);
+registerChatTransports(transports);
 registerWhatsApp(transports,process.env,event=>logger.error({event},'WhatsApp operator intervention event'));
 registerDiscord(transports);
 const interrupted=takeInterruptedJobs();
