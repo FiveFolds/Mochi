@@ -27,7 +27,9 @@ export function assertPortableNetwork(info: Docker.NetworkInspectInfo, instance:
     throw new Error('Portable sandbox network missing or invalid; old host-firewall networks are not reused');
   }
 }
-export async function guardCommand(docker: Docker, container: Docker.Container, mode: 'install' | 'check'): Promise<string> {
+/** The guard gave no answer in time (a busy host): nothing was verified and nothing was changed. */
+export class GuardBusy extends Error { constructor() { super('The sandbox is busy and did not answer in time; nothing was run. Wait a few seconds and try the same step again.'); } }
+export async function guardCommand(docker: Docker, container: Docker.Container, mode: 'install' | 'check', timeoutMs = 10000): Promise<string> {
   const exec = await container.exec({ Cmd: ['python3', '/opt/kamakura/egress-guard.py', mode],
     User: '0', AttachStdout: true, AttachStderr: true, Tty: false });
   const stream = await exec.start({ hijack: true, stdin: false });
@@ -42,7 +44,7 @@ export async function guardCommand(docker: Docker, container: Docker.Container, 
   let timer: NodeJS.Timeout | undefined;
   try {
     await new Promise<void>((resolve, reject) => {
-      timer = setTimeout(() => { stream.destroy(); reject(new Error('Egress guard check timed out')); }, 10000);
+      timer = setTimeout(() => { stream.destroy(); reject(new Error('Egress guard check timed out')); }, timeoutMs);
       stream.once('end', resolve); stream.once('error', reject);
     });
   } finally { clearTimeout(timer); }
@@ -138,18 +140,25 @@ export class EgressGuards {
           stage = 'install';
           if (!wasRunning) await guardCommand(this.docker, guard, 'install');
           stage = 'check';
-          // A loaded host can push the check past its 10 s limit; that is no answer, so ask once more
-          // before locking the box. Any real failure (bad policy, wrong namespace) still locks at once.
-          const raw = await guardCommand(this.docker, guard, 'check').catch(error => {
-            if (!/timed out/i.test(String((error as Error)?.message))) throw error;
-            logger.warn({ event: 'egress_guard_check_retry', user: user.slice(0, 24) }, 'Egress guard check timed out; retrying once');
-            return guardCommand(this.docker, guard, 'check');
-          });
+          // A loaded host can push the check past its limit; that is no answer, not a failed check. Ask twice more with
+          // longer limits. Still no answer: this call fails, but the box is left as it was. Stopping it for a slow host
+          // killed everything running in it (Nov 12, nine times in an hour while the machine was busy). A real failure
+          // (bad policy, wrong namespace) still locks the box at once.
+          let raw: string | undefined;
+          for (const limit of [10000, 30000, 30000]) {
+            try { raw = await guardCommand(this.docker, guard, 'check', limit); break; }
+            catch (error) {
+              if (!/timed out/i.test(String((error as Error)?.message))) throw error;
+              logger.warn({ event: 'egress_guard_check_retry', user: user.slice(0, 24), limit }, 'Egress guard check timed out; retrying');
+            }
+          }
+          if (raw === undefined) throw new GuardBusy();
           const proof = policyProof(raw);
           const started = (await guard.inspect()).State.StartedAt;
           return { container: guard, identity: `${info.Id}:${proof.identity}`, namespace: proof.namespace, legacyIdentity: info.Id + ':' + started + ':' + raw };
         } catch (error) {
           // Diagnosis only: the lockout that follows needs to say which step failed.
+          if (error instanceof GuardBusy) { logger.warn({ event: 'egress_guard_busy', user: user.slice(0, 24) }, 'Egress guard did not answer in time; box left as it was'); throw error; }
           logger.warn({ event: 'egress_guard_check_failed', user: user.slice(0, 24), stage, wasRunning: info.State.Running, error: String((error as Error)?.message ?? error).slice(0, 300) }, 'Egress guard failed; owner box locked for reconciliation');
           await invalidateOwner(); throw error;
         }
