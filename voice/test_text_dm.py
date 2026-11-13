@@ -7,12 +7,12 @@ from unittest.mock import AsyncMock
 from text_dm import TextDM
 
 class Group:
+    # Like discord.py-self's GroupChannel: no get_partial_message, only fetch_message.
     def __init__(self, cid=777777777777777777):
         self.id=cid
         self.send=AsyncMock()
         self.partial=SimpleNamespace(add_reaction=AsyncMock())
-    def get_partial_message(self, mid):
-        return self.partial
+        self.fetch_message=AsyncMock(return_value=self.partial)
 
 class DM:
     def __init__(self, account=11, cid=44):
@@ -25,7 +25,7 @@ class DM:
 
 class TextTests(unittest.IsolatedAsyncioTestCase):
     def make(self):
-        d=SimpleNamespace(DMChannel=DM,GroupChannel=Group,AllowedMentions=SimpleNamespace(none=lambda:'none'))
+        d=SimpleNamespace(DMChannel=DM,GroupChannel=Group,AllowedMentions=SimpleNamespace(none=lambda:'none'),MessageReference=lambda **kw:('ref',kw['message_id'],kw['channel_id'],kw['fail_if_not_exists']))
         adapter=TextDM(SimpleNamespace(user=SimpleNamespace(id=33)),d,{'11':'91','22':'92'},'33')
         adapter.enabled=True;adapter.writer=object();adapter.write=AsyncMock()
         return adapter
@@ -160,6 +160,9 @@ class GroupTests(unittest.IsolatedAsyncioTestCase):
         m={'request':'f'*32,'type':'send','group':True,'channel':'777777777777777777','self':'33','text':'hey','replyTo':'55'}
         await a.command(m)
         g.send.assert_awaited_once();self.assertEqual(g.send.call_args.kwargs['allowed_mentions'],'none')
+        self.assertEqual(g.send.call_args.kwargs['reference'],('ref',55,777777777777777777,False),'a reply in a group DM is a MessageReference')
+        await a.command({'request':'e'*32,'type':'react','group':True,'channel':'777777777777777777','self':'33','id':'55','emoji':'😭'})
+        g.fetch_message.assert_awaited_once_with(55);g.partial.add_reaction.assert_awaited_once_with('😭')
         a.groups=set()
         with self.assertRaises(ValueError):await a.command({**m,'request':'1'*32})
         with self.assertRaises(ValueError):await a.command({**m,'request':'2'*32,'group':False})

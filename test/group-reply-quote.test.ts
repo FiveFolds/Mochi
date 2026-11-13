@@ -1,0 +1,36 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { busyGroup, chatTools } from '../src/chat-tools.js';
+import type { IncomingMessage } from '../src/types.js';
+import type { StoredMessage } from '../src/history.js';
+
+const call = { toolCallId: 't', messages: [] };
+const msg = (over: Partial<IncomingMessage> = {}): IncomingMessage => ({ transport: 'discord', chatId: 'channel:1', id: '900000000000000016', senderId: 'discord-guest:9', sender: 'marcel (guest)', text: 'nino do you like rust', isGroup: true, timestamp: 0, ...over });
+const row = (senderId: string | undefined, role: 'user' | 'assistant' = 'user'): StoredMessage => ({ role, senderId, text: 'x', at: 0, id: String(Math.random()) });
+
+test('a busy group gets a quoted reply; a one-to-one exchange or a DM does not', () => {
+  assert.equal(busyGroup(msg(), [row('discord-guest:7'), row('discord-guest:9')]), true, 'someone else spoke just before');
+  assert.equal(busyGroup(msg(), [row('discord-guest:9'), row(undefined, 'assistant'), row('discord-guest:9')]), false, 'only the sender and her');
+  assert.equal(busyGroup(msg({ replyContext: { id: 'q', text: 'hi', toHer: true } }), []), true, 'a reply is answered as a reply');
+  assert.equal(busyGroup(msg({ isGroup: false }), [row('discord-guest:7')]), false);
+  assert.equal(busyGroup(msg(), [row('discord-guest:7'), row('a'), row('b'), row('c'), row('discord-guest:9'), row(undefined, 'assistant'), row('discord-guest:9'), row(undefined, 'assistant')]), false, 'only the last four messages count');
+});
+
+test('her first bubble quotes the message; her own reply_to wins; an expired quote falls back to a plain message', async () => {
+  const sent: [string, string | undefined][] = [];
+  let expired = false;
+  const delivery = { current: () => true, send: async (t: string, id?: string) => { sent.push([t, id]); }, react: async () => {}, preflight: (_k: string, id?: string) => { if (id && expired) throw new Error('Group target unavailable'); } };
+  const busy = [row('discord-guest:7'), row('discord-guest:9')];
+  const tools = chatTools(msg(), {} as never, delivery, busy, () => {}) as Record<string, { execute: (i: object, o: object) => Promise<unknown> }>;
+  await tools.send_message!.execute({ text: 'no and youre done talking to me', purpose: 'chat', finish_turn: false }, call);
+  await tools.send_message!.execute({ text: 'rust is fine i guess', purpose: 'chat', finish_turn: true }, call);
+  assert.deepEqual(sent, [['no and youre done talking to me', '900000000000000016'], ['rust is fine i guess', undefined]], 'only the first bubble quotes');
+  sent.length = 0; expired = true;
+  const late = chatTools(msg(), {} as never, delivery, busy, () => {}) as typeof tools;
+  await late.send_message!.execute({ text: 'took me a minute', purpose: 'chat' }, call);
+  assert.deepEqual(sent, [['took me a minute', undefined]]);
+  sent.length = 0; expired = false;
+  const quiet = chatTools(msg(), {} as never, delivery, [row('discord-guest:9')], () => {}) as typeof tools;
+  await quiet.send_message!.execute({ text: 'nah', purpose: 'chat' }, call);
+  assert.deepEqual(sent, [['nah', undefined]]);
+});

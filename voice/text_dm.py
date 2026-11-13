@@ -196,9 +196,11 @@ class TextDM:
             reply = m.get("replyTo")
             if reply and self.accepted.get((cid, reply), 0) <= time.monotonic():
                 raise ValueError("Reply denied")
+            # A MessageReference works in every channel kind; GroupChannel has no get_partial_message in this library, so
+            # every reply in a group DM failed before it was sent (Nov 13). A deleted target sends as a plain message.
+            reference = self.discord.MessageReference(message_id=int(reply), channel_id=int(cid), fail_if_not_exists=False) if reply else None
             await channel.send(text, allowed_mentions=self.discord.AllowedMentions.none(),
-                               **({"reference": channel.get_partial_message(int(reply)),
-                                   "mention_author": False} if reply else {}))
+                               **({"reference": reference, "mention_author": False} if reference else {}))
         elif m.get("type") in ("file_begin", "file_chunk", "file_finish"):
             now = time.monotonic()
             self.uploads = {k:v for k,v in self.uploads.items() if v["expires"] > now}
@@ -237,7 +239,10 @@ class TextDM:
             mid, emoji = m.get("id"), m.get("emoji")
             if self.accepted.get((cid, mid), 0) <= time.monotonic() or not isinstance(emoji, str) or not emoji or len(emoji) > 16:
                 raise ValueError("Reaction denied")
-            await channel.get_partial_message(int(mid)).add_reaction(emoji)
+            get = getattr(channel, "get_partial_message", None)
+            # Group DMs cannot build a partial message here: fetch the real one (it is a recent, accepted message).
+            target = get(int(mid)) if get else await channel.fetch_message(int(mid))
+            await target.add_reaction(emoji)
         elif m.get("type") == "unsend":
             # Her own recent messages in this chat only: found by author in the channel itself, so it survives a restart.
             count, contains = m.get("count"), m.get("contains")
