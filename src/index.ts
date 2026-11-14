@@ -1,3 +1,4 @@
+import {startClockSkewWatch} from './clock-skew.js';
 import {registerChatTransports} from './other-chats.js';
 import {linkedMedia} from './image-search.js';
 import {ownerId} from './owner-id.js';
@@ -98,6 +99,7 @@ const batches=new ReplyBatches(config.debounceMs,config.maxInputChars,async(mess
 },message=>recordIncoming(message),error=>logger.error({err:errorType(error)},'reply failed'));
 registerTelegram(transports);
 registerChatTransports(transports);
+startClockSkewWatch(config.provider.baseUrl);
 registerWhatsApp(transports,process.env,event=>logger.error({event},'WhatsApp operator intervention event'));
 registerDiscord(transports);
 const interrupted=takeInterruptedJobs();

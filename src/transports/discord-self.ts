@@ -1,3 +1,4 @@
+import {FUTURE_SKEW_MS} from '../clock-skew.js';
 import {validateUpload} from '../file-upload.js';
 import {DeliveryRefusedError} from '../delivery-preflight.js';
 import {bindGroupControl,bindGroupUpload,bindLocalDM} from '../local-dm-context.js';
@@ -57,7 +58,7 @@ export class DiscordSelfTransport implements Transport {
  private write(m:unknown){if(!this.authenticated||!this.peer||this.peer.destroyed||this.peer.writableLength>65536)throw new Error('Text IPC unavailable');this.peer.write(JSON.stringify(m)+'\n');}
  async receive(m:Record<string,unknown>,generation=this.generation){
   const current=()=>!this.stopped&&this.authenticated&&this.generation===generation;
-  if(!current()||!snowflake(m.account)||m.account===this.self||!snowflake(m.channel)||!snowflake(m.id)||m.self!==this.self||typeof m.text!=='string'||m.text.length>8000||typeof m.at!=='number'||!Number.isFinite(m.at)||Date.now()-m.at>this.cfg.maxAgeMs||m.at>Date.now()+30000||m.dm!==true||m.recipient!==m.account||m.guild!==false||m.group!==false||m.bot!==false||m.webhook!==false||m.system!==false)return;
+  if(!current()||!snowflake(m.account)||m.account===this.self||!snowflake(m.channel)||!snowflake(m.id)||m.self!==this.self||typeof m.text!=='string'||m.text.length>8000||typeof m.at!=='number'||!Number.isFinite(m.at)||Date.now()-m.at>this.cfg.maxAgeMs||m.at>Date.now()+FUTURE_SKEW_MS||m.dm!==true||m.recipient!==m.account||m.guild!==false||m.group!==false||m.bot!==false||m.webhook!==false||m.system!==false)return;
   const owner=this.cfg.owners.get(m.account);if(!owner||m.owner!==owner||!config.sandbox.allowed.has(owner))return;
   const account=m.account,channel=m.channel,id=m.id;const active=()=>current()&&this.cfg.owners.get(account)===owner&&config.sandbox.allowed.has(owner);
   if(!await this.claims.claim(channel,id)||!active())return;
@@ -94,7 +95,7 @@ export class DiscordSelfTransport implements Transport {
   */
  async receiveGroup(m:Record<string,unknown>,generation=this.generation){
   const current=()=>!this.stopped&&this.authenticated&&this.generation===generation;
-  if(!current()||m.self!==this.self||!snowflake(m.channel)||!snowflake(m.id)||!snowflake(m.author)||m.author===this.self||typeof m.text!=='string'||m.text.length>8000||typeof m.at!=='number'||!Number.isFinite(m.at)||Date.now()-m.at>this.cfg.maxAgeMs||m.at>Date.now()+30000)return;
+  if(!current()||m.self!==this.self||!snowflake(m.channel)||!snowflake(m.id)||!snowflake(m.author)||m.author===this.self||typeof m.text!=='string'||m.text.length>8000||typeof m.at!=='number'||!Number.isFinite(m.at)||Date.now()-m.at>this.cfg.maxAgeMs||m.at>Date.now()+FUTURE_SKEW_MS)return;
   const author=m.author,channel=m.channel,id=m.id,text=m.text,chat='channel:'+channel;
   if(typeof m.title==='string'&&m.title.trim()){this.titles.delete(chat);this.titles.set(chat,m.title.replace(/[\u0000-\u001f\[\]]/g,'').trim().slice(0,60));while(this.titles.size>256)this.titles.delete(this.titles.keys().next().value!);}
   const ownerId=this.cfg.owners.get(author),owner=ownerId&&m.owner===ownerId&&config.sandbox.allowed.has(ownerId)?ownerId:undefined;

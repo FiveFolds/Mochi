@@ -101,7 +101,8 @@ class TextDM:
                 or len(text) > 8000 or not (joined or (command and account in self.owners))):
             return
         at = int(m.created_at.timestamp() * 1000)
-        if abs(time.time() * 1000 - at) > 120000:
+        # Too old is a replay; "from the future" only means this machine's clock is behind (the VM after the Mac slept).
+        if time.time() * 1000 - at > 120000 or at - time.time() * 1000 > 6 * 3600 * 1000:
             return
         mid = str(m.id)
         now = time.monotonic()
@@ -143,7 +144,8 @@ class TextDM:
             or len(m.content) > 8000):
             return
         at = int(m.created_at.timestamp() * 1000)
-        if abs(time.time() * 1000 - at) > 120000:
+        # Too old is a replay; "from the future" only means this machine's clock is behind (the VM after the Mac slept).
+        if time.time() * 1000 - at > 120000 or at - time.time() * 1000 > 6 * 3600 * 1000:
             return
         cid = str(channel.id)
         previous = self.channels.get(account)

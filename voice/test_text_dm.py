@@ -195,6 +195,14 @@ class GroupTests(unittest.IsolatedAsyncioTestCase):
         results=[c.args[0] for c in a.write.call_args_list if c.args[0].get('type')=='result']
         self.assertEqual([(r['ok'],r.get('refused',False)) for r in results],[(False,True),(False,False)],'an unknown reply target is refused before sending; a timeout after sending started is unconfirmed')
 
+    async def test_a_clock_running_behind_does_not_drop_live_messages(self):
+        from datetime import timedelta
+        a=self.make();a.groups={'777777777777777777'}
+        await a.message(self.gmsg(99,'nino',Group(),created_at=datetime.now(timezone.utc)+timedelta(minutes=16),id=901))
+        self.assertEqual(a.write.await_count,1,'16 minutes "in the future" is this clock being behind, not a replay')
+        await a.message(self.gmsg(99,'nino',Group(),created_at=datetime.now(timezone.utc)-timedelta(minutes=5),id=902))
+        self.assertEqual(a.write.await_count,1,'an old message is still a replay')
+
 class EmbedTests(unittest.TestCase):
     def test_gif_picker_embeds_become_preview_images_from_the_discord_proxy_only(self):
         gif=SimpleNamespace(type='gifv',thumbnail=SimpleNamespace(proxy_url='https://media.discordapp.net/external/a/https/media.tenor.com/x.png'),image=None)

@@ -1,3 +1,4 @@
+import {FUTURE_SKEW_MS} from '../clock-skew.js';
 import {validateUpload} from '../file-upload.js';
 import {bindLocalDM} from '../local-dm-context.js';
 import {sttConfig} from '../voice-note.js';
@@ -44,7 +45,7 @@ export class DiscordTransport implements Transport {
   if(!current()||message.partial||message.guildId||message.channel.type!==ChannelType.DM||message.author.bot||message.webhookId||message.system||!snowflake(message.author.id)||!snowflake(message.id)||!snowflake(message.channelId))return;
   const owner=this.cfg.owners.get(message.author.id);
   if(!owner||!config.sandbox.allowed.has(owner)||message.channel.recipientId!==message.author.id)return;
-  if(!Number.isFinite(message.createdTimestamp)||Date.now()-message.createdTimestamp>this.cfg.maxAgeMs||message.createdTimestamp>Date.now()+30000||message.content.length>8000)return;
+  if(!Number.isFinite(message.createdTimestamp)||Date.now()-message.createdTimestamp>this.cfg.maxAgeMs||message.createdTimestamp>Date.now()+FUTURE_SKEW_MS||message.content.length>8000)return;
   for(const [id,expires]of this.seen)if(expires<=Date.now())this.seen.delete(id);
   if(this.seen.has(message.id))return;
   // Fail closed rather than evicting dedup claims inside the accepted age window.

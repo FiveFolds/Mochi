@@ -1,3 +1,4 @@
+import {FUTURE_SKEW_MS} from '../clock-skew.js';
 import {validateUpload} from '../file-upload.js';
 import {bindGroupControl,bindGroupUpload,bindLocalDM} from '../local-dm-context.js';
 import {sttConfig} from '../voice-note.js';
@@ -250,7 +251,7 @@ export class WhatsAppTransport implements Transport {
     if (
       !Number.isFinite(timestamp) ||
       Date.now() - timestamp > this.cfg.maxAgeMs ||
-      timestamp > Date.now() + 30000
+      timestamp > Date.now() + FUTURE_SKEW_MS
     )
       return;
     const m = withSticker(msg.message); // No wrapper unwrapping: view-once, ephemeral and edits are deferred.
@@ -388,7 +389,7 @@ export class WhatsAppTransport implements Transport {
     }
     if (!this.groups.has(remote)) return;
     const timestamp = Number(msg.messageTimestamp) * 1000;
-    if (!Number.isFinite(timestamp) || Date.now() - timestamp > this.cfg.maxAgeMs || timestamp > Date.now() + 30000) return;
+    if (!Number.isFinite(timestamp) || Date.now() - timestamp > this.cfg.maxAgeMs || timestamp > Date.now() + FUTURE_SKEW_MS) return;
     const attachment = m.imageMessage ?? m.audioMessage ?? m.videoMessage;
     if ((!text && !attachment) || text.length > 8000) return;
     const self = this.selfIds(socket);

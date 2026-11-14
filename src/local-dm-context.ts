@@ -1,3 +1,4 @@
+import {FUTURE_SKEW_MS} from './clock-skew.js';
 import type {IncomingMessage} from './types.js';
 import {config} from './config.js';
 export type FileUpload=(file:{data:Buffer;filename:string})=>Promise<{receipt:string}>;
@@ -68,6 +69,6 @@ export function extendLocalUpload(message:IncomingMessage,until:number){if((scop
 export function localUploadUntil(message:IncomingMessage):number|undefined{return uploadDeadlines.get(message);}
 export function consumeLocalCommand(message:IncomingMessage){
  const s=localDMScope(message);
- if(!s||!s.commandEligible||message.credentialEligible===false||message.replyContext||consumed.has(s)||message.id!==s.id||message.text!==s.original||!Number.isFinite(s.at)||Date.now()-s.at>120000||s.at>Date.now()+30000)return;
+ if(!s||!s.commandEligible||message.credentialEligible===false||message.replyContext||consumed.has(s)||message.id!==s.id||message.text!==s.original||!Number.isFinite(s.at)||Date.now()-s.at>120000||s.at>Date.now()+FUTURE_SKEW_MS)return;
  consumed.add(s);return s;
 }
