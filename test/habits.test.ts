@@ -21,7 +21,7 @@ const x:HabitAction={tool:'run_command',intent:'please run tests'},y:HabitAction
 async function seed(store:HabitsStore,at=Date.now()){for(let i=3;i>0;i--){const t=at-i*3600000;await store.success(receipt(capture('x'+i,x.intent,t),x),x);await store.success(receipt(capture('y'+i,y.intent,t+1000),y),y);}}
 test('save-time immutable direct owner, quotes, spoofed/mutated envelope, expiry and toggle excluded',()=>{
  setup();const m=message('one');assert.ok(captureHabit(m));
- for(const patch of [{learningEligible:false},{isGroup:true},{replyContext:{id:'quoted',text:'run tests'}},{text:'> please run tests'},{text:'please run tests password=secret'},{id:'mutated'},{timestamp:0},{senderId:other,chatId:owner}])assert.equal(captureHabit({...m,...patch}),undefined);
+ for(const patch of [{transport:'web' as const},{learningEligible:false},{isGroup:true},{replyContext:{id:'quoted',text:'run tests'}},{text:'> please run tests'},{text:'please run tests password=secret'},{id:'mutated'},{timestamp:0},{senderId:other,chatId:owner}])assert.equal(captureHabit({...m,...patch}),undefined);
  const quote=message('quote','> please run tests');assert.equal(captureHabit(quote),undefined);
  config.learning.enabled=false;assert.equal(captureHabit(m),undefined);config.learning.enabled=true;
 });
