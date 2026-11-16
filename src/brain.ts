@@ -48,6 +48,7 @@ import { profileContext, profileStore } from './owner-profile.js';
 import { lessonsContext, looksLikeCorrection, queueCorrection } from './self-improve.js';
 import {discordDMOwner} from './discord-dm-context.js';
 import { chatKey, type IncomingMessage } from './types.js';
+import { webEvents } from './transports/web.js';
 
 const persona = personaPrompt();
 const deepseekProvider = (() => {
@@ -269,8 +270,38 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
       }:{}),
       })),
     }),
-    onToolExecutionStart: (event:import('ai').ToolExecutionStartEvent<ToolSet>)=>{pluginHooks.toolStart(event.toolCall.toolName,event.toolCall.toolCallId);traceTurn(incoming,'turn_tool_start',{tool:event.toolCall.toolName,callHash:contentHash(event.toolCall.toolCallId)});conversation?.signal?.throwIfAborted();if(conversation&&!conversation.delivery.current())throw new Error('Turn superseded');toolStarted=true;},
-    onToolExecutionEnd: (event:import('ai').ToolExecutionEndEvent<ToolSet>)=>{pluginHooks.toolEnd(event.toolCall.toolName,event.toolCall.toolCallId,event.toolOutput.type!=='tool-error');toolMeasured(event.toolExecutionMs,event.toolCall.toolName);traceTurn(incoming,'turn_tool_end',{tool:event.toolCall.toolName,callHash:contentHash(event.toolCall.toolCallId),outcome:event.toolOutput.type,elapsedMs:event.toolExecutionMs,...(event.toolOutput.type==='tool-error'?{error:errorCode(event.toolOutput.error)}:{})});},
+    onToolExecutionStart: (event:import('ai').ToolExecutionStartEvent<ToolSet>)=>{
+      pluginHooks.toolStart(event.toolCall.toolName,event.toolCall.toolCallId);
+      traceTurn(incoming,'turn_tool_start',{tool:event.toolCall.toolName,callHash:contentHash(event.toolCall.toolCallId)});
+      conversation?.signal?.throwIfAborted();
+      if(conversation&&!conversation.delivery.current())throw new Error('Turn superseded');
+      toolStarted=true;
+      if(incoming.transport==='web'){
+        webEvents.emit('tool_call',{
+          sessionId:sessionScope,
+          id:event.toolCall.toolCallId,
+          name:event.toolCall.toolName,
+          args:(event.toolCall as unknown as {args?:Record<string,unknown>}).args||{},
+          status:'running',
+        });
+      }
+    },
+    onToolExecutionEnd: (event:import('ai').ToolExecutionEndEvent<ToolSet>)=>{
+      pluginHooks.toolEnd(event.toolCall.toolName,event.toolCall.toolCallId,event.toolOutput.type!=='tool-error');
+      toolMeasured(event.toolExecutionMs,event.toolCall.toolName);
+      traceTurn(incoming,'turn_tool_end',{tool:event.toolCall.toolName,callHash:contentHash(event.toolCall.toolCallId),outcome:event.toolOutput.type,elapsedMs:event.toolExecutionMs,...(event.toolOutput.type==='tool-error'?{error:errorCode(event.toolOutput.error)}:{})});
+      if(incoming.transport==='web'){
+        const isError=event.toolOutput.type==='tool-error';
+        const output=isError?String(event.toolOutput.error):JSON.stringify((event.toolOutput as {result?:unknown}).result??'');
+        webEvents.emit('tool_result',{
+          sessionId:sessionScope,
+          id:event.toolCall.toolCallId,
+          name:event.toolCall.toolName,
+          output,
+          status:isError?'error':'completed',
+        });
+      }
+    },
     onStepFinish: (step: import('ai').StepResult<ToolSet>) => {
       pluginHooks.step({tools:step.toolCalls.map(x=>x.toolName)});
       traceTurn(incoming,'turn_model_step',{finishReason:step.finishReason,outputHash:contentHash(step.text),tools:step.toolCalls.map(x=>x.toolName),sends:step.toolCalls.filter(x=>x.toolName==='send_message').map(x=>{const t=(x.input as {text?:string}).text??'';return {textHash:contentHash(t),matchesPriorAssistant:history.some(h=>h.role==='assistant'&&h.text.trim()===t.trim())};})});

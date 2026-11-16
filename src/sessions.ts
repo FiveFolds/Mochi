@@ -32,8 +32,23 @@ export class SessionsStore {
  /** Empty string when no session has ever been started for this scope. */
  async active(scope:string):Promise<string>{return (await this.read(scope)).active;}
  async list(scope:string):Promise<Session[]>{return structuredClone((await this.read(scope)).sessions);}
- async start(scope:string,at:number):Promise<string>{
-  return this.mutate(scope,s=>{const id=randomUUID().slice(0,12);s.sessions=[{id,title:'',createdAt:at,lastAt:at,count:0},...s.sessions].slice(0,20);s.active=id;return id;});
+ async start(scope:string,at:number,title:string=''):Promise<string>{
+  return this.mutate(scope,s=>{
+   const id=randomUUID().slice(0,12);
+   const cleanTitle=(title||'').replace(/\s+/g,' ').trim().slice(0,80);
+   s.sessions=[{id,title:cleanTitle,createdAt:at,lastAt:at,count:0},...s.sessions].slice(0,20);
+   s.active=id;
+   return id;
+  });
+ }
+ async delete(scope:string,id:string):Promise<boolean>{
+  return this.mutate(scope,s=>{
+   const idx=s.sessions.findIndex(x=>x.id===id);
+   if(idx===-1)return false;
+   s.sessions.splice(idx,1);
+   if(s.active===id){s.active=s.sessions[0]?.id??'';}
+   return true;
+  });
  }
  async switch(scope:string,id:string):Promise<boolean>{
   return this.mutate(scope,s=>{if(id!==''&&!s.sessions.some(x=>x.id===id))return false;s.active=id;return true;});
