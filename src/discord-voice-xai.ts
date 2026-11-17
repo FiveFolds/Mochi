@@ -33,9 +33,9 @@ export class GrokVoiceLive extends EventEmitter {
   });
  }
  private now(){return Math.max(0,Math.round(performance.now()-this.origin));}
- private write(event:Record<string,unknown>){
+ private write(event:Record<string,unknown>,budget=16384){
   if(this.ws.readyState!==WebSocket.OPEN||this.ws.bufferedAmount>16384)throw new Error('XAI_VOICE_UNAVAILABLE');
-  const json=JSON.stringify(event);if(Buffer.byteLength(json)>16384)throw new Error('XAI_VOICE_EVENT_BUDGET');
+  const json=JSON.stringify(event);if(Buffer.byteLength(json)>budget)throw new Error('XAI_VOICE_EVENT_BUDGET');
   this.ws.send(json);
  }
  private fail(){this.failed=true;this.emit('event',{type:'error',error:{code:'invalid_request_error'}});this.close();}
@@ -51,7 +51,7 @@ export class GrokVoiceLive extends EventEmitter {
      turn_detection:{type:'server_vad'},resumption:{enabled:false},
      audio:{input:{format:{type:'audio/pcm',rate:24000},transport:'json',transcription:{model:'grok-transcribe'}},output:{format:{type:'audio/pcm',rate:24000},transport:'json'}},
      tools:[{type:'function',name:'delegate_current_request',description:'Ask the authorized main agent about the current captured user request. No arguments and no action authority. Ask the user to repeat if transcription is missing.',parameters:{type:'object',properties:{},additionalProperties:false}}]
-    }});
+    }},262144);
     break;
    case 'session.input_audio.append':
     if(!this.active)throw new Error('XAI_VOICE_NOT_READY');

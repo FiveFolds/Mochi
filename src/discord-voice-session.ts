@@ -82,7 +82,7 @@ export class VoiceSession {
     if(this.ids.has(event.event_id))break;
     if(this.ids.size>=(this.cfg.bridge?.transcript?16384:256)||event.delta.length>4000)return this.stop('transcript_fragment_budget');
     if(!Number.isFinite(event.start_ms)||!Number.isFinite(event.end_ms)||event.start_ms<0||event.end_ms<event.start_ms)return this.stop('transcript_timeline_invalid');
-    const fragment:VoiceFragment={id:event.event_id,role:event.type==='session.input_transcript.delta'?'user':'assistant',text:event.delta,start:event.start_ms,end:event.end_ms,...(this.cfg.provider==='xai'?{coverage:'xAI completed transcript only; local receipt-time estimates, not provider audio timestamps. Generated assistant speech is not proof of audible playback.'}:{})};
+    const fragment:VoiceFragment={id:event.event_id,role:event.type==='session.input_transcript.delta'?'user':'assistant',text:event.delta,start:event.start_ms,end:event.end_ms,...(this.cfg.provider==='gemini'?{coverage:'Gemini Live transcript, one fragment per turn; local receipt-time estimates, not provider audio timestamps. Generated assistant speech is not proof of audible playback.'}:this.cfg.provider==='xai'?{coverage:'xAI completed transcript only; local receipt-time estimates, not provider audio timestamps. Generated assistant speech is not proof of audible playback.'}:{})};
     try{this.hooks.capture?.(fragment);}catch{return this.stop('transcript_storage_unavailable');}
     this.ids.add(event.event_id);this.transcript.push(fragment);
     if(this.transcript.reduce((n,x)=>n+Buffer.byteLength(x.text),0)>(this.cfg.bridge?.transcript?this.cfg.bridge.transcriptBytes:12000))return this.stop('transcript_total_budget');
@@ -141,7 +141,8 @@ export class VoiceSession {
   if(this.requests>=8){this.replyDelegation(id,'The tool request limit for this call was reached. We can still talk.');return;}
   this.requests++;this.busy=true;const revision=++this.generation;
   const controller=this.controller=new AbortController();let timedOut=false;
-  const timeout=this.backendTimeout=setTimeout(()=>{timedOut=true;controller.abort();},15000);
+  // Her main agent runs a whole turn (search, a worker handoff); the tools-free backend is one short completion.
+  const timeout=this.backendTimeout=setTimeout(()=>{timedOut=true;controller.abort();},this.hooks.delegate?45000:15000);
   let onAbort:()=>void=()=>{};
   try{
    const text=this.transcript.filter(x=>x.start<=event.offset_ms).map(x=>({role:x.role,start_ms:x.start,end_ms:x.end,fragment:x.text}));
