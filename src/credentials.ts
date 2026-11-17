@@ -5,11 +5,15 @@ import { createHash } from 'node:crypto';
 const patterns = [
   /\b(?:tskey-[a-z]+-|sk[-_]|gh[pousr]_|github_pat_|xox[baprs]-|AKIA)[A-Za-z0-9_-]{8,}/g,
   /\b\d{7,}:[A-Za-z0-9_-]{20,}/g,
-  /\bBearer\s+([^\s'"`]+)/gi,
+  // Token-shaped only: "send it as a Bearer token" once made the word "token" a process-wide secret (Nov 17).
+  /\b(?:[Bb]earer|BEARER)\s+((?=[^\s'"`]*\d)[^\s'"`]{12,}|(?=[^\s'"`]*[a-z])(?=[^\s'"`]*[A-Z])[^\s'"`]{20,})/g,
   /\b(?:password|passwd|api[ _-]?key|auth[ _-]?key|access[ _-]?token|secret|credential|token)["'`]?\s*(?:[:=]|\bis\b)\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|`([^`]*)`|([^\s"'`;,}]+))/gi,
   /-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----/g,
 ];
 const captured = new Set<string>();
+// Text that was already redacted is not a new secret: capturing "[credential" from it turned every later redaction
+// into "[credential redacted] redacted] redacted]".
+const redactionMarker = (value:string):boolean => value.startsWith('[') || /redacted\]/.test(value);
 const decode = (value:string,query=false):string => {try{return decodeURIComponent(query?value.replace(/\+/g,' '):value);}catch{return value;}};
 export function credentialValues(text: string): string[] {
   const urls = [...text.matchAll(/https?:\/\/[^\s<>"'`]+/g)].flatMap(match=>{
@@ -30,7 +34,7 @@ export function credentialValues(text: string): string[] {
       try { decoded = JSON.parse('"' + value + '"') as string; } catch { /* raw still redacted */ }
     }
     return [value, decoded];
-  })).filter(value=>value.length>=4)])];
+  })).filter(value=>value.length>=4&&!redactionMarker(value))])];
 }
 export function captureCredentials(text: string): void {
   for (const value of credentialValues(text)) if(value.length>=4)captured.add(value);
