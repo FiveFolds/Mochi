@@ -432,10 +432,13 @@ export function captureObservation(owner: string, text: string, now = Date.now()
     return { stored: result.items.length, summary: `read the chat list; kept ${result.items.length} schedule item${result.items.length === 1 ? '' : 's'}, not reported` };
   } catch (error) { logger.warn({ event: 'owner_observe_unparsed', ...errorDetail(error) }, 'Chat look returned no usable result'); return { stored: 0, summary: 'looked, but the result was unusable; nothing kept' }; }
 }
-/** At most one "couldn't look" notice a day, whatever the number of checks that hit it. */
+/**
+ * At most one "couldn't look" notice a week, whatever the number of checks that hit it. Daily, it was the owner's most
+ * frequent message from her own checks (Nov 15-17: no tmux, volume not mounted, WhatsApp Web logged out) and none asked for.
+ */
 export async function unavailableNotice(owner: string, transport: string, chat: string, label: string, reason: string, now = Date.now()): Promise<void> {
   logger.info({ event: 'owner_check_unavailable', label, reason: clean(reason).slice(0, 160) }, 'A check could not look at the owner\'s computer');
-  const p = profileStore().get(owner); if (!p || now - (p.lastUnavailable ?? 0) < 20 * 3600000 || quietNow(owner, now)) return;
+  const p = profileStore().get(owner); if (!p || now - (p.lastUnavailable ?? 0) < 7 * 24 * 3600000 || quietNow(owner, now)) return;
   profileStore().update(owner, x => { x.lastUnavailable = now; });
   await reminders.schedule(transport, chat, owner, `couldn't look at your computer for "${label}" (${clean(reason).slice(0, 100)}). i'll try again next time.`, awakeAt(p.rhythm, now + 15000));
 }
