@@ -10,6 +10,12 @@ import type {IncomingMessage} from './types.js';
 type Artifact={scope:NonNullable<ReturnType<typeof localDMScope>>;path:string;sha256:string;box:string;bytes:number;expires:number;used:boolean};
 const artifacts=new Map<string,Artifact>();
 const blankAsMissing=(value:unknown)=>value===''||value===null?undefined:value;
+/**
+ * A sent file goes into the history of the chat it landed in. An upload into a group asked for from the DM left no trace
+ * there, so "send the song you sent here yesterday" in that group got "i dont think i sent a song" (Nov 17).
+ */
+let recordSentFile:((key:string,owner:string,text:string)=>Promise<void>)|undefined;
+export function registerSentFileHistory(record:(key:string,owner:string,text:string)=>Promise<void>):void{recordSentFile=record;}
 /** Image type from the bytes actually sent, never the file name. */
 export function sentImageType(data:Uint8Array):string|undefined{
  const b=data.subarray(0,12);
@@ -69,6 +75,7 @@ export function sendFileTools(m:IncomingMessage,signal?:AbortSignal):ToolSet{
   if(!await transferStore.claim(scope.owner,['send_file',m.transport,destination,scope.account,m.id,file.box,file.path,file.sha256]))throw new Error('File upload already attempted, do not retry');
   check();const sent=await upload({data:file.data,filename:file.path.split('/').at(-1)!});check();
   if(!sent?.receipt)throw new Error('File upload unconfirmed, do not retry');
+  await recordSentFile?.(`${m.transport}:${destination}`,scope.owner,`[sent a file: ${file.path.split('/').at(-1)!}]`).catch(()=>{});
   // Whoever sends a picture sees it, so it never describes what it sent from someone else's report.
   const mediaType=file.bytes<=3*1024*1024?sentImageType(file.data):undefined;
   return {sent:true,bytes:file.bytes,receipt:sent.receipt,...(mediaType?{image:{mediaType,data:Buffer.from(file.data).toString('base64')}}:{})} satisfies SendResult;

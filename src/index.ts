@@ -1,5 +1,6 @@
 import {startClockSkewWatch} from './clock-skew.js';
 import {registerChatTransports} from './other-chats.js';
+import {registerSentFileHistory} from './send-file.js';
 import {linkedMedia} from './image-search.js';
 import {ownerId} from './owner-id.js';
 import {redactCredentials} from './credentials.js';
@@ -27,7 +28,7 @@ import pLimit from 'p-limit';
 import {think,reminders,facts} from './brain.js';
 import {prepareIncomingMedia} from './media.js';
 import {config} from './config.js';
-import {HistoryStore} from './history.js';
+import {HistoryStore,isGroupChat} from './history.js';
 import {errorType,logger} from './logger.js';
 import {chatKey,type IncomingMessage,type Transport} from './types.js';
 import {sandboxes} from './sandbox.js';
@@ -99,6 +100,7 @@ const batches=new ReplyBatches(config.debounceMs,config.maxInputChars,async(mess
 },message=>recordIncoming(message),error=>logger.error({err:errorType(error)},'reply failed'));
 registerTelegram(transports);
 registerChatTransports(transports);
+registerSentFileHistory((key,owner,text)=>history.add(key,{role:'assistant',senderId:owner,text,at:Date.now()},undefined,isGroupChat(key)?undefined:{version:1,owner,channel:key.slice(0,key.indexOf(':')) as IncomingMessage['transport'],chat:key,author:owner}));
 startClockSkewWatch(config.provider.baseUrl);
 registerWhatsApp(transports,process.env,event=>logger.error({event},'WhatsApp operator intervention event'));
 registerDiscord(transports);
