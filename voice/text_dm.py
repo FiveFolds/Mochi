@@ -283,6 +283,16 @@ class TextDM:
                     if m.get("self") == self.self_id and isinstance(channels, list) and len(channels) <= 256 and all(isinstance(c, str) and re.fullmatch("[0-9]{17,20}", c) for c in channels):
                         self.groups = set(channels)
                         self.group_channels = {k: v for k, v in self.group_channels.items() if k in self.groups}
+                        titles = {}
+                        for cid in channels:
+                            channel = self.group_channels.get(cid)
+                            if channel is None:
+                                channel = self.client.get_channel(int(cid))
+                            if channel is not None and self.group_channel(channel):
+                                name = re.sub(r"[\x00-\x1f\[\]]", "", str(getattr(channel, "name", None) or "")).strip()[:60]
+                                if name:
+                                    titles[cid] = name
+                        await self.write({"type": "group_titles", "self": self.self_id, "titles": titles})
                     continue
                 try:
                     await asyncio.wait_for(self.command(m), 12)

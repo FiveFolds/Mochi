@@ -163,6 +163,7 @@ export const config = {
   messageDelayMs: number('MESSAGE_DELAY_MS', 800, 0, 10000),
   maxReplyMessages: number('MAX_REPLY_MESSAGES', 3, 1, 10),
   maxReplyChars: number('MAX_REPLY_CHARS', 1200, 100, 4000),
+  chatOneThought: flag('CHAT_ONE_THOUGHT', true),
   maxInputChars: number('MAX_INPUT_CHARS', 8000, 100, 50000),
   maxOutputTokens: generationOutputConfig(generation.chat.provider,process.env.MAX_OUTPUT_TOKENS,2048,64,4096,'MAX_OUTPUT_TOKENS'),
   concurrency: number('MAX_CONCURRENT_REQUESTS', 2, 1, 10),

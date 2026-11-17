@@ -2,13 +2,14 @@ import {FUTURE_SKEW_MS} from './clock-skew.js';
 import type {IncomingMessage} from './types.js';
 import {config} from './config.js';
 export type FileUpload=(file:{data:Buffer;filename:string})=>Promise<{receipt:string}>;
-type Scope={commandEligible:boolean;owner:string;chat:string;transport:string;account?:string;current:()=>boolean;send:(text:string)=>Promise<void>;original:string;id:string;at:number;upload?:FileUpload};
+export type GroupUploadTarget=(target:string)=>{chat:string;upload:FileUpload}|undefined;
+type Scope={commandEligible:boolean;owner:string;chat:string;transport:string;account?:string;current:()=>boolean;send:(text:string)=>Promise<void>;original:string;id:string;at:number;upload?:FileUpload;groupTargets?:GroupUploadTarget};
 const scopes=new WeakMap<IncomingMessage,Scope>();
 const consumed=new WeakSet<Scope>();
 // Only authenticated adapters mint capabilities. JSON identity flags grant nothing.
-export function bindLocalDM(message:IncomingMessage,current:()=>boolean,send:(text:string)=>Promise<void>,upload?:FileUpload){
+export function bindLocalDM(message:IncomingMessage,current:()=>boolean,send:(text:string)=>Promise<void>,upload?:FileUpload,groupTargets?:GroupUploadTarget){
  if(!['telegram','discord','whatsapp'].includes(message.transport)||message.isGroup||!message.senderId||!message.authenticatedOwner||!current()||!config.sandbox.allowed.has(message.senderId))throw new Error('Invalid local DM');
- scopes.set(message,{commandEligible:message.credentialEligible!==false&&!message.replyContext,owner:message.senderId,chat:message.chatId,transport:message.transport,account:message.authenticatedAccountId,current,send,original:message.text,id:message.id,at:message.timestamp,upload});
+ scopes.set(message,{commandEligible:message.credentialEligible!==false&&!message.replyContext,owner:message.senderId,chat:message.chatId,transport:message.transport,account:message.authenticatedAccountId,current,send,original:message.text,id:message.id,at:message.timestamp,upload,groupTargets});
 }
 /**
  * The owner's own message in a WhatsApp or Discord group they joined her to may upload files to that group, and nothing else: no
@@ -63,9 +64,20 @@ export function removeLocalDM(message:IncomingMessage){scopes.delete(message);gr
 const uploadDeadlines=new WeakMap<IncomingMessage,number>();
 /**
  * A background worker's own copy of the owner's message may upload files to that same owner DM until the worker's
- * deadline (at most two hours out); the chat turn keeps the two-minute window. The scope itself is unchanged.
+ * deadline (at most two hours out); the chat turn keeps the two-minute window. Only the copy's liveness is rebound
+ * to the job deadline; owner, chat and account stay fixed.
  */
-export function extendLocalUpload(message:IncomingMessage,until:number){if((scopes.get(message)?.upload||groupUploads.get(message)?.upload)&&Number.isFinite(until))uploadDeadlines.set(message,Math.min(until,Date.now()+2*3600000));}
+export function extendLocalUpload(message:IncomingMessage,until:number){
+  if(!Number.isFinite(until))return;
+  const bound=Math.min(until,Date.now()+2*3600000);
+  const dm=scopes.get(message),group=groupUploads.get(message);
+  // A worker outlives the chat turn that minted the scope. Keep its copy alive until the job
+  // deadline (the scope is still bound to the same authenticated owner and origin chat), or
+  // send_file would fail with "Current origin DM unavailable" the moment the turn ends.
+  if(dm?.upload)scopes.set(message,{...dm,current:()=>Date.now()<=bound});
+  if(group?.upload)groupUploads.set(message,{...group,current:()=>Date.now()<=bound});
+  if(dm?.upload||group?.upload)uploadDeadlines.set(message,bound);
+}
 export function localUploadUntil(message:IncomingMessage):number|undefined{return uploadDeadlines.get(message);}
 export function consumeLocalCommand(message:IncomingMessage){
  const s=localDMScope(message);

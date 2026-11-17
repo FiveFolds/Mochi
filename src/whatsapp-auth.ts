@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { mkdir, lstat, open, rename, unlink } from "node:fs/promises";
+import { mkdir, lstat, open, readFile, rename, unlink } from "node:fs/promises";
 import { dirname, join, parse } from "node:path";
 import { randomUUID } from "node:crypto";
 import {
@@ -44,11 +44,42 @@ export async function privateAuth(
   const st = await lstat(dir);
   if ((st.mode & 0o777) !== 0o700 || st.uid !== process.getuid?.())
     throw new Error("Auth directory must be private and owned");
-  const lock = await open(
-    join(dir, "process.lock"),
-    constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY,
-    0o600,
-  );
+  const lockPath = join(dir, "process.lock");
+  const acquire = () =>
+    open(
+      lockPath,
+      constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY,
+      0o600,
+    );
+  let lock: Awaited<ReturnType<typeof open>>;
+  try {
+    lock = await acquire();
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+    // A hard crash leaves this lock behind. Take it over only when its owner is
+    // provably gone; a live process or a fresh unreadable lock still blocks us.
+    const owner = Number(
+      (await readFile(lockPath, "utf8").catch(() => "")).trim(),
+    );
+    let alive = false;
+    if (Number.isInteger(owner) && owner > 0) {
+      try {
+        process.kill(owner, 0);
+        alive = true;
+      } catch {}
+    }
+    const age = await lstat(lockPath)
+      .then((s) => Date.now() - s.mtimeMs)
+      .catch(() => Infinity);
+    if (alive || age < 30_000)
+      throw new Error("WhatsApp auth is already in use");
+    await unlink(lockPath).catch((e) => {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+    });
+    lock = await acquire();
+  }
+  await lock.writeFile(String(process.pid));
+  await lock.sync();
   const file = join(dir, "state.json");
   let keys: Record<string, unknown> = {};
   let creds = initAuthCreds();
