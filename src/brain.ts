@@ -553,7 +553,7 @@ export function brevityHint(text:string):string{
  const words=text.trim().split(/\s+/).filter(Boolean).length;
  if(words<=2)return 'LENGTH: the owner sent one or two words. Reply with one or two words, never a sentence: no extra thought, no explanation, no punctuation unless it is a question mark. Match his length and vary the word ("so tired" -> "same", "im back" -> "hey").'+register;
  if(words<=3)return 'LENGTH: the owner sent a tiny casual message. Reply with one to three words, the way you would text back: an answer, a laugh, a question back or a jab, whatever you\'d actually text ("hru" -> "sleep deprived", "what" -> "nothing, forget it", "guess what" -> "what"). These only show the length and tone: vary the wording. Never a second sentence or a comment on your own day.'+register;
- return `LENGTH: casual message of ${words} words. About as long as theirs, one or two short clauses. Text back like you're in the conversation (answer it, ask something back, carry the thread, share your own thing), not a verdict on what they said. No appended consolation or advice. Stop when the thought ends.`+register;
+ return `LENGTH: casual message of ${words} words. About as long as theirs, one or two short clauses. Text back like you're in the conversation (answer it, ask something back, carry the thread, share your own thing), not a verdict on what they said. No appended consolation or advice, and no correcting them or showing what you know unless they asked. Stop when the thought ends.`+register;
 }
 
 /** A short message with no link, attachment, quote of someone else or request words: chat, not work. A reply to her own message is still chat ("hru" as a reply got a two-sentence answer about her day, Nov 12). */

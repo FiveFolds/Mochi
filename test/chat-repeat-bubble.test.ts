@@ -34,7 +34,7 @@ test('in casual chat a second bubble on the same subject is another take, not a 
   assert.equal(sameSubject("mimo's efficient the way a bot lobby is", 'efficient at being a glorified search bar'), true);
   assert.equal(sameSubject("nothing's playing, sent you the screen", 'every free tier runs out the second you actually need it'), false);
   assert.equal(sameSubject('fucking hopeless', 'that was fucking embarrassing'), false, 'a shared swear is not a subject');
-  const incoming: IncomingMessage = { transport: 'telegram', chatId: '1', senderId: '1', sender: 'owner', id: 'm1', text: 'mimo way more efficient', isGroup: false, timestamp: 0 };
+  const incoming: IncomingMessage = { transport: 'telegram', chatId: '1', senderId: '1', sender: 'owner', id: 'm1', text: 'mimo is honestly way more efficient than the rest', isGroup: false, timestamp: 0 };
   const run = async (casual: boolean) => {
     const sent: string[] = [];
     const tools = chatTools(incoming, {} as never, { current: () => true, send: async (t: string) => { sent.push(t); }, react: async () => {} }, [], () => {}, () => {}, () => true, undefined, undefined, undefined, casual);
