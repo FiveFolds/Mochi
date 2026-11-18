@@ -23,8 +23,10 @@ test('her first bubble quotes the message; her own reply_to wins; an expired quo
   const busy = [row('discord-guest:7'), row('discord-guest:9')];
   const tools = chatTools(msg(), {} as never, delivery, busy, () => {}) as Record<string, { execute: (i: object, o: object) => Promise<unknown> }>;
   await tools.send_message!.execute({ text: 'no and youre done talking to me', purpose: 'chat', finish_turn: false }, call);
-  await tools.send_message!.execute({ text: 'rust is fine i guess', purpose: 'chat', finish_turn: true }, call);
+  // A group chat turn is one bubble now (Nov 18); an answer is still allowed after it, and never quotes.
+  await tools.send_message!.execute({ text: 'rust is fine i guess', purpose: 'answer', finish_turn: true }, call);
   assert.deepEqual(sent, [['no and youre done talking to me', '900000000000000016'], ['rust is fine i guess', undefined]], 'only the first bubble quotes');
+  await assert.rejects(tools.send_message!.execute({ text: 'and another thing', purpose: 'chat' }, call), /in a group a reply is one message/);
   sent.length = 0; expired = true;
   const late = chatTools(msg(), {} as never, delivery, busy, () => {}) as typeof tools;
   await late.send_message!.execute({ text: 'took me a minute', purpose: 'chat' }, call);
