@@ -68,7 +68,10 @@ export class VoiceSession {
    case 'session.started':if(this.state!=='starting')return this.stop('duplicate_session_started');clearTimeout(this.startup);this.state='active';this.lastInput=Date.now();this.emit({type:'ready'});break;
    case 'session.output_audio.delta':
     if(this.state!=='active')return this.stop('output_before_active');
-    if(Date.now()<this.resumeAt)break;
+    // Old answer audio right after the caller spoke is dropped. Gemini answers within ~100 ms of the end of speech, so
+    // the guard ate the start of every reply (Nov 18); its adapter drops a talked-over answer itself (barge-in clears
+    // its queue, and Gemini's own interruption stops the turn).
+    if(Date.now()<this.resumeAt&&this.cfg.provider!=='gemini')break;
     try{
      if(event.delta.length>16384||!/^[A-Za-z0-9+/]*={0,2}$/.test(event.delta))throw new Error('Audio format');
      const b=Buffer.from(event.delta,'base64');if(!b.length||b.length%2||b.toString('base64')!==event.delta)throw new Error('Audio format');

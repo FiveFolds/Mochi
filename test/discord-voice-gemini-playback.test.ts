@@ -31,8 +31,9 @@ async function call(){
  let seq=0;const silence=Buffer.alloc(960).toString('base64');
  const feeder=setInterval(()=>session.input({type:'audio',seq:seq++,pcm:silence,speech:false}),20);
  const say=(ms:number)=>{const bytes=Buffer.alloc(ms*48,7);for(let i=0;i<bytes.length;i+=36480)peer.send(JSON.stringify({serverContent:{modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000',data:bytes.subarray(i,i+36480).toString('base64')}}],role:'model'}}}));};
+ const talk=(frames:number)=>{const voice=Buffer.alloc(960);for(let i=0;i<960;i+=2)voice.writeInt16LE(i%4?3000:-3000,i);for(let i=0;i<frames;i++)session.input({type:'audio',seq:seq++,pcm:voice.toString('base64'),speech:true});};
  const cleanup=async()=>{clearInterval(feeder);live.close();for(const c of server.clients)c.close(1000);await new Promise<void>(r=>server.close(()=>r()));};
- return {live,peer,session,frames,flushes,reasons,say,cleanup,ready:()=>ready};
+ return {live,peer,session,frames,flushes,reasons,say,talk,cleanup,ready:()=>ready};
 }
 
 test('a whole Gemini answer sent in one burst is heard in full, at speaking pace',async()=>{
@@ -56,5 +57,15 @@ test('an interruption, from Gemini or from the caller, drops the rest of the ans
   c.live.send({type:'session.instructions.append',content:'stop'} as never);await wait(300);
   const again=c.frames.length;await wait(600);
   assert.ok(c.frames.length-again<=2,`kept playing ${c.frames.length-again} frames after barge-in`);
+ }finally{await c.cleanup();}
+});
+
+// Nov 18, second call: "Hello." then "Hey, what's up?" 110 ms later; the session's 300 ms after-speech guard dropped the
+// start of every Gemini reply (first frame out 340 ms after the first audio arrived).
+test('a reply that starts the moment the caller stops talking is not clipped',async()=>{
+ const c=await call();try{
+  c.talk(10);c.say(1000);
+  await wait(1500);
+  assert.ok(c.frames.length>=48,`only ${c.frames.length} of 50 frames played`);
  }finally{await c.cleanup();}
 });
