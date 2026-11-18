@@ -3,6 +3,7 @@ import {randomUUID} from 'node:crypto';
 import WebSocket from 'ws';
 import type {ClientEvent} from 'openai/resources/live/live';
 import type {VoiceConfig} from './discord-voice-config.js';
+import {frameBytes} from './discord-voice-protocol.js';
 
 /**
  * Gemini Live (BidiGenerateContent) to the existing bounded voice session. Wire shapes were recorded from gemini-3.8-live
@@ -20,6 +21,12 @@ export class GeminiVoiceLive extends EventEmitter {
  // Gemini sends the caller's words as one transcription at the end of their turn and her own words in pieces with the
  // audio; each side becomes one fragment, and the caller's always lands before a delegation that depends on it.
  private user={text:'',start:-1,end:-1};private assistant={text:'',start:-1};private speechStart=-1;private speechEnd=-1;private dropping=false;
+ // Gemini sends a whole answer in a few hundred milliseconds. The session plays 20 ms a tick, holds at most 200 ms and
+ // drops bytes older than 250 ms, so a burst passed straight through flushed itself and the first call was silent
+ // (Nov 18). Audio is handed over the way the session takes it: a 60 ms head start, then one 20 ms frame per 20 ms timer
+ // tick. A wall clock drifts against the session's tick-driven playback and overflowed it within seconds; two timers of
+ // the same period fire in the same loop turn, so tick for tick the queue stays level.
+ private pending:Buffer[]=[];private pendingBytes=0;private pacer?:ReturnType<typeof setInterval>;
  constructor(private cfg:VoiceConfig){
   super();
   this.ws=new WebSocket(cfg.endpoint,{headers:{'x-goog-api-key':cfg.apiKey},followRedirects:false,maxPayload:1048576,perMessageDeflate:false,handshakeTimeout:10000});
@@ -35,7 +42,7 @@ export class GeminiVoiceLive extends EventEmitter {
    }catch{this.fail();}
   });
   this.ws.on('close',code=>{
-   clearTimeout(this.deadline);this.locallyClosed=this.stopping&&!this.failed&&code===1000;
+   clearTimeout(this.deadline);this.dropAudio();this.locallyClosed=this.stopping&&!this.failed&&code===1000;
    this.calls.clear();this.replies.clear();this.cancelled.clear();
    this.emit('close');
   });
@@ -66,8 +73,9 @@ export class GeminiVoiceLive extends EventEmitter {
    case 'session.input_audio.append':
     if(!this.active)throw new Error('GEMINI_VOICE_NOT_READY');
     this.write({realtimeInput:{audio:{data:event.audio,mimeType:'audio/pcm;rate=24000'}}});break;
-   // Gemini detects the barge-in itself from the caller's audio and reports it as interrupted.
-   case 'session.instructions.append':break;
+   // The caller talked over her: what is still queued here is the old answer. Gemini notices the barge-in itself from
+   // the audio and reports it as interrupted, so nothing is sent.
+   case 'session.instructions.append':this.dropAudio();break;
    case 'session.commentary.append':{
     const id=event.delegation_id??'';
     if(this.replies.has(id))throw new Error('GEMINI_VOICE_DUPLICATE_REPLY');
@@ -115,7 +123,7 @@ export class GeminiVoiceLive extends EventEmitter {
     if(this.user.start<0)this.user.start=this.speechStart>=0?this.speechStart:this.now();
     this.user.text+=heard;this.user.end=Math.max(this.user.start,this.speechEnd>=0?this.speechEnd:this.now());
    }
-   if(content.interrupted===true){this.flushUser();this.flushAssistant();this.dropping=true;}
+   if(content.interrupted===true){this.flushUser();this.flushAssistant();this.dropping=true;this.dropAudio();}
    const parts=content.modelTurn?.parts;
    if(parts!==undefined){
     if(!Array.isArray(parts)||parts.length>64)throw new Error('parts');
@@ -127,8 +135,7 @@ export class GeminiVoiceLive extends EventEmitter {
      if(!bytes.length||bytes.length%2||bytes.toString('base64')!==media.data)throw new Error('audio');
      if(this.dropping)continue;
      this.flushUser();
-     // Existing session enforces the same stale/backlog/drop and playback gates.
-     for(let i=0;i<bytes.length;i+=9600)this.emit('event',{type:'session.output_audio.delta',delta:bytes.subarray(i,i+9600).toString('base64')});
+     this.queueAudio(bytes);
     }
    }
    const said=content.outputTranscription?.text;
@@ -155,8 +162,26 @@ export class GeminiVoiceLive extends EventEmitter {
   const cancelled=e.toolCallCancellation?.ids;
   if(Array.isArray(cancelled))for(const id of cancelled)if(this.id(id)&&this.calls.has(id))this.cancelled.add(id);
  }
+ private queueAudio(bytes:Buffer){
+  if(this.pendingBytes+bytes.length>48000*120)throw new Error('audio backlog');
+  this.pending.push(bytes);this.pendingBytes+=bytes.length;
+  if(this.pacer)return;
+  this.pace(frameBytes*3);this.pacer=setInterval(()=>this.pace(frameBytes),20);
+ }
+ private pace(limit:number){
+  let left=limit;
+  while(left>0&&this.pendingBytes){
+   const head=this.pending[0]!,piece=head.subarray(0,Math.min(left,head.length));
+   if(piece.length===head.length)this.pending.shift();else this.pending[0]=head.subarray(piece.length);
+   this.pendingBytes-=piece.length;left-=piece.length;
+   // The session still applies its own stale, backlog and barge-in gates.
+   this.emit('event',{type:'session.output_audio.delta',delta:piece.toString('base64')});
+  }
+  if(!this.pendingBytes){clearInterval(this.pacer);this.pacer=undefined;}
+ }
+ private dropAudio(){this.pending=[];this.pendingBytes=0;clearInterval(this.pacer);this.pacer=undefined;}
  close(){
-  if(this.stopping)return;this.stopping=true;
+  if(this.stopping)return;this.stopping=true;this.dropAudio();
   if(this.ws.readyState===WebSocket.CLOSED)return;
   if(this.ws.readyState===WebSocket.OPEN)this.ws.close(1000);else this.ws.terminate();
   this.deadline=setTimeout(()=>this.ws.terminate(),500);this.deadline.unref();

@@ -67,11 +67,13 @@ test('a turn: the caller\'s words are one fragment ahead of her audio, and her w
   await f.send({serverContent:{modelTurn:{parts:[{text:'thinking',thought:true},{inlineData:{mimeType:'audio/pcm;rate=24000',data:audio(4000)}}],role:'model'},outputTranscription:{text:'is four.'}}});
   await f.send({serverContent:{generationComplete:true}});
   await f.send({serverContent:{turnComplete:true},usageMetadata:{totalTokenCount:686}});
+  await new Promise(r=>setTimeout(r,700));// 24000 bytes play out at 20 ms a 960-byte frame
   const kinds=f.events.map(e=>e.type);
-  assert.deepEqual(kinds,['session.started','session.input_transcript.delta','session.output_audio.delta','session.output_audio.delta','session.output_audio.delta','session.output_audio.delta','session.output_transcript.delta']);
+  assert.deepEqual(kinds.slice(0,3),['session.started','session.input_transcript.delta','session.output_audio.delta'],'the caller first, then her audio');
   assert.equal(f.events[1]!.delta,"Hey, what's 2 + 2?");
-  assert.equal(f.events.filter(e=>e.type==='session.output_audio.delta').reduce((n,e)=>n+Buffer.from(e.delta,'base64').length,0),24000,'every byte, in 9600-byte pieces');
-  assert.equal(f.events.at(-1)!.delta,'Two plus two is four.');
+  const pieces=f.events.filter(e=>e.type==='session.output_audio.delta').map(e=>Buffer.from(e.delta,'base64').length);
+  assert.equal(pieces.reduce((n,b)=>n+b,0),24000,'every byte');assert.ok(pieces.every(b=>b<=2880),'never more than a 60 ms head start at once');
+  assert.deepEqual(f.events.filter(e=>e.type==='session.output_transcript.delta').map(e=>e.delta),['Two plus two is four.']);
  }finally{await f.cleanup();}
 });
 
