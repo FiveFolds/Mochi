@@ -41,3 +41,31 @@ test('through a real group turn the long reply is bounced and the short rewrite 
     assert.deepEqual(sent, ['thats a horse lmao']);
   } finally {globalThis.fetch = original; if (key === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = key; whatsappGroups().disable(group); await reminders.close(); sandboxes.stop();}
 });
+
+// The model collapses into one move (the quip) and cannot keep a mix across turns; the code picks the move.
+test('moves follow a human-like mix shaped by the message', async () => {
+  const {moveWeights, pickMove, moveLine} = await import('../src/texting-moves.js');
+  const sum = (w: Record<string, number>) => Object.values(w).reduce((a, b) => a + b, 0);
+  for (const t of ['why', 'kai wants to marry you', "God damn you're stupid", '[replying to Nino] Same thing bruh']) assert.ok(Math.abs(sum(moveWeights(t)) - 1) < 1e-9, t);
+  assert.ok(moveWeights('why').plain > 0.5, 'a question is mostly answered plainly');
+  assert.ok(moveWeights("God damn you're stupid").react > 0.5, 'an insult is mostly shrugged off');
+  assert.ok(moveWeights('kai wants to marry you').react >= 0.4, 'a statement is mostly reacted to');
+  assert.equal(pickMove('kai wants to marry you', 0), 'react');
+  assert.equal(pickMove('kai wants to marry you', 0.999), 'jab');
+  assert.match(moveLine('react'), /bare reaction/);
+  // Over many turns the mix is mostly not jabs.
+  let jabs = 0; for (let i = 0; i < 1000; i++) if (pickMove('kai wants to marry you', i / 1000) === 'jab') jabs++;
+  assert.ok(jabs > 100 && jabs < 200, `about 15% jabs, got ${jabs / 10}%`);
+});
+
+test('a reused bit is spent; a short plain message is chat even with "why" in it', async () => {
+  const {reusedBit, shortChat} = await import('../src/chat-tools.js');
+  const her = (text: string) => ({role: 'assistant' as const, text, at: 0});
+  const them = (text: string) => ({role: 'user' as const, text, at: 0});
+  const recent = [them('The donkey in the back'), her('the donkey is a horse'), them('Same thing bruh'), her('cant tell a horse from a donkey'), them('nino'), her('what'), them('kai wants to marry you'), her('kai can want all he likes'), them('why')];
+  assert.match(reusedBit('still a donkey guy either way', 'that was lucas tho 💀', recent)!, /"donkey" bit/);
+  assert.equal(reusedBit('lucas can sod off too', 'that was lucas tho 💀', recent), undefined);
+  assert.equal(reusedBit('whats the donkey doing', 'the donkey moved', recent), undefined, 'a word they are still using is the topic, not a bit');
+  assert.ok(shortChat('why') && shortChat('[replying to Nino] that was lucas tho 💀'));
+  assert.ok(!shortChat('can you download the new episode of one piece for me please') && !shortChat('look https://x.com/a'));
+});

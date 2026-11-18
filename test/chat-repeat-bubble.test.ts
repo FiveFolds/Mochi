@@ -18,7 +18,7 @@ test('a bubble that repeats the one just sent sends only what is new, or nothing
 test('another draft of a bubble already sent this turn is refused and ends the turn; a different thought is not', async () => {
   for (const [a, b] of [["then it's a nice mac, dumbass", "so it's a nice mac, good for you"], ["that's your own screen, i sent the pod one to your dm", "i sent the pod shot already, go check your dm"]]) assert.equal(sameThought(a, b), true, b);
   for (const [a, b] of [['morning', 'still waking up, you?'], ['cakes, tarts, croissants, the usual patisserie stuff', 'my lemon tart would ruin your week'], ['first thought', 'last thought'], ['choice 👍', 'choice 👎']]) assert.equal(sameThought(a, b), false, b);
-  const incoming: IncomingMessage = { transport: 'telegram', chatId: '1', senderId: '1', sender: 'owner', id: 'm1', text: "THAT'S THE SERVER MAC", isGroup: false, timestamp: 0 };
+  const incoming: IncomingMessage = { transport: 'telegram', chatId: '1', senderId: '1', sender: 'owner', id: 'm1', text: "THAT'S THE SERVER MAC, the one in the other room", isGroup: false, timestamp: 0 };
   const sent: string[] = [];
   const tools = chatTools(incoming, {} as never, { current: () => true, send: async (t: string) => { sent.push(t); }, react: async () => {} }, [], () => {});
   const send = (text: string) => tools.send_message.execute!({ text, purpose: 'chat', finish_turn: false }, { toolCallId: 't', messages: [] });

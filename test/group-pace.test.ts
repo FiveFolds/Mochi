@@ -46,3 +46,17 @@ test('a group chat turn delivers one bubble; a second one is refused', async () 
     assert.deepEqual(r.sent, ['take your time']);
   } finally {if (key === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = key; whatsappGroups().disable(group); await reminders.close(); sandboxes.stop();}
 });
+
+test('in a group a bubble marked progress cannot sneak a second line in; progress then result still works', async () => {
+  const {chatTools} = await import('../src/chat-tools.js');
+  const sent: string[] = [];
+  const m: IncomingMessage = {transport: 'whatsapp', chatId: group, id: 'p1', sender: 'owner', senderId: owner, text: 'can you check the server', isGroup: true, addressed: true, authenticatedOwner: true, timestamp: Date.now(), credentialEligible: false, learningEligible: false};
+  const tools = (() => chatTools(m, {} as never, {current: () => true, send: async (t: string) => {sent.push(t);}, react: async () => {}}, [], () => {}) as Record<string, {execute: (i: object, o: object) => Promise<unknown>}>);
+  const a = tools();
+  await a.send_message!.execute({text: 'she is one', purpose: 'chat', finish_turn: false}, {toolCallId: 't', messages: []});
+  await assert.rejects(a.send_message!.execute({text: 'thats just a fact', purpose: 'progress'}, {toolCallId: 't', messages: []}), /in a group a reply is one message/);
+  const b = tools();
+  await b.send_message!.execute({text: 'checking', purpose: 'progress'}, {toolCallId: 't', messages: []});
+  await b.send_message!.execute({text: 'its up', purpose: 'answer'}, {toolCallId: 't', messages: []});
+  assert.deepEqual(sent, ['she is one', 'checking', 'its up']);
+});
