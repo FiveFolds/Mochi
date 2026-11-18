@@ -105,6 +105,11 @@ export const config = {
     observe: flag('OWNER_OBSERVE', true),
     model: process.env.OWNER_PROFILE_MODEL ?? '',
   },
+  mood: {
+    // She carries a mood that drifts back to baseline over hours and tints her tone; advisory, never changes behaviour.
+    enabled: flag('ENABLE_MOOD', true),
+    halfLifeMs: number('MOOD_HALF_LIFE_MS', 4 * 3600000, 600000, 86400000),
+  },
   claimCheck: {
     // One cheap model call per bubble: blocks an unsupported "I can't / no status / unavailable" claim
     // and makes the model check its tools before delivering. Fails open.

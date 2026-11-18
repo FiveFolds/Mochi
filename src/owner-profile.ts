@@ -492,6 +492,8 @@ export function judgeProactive(profile: OwnerProfile, messages: OwnerMessage[], 
   return next;
 }
 export const quietNow = (owner: string, now = Date.now()) => (profileStore().get(owner)?.quietUntil ?? 0) > now;
+/** Within her learned nightly quiet hours: if she is answering at all, she is running tired. */
+export const inQuietHours = (owner: string, now = Date.now()) => {const r = profileStore().get(owner)?.rhythm; return !!r?.quiet && awakeAt(r, now) !== now;};
 /** End of "today" for the owner: the next time they usually wake up (or 08:00), after midnight. */
 export function endOfToday(rhythm: Rhythm, now: number): number {
   const wake = rhythm.quiet?.[1] ?? 8, p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: rhythm.tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' }).formatToParts(now).map(x => [x.type, x.value]));
