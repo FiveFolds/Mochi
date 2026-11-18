@@ -1,4 +1,5 @@
 import {readFileSync, writeFileSync, renameSync} from 'node:fs';
+import {join} from 'node:path';
 import {config} from './config.js';
 
 /**
@@ -127,3 +128,6 @@ export function moodLine(mood: PAD, emotion: PAD, reason = ''): string {
   const cocky = show.d > 0.45 ? ' Extra sure of yourself, a touch cocky.' : show.d < -0.1 ? ' A bit subdued, less in control than usual.' : '';
   return `MOOD (tone only, never spoken aloud): right now you're ${feel}.${cocky}${GUARDRAIL}`;
 }
+
+/** The one mood store, shared by the chat turn and by worker-outcome events. */
+export const moods = new MoodStore(join(config.dataDir, 'owner-moods.json'));

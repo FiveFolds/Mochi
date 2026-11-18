@@ -56,7 +56,7 @@ import type { StoredMessage } from './history.js';
 import type { PreparedMedia } from './media.js';
 import {contextOwner,ownerFactKey} from './owner-context.js';
 import { profileContext, profileStore, inQuietHours } from './owner-profile.js';
-import { MoodStore, appraise, updateMood, moodLine } from './mood.js';
+import { appraise, updateMood, moodLine, moods } from './mood.js';
 import { lessonsContext, looksLikeCorrection, queueCorrection } from './self-improve.js';
 import {discordDMOwner} from './discord-dm-context.js';
 import { chatKey, type IncomingMessage } from './types.js';
@@ -89,7 +89,6 @@ const ignoresForcedToolChoiceAlways = deepseekThinking || mimoProvider || glmPro
 // "Thinking mode does not support this tool_choice" (the "something broke on my end" replies).
 const deepseekModel = (() => { try { return !usesBuilder('chat') && /deepseek/i.test(config.model); } catch { return false; } })();
 export const facts = new FactsStore(join(config.dataDir, 'facts'));
-export const moods = new MoodStore(join(config.dataDir, 'owner-moods.json'));
 export { reminders } from './reminder-store.js';
 import { reminders } from './reminder-store.js';
 export function asksAboutHistory(text:string):boolean {
