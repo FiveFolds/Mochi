@@ -62,7 +62,9 @@ export async function privateAuth(
       (await readFile(lockPath, "utf8").catch(() => "")).trim(),
     );
     let alive = false;
-    if (Number.isInteger(owner) && owner > 0) {
+    // In a container every start gets the same pid, so a lock naming our own pid is a
+    // previous run's: we have not taken it yet. Treating it as alive crash-looped core.
+    if (Number.isInteger(owner) && owner > 0 && owner !== process.pid) {
       try {
         process.kill(owner, 0);
         alive = true;

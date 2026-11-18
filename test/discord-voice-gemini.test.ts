@@ -121,3 +121,20 @@ test('wrong audio, a foreign function and malformed frames fail closed; a clean 
   assert.equal(f.live.locallyClosed,true);
  }finally{await f.cleanup();}
 });
+
+// Nov 18: the default prompt became the ~20 KB persona and the 8 KB cap threw at startup, crash-looping the whole core.
+test('the default call prompt always fits its provider: the whole persona on Gemini, a short line with her name elsewhere',async()=>{
+ const {defaultVoiceInstructions,voicePromptBudget,voiceCallStyle}=await import('../src/discord-voice-service.js');
+ const {personaPrompt}=await import('../src/persona.js');
+ const {config}=await import('../src/config.js');
+ const big='She is a whole persona. '.repeat(900);
+ const saved=config.personaText;Object.assign(config,{personaText:big});
+ try{
+  assert.ok(Buffer.byteLength(personaPrompt())>8000,'fixture persona is over the old cap');
+  const gemini=voiceConfig(env),gpt={...gemini,provider:'gpt-live' as const},xai={...gemini,provider:'xai' as const};
+  assert.equal(defaultVoiceInstructions(gemini),personaPrompt()+voiceCallStyle);
+  for(const cfg of [gpt,xai]){const text=defaultVoiceInstructions(cfg);assert.ok(Buffer.byteLength(text)<=voicePromptBudget(cfg)-1500);assert.match(text,new RegExp(config.botName));}
+  Object.assign(config,{personaText:'x'.repeat(40000)});
+  assert.ok(Buffer.byteLength(defaultVoiceInstructions(gemini))<=voicePromptBudget(gemini)-1500,'even Gemini falls back rather than throwing');
+ }finally{Object.assign(config,{personaText:saved});}
+});
