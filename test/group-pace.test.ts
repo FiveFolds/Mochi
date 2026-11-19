@@ -60,3 +60,32 @@ test('in a group a bubble marked progress cannot sneak a second line in; progres
   await b.send_message!.execute({text: 'its up', purpose: 'answer'}, {toolCallId: 't', messages: []});
   assert.deepEqual(sent, ['she is one', 'checking', 'its up']);
 });
+
+// Nov 18: "obama too⏎drone strike energy" was one send that posted as two messages (setup, then punchline).
+test('a group chat bubble with a line break posts its first line only', async () => {
+  const {chatTools} = await import('../src/chat-tools.js');
+  const sent: string[] = [];
+  const m: IncomingMessage = {transport: 'whatsapp', chatId: group, id: 'n1', sender: 'owner', senderId: owner, text: 'what about obama', isGroup: true, addressed: true, authenticatedOwner: true, timestamp: Date.now(), credentialEligible: false, learningEligible: false};
+  const tools = chatTools(m, {} as never, {current: () => true, send: async (t: string) => {sent.push(t);}, react: async () => {}}, [], () => {}) as Record<string, {execute: (i: object, o: object) => Promise<unknown>}>;
+  await tools.send_message!.execute({text: 'obama too\ndrone strike energy', purpose: 'chat'}, {toolCallId: 't', messages: []});
+  assert.deepEqual(sent, ['obama too']);
+});
+
+test('in a chat turn a reply labelled "answer" still posts one line', async () => {
+  const {chatTools} = await import('../src/chat-tools.js');
+  const sent: string[] = [];
+  const m: IncomingMessage = {transport: 'whatsapp', chatId: group, id: 'w1', sender: 'owner', senderId: owner, text: 'why', isGroup: true, addressed: true, authenticatedOwner: true, timestamp: Date.now(), credentialEligible: false, learningEligible: false};
+  const tools = chatTools(m, {} as never, {current: () => true, send: async (t: string) => {sent.push(t);}, react: async () => {}}, [], () => {}, () => {}, () => true, undefined, undefined, undefined, true) as Record<string, {execute: (i: object, o: object) => Promise<unknown>}>;
+  await tools.send_message!.execute({text: 'ask him\ni didnt do anything', purpose: 'answer'}, {toolCallId: 't', messages: []});
+  assert.deepEqual(sent, ['ask him']);
+});
+
+// The texting split turned "no clue, ask him" into two messages in a group, after every check had passed.
+test('in a group a comma does not become a second message', async () => {
+  const {chatTools} = await import('../src/chat-tools.js');
+  const sent: string[] = [];
+  const m: IncomingMessage = {transport: 'whatsapp', chatId: group, id: 'c1', sender: 'owner', senderId: owner, text: 'why', isGroup: true, addressed: true, authenticatedOwner: true, timestamp: Date.now(), credentialEligible: false, learningEligible: false};
+  const tools = chatTools(m, {} as never, {current: () => true, send: async (t: string) => {sent.push(t);}, react: async () => {}}, [], () => {}, () => {}, () => true, undefined, undefined, undefined, true) as Record<string, {execute: (i: object, o: object) => Promise<unknown>}>;
+  await tools.send_message!.execute({text: 'no clue, ask him', purpose: 'chat'}, {toolCallId: 't', messages: []});
+  assert.equal(sent.length, 1, JSON.stringify(sent));
+});

@@ -47,15 +47,16 @@ test('moves follow a human-like mix shaped by the message', async () => {
   const {moveWeights, pickMove, moveLine} = await import('../src/texting-moves.js');
   const sum = (w: Record<string, number>) => Object.values(w).reduce((a, b) => a + b, 0);
   for (const t of ['why', 'kai wants to marry you', "God damn you're stupid", '[replying to Nino] Same thing bruh']) assert.ok(Math.abs(sum(moveWeights(t)) - 1) < 1e-9, t);
-  assert.ok(moveWeights('why').plain > 0.5, 'a question is mostly answered plainly');
-  assert.ok(moveWeights("God damn you're stupid").react > 0.5, 'an insult is mostly shrugged off');
-  assert.ok(moveWeights('kai wants to marry you').react >= 0.4, 'a statement is mostly reacted to');
-  assert.equal(pickMove('kai wants to marry you', 0), 'react');
-  assert.equal(pickMove('kai wants to marry you', 0.999), 'jab');
+  assert.ok(moveWeights('why').plain >= 0.5, 'a question is mostly answered plainly');
+  assert.ok(moveWeights("God damn you're stupid").jab > 0.5, 'an insult is mostly bitten back');
+  const said = moveWeights('kai wants to marry you');
+  assert.ok(said.share + said.ask >= 0.6 && said.react <= 0.05, 'a statement mostly gets chatting, rarely a bare reaction');
+  assert.equal(pickMove('kai wants to marry you', 0), 'share');
+  assert.equal(pickMove('kai wants to marry you', 0.999), 'react');
   assert.match(moveLine('react'), /bare reaction/);
   // Over many turns the mix is mostly not jabs.
   let jabs = 0; for (let i = 0; i < 1000; i++) if (pickMove('kai wants to marry you', i / 1000) === 'jab') jabs++;
-  assert.ok(jabs > 100 && jabs < 200, `about 15% jabs, got ${jabs / 10}%`);
+  assert.ok(jabs > 150 && jabs < 250, `about 20% jabs, got ${jabs / 10}%`);
 });
 
 test('a reused bit is spent; a short plain message is chat even with "why" in it', async () => {
