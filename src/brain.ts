@@ -303,7 +303,7 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
       .filter(t => t && !t.startsWith('[') && !/https?:\/\//i.test(t) && t.length <= 120).slice(-12);
     if (said.length < 3) return '';
     const lengths = said.map(t => t.split(/\s+/).length).sort((a, b) => a - b), median = lengths[Math.floor(lengths.length / 2)];
-    return `HOW PEOPLE HERE TEXT (the register to match, not your own earlier replies): about ${median} word${median === 1 ? '' : 's'} a message. Their latest: ${said.slice(-5).map(t => JSON.stringify(redactCredentials(t))).join(' · ')}. Chat the way they do: keep the conversation going, don't just react to the last line.`;
+    return `HOW PEOPLE HERE TEXT (the register to match, not your own earlier replies): about ${median} word${median === 1 ? '' : 's'} a message. Their latest: ${said.slice(-5).map(t => JSON.stringify(redactCredentials(t))).join(' · ')}. Chat the way they do: keep the conversation going, don't just react to the last line. Text it the way you'd say it out loud to them: talk to them, never describe their message back and comment on it.`;
   })();
   const moveNote = chatTurn ? moveLine(pickMove(incoming.text)) : '';
   const corrected = Boolean(profileOwner) && history.some(m => m.role === 'assistant') && looksLikeCorrection(incoming.text);

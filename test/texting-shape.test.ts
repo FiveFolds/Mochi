@@ -70,3 +70,34 @@ test('a reused bit is spent; a short plain message is chat even with "why" in it
   assert.ok(shortChat('why') && shortChat('[replying to Nino] that was lucas tho 💀'));
   assert.ok(!shortChat('can you download the new episode of one piece for me please') && !shortChat('look https://x.com/a'));
 });
+
+// Nov 19: the people in her groups put a comma in 5% of messages, she put one in 33% ("bro what is this, homework?").
+test('in a group a casual line runs on without the comma; lists, numbers and DMs keep theirs', async () => {
+  const {groupCommas} = await import('../src/texting.js');
+  assert.equal(groupCommas('bro what is this, homework?'), 'bro what is this homework?');
+  assert.equal(groupCommas('then you cant come try one, tragic'), 'then you cant come try one tragic');
+  for (const keep of ['cakes, tarts, croissants', '1,000 croissants by 6', 'see https://x.com/a, then', 'a\nb, c', 'x'.repeat(100) + ', ' + 'y'.repeat(30)]) assert.equal(groupCommas(keep), keep);
+  const {chatTools} = await import('../src/chat-tools.js');
+  for (const [isGroup, want] of [[true, ['bro what is this homework?']], [false, ['bro what is this, homework?']]] as const) {
+    const sent: string[] = [];
+    const m = {transport: 'whatsapp', chatId: isGroup ? '120363000000000012@g.us' : 'dm', id: 'b1', sender: 'owner', senderId: '6612253944', text: 'what do you make of this one', isGroup, addressed: true, authenticatedOwner: true, timestamp: Date.now(), credentialEligible: false, learningEligible: false};
+    const tools = chatTools(m as never, {} as never, {current: () => true, send: async (t: string) => {sent.push(t);}, react: async () => {}}, [], () => {}, () => {}, () => true, undefined, undefined, undefined, true) as Record<string, {execute: (i: object, o: object) => Promise<unknown>}>;
+    await tools.send_message!.execute({text: 'bro what is this, homework?', purpose: 'chat'}, {toolCallId: 't', messages: []});
+    assert.deepEqual(sent, want, isGroup ? 'group' : 'DMs are as before');
+  }
+});
+
+test('a reply that describes their message back and comments on it is sent back; talking to them is not', async () => {
+  const {casualReplyIssue} = await import('../src/chat-tools.js');
+  const them = '[replying to you] i accidentally pressed the base64 button on my keybaord';
+  assert.match(casualReplyIssue('a base64 button on a keyboard, and conveniently right next to your keyboard broke story', them)!, /describes their message back/);
+  assert.match(casualReplyIssue('bread falling, groundbreaking', 'look the bread is falling lol')!, /describes their message back/);
+  for (const ok of ['theres no base64 button 💀', 'bro what is this, homework?', 'you pressed a base64 button, sure', 'base64 button?? 💀']) assert.equal(casualReplyIssue(ok, them), undefined, ok);
+});
+
+test('a message with nothing to talk about gets a reaction or a question, not a take', async () => {
+  const {moveWeights} = await import('../src/texting-moves.js');
+  for (const junk of ['[replying to you] [a long block of encoded text, not decoded]', '[replying to you] (User tag)', '(DSML tag) (lm_end tag)']) {
+    const w = moveWeights(junk); assert.ok(w.react + w.ask >= 0.8 && w.share === 0, junk);
+  }
+});

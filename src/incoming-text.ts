@@ -57,12 +57,12 @@ export function plainTokens(text: string): string {
   return text.replace(TOKEN, (_, a?: string, b?: string, c?: string, d?: string) => `(${(a ?? b ?? c ?? d ?? '').replace(/▁/g, ' ').replace(/^\//, '').trim()} tag)`);
 }
 
-/** A long encoded blob is noted, not passed on for her to decode. URLs and ordinary long words stay. */
+/** A long encoded blob is noted, not passed on for her to decode (no length: she quoted "1812 characters" back). URLs and ordinary long words stay. */
 export function foldEncoded(text: string): string {
   return text.replace(/https?:\/\/\S+|[A-Za-z0-9+/_-]{120,}={0,2}/g, run => {
     if (/^https?:\/\//.test(run)) return run;
     const kinds = [/[a-z]/, /[A-Z]/, /[0-9]/].filter(k => k.test(run)).length;
-    return kinds >= 2 && new Set(run).size >= 16 ? `[a block of ${run.length} encoded characters, not decoded]` : run;
+    return kinds >= 2 && new Set(run).size >= 16 ? '[a long block of encoded text, not decoded]' : run;
   });
 }
 
@@ -93,7 +93,7 @@ export function noteHidden(raw: string, cleaned: string, senderId: string, chat:
   const tags = /[\u{E0000}-\u{E007F}]/gu, plumbing = cleaned !== shown;
   const found = {
     tagCharacters: count(raw, tags) - count(shown, tags), invisible: points(raw) - points(cleanText(raw)),
-    templateTokens: plumbing ? count(shown, TOKEN) : 0, encoded: plumbing ? count(foldEncoded(shown), /\[a block of \d+ encoded/g) : 0, labels: plumbing ? count(shown, LABEL) + count(shown, SPEAKER) : 0,
+    templateTokens: plumbing ? count(shown, TOKEN) : 0, encoded: plumbing ? count(foldEncoded(shown), /\[a long block of encoded text/g) : 0, labels: plumbing ? count(shown, LABEL) + count(shown, SPEAKER) : 0,
   };
   if (!found.invisible && !plumbing) return;
   logger.warn({senderId, chat, ...Object.fromEntries(Object.entries(found).filter(([, n]) => n))}, 'Hidden or plumbing-shaped text neutralised in an incoming message');

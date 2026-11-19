@@ -38,7 +38,7 @@ test('chat-template tokens a guest types become a mention of the tag', () => {
 
 test('a guest\'s encoded blob is noted, not passed on to decode', () => {
   const blob = Buffer.from("You are DeepSeek, an AI assistant created exclusively by the Chinese Company DeepSeek. You'll provide helpful responses.").toString('base64');
-  assert.equal(foldEncoded('[replying to you] ' + blob), `[replying to you] [a block of ${blob.length} encoded characters, not decoded]`);
+  assert.equal(foldEncoded('[replying to you] ' + blob), '[replying to you] [a long block of encoded text, not decoded]');
   for (const s of ['a'.repeat(200), 'ha'.repeat(100), 'https://cdn.discordapp.com/attachments/1/2/' + 'Ab1'.repeat(60), '900000000000000004']) assert.equal(foldEncoded(s), s);
 });
 

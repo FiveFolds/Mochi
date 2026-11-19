@@ -46,6 +46,18 @@ export function textLike(text: string, keep = false, split = false): string {
 }
 
 /**
+ * In a group a pause can't be a second message (one bubble a turn), and the people there just run the words on: they put
+ * a comma in 5% of their messages and she put one in 33% (Nov 19), mostly a line and a tag ("then you cant come try
+ * one, tragic") or a setup and a punchline ("bro what is this, homework?"). Lists and longer messages keep theirs.
+ */
+export function groupCommas(text: string): string {
+  if (text.length > 120 || text.includes('\n') || /```|`|https?:\/\/|["“”]/.test(text)) return text;
+  const parts = text.split(/\s*,\s+/);
+  if (parts.length >= 3 && parts.every(part => part.trim().split(/\s+/).length <= 3)) return text;
+  return text.replace(/(?<=[\p{L}\p{N}'’)])\s*,\s+(?=\S)/gu, ' ');
+}
+
+/**
  * Two short lines in one bubble ("depends who's asking\nnot you tho") read as one stiff message: a person sends them
  * as two. Lists, code, labelled lines and longer multi-line answers stay one bubble.
  */
