@@ -26,24 +26,28 @@ function keepJoiner(c: string, s: string, i: number) {
   return lettersOutsideLatin(prev) && lettersOutsideLatin(next);
 }
 
-/** What a reader of the chat would see. Pure and idempotent: it runs on arrival and again on stored history. */
+/**
+ * What a reader of the chat would see, and nothing visible changed: the owner's pasted code and paths go through it (a
+ * macOS screenshot name has U+202F before "PM"). Pure and idempotent: it runs on arrival and again on stored history.
+ */
 export function cleanText(text: string): string {
   return text.replace(/\r\n?|[\u2028\u2029]/g, '\n')
     .replace(TAGS, (_, flag?: string) => flag ?? '')
     .replace(INVISIBLE, '')
-    .replace(SPACES, ' ')
     // One emoji selector after a character that can be an emoji (❤\uFE0F, 1\uFE0F\u20E3); a run or a stray one is a payload.
     .replace(/([\uFE0E\uFE0F])[\uFE0E\uFE0F]+/g, '$1')
     .replace(/(?<!\p{Emoji})[\uFE0E\uFE0F]/gu, '')
-    .replace(/(\p{M}{4})\p{M}+/gu, '$1')
     .replace(/[\u200C\u200D]{2,}/g, '')
-    .replace(/[\u200C\u200D]/g, (c, i: number, s: string) => keepJoiner(c, s, i) ? c : '')
-    .replace(/\n[ \t]*\n(?:[ \t]*\n)+/g, '\n\n');
+    .replace(/[\u200C\u200D]/g, (c, i: number, s: string) => keepJoiner(c, s, i) ? c : '');
 }
+
+// A guest's message also loses what hides text in plain sight: odd spaces, a wall of blank lines pushing the rest out of
+// view, marks stacked on one letter.
+const tidy = (text: string) => text.replace(SPACES, ' ').replace(/(\p{M}{4})\p{M}+/gu, '$1').replace(/\n[ \t]*\n(?:[ \t]*\n)+/g, '\n\n');
 
 /** A display name with nothing invisible in it ("\u3164" or "\u2800" alone is someone with no name). */
 export function cleanName(name: string): string {
-  return cleanText(name).replace(/\s+/g, ' ').trim();
+  return tidy(cleanText(name)).replace(/\s+/g, ' ').trim();
 }
 
 // Chat-template tokens: DeepSeek's <｜User｜> and <｜DSML｜…>, ChatML and GLM <|…|>, Llama [INST] and <<SYS>>, <think>.
@@ -72,23 +76,25 @@ export function plainLabels(text: string): string {
 
 /** A guest's typed message, before the transport adds its own labels. */
 export function guestText(text: string): string {
-  return plainLabels(foldEncoded(plainTokens(cleanText(text))));
+  return plainLabels(foldEncoded(plainTokens(tidy(cleanText(text)))));
 }
 
 export const isGuest = (senderId?: string) => /^(?:discord|wa)-guest:/.test(senderId ?? '');
 
 /** A stored message as she reads it back: history from before this cleaning (Robin's tags are still in one group's) too. */
 export function storedText(text: string, senderId?: string): string {
-  return isGuest(senderId) ? foldEncoded(plainTokens(cleanText(text))) : cleanText(text);
+  return isGuest(senderId) ? foldEncoded(plainTokens(tidy(cleanText(text)))) : cleanText(text);
 }
 
 /** The kinds of hidden or plumbing-shaped text taken out of one message, for the log. Never the content. */
 export function noteHidden(raw: string, cleaned: string, senderId: string, chat: string) {
-  if (raw === cleaned) return;
-  const count = (re: RegExp) => raw.match(re)?.length ?? 0;
+  const shown = tidy(cleanText(raw));
+  const points = (s: string) => Array.from(s).length, count = (s: string, re: RegExp) => s.match(re)?.length ?? 0;
+  const tags = /[\u{E0000}-\u{E007F}]/gu, plumbing = cleaned !== shown;
   const found = {
-    tagCharacters: count(/[\u{E0000}-\u{E007F}]/gu), invisible: count(INVISIBLE) + count(/[\u200C\u200D\uFE0E\uFE0F]/g),
-    templateTokens: count(TOKEN), encoded: count(/[A-Za-z0-9+/_-]{120,}/g), labels: count(LABEL) + count(SPEAKER),
+    tagCharacters: count(raw, tags) - count(shown, tags), invisible: points(raw) - points(cleanText(raw)),
+    templateTokens: plumbing ? count(shown, TOKEN) : 0, encoded: plumbing ? count(foldEncoded(shown), /\[a block of \d+ encoded/g) : 0, labels: plumbing ? count(shown, LABEL) + count(shown, SPEAKER) : 0,
   };
+  if (!found.invisible && !plumbing) return;
   logger.warn({senderId, chat, ...Object.fromEntries(Object.entries(found).filter(([, n]) => n))}, 'Hidden or plumbing-shaped text neutralised in an incoming message');
 }
