@@ -23,6 +23,7 @@ import { whatsappConfig, type WhatsAppConfig } from "../whatsapp-config.js";
 import type { IncomingMessage, Transport, MediaInput } from "../types.js";
 import { atomic, insert, remove, rows } from "../sqlite.js";
 import { logger } from "../logger.js";
+import { cleanName, cleanText, guestText, noteHidden, plainTokens } from "../incoming-text.js";
 /**
  * A sticker (static or animated WebP) is read as an image labelled "[sticker]": same keys, same bounded download and
  * decoding, animated ones as three frames. Before this she never saw stickers at all.
@@ -260,12 +261,12 @@ export class WhatsAppTransport implements Transport {
       m.imageMessage?.contextInfo ??
       m.audioMessage?.contextInfo ??
       m.videoMessage?.contextInfo;
-    const text =
+    const text = cleanText(
       m.conversation ??
       m.extendedTextMessage?.text ??
       m.imageMessage?.caption ??
       m.videoMessage?.caption ??
-      "";
+      "");
     const attachment = m.imageMessage ?? m.audioMessage ?? m.videoMessage;
     const kind: MediaInput["kind"] | undefined = m.imageMessage
       ? "image"
@@ -379,7 +380,7 @@ export class WhatsAppTransport implements Transport {
     const owner = ownerId && config.sandbox.allowed.has(ownerId) ? ownerId : undefined;
     const m = withSticker(msg.message);
     const context = m.extendedTextMessage?.contextInfo ?? m.imageMessage?.contextInfo ?? m.videoMessage?.contextInfo ?? m.audioMessage?.contextInfo;
-    const text = m.conversation ?? m.extendedTextMessage?.text ?? m.imageMessage?.caption ?? m.videoMessage?.caption ?? "";
+    const typed = m.conversation ?? m.extendedTextMessage?.text ?? m.imageMessage?.caption ?? m.videoMessage?.caption ?? "", text = cleanText(typed);
     const command = text.trim().toLowerCase();
     if (owner && (command === "/join" || command === "/leave")) {
       if (!(await this.store.claim(remote + ":" + participant + ":" + id)) || !current()) return;
@@ -417,20 +418,22 @@ export class WhatsAppTransport implements Transport {
     this.quotes.set(remote + ":" + id, { message: { key: { ...msg.key }, message: { conversation: redactCredentials(text).slice(0, 2000) }, messageTimestamp: msg.messageTimestamp }, expires: Date.now() + 300000 });
     while (this.quotes.size > 256) this.quotes.delete(this.quotes.keys().next().value!);
     while (this.accepted.size > 256) this.accepted.delete(this.accepted.keys().next().value!);
-    const display = (msg.pushName ?? "").replace(/[\u0000-\u001f\[\]]/g, "").trim().slice(0, 40) || "someone";
+    const display = cleanName(msg.pushName ?? "").replace(/[\u0000-\u001f\[\]]/g, "").trim().slice(0, 40) || "someone";
     const label = owner ? "the owner" : `${display} (guest)`;
     for (const jid of [jidNormalizedUser(participant), ...(pn ? [pn] : [])]) this.groupNames.set(remote + "|" + jid, label);
     while (this.groupNames.size > 2048) this.groupNames.delete(this.groupNames.keys().next().value!);
     const repliedTo = quoted ? (quotedHer ? "you" : this.groupNames.get(remote + "|" + quoted) ?? "someone else") : undefined;
+    // What a guest typed can't carry hidden text or pass for her labels; the transport's own labels are added after.
+    const body = owner ? text : guestText(text); noteHidden(typed, body, owner ?? `wa-guest:${pn ?? jidNormalizedUser(participant)}`, remote);
     const incoming: IncomingMessage = {
       transport: "whatsapp", chatId: remote, id,
       // A guest picks their own display name, so it is always marked as a guest: "owner" or a real name there proves nothing.
       sender: owner ? "owner" : `${display} (guest)`,
       senderId: owner ?? `wa-guest:${pn ?? jidNormalizedUser(participant)}`,
       isGroup: true, addressed, ...(followUp ? { followUp: true } : {}), authenticatedOwner: Boolean(owner), timestamp,
-      text: (repliedTo ? replyLabel(repliedTo) : "") + (text || "[" + kind + " attachment]") + suffix, media,
+      text: (repliedTo ? replyLabel(repliedTo) : "") + (body || "[" + kind + " attachment]") + suffix, media,
       credentialEligible: false, learningEligible: false,
-      ...(context?.stanzaId && context.quotedMessage ? { replyContext: { id: context.stanzaId.slice(0, 200), text: redactCredentials(context.quotedMessage.conversation ?? context.quotedMessage.extendedTextMessage?.text ?? "").slice(0, 2000), ...(repliedTo ? { author: repliedTo, toHer: quotedHer } : {}) } } : {}),
+      ...(context?.stanzaId && context.quotedMessage ? { replyContext: { id: context.stanzaId.slice(0, 200), text: redactCredentials(plainTokens(cleanText(context.quotedMessage.conversation ?? context.quotedMessage.extendedTextMessage?.text ?? ""))).slice(0, 2000), ...(repliedTo ? { author: repliedTo, toHer: quotedHer } : {}) } } : {}),
     };
     // The owner's own typed message (not forwarded; a quote only of hers) may have files sent into this group. Upload
     // only: computer work and commands stay in the private chat.

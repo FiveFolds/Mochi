@@ -1,7 +1,8 @@
 /** Remove provider citation artifacts, never ordinary URLs or quoted code. */
 // The context labels history rows carry (owner-history.ts historyLabel, brain.ts message/voice lines). A model that copies them
 // into a reply must not send them, so they are removed from the start of outgoing text, where models echo them.
-const historyLabelLine = /^\s*\[(?:CHANNEL [^\]\n]*|message sent [^\]\n]*|Voice call [^\]\n]*|replying to [^\]\n]*|sent an? (?:GIF|picture|file):[^\]\n]*|you deleted [^\]\n]*)\][ \t]*\n?/;
+export const historyLabels = String.raw`CHANNEL [^\]\n]*|message sent [^\]\n]*|Voice call [^\]\n]*|replying to [^\]\n]*|sent an? (?:GIF|picture|file):[^\]\n]*|you deleted [^\]\n]*`;
+const historyLabelLine = new RegExp(String.raw`^\s*\[(?:${historyLabels})\][ \t]*\n?`);
 export function stripHistoryLabels(text: string): string {
   let out = text;
   for (let i = 0; i < 6 && historyLabelLine.test(out); i++) out = out.replace(historyLabelLine, '');

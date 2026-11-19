@@ -4,6 +4,7 @@ import {DeliveryRefusedError} from '../delivery-preflight.js';
 import {bindGroupControl,bindGroupUpload,bindLocalDM,type GroupUploadTarget} from '../local-dm-context.js';
 import {DISCORD_GROUP,FOLLOW_UP_MS,discordGroups,namesHer,replyLabel,type GroupStore} from '../whatsapp-groups.js';
 import {redactCredentials} from '../credentials.js';
+import {cleanName,cleanText,guestText,noteHidden,plainTokens} from '../incoming-text.js';
 import {sttConfig} from '../voice-note.js';
 import {createServer,type Server,type Socket} from 'node:net';
 import {mkdir,chmod,unlink,rmdir,lstat} from 'node:fs/promises';
@@ -91,10 +92,11 @@ export class DiscordSelfTransport implements Transport {
   const current=()=>!this.stopped&&this.authenticated&&this.generation===generation;
   if(!current()||!snowflake(m.account)||m.account===this.self||!snowflake(m.channel)||!snowflake(m.id)||m.self!==this.self||typeof m.text!=='string'||m.text.length>8000||typeof m.at!=='number'||!Number.isFinite(m.at)||Date.now()-m.at>this.cfg.maxAgeMs||m.at>Date.now()+FUTURE_SKEW_MS||m.dm!==true||m.recipient!==m.account||m.guild!==false||m.group!==false||m.bot!==false||m.webhook!==false||m.system!==false)return;
   const owner=this.cfg.owners.get(m.account);if(!owner||m.owner!==owner||!config.sandbox.allowed.has(owner))return;
+  const text=cleanText(m.text);
   const account=m.account,channel=m.channel,id=m.id;const active=()=>current()&&this.cfg.owners.get(account)===owner&&config.sandbox.allowed.has(owner);
   if(!await this.claims.claim(channel,id)||!active())return;
   const media:MediaInput[]=[];let suffix='';const attachments=Array.isArray(m.attachments)?m.attachments:[];
-  if(!m.text&&!attachments.length)return;
+  if(!text&&!attachments.length)return;
   if(attachments.length>4)suffix+=' [Only the first four attachments can be inspected.]';
   for(const raw of attachments.slice(0,4)){
    try{
@@ -112,8 +114,8 @@ export class DiscordSelfTransport implements Transport {
   this.destinations.set(chat,{account,owner,channel});
   for(const [k,t]of this.accepted)if(t<=Date.now())this.accepted.delete(k);
   if(this.accepted.size>=4096)return;this.accepted.set(chat+':'+id,Date.now()+300000);
-  const direct=!!m.text&&!attachments.length&&m.reference===false&&m.embeds===false&&!/^\s*>/m.test(m.text);
-  const message:IncomingMessage={transport:'discord',chatId:chat,id,sender:owner,senderId:owner,authenticatedOwner:true,authenticatedAccountId:account,isGroup:false,addressed:true,text:(m.text||'[media attachment]')+suffix,media,timestamp:m.at,learningEligible:direct,credentialEligible:direct};
+  const direct=!!text&&!attachments.length&&m.reference===false&&m.embeds===false&&!/^\s*>/m.test(text);
+  const message:IncomingMessage={transport:'discord',chatId:chat,id,sender:owner,senderId:owner,authenticatedOwner:true,authenticatedAccountId:account,isGroup:false,addressed:true,text:(text||'[media attachment]')+suffix,media,timestamp:m.at,learningEligible:direct,credentialEligible:direct};
   bindDiscordDM(message,account,owner,active);
   if(direct&&m.snapshots===false)bindLocalDM(message,active,async text=>{if(!active())throw new Error("DM unavailable");await this.send(chat,text);},async file=>{if(!active())throw new Error("DM unavailable");return this.uploadFile(chat,file);},this.groupTargetsFor(active));
   this.callback?.(message);
@@ -148,7 +150,7 @@ export class DiscordSelfTransport implements Transport {
  async receiveGroup(m:Record<string,unknown>,generation=this.generation){
   const current=()=>!this.stopped&&this.authenticated&&this.generation===generation;
   if(!current()||m.self!==this.self||!snowflake(m.channel)||!snowflake(m.id)||!snowflake(m.author)||m.author===this.self||typeof m.text!=='string'||m.text.length>8000||typeof m.at!=='number'||!Number.isFinite(m.at)||Date.now()-m.at>this.cfg.maxAgeMs||m.at>Date.now()+FUTURE_SKEW_MS)return;
-  const author=m.author,channel=m.channel,id=m.id,text=m.text,chat='channel:'+channel;
+  const author=m.author,channel=m.channel,id=m.id,text=cleanText(m.text),chat='channel:'+channel;
   if(typeof m.title==='string'&&m.title.trim()){
    const title=m.title.replace(/[\u0000-\u001f\[\]]/g,'').trim().slice(0,60);
    if(title&&this.titles.get(chat)!==title){
@@ -189,15 +191,17 @@ export class DiscordSelfTransport implements Transport {
   if(!current()||!this.groups.has(chat))return;
   for(const [k,t]of this.accepted)if(t<=Date.now())this.accepted.delete(k);
   if(this.accepted.size>=4096)return;this.accepted.set(chat+':'+id,Date.now()+300000);
-  const name=typeof m.name==='string'?m.name.replace(/[\u0000-\u001f\[\]]/g,'').trim().slice(0,40)||'someone':'someone';
-  const refName=typeof m.repliedToName==='string'?m.repliedToName.replace(/[\u0000-\u001f\[\]]/g,'').trim().slice(0,40):'';
+  const name=typeof m.name==='string'?cleanName(m.name).replace(/[\u0000-\u001f\[\]]/g,'').trim().slice(0,40)||'someone':'someone';
+  const refName=typeof m.repliedToName==='string'?cleanName(m.repliedToName).replace(/[\u0000-\u001f\[\]]/g,'').trim().slice(0,40):'';
   const repliedTo=m.reference!==true?undefined:m.repliedToSelf===true?'you':snowflake(m.repliedToId)&&this.cfg.owners.has(m.repliedToId)?'the owner':refName?`${refName} (guest)`:'someone else';
+  // What a guest typed can't carry hidden text or pass for her labels; the transport's own labels are added after.
+  const body=owner?text:guestText(text);noteHidden(m.text,body,owner??`discord-guest:${author}`,chat);
   const message:IncomingMessage={transport:'discord',chatId:chat,id,
    // A guest picks their own display name, so it is always marked as a guest: "owner" or a real name there proves nothing.
    sender:owner?'owner':`${name} (guest)`,senderId:owner??`discord-guest:${author}`,
    isGroup:true,addressed,...(followUp?{followUp:true}:{}),authenticatedOwner:Boolean(owner),...(owner?{authenticatedAccountId:author}:{}),
-   text:(repliedTo?replyLabel(repliedTo):'')+(text||'[media attachment]')+suffix,media,timestamp:m.at,credentialEligible:false,learningEligible:false,
-   ...(m.reference===true&&snowflake(m.referenceId)&&typeof m.quoted==='string'&&m.quoted?{replyContext:{id:m.referenceId,text:redactCredentials(m.quoted).slice(0,2000),...(repliedTo?{author:repliedTo,toHer:m.repliedToSelf===true}:{})}}:{})};
+   text:(repliedTo?replyLabel(repliedTo):'')+(body||'[media attachment]')+suffix,media,timestamp:m.at,credentialEligible:false,learningEligible:false,
+   ...(m.reference===true&&snowflake(m.referenceId)&&typeof m.quoted==='string'&&m.quoted?{replyContext:{id:m.referenceId,text:redactCredentials(plainTokens(cleanText(m.quoted))).slice(0,2000),...(repliedTo?{author:repliedTo,toHer:m.repliedToSelf===true}:{})}}:{})};
   // The owner's own typed message (not forwarded; a reply only to her) may have files sent into this channel. Upload only.
   if(owner&&text&&m.snapshots===false&&(m.reference===false||m.repliedToSelf===true)&&!/^\s*>/m.test(text)){
    const active=()=>current()&&this.groups.has(chat)&&this.cfg.owners.get(author)===owner&&config.sandbox.allowed.has(owner);
