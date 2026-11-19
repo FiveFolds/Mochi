@@ -32,7 +32,7 @@ import { turnWork } from './turn-work.js';
 import { currentTimeContext, messageTimestamp, ownerTimeZone } from './time-context.js';
 import { runtimeCapabilities } from './runtime-capabilities.js';
 import { chatTools, shortChat, type ChatDelivery, type ChatFallbackDelivery } from './chat-tools.js';
-import { pickMove, moveLine } from './texting-moves.js';
+import { closesExchange, pickMove, moveLine } from './texting-moves.js';
 import type { HistoryStore } from './history.js';
 import { recentMedia } from './recent-media.js';
 import { taskProgress } from './task-progress.js';
@@ -188,6 +188,9 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   // Chat for the reply checks and texting hints: quickReply, or a short plain message that holds a word like "why"
   // (which quickReply treats as a request), never one with media or an instruction to do something.
   const chatTurn=quickReply||(shortChat(incoming.text)&&!(media&&(media.images.length||media.text)));
+  // "fine" -> "fine" gave her away (Nov 19): a person lets an exchange end there. A closer to something she said mostly
+  // gets nothing; the rest go to the model, which may not send one back (chat-tools).
+  if (chatTurn && closesExchange(incoming.text, history) && Math.random() < 0.85) { logger.info({ event: 'closer_left_alone' }, 'Left a closing message without a reply'); return ''; }
   let ignoresForcedToolChoice = ignoresForcedToolChoiceAlways || (deepseekModel && !(quickReply && config.casualReasoningEffort === 'none'));
   const useFast=Boolean(!newVideoURLs(incoming.text).length&&conversation&&fastRoute(history,incoming,Boolean(media&&(media.images.length||media.text))));
   const part=useFast?'fast':'chat';

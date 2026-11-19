@@ -124,3 +124,40 @@ test('a short tease aimed at her mostly gets "??"; a question or a line about so
   for (const [text, toHer] of [['you coming tonight?', true], ['kai wants to marry you', false], ['why are you like this', true], ['nino this kernel broke my wifi again yesterday', true]] as const)
     assert.ok(moveWeights(text, toHer).huh <= 0.15, text);
 });
+
+// Nov 19: "fine" -> "fine". A person lets an exchange end there.
+test('a message that only closes the exchange is a closer; a question, an answer to hers or a goodbye is not', async () => {
+  const {closer, closesExchange} = await import('../src/texting-moves.js');
+  for (const t of ['fine', 'Fine.', 'ok', 'okkk', 'k', 'bet', 'lol ok', 'ok bet', 'fine whatever', '[replying to you] fine', '\u{1F480}', '\u{1F44D}\u{1F3FB}', 'lmaooo'])
+    assert.ok(closer(t), t);
+  for (const t of ['fine?', 'ok so what now', 'gn', 'bye', 'why', 'fine by me but not him', 'ok send it', ''])
+    assert.ok(!closer(t), t);
+  const her = (text: string) => [{role: 'user', text: 'x'}, {role: 'assistant', text}];
+  assert.ok(closesExchange('ok', her('done, its back up')));
+  assert.ok(!closesExchange('ok', her('want me to download it?')), 'an ok to her question is a yes');
+  assert.ok(!closesExchange('ok', her('want me to grab it? \u{1F440}')));
+});
+
+test('a closer mostly gets no turn at all; when she does answer she cannot send one back', async () => {
+  const {think, reminders} = await import('../src/brain.js');
+  const {sandboxes} = await import('../src/sandbox.js');
+  const {chatTools} = await import('../src/chat-tools.js');
+  const key = process.env.OPENAI_API_KEY; process.env.OPENAI_API_KEY = 'test-key';
+  let calls = 0; const original = globalThis.fetch, random = Math.random;
+  globalThis.fetch = async () => {calls++; return new Response(JSON.stringify({id: 'c', object: 'chat.completion', created: 1, model: 'm', choices: [{index: 0, message: {role: 'assistant', content: '', tool_calls: [{id: 'k', type: 'function', function: {name: 'end_turn', arguments: '{}'}}]}, finish_reason: 'tool_calls'}], usage: {prompt_tokens: 1, completion_tokens: 1}}), {headers: {'content-type': 'application/json'}});};
+  const m = {transport: 'telegram', chatId: '6612253947', id: 'f1', sender: 'owner', senderId: '6612253947', text: 'fine', isGroup: false, addressed: true, authenticatedOwner: true, timestamp: Date.now(), credentialEligible: false, learningEligible: false};
+  const conv = {history: {add: async () => {}, sessionFor: async () => ''} as never, delivery: {current: () => true, send: async () => {}, react: async () => {}}};
+  try {
+    Math.random = () => 0;
+    await think([{role: 'assistant', text: 'its done', at: 1}], m as never, undefined, undefined, conv);
+    assert.equal(calls, 0, 'left alone without a model call');
+    Math.random = () => 0.99;
+    await think([{role: 'assistant', text: 'its done', at: 1}], m as never, undefined, undefined, conv);
+    assert.ok(calls > 0, 'now and then it still goes to the model');
+  } finally {Math.random = random; globalThis.fetch = original; if (key === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = key; await reminders.close(); sandboxes.stop();}
+  const sent: string[] = [];
+  const tools = chatTools({...m, transport: 'whatsapp', chatId: '120363000000000014@g.us', isGroup: true} as never, {} as never, {current: () => true, send: async (t: string) => {sent.push(t);}, react: async () => {}}, [], () => {}, () => {}, () => true, undefined, undefined, undefined, true) as Record<string, {execute: (i: object, o: object) => Promise<unknown>}>;
+  assert.deepEqual(await tools.send_message!.execute({text: 'fine', purpose: 'chat'}, {toolCallId: 't', messages: []}), {sent: false, reason: 'They closed the exchange ("fine", "ok", "lol"); sending one back is what a bot does. Leave it there: end_turn, or at most one emoji react.'});
+  await tools.send_message!.execute({text: 'fine??', purpose: 'chat'}, {toolCallId: 't', messages: []});
+  assert.deepEqual(sent, ['fine??'], 'a challenge is not a closer');
+});

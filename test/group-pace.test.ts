@@ -16,7 +16,7 @@ const msg = (t: string, id = 'g' + Math.random()): IncomingMessage => ({transpor
 // A burst like Nov 18 in China: three people talking, and her on every other line.
 const burst = (hers: number): StoredMessage[] => Array.from({length: 20}, (_, i): StoredMessage => i < hers * 2 && i % 2 ? {role: 'assistant', text: 'quip ' + i, at: Date.now() - (20 - i) * 1000} : {role: 'user', sender: ['owner', 'Null (guest)', 'marcel (guest)'][i % 3], senderId: [owner, 'wa-guest:1', 'wa-guest:2'][i % 3], text: 'chat ' + i, at: Date.now() - (20 - i) * 1000});
 
-async function turn(history: StoredMessage[], script: (n: number) => Response, said = 'lol ok') {
+async function turn(history: StoredMessage[], script: (n: number) => Response, said = 'lol did you see that') {
   const bodies: {messages: {content: unknown}[]}[] = [], sent: string[] = [];
   const original = globalThis.fetch;
   globalThis.fetch = async (_url, init) => {const body = JSON.parse(String(init?.body)); bodies.push(body); return script(bodies.length);};

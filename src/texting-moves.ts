@@ -15,6 +15,24 @@ export function nothingToSay(text: string): boolean {
   return (!t && text.includes('[a long block of encoded text')) || /^(?:\([^)\n]{1,40} tag\)\s*)+$/.test(t);
 }
 
+// What ends an exchange: "fine", "ok", "bet", "lol ok", a lone 💀. Goodbyes are not in it: "gn" gets a "gn" back.
+const CLOSER_WORD = /^(?:fine|ok|okay|okie|oki|k|kk|bet|alr|alright|aight|ight|sure|whatever|wtv|cool|nice|true|real|fr|frfr|yeah|yea|ya|yep|yup|mhm|word|facts|valid|same|noted|gotcha|fair|lol|lmao|lmfao|haha|hah|ha|xd|then|enough)$/;
+const EMOJI_ONLY = /^[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200D\uFE0F\s]+$/u;
+/** A message that only closes the exchange: one to three closing words or emoji, no question. */
+export function closer(text: string): boolean {
+  const t = text.replace(LABELS, '').trim().toLowerCase().replace(/[.!~]+$/, '');
+  if (!t || /\?/.test(t)) return false;
+  if (EMOJI_ONLY.test(t)) return true;
+  const words = t.replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200D\uFE0F,]/gu, ' ').split(/\s+/).filter(Boolean).map(w => w.replace(/(.)\1{2,}$/, '$1'));
+  return words.length > 0 && words.length <= 3 && words.every(w => CLOSER_WORD.test(w) || CLOSER_WORD.test(w.replace(/(.)\1+$/, '$1')));
+}
+
+/** A closer to something she said, not an answer to her question ("want me to grab it?" "ok" is a yes). */
+export function closesExchange(text: string, history: {role: string; text: string}[]): boolean {
+  const last = [...history].reverse().find(m => m.role === 'assistant');
+  return closer(text) && !/\?[\s\p{Extended_Pictographic}\uFE0F]*$/u.test(last?.text ?? '');
+}
+
 export function moveWeights(text: string, toHer = false): Record<Move, number> {
   const t = text.replace(LABELS, '').trim();
   // What a person sends to a base64 wall is "wtf is that???" or "?".
