@@ -3,6 +3,7 @@ import {ownedGroup} from './whatsapp-groups.js';
 import { measureSend } from './latency.js';
 import {outgoingText,firstSentence} from './outgoing-text.js';
 import {textLike,bubbleParts,groupCommas} from './texting.js';
+import {nothingToSay} from './texting-moves.js';
 /** A guest in a WhatsApp or Discord group gets what a person texts in a group: the first paragraph, never a tutorial (Nov 7: a two-paragraph fried rice recipe). */
 const guestReply=(incoming:IncomingMessage,text:string)=>ownedGroup(incoming)&&incoming.authenticatedOwner!==true?text.split(/\n\s*\n/)[0]!.trim():text;
 import {tool, type ModelMessage} from 'ai';
@@ -41,9 +42,12 @@ const detailAsked=/\b(?:full|whole|entire|everything|all of it|details?|detailed
  */
 export function casualReplyIssue(reply:string,ownerText:string):string|undefined{
  const theirs=ownerText.replace(/^(?:\s*\[[^\]\n]{0,80}\]\s*)+/,'').trim().split(/\s+/).filter(Boolean),mine=reply.trim().split(/\s+/).filter(Boolean);
- if(!theirs.length)return;
- const limit=Math.max(4,Math.ceil(theirs.length*1.5)+1);
- if(mine.length>limit)return `Too long for what they sent: they wrote ${theirs.length} words, you wrote ${mine.length}. Text back in ${limit} words or fewer: drop the explanation, the correction and the setup, keep the one thing you'd actually say.`;
+ // Nothing in it to answer (a wall of encoded text, only labels): a reaction is the whole reply.
+ if(!theirs.length||nothingToSay(ownerText))return mine.length>3?`There is nothing in their message to answer, you wrote ${mine.length} words. React in three words or fewer, or just "?".`:undefined;
+ // People in her groups reply in about 4-5 words however long the message, 75% in 8 or fewer; hers grew with it, to a
+ // median of 11 words for a long message (Nov 19, 2016 human replies). So the limit stops growing at 8.
+ const limit=Math.min(8,Math.max(4,theirs.length+2));
+ if(mine.length>limit)return `Too long for what they sent: they wrote ${theirs.length} words, you wrote ${mine.length}. Text back in ${limit} words or fewer: drop the explanation, the correction and the setup, keep the one thing you'd actually say (often one or two words, or a bare "?").`;
  const word=(w:string)=>w.toLowerCase().replace(/[^\p{L}\p{N}']/gu,'');
  if(theirs.length>=3&&mine.length>=3&&word(mine[0]!)===word(theirs[0]!)&&word(mine[1]!)===word(theirs[1]!))return 'That reply is built out of their own words. Say your own thing instead of turning their message into a comeback.';
  if(describesBack(reply,theirs.join(' ')))return 'That describes their message back to them and then comments on it, like a narrator. Nobody says that out loud: say what you would actually say to them (react, ask, or call it) in your own words.';
@@ -61,7 +65,7 @@ function describesBack(reply:string,theirs:string):boolean{
 // Words that make a short message an instruction ("check smb"), not banter.
 const TASK_VERB=/\b(?:open|close|launch|quit|send|show|check|find|search|look\s+up|download|install|uninstall|run|start|stop|cancel|set|make|fix|build|play|pause|skim|screenshot|remind|schedule|watch|move|delete|rename|copy|upload|convert|summari[sz]e|translate|write|draft|explain|restart|update|message|ping)\b/i;
 /** A short plain message (at most six words, no link, not an instruction): chat, even with a word like "why" in it. */
-export function shortChat(text:string):boolean{const bare=text.replace(/^(?:\s*\[[^\]\n]{0,80}\]\s*)+/,'').trim(),words=bare.split(/\s+/).filter(Boolean);return words.length>0&&words.length<=6&&!/https?:\/\//i.test(bare)&&!TASK_VERB.test(bare);}
+export function shortChat(text:string):boolean{const bare=text.replace(/^(?:\s*\[[^\]\n]{0,80}\]\s*)+/,'').trim(),words=bare.split(/\s+/).filter(Boolean);return nothingToSay(text)||words.length>0&&words.length<=6&&!/https?:\/\//i.test(bare)&&!TASK_VERB.test(bare);}
 const BIT_FILLER=new Set(['that','this','with','your','have','just','like','what','when','they','them','then','than','been','were','will','would','could','should','about','still','even','only','really','cause','because','dont','cant','wont','thats','whats','youre','theyre','there','their','here','some','more','much','very','also','into','from','over','again','never','always','maybe','gonna','wanna','gotta','yeah','okay','lmao','bruh','know','think','thing','said','want','good','make','getting','going','doing','time','actually']);
 const bitWords=(text:string)=>new Set((text.toLowerCase().match(/[a-z]{4,}/g)??[]).filter(w=>!BIT_FILLER.has(w)));
 /**

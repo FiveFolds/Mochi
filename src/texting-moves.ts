@@ -4,21 +4,30 @@
  * real group messages, nearly every reply was a constructed quip even after the length checks). So the code picks this
  * turn's move from a human-like mix, shaped by what the message is, and she is told which one to make.
  */
-export type Move = 'react' | 'ask' | 'plain' | 'jab' | 'share';
+export type Move = 'react' | 'huh' | 'ask' | 'plain' | 'jab' | 'share';
 const INSULT = /\b(?:stupid|dumb|idiot|retard(?:ed)?|clown|trash|bitch|shut up|stfu|useless|fuck you)\b/i;
 const QUESTION = /^(?:why|what|who|how|when|where|wdym|which|is|are|do|does|did|can|will|would|should|u|you)\b/i;
+const LABELS = /^(?:\s*\[[^\]\n]{0,80}\]\s*)+/;
+
+/** Nothing in it to talk about: a wall of encoded text or stray template tags, as incoming-text.ts leaves them. */
+export function nothingToSay(text: string): boolean {
+  const t = text.replace(LABELS, '').trim();
+  return (!t && text.includes('[a long block of encoded text')) || /^(?:\([^)\n]{1,40} tag\)\s*)+$/.test(t);
+}
 
 export function moveWeights(text: string): Record<Move, number> {
-  const t = text.replace(/^(?:\s*\[[^\]\n]{0,80}\]\s*)+/, '').trim();
-  // Nothing to talk about, only a wall of encoded text or a stray template tag: what a person sends is "wtf is this".
-  if (!t || /^(?:\([^)\n]{1,40} tag\)\s*)+$/.test(t)) return {react: 0.5, ask: 0.3, jab: 0.2, plain: 0, share: 0};
+  const t = text.replace(LABELS, '').trim();
+  // What a person sends to a base64 wall is "wtf is that???" or "?".
+  if (!t || nothingToSay(text)) return {react: 0.6, huh: 0.4, ask: 0, jab: 0, plain: 0, share: 0};
   // Snapped at: mostly bite back.
-  if (INSULT.test(t)) return {jab: 0.65, react: 0.25, plain: 0.1, share: 0, ask: 0};
+  if (INSULT.test(t)) return {jab: 0.65, huh: 0.05, plain: 0.1, share: 0, ask: 0, react: 0.2};
   // Asked something: mostly just answer it.
-  if (/\?\s*$/.test(t) || QUESTION.test(t)) return {plain: 0.5, share: 0.25, ask: 0.15, jab: 0.1, react: 0};
-  // Anything else: mostly keep the conversation going (her own thing, a question back), often a jab, rarely a bare
-  // reaction. Messages that were only her reaction to the last line, instead of chatting, were the complaint (Nov 18).
-  return {share: 0.35, ask: 0.3, jab: 0.2, plain: 0.1, react: 0.05};
+  if (/\?\s*$/.test(t) || QUESTION.test(t)) return {plain: 0.5, share: 0.25, ask: 0.1, huh: 0.05, jab: 0.1, react: 0};
+  // Anything else: keep the conversation going (her own thing, a question back), a jab, or a bare "??" or reaction. 23%
+  // of the people's replies in her groups are one word and 41% three or fewer; hers were 9% and 25% (Nov 19). Told to
+  // ask "in the fewest words", she still wrote "selective about what exactly" where "??" was the reply, so the bare
+  // one is its own move. What the owner didn't want (Nov 18) was a message describing her reaction, not a bare "??".
+  return {share: 0.25, ask: 0.15, huh: 0.15, jab: 0.2, plain: 0.1, react: 0.15};
 }
 
 export function pickMove(text: string, roll = Math.random()): Move {
@@ -29,8 +38,9 @@ export function pickMove(text: string, roll = Math.random()): Move {
 
 export function moveLine(move: Move): string {
   switch (move) {
-    case 'react': return 'MOVE this turn: a bare reaction, one or two words or a laugh (lol, lmao, ew, nah, bro, fr, wtf, wait what) or just a react. No take, no joke, no comeback.';
-    case 'ask': return 'MOVE this turn: ask them something you actually want to know, or pick up the thread with a question. A few words.';
+    case 'react': return 'MOVE this turn: a bare reaction, one to three words: a laugh, wtf, "wtf is that", nah, bro, fr, ew, wait what, or just a react. No take, no joke, no comeback.';
+    case 'huh': return 'MOVE this turn: the whole message is "?", "??", "what", "huh" or "wdym". One of those and nothing else.';
+    case 'ask': return 'MOVE this turn: ask them something you actually want to know, in as few words as it takes.';
     case 'share': return 'MOVE this turn: chat, do not just react to their line. Add something of your own about what they are talking about: what you would do, a related thing you saw or know, your own angle on it, said to them the way you would say it out loud. Stay on their topic, never a random thing from your day. A few words.';
     case 'plain': return 'MOVE this turn: just answer or say the plain thing, the way you would text it without thinking. No joke, no comeback, no clever angle.';
     case 'jab': return 'MOVE this turn: roast them, a quick insult or jab in a few words, the way friends talk shit. Never reuse an earlier bit.';

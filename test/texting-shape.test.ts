@@ -50,7 +50,8 @@ test('moves follow a human-like mix shaped by the message', async () => {
   assert.ok(moveWeights('why').plain >= 0.5, 'a question is mostly answered plainly');
   assert.ok(moveWeights("God damn you're stupid").jab > 0.5, 'an insult is mostly bitten back');
   const said = moveWeights('kai wants to marry you');
-  assert.ok(said.share + said.ask >= 0.6 && said.react <= 0.05, 'a statement mostly gets chatting, rarely a bare reaction');
+  assert.ok(said.share + said.ask >= 0.4 && said.huh + said.react >= 0.25, 'a statement mostly gets chatting, often just a bare "??" or reaction');
+  assert.match(moveLine('huh'), /"\?\?"/);
   assert.equal(pickMove('kai wants to marry you', 0), 'share');
   assert.equal(pickMove('kai wants to marry you', 0.999), 'react');
   assert.match(moveLine('react'), /bare reaction/);
@@ -90,7 +91,7 @@ test('in a group a casual line runs on without the comma; lists, numbers and DMs
 test('a reply that describes their message back and comments on it is sent back; talking to them is not', async () => {
   const {casualReplyIssue} = await import('../src/chat-tools.js');
   const them = '[replying to you] i accidentally pressed the base64 button on my keybaord';
-  assert.match(casualReplyIssue('a base64 button on a keyboard, and conveniently right next to your keyboard broke story', them)!, /describes their message back/);
+  assert.match(casualReplyIssue('a base64 button on a keyboard, sure', them)!, /describes their message back/);
   assert.match(casualReplyIssue('bread falling, groundbreaking', 'look the bread is falling lol')!, /describes their message back/);
   for (const ok of ['theres no base64 button 💀', 'bro what is this, homework?', 'you pressed a base64 button, sure', 'base64 button?? 💀']) assert.equal(casualReplyIssue(ok, them), undefined, ok);
 });
@@ -98,6 +99,20 @@ test('a reply that describes their message back and comments on it is sent back;
 test('a message with nothing to talk about gets a reaction or a question, not a take', async () => {
   const {moveWeights} = await import('../src/texting-moves.js');
   for (const junk of ['[replying to you] [a long block of encoded text, not decoded]', '[replying to you] (User tag)', '(DSML tag) (lm_end tag)']) {
-    const w = moveWeights(junk); assert.ok(w.react + w.ask >= 0.8 && w.share === 0, junk);
+    const w = moveWeights(junk); assert.ok(w.react + w.huh >= 0.8 && w.share === 0, junk);
   }
+});
+
+// Nov 19: "wtf is that you encoding your keyboard now" to a base64 wall; "wtf is that???" was enough.
+test('a reply to nothing is three words at most, and a long message does not buy a long reply', async () => {
+  const {casualReplyIssue} = await import('../src/chat-tools.js');
+  const wall = '[replying to you] [a long block of encoded text, not decoded]';
+  assert.match(casualReplyIssue('wtf is that you encoding your keyboard now', wall)!, /nothing in their message to answer/);
+  for (const ok of ['wtf is that???', '??', 'wtf']) assert.equal(casualReplyIssue(ok, wall), undefined, ok);
+  assert.match(casualReplyIssue('is that code supposed to mean something', '[replying to you] (User tag)')!, /nothing in their message/);
+  const {shortChat} = await import('../src/chat-tools.js');
+  assert.ok(shortChat(wall) && shortChat('(DSML tag)') && !shortChat('[media attachment]'), 'a wall or a stray tag is a chat turn');
+  const long = 'i accidentally pressed the base64 button on my keyboard yesterday while eating';
+  assert.match(casualReplyIssue('you pressed a button that doesnt exist then hell of a keyboard', long)!, /Text back in 8 words or fewer/);
+  assert.equal(casualReplyIssue('sure you did', long), undefined);
 });
