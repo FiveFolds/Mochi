@@ -15,12 +15,15 @@ export function nothingToSay(text: string): boolean {
   return (!t && text.includes('[a long block of encoded text')) || /^(?:\([^)\n]{1,40} tag\)\s*)+$/.test(t);
 }
 
-export function moveWeights(text: string): Record<Move, number> {
+export function moveWeights(text: string, toHer = false): Record<Move, number> {
   const t = text.replace(LABELS, '').trim();
   // What a person sends to a base64 wall is "wtf is that???" or "?".
   if (!t || nothingToSay(text)) return {react: 0.6, huh: 0.4, ask: 0, jab: 0, plain: 0, share: 0};
   // Snapped at: mostly bite back.
   if (INSULT.test(t)) return {jab: 0.65, huh: 0.05, plain: 0.1, share: 0, ask: 0, react: 0.2};
+  // A short tease aimed at her ("nino got selective reading", "you're so slow"): a bare "??" is what people send back,
+  // not a question about it (Nov 19). Before the question check: "you're" matches it.
+  if (toHer && t.split(/\s+/).length <= 5 && !/\?/.test(t) && !/^(?:why|what|who|how|when|where|which|wdym)\b/i.test(t)) return {huh: 0.35, react: 0.15, jab: 0.2, share: 0.15, ask: 0.05, plain: 0.1};
   // Asked something: mostly just answer it.
   if (/\?\s*$/.test(t) || QUESTION.test(t)) return {plain: 0.5, share: 0.25, ask: 0.1, huh: 0.05, jab: 0.1, react: 0};
   // Anything else: keep the conversation going (her own thing, a question back), a jab, or a bare "??" or reaction. 23%
@@ -30,9 +33,9 @@ export function moveWeights(text: string): Record<Move, number> {
   return {share: 0.25, ask: 0.15, huh: 0.15, jab: 0.2, plain: 0.1, react: 0.15};
 }
 
-export function pickMove(text: string, roll = Math.random()): Move {
+export function pickMove(text: string, roll = Math.random(), toHer = false): Move {
   let left = roll;
-  for (const [move, weight] of Object.entries(moveWeights(text)) as [Move, number][]) {if ((left -= weight) < 0) return move;}
+  for (const [move, weight] of Object.entries(moveWeights(text, toHer)) as [Move, number][]) {if ((left -= weight) < 0) return move;}
   return 'react';
 }
 

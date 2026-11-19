@@ -4,7 +4,7 @@ import {gifLinks} from './image-search.js';
 import {otherChatTools} from './other-chats.js';
 import {isGroupChat} from './history.js';
 import {imageRequested} from './chat-tools.js';
-import {ownedGroup} from './whatsapp-groups.js';
+import {namesHer,ownedGroup} from './whatsapp-groups.js';
 import {muteTools} from './group-mutes.js';
 import {webSearchTools,webToolNames} from './web-tools.js';
 import { logger, errorType } from './logger.js';
@@ -305,7 +305,7 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
     const lengths = said.map(t => t.split(/\s+/).length).sort((a, b) => a - b), median = lengths[Math.floor(lengths.length / 2)];
     return `HOW PEOPLE HERE TEXT (the register to match, not your own earlier replies): about ${median} word${median === 1 ? '' : 's'} a message. Their latest: ${said.slice(-5).map(t => JSON.stringify(redactCredentials(t))).join(' · ')}. Chat the way they do: keep the conversation going, don't just react to the last line. Text it the way you'd say it out loud to them: talk to them, never describe their message back and comment on it.`;
   })();
-  const moveNote = chatTurn ? moveLine(pickMove(incoming.text)) : '';
+  const moveNote = chatTurn ? moveLine(pickMove(incoming.text, Math.random(), namesHer(incoming.text, config.botName) || /^\s*\[replying to you\]/.test(incoming.text))) : '';
   const corrected = Boolean(profileOwner) && history.some(m => m.role === 'assistant') && looksLikeCorrection(incoming.text);
   let moodNote = '';
   // Her mood must never break a reply: a disk error updating it falls through to no mood line.

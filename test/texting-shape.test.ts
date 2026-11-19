@@ -116,3 +116,11 @@ test('a reply to nothing is three words at most, and a long message does not buy
   assert.match(casualReplyIssue('you pressed a button that doesnt exist then hell of a keyboard', long)!, /Text back in 8 words or fewer/);
   assert.equal(casualReplyIssue('sure you did', long), undefined);
 });
+
+test('a short tease aimed at her mostly gets "??"; a question or a line about someone else does not', async () => {
+  const {moveWeights} = await import('../src/texting-moves.js');
+  for (const tease of ['nino got selective reading', "[replying to you] you're so slow", '[replying to you] cooked'])
+    assert.ok(moveWeights(tease, true).huh >= 0.3, tease);
+  for (const [text, toHer] of [['you coming tonight?', true], ['kai wants to marry you', false], ['why are you like this', true], ['nino this kernel broke my wifi again yesterday', true]] as const)
+    assert.ok(moveWeights(text, toHer).huh <= 0.15, text);
+});
