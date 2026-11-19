@@ -5,8 +5,12 @@ export interface HistoryRow extends StoredMessage {_id:string;ns:string;chat:str
 export interface HistoryScope {ns:string;chat?:string;owner?:string;verified?:boolean}
 export interface HistorySelection extends HistoryScope {id?:string;role?:'user'|'assistant';from?:number;to?:number;session?:string;after?:{at:number;sequence:number};before?:{at:number;sequence:number};highWater?:number}
 export type HistoryOrder='oldest'|'newest'|'sequenceAsc'|'sequenceDesc';
+/** A history row without its embedding or bookkeeping: who said what, when. */
+export interface HistoryLine {role:'user'|'assistant';senderId?:string;sender?:string;text:string;at:number}
 export interface HistoryRepository {
  ready():Promise<void>;commit(doc:HistoryRow):Promise<HistoryRow>;select(scope:HistorySelection,order:HistoryOrder,limit?:number):Promise<HistoryRow[]>;count(scope:HistorySelection):Promise<number>;scan(scope:HistorySelection):AsyncIterable<HistoryRow>;
+ /** The newest `limit` lines in scope, oldest first, reading only the fields named in HistoryLine. */
+ lines(scope:HistorySelection,limit:number):Promise<HistoryLine[]>;
 }
 // Every select used to load and JSON-parse the whole table (each row carries a 1024-number embedding): 6,900 rows and
 // 154 MB by Nov 13, on every turn, several times. That was one to two seconds before each reply and half a minute on a
@@ -57,5 +61,10 @@ class SqliteHistory implements HistoryRepository {
   return (this.db().prepare(`SELECT count(*) AS n FROM history WHERE ${sql}`).get(...params) as {n:number}).n;
  }
  async *scan(q:HistorySelection){for(const r of await this.select(q,'sequenceAsc'))yield r;}
+ async lines(q:HistorySelection,limit:number){
+  const {sql,params}=this.where(q);
+  const found=this.db().prepare(`SELECT ${F('role')} AS role,${F('senderId')} AS senderId,${F('sender')} AS sender,${F('text')} AS text,${F('at')} AS at FROM history WHERE ${sql} ORDER BY ${F('at')} DESC, ${F('sequence')} DESC LIMIT ?`).all(...params,Math.max(0,Math.floor(limit))) as {role:string;senderId:string|null;sender:string|null;text:string|null;at:number}[];
+  return found.reverse().filter(r=>(r.role==='user'||r.role==='assistant')&&typeof r.text==='string').map(r=>({role:r.role as 'user'|'assistant',...(r.senderId?{senderId:r.senderId}:{}),...(r.sender?{sender:r.sender}:{}),text:r.text!,at:Number(r.at)}));
+ }
 }
 export const historyRepository=():HistoryRepository=>new SqliteHistory();

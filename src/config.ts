@@ -105,6 +105,11 @@ export const config = {
     observe: flag('OWNER_OBSERVE', true),
     model: process.env.OWNER_PROFILE_MODEL ?? '',
   },
+  people: {
+    // Her read on the people in her group chats (details, a nickname, how they treat her), rebuilt in the background.
+    enabled: flag('PEOPLE_PROFILES', true),
+    model: process.env.PEOPLE_MODEL ?? process.env.OWNER_PROFILE_MODEL ?? '',
+  },
   mood: {
     // She carries a mood that drifts back to baseline over hours and tints her tone; advisory, never changes behaviour.
     enabled: flag('ENABLE_MOOD', true),

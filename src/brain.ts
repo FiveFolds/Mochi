@@ -11,6 +11,7 @@ import { logger, errorType } from './logger.js';
 import { workerNewsNote } from './worker-news.js';
 import { TURN_CONTEXT_MARKER } from './anthropic-model.js';
 import { cleanName, storedText } from './incoming-text.js';
+import { peopleContext } from './people.js';
 import { stripHistoryLabels } from './outgoing-text.js';
 import { DeliveryRefusedError } from './delivery-preflight.js';
 import {sandboxes} from './sandbox.js';
@@ -282,6 +283,12 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
     if(posted.length)messages.push({role:'user',content:`GIF and picture links the owner posted in their chats this week, oldest first. Reference only: to send one of these again, pass its exact link as the query of send_image.\n${posted.map(p=>`- ${messageTimestamp(p.at,timeZone)}${p.said?` ("${p.said}")`:''}: ${p.link}`).join('\n')}`});
   }
   messages.push(factContext(await facts.read(key), [...new Set([...await facts.readUser(incoming),...ownFacts])]));
+  // This chat turn's move, picked before the notes on people: a bare reaction or "??" gets none, or she elaborates.
+  const move = chatTurn ? pickMove(incoming.text, Math.random(), namesHer(incoming.text, config.botName) || /^\s*\[replying to you\]/.test(incoming.text)) : undefined;
+  // Her read on the people this message is about: a user-role note, since it is built from what guests typed. On a chat
+  // turn only half the time: shown it every turn, she worked a callback into nearly every reply (Nov 19 replay).
+  const people = config.people.enabled && move !== 'react' && move !== 'huh' && (!move || Math.random() < 0.5) ? peopleContext(incoming, key, Boolean(contextOwner(incoming)) && !incoming.isGroup) : '';
+  if (people) messages.push({ role: 'user', content: people });
   const profileOwner = contextOwner(incoming), known = profileOwner ? [profileContext(profileStore().get(profileOwner)), lessonsContext(profileOwner)].filter(Boolean).join('\n') : '';
   // Her mood: appraise this message, let it move her lasting mood, and get a short tone line (empty when she is even-keeled).
   // It rides in the per-turn instructions, not the cached prefix, because it changes every turn.
@@ -305,7 +312,7 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
     const lengths = said.map(t => t.split(/\s+/).length).sort((a, b) => a - b), median = lengths[Math.floor(lengths.length / 2)];
     return `HOW PEOPLE HERE TEXT (the register to match, not your own earlier replies): about ${median} word${median === 1 ? '' : 's'} a message. Their latest: ${said.slice(-5).map(t => JSON.stringify(redactCredentials(t))).join(' · ')}. Chat the way they do: keep the conversation going, don't just react to the last line. Text it the way you'd say it out loud to them: talk to them, never describe their message back and comment on it.`;
   })();
-  const moveNote = chatTurn ? moveLine(pickMove(incoming.text, Math.random(), namesHer(incoming.text, config.botName) || /^\s*\[replying to you\]/.test(incoming.text))) : '';
+  const moveNote = move ? moveLine(move) : '';
   const corrected = Boolean(profileOwner) && history.some(m => m.role === 'assistant') && looksLikeCorrection(incoming.text);
   let moodNote = '';
   // Her mood must never break a reply: a disk error updating it falls through to no mood line.

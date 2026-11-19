@@ -3,7 +3,7 @@ import { DurableBuffer } from './storage-buffer.js';
 import { embedText, embeddingConfig, validatedVector, cosine, EmbeddingUnavailable, type StoredEmbedding } from './embeddings.js';
 import { config } from './config.js';
 import { randomUUID } from 'node:crypto';
-import {historyRepository,type HistorySelection,type HistoryRow} from './history-storage.js';
+import {historyRepository,type HistoryLine,type HistorySelection,type HistoryRow} from './history-storage.js';
 import type {SessionsStore} from './sessions.js';
 import {sqlite} from './sqlite.js';
 import { captureCredentials, redactStoredCredentials as redactCredentials } from './credentials.js';
@@ -150,5 +150,8 @@ export class HistoryStore {
    return out.reverse();
   }catch(error){if(!isStorageUnavailable(error))throw error;return [];}
  }
+ /** One chat's newest lines since `from`, oldest first, without embeddings: her read on the people there is built from these. */
+ async chatLines(chat:string,from:number,limit=600):Promise<HistoryLine[]>{await this.ready();return this.repository.lines({ns:this.ns,chat,from},limit);}
+ async countSince(chat:string,from:number):Promise<number>{await this.ready();return this.repository.count({ns:this.ns,chat,from});}
  async search(key:string,owner:string,query:string,limit=8):Promise<StoredMessage[]>{return (await this.lookup(key,owner,{query,limit})).messages;}
 }
