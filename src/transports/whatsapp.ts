@@ -6,7 +6,8 @@ import {whatsappMedia} from '../whatsapp-image.js';
 import {gifToMp4} from '../media.js';
 import {config} from '../config.js';
 import {outgoingText} from '../outgoing-text.js';
-import {FOLLOW_UP_MS,GROUP_JID,namesHer,replyLabel,whatsappGroups,type WhatsAppGroups} from '../whatsapp-groups.js';
+import {Exchanges,FOLLOW_UP_MS,GROUP_JID,namesHer,replyLabel,whatsappGroups,type WhatsAppGroups} from '../whatsapp-groups.js';
+import {peopleStore} from '../people.js';
 import makeWASocket, {
   DisconnectReason,
   jidNormalizedUser,
@@ -98,6 +99,7 @@ export class WhatsAppTransport implements Transport {
   private onMessage?: (m: IncomingMessage) => void;
   /** When she last said something in each group: people often answer her without replying or naming her. */
   private lastSpoke = new Map<string, number>();
+  private exchanges = new Exchanges();
   /** Her own recent messages per chat (newest last), so she can delete them. In memory: gone after a restart. */
   private mine = new Map<string, { id: string; text: string }[]>();
   private sentMine(chat: string, id: string, text: string) { const list = this.mine.get(chat) ?? []; list.push({ id, text }); while (list.length > 40) list.shift(); this.mine.delete(chat); this.mine.set(chat, list); while (this.mine.size > 200) this.mine.delete(this.mine.keys().next().value!); }
@@ -400,7 +402,9 @@ export class WhatsAppTransport implements Transport {
     // A reply to someone else, or an @mention of someone else, is their conversation, not an answer to her.
     const toOthers = Boolean(quoted && !quotedHer) || Boolean(context?.mentionedJid?.some(j => !self.has(jidNormalizedUser(j))));
     // Within a few minutes of her last message a plain message may be an answer to her; the turn decides, silence is fine.
-    const followUp = !addressed && !toOthers && Date.now() - (this.lastSpoke.get(remote) ?? 0) < FOLLOW_UP_MS;
+    // ...from someone in an exchange with her, or someone her last message named (or called by the nickname she uses).
+    const followUp = !addressed && !toOthers && Date.now() - (this.lastSpoke.get(remote) ?? 0) < FOLLOW_UP_MS && this.exchanges.continues(remote, participant, [cleanName(msg.pushName ?? ""), peopleStore().get("whatsapp:" + remote, `wa-guest:${pn ?? jidNormalizedUser(participant)}`)?.nickname ?? ""]);
+    if (addressed || followUp) this.exchanges.joined(remote, participant);
     if (!(await this.store.claim(remote + ":" + participant + ":" + id)) || !current()) return;
     // Media only when she is asked, and a guest's voice note is never transcribed.
     const media: MediaInput[] = []; let suffix = "";
@@ -522,7 +526,7 @@ export class WhatsAppTransport implements Transport {
       await socket.sendMessage(chat, { text: chunk }, { ...(quoted ? { quoted } : {}), messageId });
       this.sentMine(chat, messageId, chunk);
     }
-    if (GROUP_JID.test(chat)) this.lastSpoke.set(chat, Date.now());
+    if (GROUP_JID.test(chat)) { this.lastSpoke.set(chat, Date.now()); this.exchanges.spoke(chat, text); }
   }
   private quote(chat: string, id?: string) {
     if (!id) return;

@@ -36,6 +36,32 @@ export const joinedDiscordGroup = (chat: string) => DISCORD_GROUP.test(chat) && 
 export const ownedGroup = (m: { transport: string; isGroup: boolean }) => m.isGroup && (m.transport === 'whatsapp' || m.transport === 'discord');
 /** How long after her last group message a plain message may still be meant for her. */
 export const FOLLOW_UP_MS = 3 * 60000;
+
+/** Whether a text names someone: their display name, or its first word when that is a real name (four letters or more). */
+export function mentionsName(text: string, name: string): boolean {
+  const full = name.trim(), first = full.split(/[^\p{L}\p{N}]+/u)[0] ?? '';
+  return [full, first.length >= 4 ? first : ''].some(n => n.length >= 3 && new RegExp(`(^|[^\\p{L}\\p{N}])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^\\p{L}\\p{N}]|$)`, 'iu').test(text));
+}
+
+/**
+ * Who a plain message right after hers can be from: someone in an exchange with her in the last few minutes, or someone
+ * her last message named. Anyone could before, and 42 of her group replies in three days (Nov 17-19) answered someone
+ * she wasn't talking to with nothing aimed at her: "dawg" -> "what", "Oh" -> "ichika stole my van".
+ */
+export class Exchanges {
+  private said = new Map<string, string>();
+  private partners = new Map<string, Map<string, number>>();
+  spoke(chat: string, text: string): void { this.said.delete(chat); this.said.set(chat, text); while (this.said.size > 256) this.said.delete(this.said.keys().next().value!); }
+  joined(chat: string, author: string, now = Date.now()): void {
+    const people = this.partners.get(chat) ?? new Map<string, number>();
+    people.set(author, now); for (const [who, at] of people) if (now - at >= FOLLOW_UP_MS) people.delete(who);
+    this.partners.delete(chat); this.partners.set(chat, people); while (this.partners.size > 256) this.partners.delete(this.partners.keys().next().value!);
+  }
+  continues(chat: string, author: string, names: string[], now = Date.now()): boolean {
+    const at = this.partners.get(chat)?.get(author);
+    return (at !== undefined && now - at < FOLLOW_UP_MS) || names.some(n => n && mentionsName(this.said.get(chat) ?? '', n));
+  }
+}
 /** Whether a message names her: her first name as a whole word, any case. */
 export function namesHer(text: string, botName: string): boolean {
   const name = botName.split(/\s+/)[0]?.toLowerCase();

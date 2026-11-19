@@ -79,3 +79,18 @@ test('Discord groups: an owner /join opens a channel to everyone for chat; only 
     const before = f.received.length; await f.say(guest, 'nino?'); assert.equal(f.received.length, before);
   } finally { config.sandbox.allowed.delete(owner); f.done(); }
 });
+
+test('Discord groups: after she speaks, only her exchange or someone she named gets a follow-up turn', async () => {
+  config.sandbox.allowed.add(owner); const f = fixture();
+  try {
+    f.groups.enable(chat, owner);
+    await f.say(guest, 'nino you up');
+    await f.tr.send(chat, 'barely');
+    await f.say(guest, 'same');
+    await f.say('444444444444444444', 'dawg', { name: 'Null' });
+    await f.tr.send(chat, 'null has opinions');
+    await f.say('444444444444444444', 'i do', { name: 'Null' });
+    // 'nino you up' is addressed; then her exchange continues, a third person does not, and someone she named does.
+    assert.deepEqual(f.received.slice(-4).map(m => [m.addressed, m.followUp ?? false]), [[true, false], [false, true], [false, false], [false, true]]);
+  } finally { f.done(); }
+});

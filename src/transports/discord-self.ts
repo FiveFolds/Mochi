@@ -2,7 +2,8 @@ import {FUTURE_SKEW_MS} from '../clock-skew.js';
 import {validateUpload} from '../file-upload.js';
 import {DeliveryRefusedError} from '../delivery-preflight.js';
 import {bindGroupControl,bindGroupUpload,bindLocalDM,type GroupUploadTarget} from '../local-dm-context.js';
-import {DISCORD_GROUP,FOLLOW_UP_MS,discordGroups,namesHer,replyLabel,type GroupStore} from '../whatsapp-groups.js';
+import {DISCORD_GROUP,Exchanges,FOLLOW_UP_MS,discordGroups,namesHer,replyLabel,type GroupStore} from '../whatsapp-groups.js';
+import {peopleStore} from '../people.js';
 import {redactCredentials} from '../credentials.js';
 import {cleanName,cleanText,guestText,noteHidden,plainTokens} from '../incoming-text.js';
 import {sttConfig} from '../voice-note.js';
@@ -47,7 +48,7 @@ export class DiscordSelfTransport implements Transport {
   }catch{}
  }
  private accepted=new Map<string,number>();private pending=new Map<string,{resolve:()=>void;reject:(refused?:boolean)=>void;timer:ReturnType<typeof setTimeout>}>();private queue=Promise.resolve();private queued=0;private abort=new AbortController();
- private lastSpoke=new Map<string,number>();
+ private lastSpoke=new Map<string,number>();private exchanges=new Exchanges();
  constructor(private cfg:DiscordConfig,private download=downloadAttachment,private claims:DiscordClaims=new StoredDiscordClaims(),private groups:GroupStore=discordGroups()){ this.loadTitles(); }
  sidecarEnv():NodeJS.ProcessEnv{return {DISCORD_SELF_DM_ENABLED:'true',DISCORD_TEXT_IPC_PATH:join(this.directory,'text.sock'),DISCORD_TEXT_IPC_TOKEN:this.token};}
  async start(callback:(message:IncomingMessage)=>void){
@@ -174,7 +175,10 @@ export class DiscordSelfTransport implements Transport {
   // A reply to someone else, or an @mention of someone else, is their conversation, not an answer to her.
   const toOthers=(m.reference===true&&m.repliedToSelf!==true)||m.mentionsOthers===true;
   // Within a few minutes of her last message a plain message may be an answer to her; the turn decides, silence is fine.
-  const followUp=!addressed&&!toOthers&&Date.now()-(this.lastSpoke.get(chat)??0)<FOLLOW_UP_MS;
+  // ...from someone in an exchange with her, or someone her last message named (or called by the nickname she uses).
+  const shown=typeof m.name==='string'?cleanName(m.name):'';
+  const followUp=!addressed&&!toOthers&&Date.now()-(this.lastSpoke.get(chat)??0)<FOLLOW_UP_MS&&this.exchanges.continues(chat,author,[shown,peopleStore().get('discord:'+chat,`discord-guest:${author}`)?.nickname??'']);
+  if(addressed||followUp)this.exchanges.joined(chat,author);
   if(!await this.claims.claim(channel,id)||!current())return;
   // Media only when she is asked, and a guest's voice note is never transcribed.
   const media:MediaInput[]=[];let suffix='';
@@ -259,7 +263,7 @@ export class DiscordSelfTransport implements Transport {
  async send(chat:string,text:string,options?:{replyTo?:string}){
   // A group is not private: keys, tokens and passwords never go there, whoever's turn it was.
   text=outgoingText(DISCORD_GROUP.test(chat)?redactCredentials(text):text);if(!text)return;if(text.length>2000)throw new Error('Discord text exceeds 2000 characters');this.preflight(chat,'send',options?.replyTo);await this.command(chat,'send',{text,...(options?.replyTo?{replyTo:options.replyTo}:{})});
-  if(DISCORD_GROUP.test(chat))this.lastSpoke.set(chat,Date.now());
+  if(DISCORD_GROUP.test(chat)){this.lastSpoke.set(chat,Date.now());this.exchanges.spoke(chat,text);}
  }
  async unsend(chat:string,options:{count:number;contains?:string}){this.preflight(chat,'send');await this.command(chat,'unsend',{count:Math.min(10,Math.max(1,Math.round(options.count))),...(options.contains?{contains:options.contains.slice(0,200)}:{})});}
  async uploadFile(chat:string,file:{data:Buffer;filename:string}){
