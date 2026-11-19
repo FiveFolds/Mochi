@@ -1,7 +1,7 @@
 import { ownedGroup } from './whatsapp-groups.js';
 import { randomUUID } from 'node:crypto';
 import {webSearchTools,webToolNames} from './web-tools.js';
-import {sandboxes} from './sandbox.js';
+import {BOX_LOCKED,sandboxes} from './sandbox.js';
 import {cacheIncoming} from './cost-cache.js';
 import {habitLocalTools} from './habit-runtime.js';
 import {actionSafetyInstruction} from './action-safety.js';
@@ -141,14 +141,14 @@ async function superviseResult(job: WorkJob, request: string, body: string, resu
   const again = await reviewReport({ request: redactCredentials(request), task: job.task, report: revised, evidence: collectEvidence([...result.steps, ...revision.steps]), timeoutMs: timeoutMs(), signal });
   return again?.verdict === 'unsupported' && again.problems.length ? unsupported(revised, revision.sources, again.problems) : { text: revised, sources: revision.sources };
 }
-const environmentBlocker = /operator reconciliation|Device unavailable or paused|Authorization revoked|owner is not authorized/i;
+const environmentBlocker = new RegExp(`${BOX_LOCKED.source}|Device unavailable or paused|Authorization revoked|owner is not authorized`, 'i');
 const clip = (text: string, max: number) => text.length <= max ? text : `${text.slice(0, max)} …`;
 /** Supervisor for a run cut off by a limit: continue it with guidance, or tell the owner why not. Undefined sends the normal notice. */
 export async function superviseEarlyStop(job: WorkJob, stop: EarlyStop): Promise<SuperviseDecision | undefined> {
   const stoppedBy = stop.outcome === 'timed out' ? `its ${Math.round(config.workerTimeoutMs / 60000)}-minute time limit` : stop.outcome === 'step-limited' ? `its ${config.workerMaxSteps}-step limit` : 'its output limit';
   // A broken environment stops every worker the same way: say so without asking a model or burning another run.
   const blocked = stop.errors.find(error => environmentBlocker.test(error));
-  if (blocked) return { continue: false, note: `i didn't keep going on my own: ${/operator reconciliation/i.test(blocked) ? 'the sandbox is locked and needs operator reconciliation' : /Device unavailable or paused/i.test(blocked) ? 'the paired computer is paused or offline' : 'access to this chat was revoked'}, so another try would hit the same wall.` };
+  if (blocked) return { continue: false, note: `i didn't keep going on my own: ${BOX_LOCKED.test(blocked) ? 'my sandbox got locked after a security change, the core log says what changed' : /Device unavailable or paused/i.test(blocked) ? 'the paired computer is paused or offline' : 'access to this chat was revoked'}, so another try would hit the same wall.` };
   const decision = await decideContinuation({ request: redactCredentials(job.incoming.text), task: job.task, stoppedBy, steps: stop.steps, minutes: stop.minutes, notes: stop.notes, tools: stop.tools, errors: stop.errors, report: stop.report, continuation: job.continuation ?? 0 });
   if (!decision) return undefined;
   if (decision.decision === 'stop') return { continue: false, note: `i didn't keep going on my own: ${decision.reason.charAt(0).toLowerCase()}${decision.reason.slice(1)}` };

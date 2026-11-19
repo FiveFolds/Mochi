@@ -161,3 +161,14 @@ test('a closer mostly gets no turn at all; when she does answer she cannot send 
   await tools.send_message!.execute({text: 'fine??', purpose: 'chat'}, {toolCallId: 't', messages: []});
   assert.deepEqual(sent, ['fine??'], 'a challenge is not a closer');
 });
+
+// Nov 18, the owner's DM: receipts, exit codes and a peer address in what should read like a text.
+test('a short report loses its bookkeeping; asked-for output and code keep it', async () => {
+  const {plainReport, keepVerbatim} = await import('../src/report-style.js');
+  assert.equal(plainReport('done. funny-short.mp4, 908KB, 7s, went through to china (receipt dfa050d0…) and shooting squad (e44a4d18…), both came back sent'),
+    'done. funny-short.mp4, 908KB, 7s, went through to china and shooting squad, both came back sent');
+  assert.equal(plainReport('sent. taildrop accepted it, went to the `pixel` peer (100.64.0.10) with exit 0 and no errors, should be sitting in the tailscale inbox on your phone'),
+    'sent. taildrop accepted it, went to the `pixel` peer, should be sitting in the tailscale inbox on your phone');
+  for (const keep of ['your tailscale ip is 100.64.0.10', 'its on the mac', '```\nexit 0\n```']) assert.equal(plainReport(keep), keep);
+  assert.ok(keepVerbatim('receipt dfa050d0', 'paste the full log'), 'asked-for output is the caller\'s to keep');
+});

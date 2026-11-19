@@ -16,6 +16,14 @@ import { config } from './config.js';
 import { EgressGuards, networkName, TAILSCALE_UDP_PORT, tailscaleUdpPort } from './egress.js';
 import { logger, errorType } from './logger.js';
 
+/**
+ * A box kept, stopped, after a security change, until someone looks. What she was told ("security change needs operator
+ * reconciliation") came back to the owner as "my box is erroring", "blocked until my box is reconciled", four times
+ * without a word on what to do (Nov 19). Plain, with where to look; the old wording still counts as the same lock.
+ */
+export const BOX_LOCKED_MESSAGE = 'Sandbox locked after a security change: no command runs until the owner looks at the server (the core log says which setting changed, event egress_guard_changed). Say that in one plain line, without guessing at anything else.';
+export const BOX_LOCKED = /Sandbox locked after a security change|operator reconciliation/i;
+
 export function instagramHelperError(output:string):void {
  let v:any;try{v=JSON.parse(output);}catch{throw new Error('Instagram helper returned invalid response');}
  if(v.ok===true)return;
@@ -174,7 +182,7 @@ export class SandboxManager {
           const info = await existing.inspect();
           if (info.Config.Labels?.['kamakura.sandbox'] !== this.settings.instance || info.Config.Labels?.['kamakura.owner'] !== userId) throw new Error('Sandbox name collision');
           if(info.State.Running) await existing.stop();
-          throw new Error('Existing owner box retained; security change needs operator reconciliation');
+          throw new Error(BOX_LOCKED_MESSAGE);
         } catch (error) { if ((error as { statusCode?: number }).statusCode !== 404) throw error; }
       };
       const tailscalePort = tailscaleUdpPort(userId, this.settings.allowed);

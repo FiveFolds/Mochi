@@ -80,7 +80,8 @@ export function sendFileTools(m:IncomingMessage,signal?:AbortSignal):ToolSet{
   const mediaType=file.bytes<=3*1024*1024?sentImageType(file.data):undefined;
   return {sent:true,bytes:file.bytes,receipt:sent.receipt,...(mediaType?{image:{mediaType,data:Buffer.from(file.data).toString('base64')}}:{})} satisfies SendResult;
  },toModelOutput:({output}:{output:SendResult})=>({type:'content' as const,value:[
-  {type:'text' as const,text:JSON.stringify({sent:output.sent,bytes:output.bytes,receipt:output.receipt,...(output.image?{image:'This is the image you just sent. Describe it only from what you see here.'}:{})})},
+  // The receipt stays in the result for the checks that read it; she only needs to know it landed, or she quotes the hash.
+  {type:'text' as const,text:JSON.stringify({sent:output.sent,bytes:output.bytes,delivered:Boolean(output.receipt),...(output.image?{image:'This is the image you just sent. Describe it only from what you see here.'}:{})})},
   ...(output.image?[{type:'file' as const,mediaType:output.image.mediaType,data:{type:'data' as const,data:output.image.data}}]:[]),
  ]})})};
 }
