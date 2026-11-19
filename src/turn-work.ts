@@ -1,11 +1,21 @@
 import type { ToolSet } from 'ai';
 
-/** A delivered progress promise is not a completed answer. No task inference or dispatch. */
-export function turnWork() {
+// How she actually says it: "ok opening it on your mac", "one sec while i read it", "fine trying the mac directly". Each
+// went out with nothing done after it (Nov 19), then "still going" three times while nothing ran on the Mac.
+const SAID_ON_IT = /^(?:ok(?:ay)?|fine|sure|bet|alr|alright|yeah|yep|k)?[\s,.!]*(?:on it|one sec|1 sec|gimme a sec|give me a sec|hold on|lemme (?:check|look|see|open|grab|try|pull|get|find|read)|opening|checking|downloading|fetching|searching|looking (?:into|at it|now)|trying (?:it|again|now|the|that)|(?:getting|grabbing|pulling|sending|running|reading) (?:it|that|the|them|up))\b/i;
+const STILL_GOING = /^(?:ok(?:ay)?|yeah|yep)?[\s,.!]*(?:still (?:going|on it|working|loading)|it'?s (?:still going|loading)|almost (?:done|there)|nearly (?:done|there)|working on it)\b/i;
+
+/**
+ * A delivered progress promise is not a completed answer. No task inference or dispatch. `canWork`: the short ways of
+ * saying "on it" count as a promise only when she has tools to keep it; `running`: "still going" counts only when no
+ * worker is actually running.
+ */
+export function turnWork(canWork = false, running = false) {
   let pending = false;
   let attempted = false;
   let delegated = false;
-  const progressText = (text: string) => /\b(?:i['’]ll|i will|let me|going to)\s+(?:check|open|look|search|fetch|inspect|run|test|build|fix|install|start|work)\b/i.test(text);
+  const progressText = (text: string) => /\b(?:i['’]ll|i will|let me|going to)\s+(?:check|open|look|search|fetch|inspect|run|test|build|fix|install|start|work)\b/i.test(text)
+    || (canWork && text.split(/\s+/).length <= 10 && (SAID_ON_IT.test(text.trim()) || (!running && STILL_GOING.test(text.trim()))));
   return {
     get pending() { return pending; },
     get needsWork() { return pending && !attempted; },

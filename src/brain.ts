@@ -198,7 +198,7 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   let requiredToolChoice:'auto'|'required'=usesBuilder(part)||ignoresForcedToolChoice?'auto':'required';
   // A worker result can land after history was loaded; the small overlap only risks a harmless repeat.
   const turnStarted = Date.now() - 5000;
-  const work = turnWork();
+  const work = turnWork(Boolean(conversation) && canWork(incoming), conversation && canWork(incoming) ? runningWorkers(incoming).length > 0 : false);
   // Work already running in this chat owns the task: a nudge about it is answered, not promised again.
   const alreadyRunning = conversation && canWork(incoming) ? runningWorkers(incoming).length > 0 : false;
   if (alreadyRunning) work.handedOff();

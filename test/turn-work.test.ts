@@ -24,3 +24,18 @@ test('unmarked legacy promises cannot end after intent alone; failures still nee
  await assert.rejects(()=>tools.work.execute!({},options) as Promise<unknown>,/offline/);
  assert.equal(state.needsWork,false);assert.equal(state.canEnd(),false);state.sent('the site is offline');assert.equal(state.canEnd(),true);
 });
+
+// Nov 19: "ok opening it on your mac" and nothing ran; then "still going" three times while nothing ran on the Mac.
+test('her own ways of saying "on it" are promises when she can work; "still going" only when nothing is running', async () => {
+  const { turnWork } = await import('../src/turn-work.js');
+  for (const said of ['ok opening it on your mac', 'one sec while i read it', 'fine trying the mac directly', 'on it', 'lemme look at your claude usage', 'still going terminal one\'s at it now']) {
+    const w = turnWork(true, false); w.sent(said, 'chat'); assert.ok(w.pending && w.needsWork, said);
+  }
+  const busy = turnWork(true, true); busy.sent('still going', 'chat');
+  assert.ok(!busy.pending, 'a worker really is running');
+  const guest = turnWork(false, false); guest.sent('on it', 'chat');
+  assert.ok(!guest.pending, 'banter from someone with no tools to keep it is not a promise');
+  for (const line of ['looking good tho', 'trying my best here', 'getting old bro']) { const w = turnWork(true, false); w.sent(line, 'chat'); assert.ok(!w.pending, line); }
+  const chat = turnWork(true, false); chat.sent('lol ok', 'chat'); chat.sent('looking good tho, the new kernel fixed my wifi and the fans are quiet now finally', 'chat');
+  assert.ok(!chat.pending, 'a long chat line that starts with "looking" is not one');
+});
