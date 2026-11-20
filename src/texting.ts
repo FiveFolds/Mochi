@@ -9,7 +9,7 @@ const STARTERS = new Set(['ok', 'okay', 'k', 'yeah', 'yea', 'yes', 'yep', 'no', 
 // texting drop the comma after an opener ("nah im not doing that") and before a tag ("told you dumbass"), and a pause is
 // a new message rather than a comma (McCulloch, Because Internet). Contractions lose their apostrophe about half the time.
 const OPENER = /^(nah|yeah|yea|yep|nope|no|ok|okay|bet|god|bro|bruh|damn|fine|sure|wait|oh|lol|lmao|well|so|ngl|tbh|honestly|man|girl|babe|right|shit|fuck|hell|look|listen|please|still|also|anyway|actually)\s*,\s+(?=\S)/i;
-const TAG = /\s*,\s+(dumbass|idiot|dipshit|weirdo|clown|loser|nerd|bro|bruh|man|babe|bitch|dog|tho|though|lol|lmao|huh|too|ngl|tbh|fr|yeah|right|honestly|actually|genius|asshole|shithead)([!?]*)$/i;
+const TAG = /\s*,\s+(dumbass|idiot|dipshit|weirdo|clown|loser|nerd|bro|bruh|man|babe|bitch|dog|dawg|gng|fam|cuh|twin|mate|boss|chief|kid|pal|dude|buddy|pest|prick|twat|prat|moron|muppet|freak|bastard|cunt|tho|though|lol|lmao|huh|too|ngl|tbh|fr|yeah|right|honestly|actually|genius|asshole|shithead)([!?]*)$/i;
 const CONTRACTIONS: Record<string, string> = { "i'm": 'im', "don't": 'dont', "can't": 'cant', "that's": 'thats', "you're": 'youre', "didn't": 'didnt', "isn't": 'isnt', "what's": 'whats', "doesn't": 'doesnt', "won't": 'wont', "ain't": 'aint', "wasn't": 'wasnt', "haven't": 'havent', "couldn't": 'couldnt', "wouldn't": 'wouldnt', "shouldn't": 'shouldnt', "there's": 'theres', "i've": 'ive', "aren't": 'arent' };
 /** Commas and apostrophes the way a short text carries them. Only short single-clause bubbles: longer ones keep their punctuation to stay readable. */
 export function loosePunctuation(text: string, split = false): string {

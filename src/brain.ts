@@ -1,6 +1,6 @@
 import {groupControl} from './local-dm-context.js';
 import {ownerAskedFor} from './group-intent.js';
-import {gifLinks} from './image-search.js';
+import {bareGifLink,gifLinks} from './image-search.js';
 import {otherChatTools} from './other-chats.js';
 import {isGroupChat} from './history.js';
 import {imageRequested} from './chat-tools.js';
@@ -187,11 +187,15 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   // A guest in a WhatsApp or Discord group (anyone but the verified owner) only chats: no tools, no lookups, no memory.
   const guest=ownedGroup(incoming)&&!canWork(incoming);
   const hasMedia=Boolean(media&&(media.images.length||media.text));
+  // A bare reaction GIF link (Tenor/Giphy/Klipy) is casual chat, never task mode — even when it failed to load
+  // (Nov 20: Klipy link dropped out of chatTurn and got "cant open that so its useless as an argument").
+  const gifChat=bareGifLink(incoming.text)&&!incoming.media?.length;
+  const unopenedGif=gifChat&&!media?.images?.length&&Boolean(media?.text?.includes('could not open'));
   // Plain conversation skips the model's thinking (about a second per call); anything that looks like a request keeps it.
   const quickReply=conversationalOnly(incoming,hasMedia);
   // Chat for the reply checks and texting hints: quickReply, a short plain message with a word like "why" (which
-  // quickReply treats as a request), or any plain guest message (guests have no work tools anyway).
-  const chatTurn=quickReply||(shortChat(incoming.text)&&!hasMedia)||(guest&&!hasMedia&&!/https?:\/\//i.test(incoming.text));
+  // quickReply treats as a request), a bare reaction GIF link, or any plain guest message (guests have no work tools anyway).
+  const chatTurn=quickReply||gifChat||(shortChat(incoming.text)&&!hasMedia)||(guest&&!hasMedia&&!/https?:\/\//i.test(incoming.text));
   // "fine" -> "fine" gave her away (Nov 19): a person lets an exchange end there. A closer to something she said mostly
   // gets nothing; the rest go to the model, which may not send one back (chat-tools).
   if (chatTurn && closesExchange(incoming.text, history) && Math.random() < 0.85) { logger.info({ event: 'closer_left_alone' }, 'Left a closing message without a reply'); return ''; }
@@ -321,9 +325,11 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
       .filter(t => t && !t.startsWith('[') && !/https?:\/\//i.test(t) && t.length <= 120).slice(-12);
     if (said.length < 3) return '';
     const lengths = said.map(t => t.split(/\s+/).length).sort((a, b) => a - b), median = lengths[Math.floor(lengths.length / 2)];
-    return `HOW PEOPLE HERE TEXT (the register to match, not your own earlier replies): about ${median} word${median === 1 ? '' : 's'} a message. Their latest: ${said.slice(-5).map(t => JSON.stringify(redactCredentials(t))).join(' · ')}. Chat the way they do: keep the conversation going, don't just react to the last line. Text it the way you'd say it out loud to them: talk to them, never describe their message back and comment on it, and no witty aphorisms or essay punchlines.${register ? ' ' + registerLine(register) : ''}`;
+    return `HOW PEOPLE HERE TEXT (the register to match, not your own earlier replies): about ${median} word${median === 1 ? '' : 's'} a message. Their latest: ${said.slice(-5).map(t => JSON.stringify(redactCredentials(t))).join(' · ')}. Chat the way they do: keep the conversation going, don't just react to the last line. Sound like a real person texting on Discord ("hell nah", "fuck no", "fuh nah", "its not loading", "cant see it"), not stiff movie-villain or debate-club lines. Talk to them, never describe their message back and comment on it, and no witty aphorisms or essay punchlines.${register ? ' ' + registerLine(register) : ''}`;
   })();
-  const moveNote = move ? moveLine(move, register?.emoji) : '';
+  const moveNote = unopenedGif
+    ? 'MOVE this turn: their GIF link did not load. Say so in 2-3 casual words ("its not loading", "cant see it", "broken link") or just "?" — never lecture or argue about it.'
+    : move ? moveLine(move, register?.emoji) : '';
   const corrected = Boolean(profileOwner) && history.some(m => m.role === 'assistant') && looksLikeCorrection(incoming.text);
   let moodNote = '';
   // Her mood must never break a reply: a disk error updating it falls through to no mood line.

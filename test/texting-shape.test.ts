@@ -214,3 +214,18 @@ test('a tiny line keeps its comma, a line is not run twice, and the plain-text f
   assert.equal(await fallback!('cause', []), true);
   assert.deepEqual(sent, ['cause']);
 });
+
+// Nov 20: "not a chance, prick" and "cant open that so its useless as an argument" on a bare Klipy GIF link.
+test('bare GIF links stay casual (<=4 words) and stiff movie-villain / debate-club lines are bounced', async () => {
+  const {bareGifLink} = await import('../src/image-search.js');
+  const {casualReplyIssue} = await import('../src/chat-tools.js');
+  assert.ok(bareGifLink('https://klipy.com/gifs/animation-cartoons-GUb'));
+  assert.ok(bareGifLink('[replying to you] https://tenor.com/view/cat-stare-gif-123 💀'));
+  assert.ok(!bareGifLink('send this gif to china https://tenor.com/view/cat-stare-gif-123'));
+  assert.ok(!bareGifLink('https://example.com/article'));
+  assert.match(casualReplyIssue('cant open that so its useless as an argument', 'https://klipy.com/gifs/animation-cartoons-GUb')!, /GIF link/);
+  for (const ok of ['its not loading', 'cant see it', 'broken link', '??']) assert.equal(casualReplyIssue(ok, 'https://klipy.com/gifs/animation-cartoons-GUb'), undefined, ok);
+  assert.match(casualReplyIssue('not a chance, prick', 'come on do it')!, /stiff or scripted/);
+  assert.match(casualReplyIssue('useless as an argument', 'look at this proof')!, /stiff or scripted/);
+  for (const ok of ['hell nah', 'fuck no', 'fuh nah']) assert.equal(casualReplyIssue(ok, 'come on do it'), undefined, ok);
+});

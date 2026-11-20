@@ -1,4 +1,4 @@
-import {imageFinder,gifLinks,openGifLink} from './image-search.js';
+import {imageFinder,gifLinks,bareGifLink,openGifLink} from './image-search.js';
 import {ownedGroup} from './whatsapp-groups.js';
 import { measureSend } from './latency.js';
 import {outgoingText,firstSentence} from './outgoing-text.js';
@@ -49,6 +49,8 @@ export function casualReplyIssue(reply:string,ownerText:string):string|undefined
  const theirs=ownerText.replace(/^(?:\s*\[[^\]\n]{0,80}\]\s*)+/,'').trim().split(/\s+/).filter(Boolean),mine=reply.trim().split(/\s+/).filter(Boolean);
  // Nothing in it to answer (a wall of encoded text, only labels): a reaction is the whole reply.
  if(!theirs.length||nothingToSay(ownerText))return mine.length>3?`There is nothing in their message to answer, you wrote ${mine.length} words. React in three words or fewer, or just "?".`:undefined;
+ // A bare reaction GIF link (loaded or not): 2-4 words ("its not loading", "cant see it", "lmao", "tf is that"), never a debate sentence.
+ if(bareGifLink(ownerText)&&mine.length>4)return `They just dropped a GIF link, you wrote ${mine.length} words. Keep it to 4 words or fewer ("its not loading", "cant see it", "lmao", "??").`;
  // People in her groups reply in about 4-5 words however long the message, 75% in 8 or fewer; hers grew with it, to a
  // median of 11 words for a long message (Nov 19, 2016 human replies). So the limit stops growing at 8.
  const limit=Math.min(8,Math.max(4,theirs.length+2));
@@ -57,10 +59,14 @@ export function casualReplyIssue(reply:string,ownerText:string):string|undefined
  if(theirs.length>=3&&mine.length>=3&&word(mine[0]!)===word(theirs[0]!)&&word(mine[1]!)===word(theirs[1]!))return 'That reply is built out of their own words. Say your own thing instead of turning their message into a comeback.';
  if(describesBack(reply,theirs.join(' ')))return 'That describes their message back to them and then comments on it, like a narrator. Nobody says that out loud: say what you would actually say to them (react, ask, or call it) in your own words.';
  if(AI_APHORISM.test(reply))return 'That reads like a written aphorism or essay punchline. Say what you would actually text in a few plain words.';
+ if(STIFF_LINE.test(reply))return 'That sounds stiff or scripted. Say it the way people actually text ("hell nah", "fuck no", "fuh nah", "its not loading", "cant see it").';
 }
 // Literary antithesis / essayist tics DeepSeek falls into in banter (Nov 20 screenshot: "plagued is a generous word for
 // it", "notes on everyone is the easy bit making it actually stick is where it breaks").
 const AI_APHORISM=/\b(?:is a (?:generous|kind|strong|polite|bold) word|the easy (?:bit|part)\b.{0,50}\b(?:breaks|hard|actual)|doing (?:a lot of )?(?:heavy lifting|work)|with no idea what to do with)\b/i;
+// Movie-villain refusals & debate-club replies nobody actually texts on Discord (Nov 20: "not a chance, prick",
+// "cant open that so its useless as an argument").
+const STIFF_LINE=/\b(?:not a chance|useless as an? (?:argument|point|reply|comeback)|weak argument)\b/i;
 // "a base64 button on a keyboard, and conveniently right next to your keyboard broke story", "bread falling, groundbreaking"
 // (Nov 19): a lead clause made of their message's words, nobody in it, then a comment. 21 of 2392 group replies.
 const ECHO_STOP=new Set('the and but for not you your youre are was were with that this have has had just like what when then than them they its thats whats dont cant wont didnt isnt also very really still even only about from into over some more much one all any been being would could should will can did does doing get got say said lol lmao bro'.split(' '));

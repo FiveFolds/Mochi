@@ -16,6 +16,10 @@ test('a casual bubble loses its closing full stop and an ordinary capitalised fi
   assert.equal(textLike('why exactly'), 'why');
   assert.equal(textLike('exactly'), 'exactly');
   assert.equal(textLike('not exactly'), 'not exactly');
+  // Nov 20: vocative insult/address tags drop the comma even in <=4-word lines, while "fine, tired" keeps it.
+  assert.equal(textLike('not a chance, prick'), 'not a chance prick');
+  assert.equal(textLike('hell nah, gng'), 'hell nah gng');
+  assert.equal(textLike('good, tired'), 'good, tired');
 });
 
 test('a stopped or failed worker is texted, with where it got and never tool names', () => {
