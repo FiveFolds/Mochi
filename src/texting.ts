@@ -38,8 +38,12 @@ export function loosePunctuation(text: string, split = false): string {
  */
 export function textLike(text: string, keep = false, split = false): string {
   if (keep || !text || text.includes('\n') || /```|`|https?:\/\//.test(text)) return text;
-  // Empty tails a model hangs on a line ("…eat a lot of shit, honestly", "…still are, funny that").
+  // Empty tails a model hangs on a line ("…eat a lot of shit, honestly", "…still are, funny that") and courtroom
+  // "how/what exactly" interrogation tics ("worse off how exactly", "with what exactly", "why exactly").
   let out = text.replace(/,\s*(?:honestly|funny that)[.!]?\s*$/i, '').replace(/(?<![.\s])\.(\s*)$/, '$1').trimEnd();
+  if (out.length <= 70 && /\b(?:what|how|who|where|when|why|which)\b/i.test(out) && out.split(/\s+/).length <= 7) {
+    out = out.replace(/\s+exactly([?!]*)$/i, '$1');
+  }
   const first = /^([A-Z][a-z']*)(?=[\s,!?.]|$)/.exec(out)?.[1];
   if (first && STARTERS.has(first.toLowerCase())) out = first.toLowerCase() + out.slice(first.length);
   return loosePunctuation(out, split);

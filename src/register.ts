@@ -4,9 +4,10 @@
 // and "man" at 2.8 times their rate. Learned per chat, never a fixed list of slang to sprinkle on everyone.
 import type { HistoryLine } from './history-storage.js';
 
-const SLANG = new Set(`bro bruh vro gng twin fr frfr ngl lowkey lowk highkey istg ts tbh deadass ong bet lmao lmfao lol wtf wth wym wdym idk idc ik rn atp smh ofc bro- nah naw yall dawg cuh fam bestie bruv innit mate wahala abeg oya omo yea yeah yep dude cooked aura goat mid valid based crazy insane peak ahh hmm huh sus ight aight sheesh cap yk ion ima finna tryna bruhh broo damn shit fuck`.split(' '));
-const FILLER = new Set('man yeah nah real honestly actually literally tragic pest babe mate bro tho though anyway genuinely truly'.split(' '));
-const EMOJI = /\p{Extended_Pictographic}/gu;
+const SLANG = new Set(`bro bruh vro gng twin fr frfr ngl lowkey lowk highkey istg ts tbh deadass ong bet lmao lmfao lol wtf wth wym wdym idk idc ik rn atp smh ofc bro- nah naw yall dawg cuh fam bestie bruv innit mate wahala abeg oya omo yea yeah yep dude cooked aura goat mid valid based crazy insane peak ahh hmm huh sus ight aight sheesh cap yk ion ima finna tryna bruhh broo damn shit fuck btw tho js nws obv tbf ig nvm mb imo`.split(' '));
+const FILLER = new Set('man yeah nah real honestly actually literally tragic pest babe mate bro tho though anyway genuinely truly obviously dumbass exactly generous whole bit'.split(' '));
+// Real chat emoji, skipping standalone gender/skin-tone modifiers (♂ ♀ 🏻-🏿).
+const EMOJI = /(?![\u2640\u2642\u{1F3FB}-\u{1F3FF}])\p{Extended_Pictographic}/gu;
 
 export interface Register { words: string[]; rarely: string[]; overused: string[]; emojiRate: number; emoji: string[] }
 

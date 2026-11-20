@@ -184,16 +184,19 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   let sentIntent=false;
   let deliveredAnswer=false;
   let toolStarted=false;
+  // A guest in a WhatsApp or Discord group (anyone but the verified owner) only chats: no tools, no lookups, no memory.
+  const guest=ownedGroup(incoming)&&!canWork(incoming);
+  const hasMedia=Boolean(media&&(media.images.length||media.text));
   // Plain conversation skips the model's thinking (about a second per call); anything that looks like a request keeps it.
-  const quickReply=conversationalOnly(incoming,Boolean(media&&(media.images.length||media.text)));
-  // Chat for the reply checks and texting hints: quickReply, or a short plain message that holds a word like "why"
-  // (which quickReply treats as a request), never one with media or an instruction to do something.
-  const chatTurn=quickReply||(shortChat(incoming.text)&&!(media&&(media.images.length||media.text)));
+  const quickReply=conversationalOnly(incoming,hasMedia);
+  // Chat for the reply checks and texting hints: quickReply, a short plain message with a word like "why" (which
+  // quickReply treats as a request), or any plain guest message (guests have no work tools anyway).
+  const chatTurn=quickReply||(shortChat(incoming.text)&&!hasMedia)||(guest&&!hasMedia&&!/https?:\/\//i.test(incoming.text));
   // "fine" -> "fine" gave her away (Nov 19): a person lets an exchange end there. A closer to something she said mostly
   // gets nothing; the rest go to the model, which may not send one back (chat-tools).
   if (chatTurn && closesExchange(incoming.text, history) && Math.random() < 0.85) { logger.info({ event: 'closer_left_alone' }, 'Left a closing message without a reply'); return ''; }
   let ignoresForcedToolChoice = ignoresForcedToolChoiceAlways || (deepseekModel && !(quickReply && config.casualReasoningEffort === 'none'));
-  const useFast=Boolean(!newVideoURLs(incoming.text).length&&conversation&&fastRoute(history,incoming,Boolean(media&&(media.images.length||media.text))));
+  const useFast=Boolean(!newVideoURLs(incoming.text).length&&conversation&&fastRoute(history,incoming,hasMedia));
   const part=useFast?'fast':'chat';
   const turnModel=modelFor(part);
   let requiredToolChoice:'auto'|'required'=usesBuilder(part)||ignoresForcedToolChoice?'auto':'required';
@@ -207,8 +210,6 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   const progress = taskProgress(announce ? async text=>{work.progress();await announce(text);} : undefined,()=>sentIntent,conversation?.delivery.current);
   let searchedHistory=false;
   let deliverFallback:ChatFallbackDelivery|undefined;
-  // A guest in a WhatsApp or Discord group (anyone but the verified owner) only chats: no tools, no lookups, no memory.
-  const guest=ownedGroup(incoming)&&!canWork(incoming);
   const historyQuestion=Boolean(conversation&&!guest&&asksAboutHistory(incoming.text));
   const messaging=conversation?chatTools(incoming,conversation.history,conversation.delivery,history,(text,purpose,finishTurn)=>{sentIntent=true;work.sent(text,purpose);casual.delivered(purpose,finishTurn);if(purpose!=='progress')deliveredAnswer=true;},()=>{searchedHistory=true;work.attempted();},()=>work.canEnd(),config.replyReview.enabled?(text,messages,signal)=>reviewChatReply(text,incoming.text,messages,signal):undefined,deliver=>{deliverFallback=deliver;},config.claimCheck.enabled?checkClaims:undefined,chatTurn):{};
   const availableWorkers = workerTool(incoming);
@@ -320,7 +321,7 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
       .filter(t => t && !t.startsWith('[') && !/https?:\/\//i.test(t) && t.length <= 120).slice(-12);
     if (said.length < 3) return '';
     const lengths = said.map(t => t.split(/\s+/).length).sort((a, b) => a - b), median = lengths[Math.floor(lengths.length / 2)];
-    return `HOW PEOPLE HERE TEXT (the register to match, not your own earlier replies): about ${median} word${median === 1 ? '' : 's'} a message. Their latest: ${said.slice(-5).map(t => JSON.stringify(redactCredentials(t))).join(' · ')}. Chat the way they do: keep the conversation going, don't just react to the last line. Text it the way you'd say it out loud to them: talk to them, never describe their message back and comment on it.${register ? ' ' + registerLine(register) : ''}`;
+    return `HOW PEOPLE HERE TEXT (the register to match, not your own earlier replies): about ${median} word${median === 1 ? '' : 's'} a message. Their latest: ${said.slice(-5).map(t => JSON.stringify(redactCredentials(t))).join(' · ')}. Chat the way they do: keep the conversation going, don't just react to the last line. Text it the way you'd say it out loud to them: talk to them, never describe their message back and comment on it, and no witty aphorisms or essay punchlines.${register ? ' ' + registerLine(register) : ''}`;
   })();
   const moveNote = move ? moveLine(move, register?.emoji) : '';
   const corrected = Boolean(profileOwner) && history.some(m => m.role === 'assistant') && looksLikeCorrection(incoming.text);

@@ -19,6 +19,7 @@ import {outgoingText} from '../outgoing-text.js';
 import {bindDiscordDM} from '../discord-dm-context.js';
 import {StoredDiscordClaims,type DiscordClaims} from '../discord-claims.js';
 import {logger} from '../logger.js';
+import {TypingActivity} from '../typing.js';
 import type {IncomingMessage,MediaInput,Transport} from '../types.js';
 export class DiscordSelfTransport implements Transport {
  readonly name='discord' as const;
@@ -49,7 +50,15 @@ export class DiscordSelfTransport implements Transport {
  }
  private accepted=new Map<string,number>();private pending=new Map<string,{resolve:()=>void;reject:(refused?:boolean)=>void;timer:ReturnType<typeof setTimeout>}>();private queue=Promise.resolve();private queued=0;private abort=new AbortController();
  private lastSpoke=new Map<string,number>();private exchanges=new Exchanges();
- constructor(private cfg:DiscordConfig,private download=downloadAttachment,private claims:DiscordClaims=new StoredDiscordClaims(),private groups:GroupStore=discordGroups()){ this.loadTitles(); }
+ private readonly typing:TypingActivity;
+ constructor(private cfg:DiscordConfig,private download=downloadAttachment,private claims:DiscordClaims=new StoredDiscordClaims(),private groups:GroupStore=discordGroups()){
+  this.loadTitles();
+  this.typing=new TypingActivity(async(chat,signal)=>{
+   signal.throwIfAborted();
+   this.preflight(chat,'send');
+   await this.command(chat,'typing',{});
+  },7000);
+ }
  sidecarEnv():NodeJS.ProcessEnv{return {DISCORD_SELF_DM_ENABLED:'true',DISCORD_TEXT_IPC_PATH:join(this.directory,'text.sock'),DISCORD_TEXT_IPC_TOKEN:this.token};}
  async start(callback:(message:IncomingMessage)=>void){
   if(!this.cfg.enabled)return;if(!this.stopped||!this.cfg.self||!snowflake(this.self))throw new Error('Invalid DM startup');
@@ -278,8 +287,9 @@ export class DiscordSelfTransport implements Transport {
   return {receipt:upload}; // final ack only after SDK returned a single attachment message
  }
  async react(message:IncomingMessage,emoji:string){if(message.transport!=='discord'||emoji.length>16)throw new Error('Reaction unavailable');this.preflight(message.chatId,'react',message.id);await this.command(message.chatId,'react',{id:message.id,emoji});}
+ startTyping(chat:string):()=>void{return this.typing.start(chat);}
  async stop(){
-  this.stopped=true;this.generation++;this.abort.abort();this.peer?.destroy();await this.queue;this.destinations.clear();this.accepted.clear();
+  this.stopped=true;this.generation++;this.abort.abort();this.typing.stop();this.peer?.destroy();await this.queue;this.destinations.clear();this.accepted.clear();
   if(this.server){await new Promise<void>(resolve=>this.server!.close(()=>resolve()));await unlink(join(this.directory,'text.sock')).catch(()=>{});await rmdir(this.directory).catch(()=>{});}
  }
 }

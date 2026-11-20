@@ -15,16 +15,20 @@ export function chatStyle(maxBubbles: number): string {
  * one-in-fourteen rule that preferred plain text and barred repeating the last emoji (Nov 20). Their usual ones repeat.
  */
 export function recentChatStyle(history: StoredMessage[], register?: Pick<Register, 'emojiRate' | 'emoji'>): string {
-  if (config.chatStyleMode !== 'default') return '';
-  const replies = history.filter(item => item.role === 'assistant');
   const theirs = register && register.emojiRate >= 0.02 && register.emoji.length ? register : undefined;
-  const gap = theirs ? Math.max(4, Math.min(14, Math.round(1 / theirs.emojiRate) - 1)) : 14;
+  // In custom/persona style mode, skip the fixed 14-message default rule unless this chat has measured emoji habits.
+  if (config.chatStyleMode !== 'default' && !theirs) return '';
+  const replies = history.filter(item => item.role === 'assistant');
+  // Natural model uptake when emoji are allowed is ~40-50%, so spacing eligibility at ~65% of the inverse rate lands
+  // near the chat's real human emoji frequency instead of starving it; after /new only the first 2 replies stay bare.
+  const gap = theirs ? Math.max(4, Math.min(10, Math.round(0.65 / theirs.emojiRate) - 1)) : 14;
   const recent = replies.slice(-gap);
   const emoji = /\p{Extended_Pictographic}|\p{Regional_Indicator}|[0-9#*]\uFE0F?\u20E3/u;
   const used = recent.some(item => emoji.test(item.text));
   const lastEmoji = ([...replies].reverse().find(item => emoji.test(item.text))?.text.match(/\p{Extended_Pictographic}|\p{Regional_Indicator}|[0-9#*]\uFE0F?\u20E3/gu) ?? []).filter(e => !theirs?.emoji.includes(e));
-  const budget = used || replies.length < gap
+  const minBeforeFirst = theirs ? 2 : gap;
+  const budget = used || replies.length < minBeforeFirst
     ? theirs ? `No emoji this turn: at most one message in ${gap + 1} has one here.` : 'Use no emoji or emoji reaction tag this turn. There must be at least fourteen emoji-free assistant messages between emoji messages; start a new chat without emoji.'
-    : theirs ? `Emoji fit this turn the way the people here use them (${theirs.emoji.join(' ')}): at the end of a line or on their own, where one of them would put one; not as decoration on every message.` : 'Emoji are allowed but not required this turn. Plain text is still preferred.';
+    : theirs ? `Emoji fit this turn the way the people here use them (${theirs.emoji.join(' ')}): drop one at the end of a line or on its own when it lands naturally, not on every message.` : 'Emoji are allowed but not required this turn. Plain text is still preferred.';
   return `Current conversation style budget: ${budget}${lastEmoji.length ? ` Do not reuse the last emoji symbols ${JSON.stringify([...new Set(lastEmoji)])}.` : ''} Avoid repeating the openings, phrasing, jokes or persona motifs in recent assistant replies. Respond to the current context instead. This budget does not alter code, requested quotations, task artifacts or permissions.`;
 }

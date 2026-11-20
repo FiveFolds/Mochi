@@ -69,7 +69,7 @@ await recoverStorage();const storageRetry=setInterval(()=>void recoverStorage().
 const voiceEnabled=await speechAvailable();
 const recordIncoming=(message:IncomingMessage)=>history.add(chatKey(message),{role:'user',sender:message.sender,senderId:message.senderId,id:message.id,credentialEligible:message.credentialEligible===true,text:message.text,at:message.timestamp},message);
 const batches=new ReplyBatches(config.debounceMs,config.maxInputChars,async(message,current,markDelivered,hold)=>{
- const key=chatKey(message),transport=transports.get(message.transport)!;const stopTyping=transport.startTyping?.(message.chatId);let sent=0,handedOff=false;const failure=replyFailureGate(current);
+ const key=chatKey(message),transport=transports.get(message.transport)!;const stopTyping=message.isGroup?undefined:transport.startTyping?.(message.chatId);let sent=0,handedOff=false;const failure=replyFailureGate(current);
  const pace=async(text:string)=>{if(sent++)await pause(Math.min(2000,config.messageDelayMs+text.length*12));if(!failure.current())throw new Error('Turn superseded before delivery');};
  // The owner's own messages get their own lane: with two slots shared by every group, guests' chatter held a task turn
  // for minutes until its reply deadline passed ("that timed out before i could reply", Nov 12).
@@ -86,6 +86,7 @@ const batches=new ReplyBatches(config.debounceMs,config.maxInputChars,async(mess
   await think(recent,message,media,undefined,{history,onHandoff:()=>{handedOff=true;},...(hold?{hold}:{}),delivery:chatDelivery(transport,message,{
    current:()=>failure.current(),deliveryStarted:()=>failure.deliveryStarted(),pace,
    deliveryRefused:()=>failure.deliveryRefused(),
+   ...(transport.startTyping?{startTyping:()=>transport.startTyping!(message.chatId)}:{}),
    delivered:async(text)=>{failure.deliveryConfirmed();markDelivered?.();if(text){await history.add(key,{role:'assistant',senderId:message.senderId,text,at:Date.now()},message);selfCheck(contextOwner(message),text);}},
    ...(voiceEnabled?{voice:{synthesize:synthesizeVoice}}:{}),
   })});
@@ -98,7 +99,7 @@ const batches=new ReplyBatches(config.debounceMs,config.maxInputChars,async(mess
   // No retry if this notice itself has an uncertain result.
   if(current()&&failureNoticeAllowed(key)){failure.noticeStarted();const text=failureNotice(notice,handedOff,outOfCredits(error));await transport.send(message.chatId,text);markDelivered?.();await history.add(key,{role:'assistant',senderId:message.senderId,text,at:Date.now()},message);}
  }finally{failure.close();stopTyping?.();}
-},message=>recordIncoming(message),error=>logger.error({err:errorType(error)},'reply failed'));
+},message=>recordIncoming(message),error=>logger.error({err:errorType(error)},'reply failed'),undefined,Math.max(config.debounceMs,config.groupDebounceMs));
 registerTelegram(transports);
 registerChatTransports(transports);
 registerSentFileHistory((key,owner,text)=>history.add(key,{role:'assistant',senderId:owner,text,at:Date.now()},undefined,isGroupChat(key)?undefined:{version:1,owner,channel:key.slice(0,key.indexOf(':')) as IncomingMessage['transport'],chat:key,author:owner}));

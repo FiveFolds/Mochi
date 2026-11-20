@@ -24,11 +24,32 @@ test('a chat\'s register is the words several of them use, the ones she skips, a
   assert.match(registerLine(r), /Their words here: lol crazy idk fr 😭\. .*never two in one.*you hardly ever use "lol".*You say "man" far more than they do/);
 });
 
-test('the emoji budget follows the people in the chat, and their usual emoji can repeat', () => {
+test('the emoji budget follows the people in the chat, works in persona mode, and their usual emoji can repeat', async () => {
+  const { config } = await import('../src/config.js');
   const plain = (n: number) => Array.from({ length: n }, (_, i) => ({ role: 'assistant' as const, text: 'ok ' + i, at: i }));
   const group = { emojiRate: 0.08, emoji: ['😭', '💀'] };
-  assert.match(recentChatStyle(plain(12), group), /Emoji fit this turn the way the people here use them \(😭 💀\)/);
-  assert.match(recentChatStyle([...plain(12), { role: 'assistant', text: 'bro 😭', at: 99 }], group), /No emoji this turn: at most one message in 13/);
-  assert.doesNotMatch(recentChatStyle([{ role: 'assistant', text: 'bro 😭', at: 0 }, ...plain(12)], group), /Do not reuse/, 'a group\'s own emoji is not a signature');
+  // Works after just 2 replies (no 12-reply cold-start lockout after /new) and with gap=Math.round(0.65/0.08)-1=7.
+  assert.match(recentChatStyle(plain(2), group), /Emoji fit this turn the way the people here use them \(😭 💀\)/);
+  assert.match(recentChatStyle([...plain(7), { role: 'assistant', text: 'bro 😭', at: 99 }], group), /No emoji this turn: at most one message in 8/);
+  assert.doesNotMatch(recentChatStyle([{ role: 'assistant', text: 'bro 😭', at: 0 }, ...plain(7)], group), /Do not reuse/, 'a group\'s own emoji is not a signature');
   assert.match(recentChatStyle(plain(12), { emojiRate: 0.005, emoji: ['🙂'] }), /Use no emoji/, 'too little to go by: the old rule');
+  // In persona mode (production with persona.local.md + BOT_NAME), the per-chat emoji register still runs!
+  const prevMode = config.chatStyleMode;
+  config.chatStyleMode = 'persona';
+  try {
+    assert.match(recentChatStyle(plain(2), group), /Emoji fit this turn the way the people here use them \(😭 💀\)/);
+    assert.equal(recentChatStyle(plain(2)), '');
+  } finally { config.chatStyleMode = prevMode; }
+});
+
+test('register skips stray gender/skin-tone modifiers and flags Nino verbal tics like obviously/exactly', () => {
+  const lines: HistoryLine[] = [];
+  for (let i = 0; i < 40; i++) {
+    lines.push(them(['a', 'b', 'c'][i % 3]!, i % 4 === 0 ? 'btw thats crazy 💀' : 'nah tho 🤷🏻‍♂️', i));
+    lines.push(her(i % 4 === 0 ? 'obviously not' : 'with what exactly', i));
+  }
+  const r = registerOf(lines);
+  assert.ok(r.words.includes('btw') && r.words.includes('tho'));
+  assert.ok(r.overused.includes('obviously') && r.overused.includes('exactly'));
+  assert.ok(!r.emoji.includes('♂') && !r.emoji.includes('🏻'), `no stray modifiers in ${JSON.stringify(r.emoji)}`);
 });

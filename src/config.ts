@@ -170,6 +170,10 @@ export const config = {
   historyLimit: number('HISTORY_LIMIT', 40, 2, 200),
   historyContextMessages: number('HISTORY_CONTEXT_MESSAGES', 3, 0, 10),
   debounceMs: number('DEBOUNCE_MS', 1500, 100, 60000),
+  /** Slightly longer burst window in groups so rapid 2-bubble human bursts arrive together as one thought. */
+  groupDebounceMs: number('GROUP_DEBOUNCE_MS', 1800, 100, 60000),
+  /** Realistic reading + typing pacing for casual group chat bubbles (never affects DMs or tasks). */
+  casualGroupDelay: flag('CASUAL_GROUP_DELAY', true),
   messageDelayMs: number('MESSAGE_DELAY_MS', 800, 0, 10000),
   maxReplyMessages: number('MAX_REPLY_MESSAGES', 3, 1, 10),
   maxReplyChars: number('MAX_REPLY_CHARS', 1200, 100, 4000),

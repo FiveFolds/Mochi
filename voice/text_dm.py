@@ -268,6 +268,13 @@ class TextDM:
                 removed += 1
             if not removed:
                 raise ValueError("Nothing to unsend")
+        elif m.get("type") == "typing":
+            trigger = getattr(channel, "trigger_typing", None)
+            if callable(trigger):
+                await trigger()
+            else:
+                async with channel.typing():
+                    pass
         else:
             raise ValueError("Command denied")
 

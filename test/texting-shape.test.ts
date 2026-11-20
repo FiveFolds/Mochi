@@ -172,3 +172,28 @@ test('a short report loses its bookkeeping; asked-for output and code keep it', 
   for (const keep of ['your tailscale ip is 100.64.0.10', 'its on the mac', '```\nexit 0\n```']) assert.equal(plainReport(keep), keep);
   assert.ok(keepVerbatim('receipt dfa050d0', 'paste the full log'), 'asked-for output is the caller\'s to keep');
 });
+
+// Nov 20 screenshot: "eh" and "well" got 15-word AI aphorisms because neither was a closer, `share` fought the 4-word cap,
+// and literary antithesis slipped through.
+test('trail-off closers, unpunctuated questions, 1-2 word move weights, AI aphorisms and casual group pacing', async () => {
+  const {closer, closesExchange, moveWeights} = await import('../src/texting-moves.js');
+  const {casualReplyIssue} = await import('../src/chat-tools.js');
+  const {casualGroupDelay, abortablePause} = await import('../src/texting-pace.js');
+  for (const t of ['eh', 'well', 'sweet', 'anyways', 'oh', 'hmm', 'welp', 'oof', 'nvm']) assert.ok(closer(t), t);
+  const her = (text: string) => [{role: 'user', text: 'x'}, {role: 'assistant', text}];
+  assert.ok(closesExchange('eh', her('plagued is rough')));
+  assert.ok(!closesExchange('sweet', her('which name are you joining as')), 'unpunctuated question still expects an answer');
+  assert.ok(!closesExchange('well', her('worse off how')), 'unpunctuated question still expects an answer');
+  assert.equal(moveWeights('eh').share, 0, '1-2 word statements never roll share');
+  assert.equal(moveWeights('well').share, 0);
+  assert.match(casualReplyIssue('plagued is a generous word for it', 'i implemented a new system on how she learns but its currently plagued')!, /aphorism/);
+  assert.match(casualReplyIssue('notes is the easy bit making it stick breaks', 'notes on everyone')!, /aphorism|Too long/);
+  const d = casualGroupDelay('hey did you see what happened', 'nah what happened', 1000, 0.5, 0.5);
+  assert.ok(d.readMs >= 0 && d.readMs <= 7000 && d.typeMs >= 450 && d.typeMs <= 5000, JSON.stringify(d));
+  const beat = casualGroupDelay('yo', 'sup', 0, 0.5, 0.05);
+  assert.ok(beat.readMs > d.readMs, 'occasional extra beat adds natural pause');
+  let cur = true;
+  const p = abortablePause(5000, () => cur);
+  setTimeout(() => { cur = false; }, 20);
+  assert.equal(await p, false, 'superseded wait cancels promptly');
+});

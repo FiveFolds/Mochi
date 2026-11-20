@@ -121,3 +121,17 @@ test('group turns from different senders run one at a time per chat, so each see
     assert.deepEqual(log, ['start a', 'end a', 'start b', 'end b']);
   } finally { queue.stop(); }
 });
+
+test('owned groups use the longer groupDebounceMs so rapid human bursts merge into one turn while DMs stay fast', async () => {
+  const turns: string[] = [];
+  const queue = new ReplyBatches(10, 1000, async m => { turns.push(`${m.isGroup ? 'g' : 'dm'}:${m.text}`); }, () => {}, error => { throw error; }, undefined, 70);
+  try {
+    queue.receive({ transport: 'discord', chatId: 'channel:123456789012345678', senderId: 'u1', sender: 'u1', id: 'g1', text: 'gtfo', isGroup: true, timestamp: 0 });
+    queue.receive(message('dm1', 'fast dm'));
+    await pause(30);
+    assert.deepEqual(turns, ['dm:fast dm'], 'DM already flushed while group waits for burst');
+    queue.receive({ transport: 'discord', chatId: 'channel:123456789012345678', senderId: 'u1', sender: 'u1', id: 'g2', text: 'share it with me', isGroup: true, timestamp: 0 });
+    await pause(110);
+    assert.deepEqual(turns, ['dm:fast dm', 'g:gtfo\nshare it with me']);
+  } finally { queue.stop(); }
+});
