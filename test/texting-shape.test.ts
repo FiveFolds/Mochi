@@ -197,3 +197,20 @@ test('trail-off closers, unpunctuated questions, 1-2 word move weights, AI aphor
   setTimeout(() => { cur = false; }, 20);
   assert.equal(await p, false, 'superseded wait cancels promptly');
 });
+
+// Nov 20, right after /new: "fine tired", "notes on everyone ..." twice, and a plain-text reply that skipped every check.
+test('a tiny line keeps its comma, a line is not run twice, and the plain-text fallback gets the casual checks too', async () => {
+  const {groupCommas} = await import('../src/texting.js');
+  assert.equal(groupCommas('fine, tired'), 'fine, tired');
+  assert.equal(groupCommas('then you cant come try one, tragic'), 'then you cant come try one tragic');
+  const {reusedBit, chatTools} = await import('../src/chat-tools.js');
+  const recent = [{role: 'user' as const, text: 'she still retains memories and notes on everyone tho', at: 1}, {role: 'assistant' as const, text: 'notes on everyone is the easy bit', at: 2}, {role: 'user' as const, text: 'well', at: 3}];
+  assert.match(reusedBit('notes on everyone with no idea what to do with them', 'well', recent)!, /You just said "notes on everyone"/);
+  assert.equal(reusedBit('cant read either huh', 'well', recent), undefined);
+  const sent: string[] = []; let fallback: ((text: string, messages: never[], signal?: AbortSignal) => Promise<boolean>) | undefined;
+  const m = {transport: 'whatsapp', chatId: '120363000000000016@g.us', id: 'fb1', sender: 'owner', senderId: '6612253950', text: 'why not', isGroup: true, addressed: true, authenticatedOwner: true, timestamp: Date.now(), credentialEligible: false, learningEligible: false};
+  chatTools(m as never, {} as never, {current: () => true, send: async (t: string) => {sent.push(t);}, react: async () => {}}, [], () => {}, () => {}, () => true, undefined, (deliver: never) => {fallback = deliver;}, undefined, true);
+  assert.equal(await fallback!('cause you said a thing and then had nothing behind it at all', []), false);
+  assert.equal(await fallback!('cause', []), true);
+  assert.deepEqual(sent, ['cause']);
+});

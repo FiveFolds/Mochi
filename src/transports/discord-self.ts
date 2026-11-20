@@ -2,7 +2,7 @@ import {FUTURE_SKEW_MS} from '../clock-skew.js';
 import {validateUpload} from '../file-upload.js';
 import {DeliveryRefusedError} from '../delivery-preflight.js';
 import {bindGroupControl,bindGroupUpload,bindLocalDM,type GroupUploadTarget} from '../local-dm-context.js';
-import {DISCORD_GROUP,Exchanges,FOLLOW_UP_MS,discordGroups,namesHer,replyLabel,type GroupStore} from '../whatsapp-groups.js';
+import {DISCORD_GROUP,Exchanges,FOLLOW_UP_MS,discordGroups,namesHer,replyLabel,talksAboutHer,type GroupStore} from '../whatsapp-groups.js';
 import {peopleStore} from '../people.js';
 import {redactCredentials} from '../credentials.js';
 import {cleanName,cleanText,guestText,noteHidden,plainTokens} from '../incoming-text.js';
@@ -186,7 +186,7 @@ export class DiscordSelfTransport implements Transport {
   // Within a few minutes of her last message a plain message may be an answer to her; the turn decides, silence is fine.
   // ...from someone in an exchange with her, or someone her last message named (or called by the nickname she uses).
   const shown=typeof m.name==='string'?cleanName(m.name):'';
-  const followUp=!addressed&&!toOthers&&Date.now()-(this.lastSpoke.get(chat)??0)<FOLLOW_UP_MS&&this.exchanges.continues(chat,author,[shown,peopleStore().get('discord:'+chat,`discord-guest:${author}`)?.nickname??'']);
+  const followUp=!addressed&&!toOthers&&!talksAboutHer(text)&&Date.now()-(this.lastSpoke.get(chat)??0)<FOLLOW_UP_MS&&this.exchanges.continues(chat,author,[shown,peopleStore().get('discord:'+chat,`discord-guest:${author}`)?.nickname??'']);
   if(addressed||followUp)this.exchanges.joined(chat,author);
   if(!await this.claims.claim(channel,id)||!current())return;
   // Media only when she is asked, and a guest's voice note is never transcribed.

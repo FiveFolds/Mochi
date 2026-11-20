@@ -37,6 +37,12 @@ export const ownedGroup = (m: { transport: string; isGroup: boolean }) => m.isGr
 /** How long after her last group message a plain message may still be meant for her. */
 export const FOLLOW_UP_MS = 3 * 60000;
 
+/**
+ * A line about her rather than to her: "she" with no "you". The owner explaining her to someone else ("she still retains
+ * memories and notes on everyone tho") got her commentary on it (Nov 20). Naming or replying to her still reaches her.
+ */
+export const talksAboutHer = (text: string) => /\b(?:she|her|hers|she's|shes|herself)\b/i.test(text) && !/\b(?:you|u|ur|your|youre|you're)\b/i.test(text);
+
 /** Whether a text names someone: their display name, or its first word when that is a real name (four letters or more). */
 export function mentionsName(text: string, name: string): boolean {
   const full = name.trim(), first = full.split(/[^\p{L}\p{N}]+/u)[0] ?? '';

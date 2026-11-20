@@ -57,6 +57,8 @@ export function textLike(text: string, keep = false, split = false): string {
 export function groupCommas(text: string): string {
   if (text.length > 120 || text.includes('\n') || /```|`|https?:\/\/|["“”]/.test(text)) return text;
   const parts = text.split(/\s*,\s+/);
+  // A tiny line keeps it: "fine, tired" run together read "fine tired" (Nov 20).
+  if (text.split(/\s+/).length <= 4) return text;
   if (parts.length >= 3 && parts.every(part => part.trim().split(/\s+/).length <= 3)) return text;
   return text.replace(/(?<=[\p{L}\p{N}'’)])\s*,\s+(?=\S)/gu, ' ');
 }

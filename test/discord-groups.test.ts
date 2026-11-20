@@ -94,3 +94,15 @@ test('Discord groups: after she speaks, only her exchange or someone she named g
     assert.deepEqual(f.received.slice(-4).map(m => [m.addressed, m.followUp ?? false]), [[true, false], [false, true], [false, false], [false, true]]);
   } finally { f.done(); }
 });
+
+test('Discord groups: a line about her in the third person is not a follow-up to her', async () => {
+  config.sandbox.allowed.add(owner); const f = fixture();
+  try {
+    f.groups.enable(chat, owner);
+    await f.say(a, 'hi nino');
+    await f.tr.send(chat, 'hey');
+    await f.say(a, 'she still retains memories and notes on everyone tho');
+    await f.say(a, 'you remember me right');
+    assert.deepEqual(f.received.slice(-3).map(m => [m.addressed, m.followUp ?? false]), [[true, false], [false, false], [false, true]]);
+  } finally { f.done(); }
+});

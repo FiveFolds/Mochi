@@ -6,7 +6,7 @@ import {whatsappMedia} from '../whatsapp-image.js';
 import {gifToMp4} from '../media.js';
 import {config} from '../config.js';
 import {outgoingText} from '../outgoing-text.js';
-import {Exchanges,FOLLOW_UP_MS,GROUP_JID,namesHer,replyLabel,whatsappGroups,type WhatsAppGroups} from '../whatsapp-groups.js';
+import {Exchanges,FOLLOW_UP_MS,GROUP_JID,namesHer,replyLabel,talksAboutHer,whatsappGroups,type WhatsAppGroups} from '../whatsapp-groups.js';
 import {peopleStore} from '../people.js';
 import makeWASocket, {
   DisconnectReason,
@@ -403,7 +403,7 @@ export class WhatsAppTransport implements Transport {
     const toOthers = Boolean(quoted && !quotedHer) || Boolean(context?.mentionedJid?.some(j => !self.has(jidNormalizedUser(j))));
     // Within a few minutes of her last message a plain message may be an answer to her; the turn decides, silence is fine.
     // ...from someone in an exchange with her, or someone her last message named (or called by the nickname she uses).
-    const followUp = !addressed && !toOthers && Date.now() - (this.lastSpoke.get(remote) ?? 0) < FOLLOW_UP_MS && this.exchanges.continues(remote, participant, [cleanName(msg.pushName ?? ""), peopleStore().get("whatsapp:" + remote, `wa-guest:${pn ?? jidNormalizedUser(participant)}`)?.nickname ?? ""]);
+    const followUp = !addressed && !toOthers && !talksAboutHer(text) && Date.now() - (this.lastSpoke.get(remote) ?? 0) < FOLLOW_UP_MS && this.exchanges.continues(remote, participant, [cleanName(msg.pushName ?? ""), peopleStore().get("whatsapp:" + remote, `wa-guest:${pn ?? jidNormalizedUser(participant)}`)?.nickname ?? ""]);
     if (addressed || followUp) this.exchanges.joined(remote, participant);
     if (!(await this.store.claim(remote + ":" + participant + ":" + id)) || !current()) return;
     // Media only when she is asked, and a guest's voice note is never transcribed.
