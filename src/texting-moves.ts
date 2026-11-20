@@ -57,9 +57,9 @@ export function pickMove(text: string, roll = Math.random(), toHer = false): Mov
   return 'react';
 }
 
-export function moveLine(move: Move): string {
+export function moveLine(move: Move, emoji: string[] = []): string {
   switch (move) {
-    case 'react': return 'MOVE this turn: a bare reaction, one to three words: a laugh, wtf, "wtf is that", nah, bro, fr, ew, wait what, or just a react. No take, no joke, no comeback.';
+    case 'react': return `MOVE this turn: a bare reaction, one to three words: a laugh, wtf, "wtf is that", nah, bro, fr, ew, wait what, ${emoji.length ? `${emoji.slice(0, 2).join(' or ')} on its own (how people here react), ` : ''}or just a react. No take, no joke, no comeback.`;
     case 'huh': return 'MOVE this turn: the whole message is "?", "??", "what", "huh" or "wdym". One of those and nothing else.';
     case 'ask': return 'MOVE this turn: ask them something you actually want to know, in as few words as it takes.';
     case 'share': return 'MOVE this turn: chat, do not just react to their line. Add something of your own about what they are talking about: what you would do, a related thing you saw or know, your own angle on it, said to them the way you would say it out loud. Stay on their topic, never a random thing from your day. A few words.';
