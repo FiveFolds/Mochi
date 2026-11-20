@@ -152,6 +152,8 @@ export class HistoryStore {
  }
  /** One chat's newest lines since `from`, oldest first, without embeddings: her read on the people there is built from these. */
  async chatLines(chat:string,from:number,limit=600):Promise<HistoryLine[]>{await this.ready();return this.repository.lines({ns:this.ns,chat,from},limit);}
+ /** Her own newest lines in every chat since `from`, oldest first: what she has said about herself is built from these. */
+ async herLines(from:number,limit=400):Promise<HistoryLine[]>{await this.ready();return this.repository.lines({ns:this.ns,role:'assistant',from},limit);}
  async countSince(chat:string,from:number):Promise<number>{await this.ready();return this.repository.count({ns:this.ns,chat,from});}
  async search(key:string,owner:string,query:string,limit=8):Promise<StoredMessage[]>{return (await this.lookup(key,owner,{query,limit})).messages;}
 }

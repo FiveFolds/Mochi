@@ -11,7 +11,7 @@ import { logger, errorType } from './logger.js';
 import { workerNewsNote } from './worker-news.js';
 import { TURN_CONTEXT_MARKER } from './anthropic-model.js';
 import { cleanName, storedText } from './incoming-text.js';
-import { peopleContext } from './people.js';
+import { peopleContext, selfContext } from './people.js';
 import { stripHistoryLabels } from './outgoing-text.js';
 import { DeliveryRefusedError } from './delivery-preflight.js';
 import {sandboxes} from './sandbox.js';
@@ -291,7 +291,10 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   // Her read on the people this message is about: a user-role note, since it is built from what guests typed. On a chat
   // turn only half the time: shown it every turn, she worked a callback into nearly every reply (Nov 19 replay).
   const people = config.people.enabled && move !== 'react' && move !== 'huh' && (!move || Math.random() < 0.5) ? peopleContext(incoming, key, Boolean(contextOwner(incoming)) && !incoming.isGroup) : '';
-  if (people) messages.push({ role: 'user', content: people });
+  // What she has said about her own life, when this message touches it: "no that was him" about her own 5am croissants.
+  const self = config.people.enabled && move !== 'react' && move !== 'huh' ? selfContext(incoming.text, !incoming.isGroup || namesHer(incoming.text, config.botName) || /^\s*\[replying to you\]/.test(incoming.text)) : '';
+  const notes = [people, self].filter(Boolean).join('\n\n');
+  if (notes) messages.push({ role: 'user', content: notes });
   const profileOwner = contextOwner(incoming), known = profileOwner ? [profileContext(profileStore().get(profileOwner)), lessonsContext(profileOwner)].filter(Boolean).join('\n') : '';
   // Her mood: appraise this message, let it move her lasting mood, and get a short tone line (empty when she is even-keeled).
   // It rides in the per-turn instructions, not the cached prefix, because it changes every turn.
