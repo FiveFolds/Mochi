@@ -53,7 +53,7 @@ export type EarlyStop = { outcome: 'step-limited' | 'output-limited' | 'timed ou
 export type ReportedFailure = Omit<EarlyStop, 'outcome'>;
 export type SuperviseDecision = { continue: true; task: string; tier: 'quick' | 'deep'; note: string } | { continue: false; note: string };
 export interface JobSettings { concurrency: number; timeoutMs: number; perOwner?: number; /** How many times a cut-off run may be continued automatically. */ autoContinue?: number; /** Decides whether a cut-off run continues; undefined means "no decision", and the normal notice goes out. */ supervise?: (job: WorkJob, stop: EarlyStop) => Promise<SuperviseDecision | undefined>; /** Decides whether a finished run whose report says it failed is retried with a different approach (shares the autoContinue budget). */ recover?: (job: WorkJob, failure: ReportedFailure) => Promise<SuperviseDecision | undefined>; /** Hold worker progress messages this long and drop them if the result arrives first; 0 sends at once. */ progressHoldMs?: number; /** Progress notes only once the task has run this long (the owner was just told it is underway), and this far apart. */ progressAfterMs?: number; progressGapMs?: number; /** Progress notes per task, continuations included. */ progressLimit?: number; activity?: { record(entry: ActivityEntry): void }; ledger?: { add(entry: { id: string; transport: string; chat: string; owner: string; task: string; request?: string; startedAt: number }): void; remove(id: string): void } }
-export interface WorkerStatus { id: string; task: string; tier: 'quick' | 'deep'; status: 'running' | 'stopping' | 'finished, delivering its result'; elapsedSeconds: number; steps: number; recentTools: string[]; latestNote?: string; lastUpdate?: string; pendingMessages: number }
+export interface WorkerStatus { id: string; task: string; tier: 'quick' | 'deep'; status: 'running' | 'stopping' | 'finished, delivering its result'; elapsedSeconds: number; steps: number; recentTools: string[]; recentErrors?: string[]; latestNote?: string; lastUpdate?: string; pendingMessages: number }
 
 /** Where an unfinished worker got, in one clause: its newest unsent note or step note, texted, never tool names. */
 function lastWord(entry: ActiveJob): string {
@@ -249,7 +249,7 @@ export class BackgroundJobs {
   /** Every worker of this owner, in any chat, for self_status: what she is doing right now. */
   ownerStatus(owner: string): (WorkerStatus & { transport: string; background: boolean })[] {
     const now = Date.now();
-    return this.ownerJobs(owner).map(entry => ({ id: entry.id, task: entry.task.slice(0, 200), tier: entry.tier, status: entry.finished ? 'finished, delivering its result' : entry.controller.signal.aborted ? 'stopping' : 'running', elapsedSeconds: Math.round((now - entry.startedAt) / 1000), steps: entry.steps, recentTools: entry.recentTools, ...(entry.latestNote ? { latestNote: entry.latestNote } : {}), ...(entry.lastUpdate ? { lastUpdate: entry.lastUpdate } : {}), pendingMessages: entry.inbox.length, transport: entry.incoming.transport, background: Boolean(entry.background) }));
+    return this.ownerJobs(owner).map(entry => ({ id: entry.id, task: entry.task.slice(0, 200), tier: entry.tier, status: entry.finished ? 'finished, delivering its result' : entry.controller.signal.aborted ? 'stopping' : 'running', elapsedSeconds: Math.round((now - entry.startedAt) / 1000), steps: entry.steps, recentTools: entry.recentTools, ...(entry.errors.length ? { recentErrors: entry.errors.slice(-2) } : {}), ...(entry.latestNote ? { latestNote: entry.latestNote } : {}), ...(entry.lastUpdate ? { lastUpdate: entry.lastUpdate } : {}), pendingMessages: entry.inbox.length, transport: entry.incoming.transport, background: Boolean(entry.background) }));
   }
 
   /** Whether the owner's own (not quiet or observation) work is still running in this chat. */
@@ -270,7 +270,7 @@ export class BackgroundJobs {
       // A finished job stays listed while its result is still being delivered; never report it as still working.
       id: entry.id, task: entry.task.slice(0, 200), tier: entry.tier, status: entry.finished ? 'finished, delivering its result' : entry.controller.signal.aborted ? 'stopping' : 'running',
       elapsedSeconds: Math.round((now - entry.startedAt) / 1000), steps: entry.steps, recentTools: entry.recentTools,
-      ...(entry.latestNote ? { latestNote: entry.latestNote } : {}), ...(entry.lastUpdate ? { lastUpdate: entry.lastUpdate } : {}), pendingMessages: entry.inbox.length,
+      ...(entry.errors.length ? { recentErrors: entry.errors.slice(-2) } : {}), ...(entry.latestNote ? { latestNote: entry.latestNote } : {}), ...(entry.lastUpdate ? { lastUpdate: entry.lastUpdate } : {}), pendingMessages: entry.inbox.length,
     })) };
   }
   message(incoming: IncomingMessage, id: string, text: string): { queued: boolean } {

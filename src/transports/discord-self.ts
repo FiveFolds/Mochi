@@ -189,16 +189,17 @@ export class DiscordSelfTransport implements Transport {
   const followUp=!addressed&&!toOthers&&!talksAboutHer(text)&&Date.now()-(this.lastSpoke.get(chat)??0)<FOLLOW_UP_MS&&this.exchanges.continues(chat,author,[shown,peopleStore().get('discord:'+chat,`discord-guest:${author}`)?.nickname??'']);
   if(addressed||followUp)this.exchanges.joined(chat,author);
   if(!await this.claims.claim(channel,id)||!current())return;
-  // Media only when she is asked, and a guest's voice note is never transcribed.
+  // Media only when she is asked; in joined groups both owner and guest voice notes transcribe when STT is enabled.
   const media:MediaInput[]=[];let suffix='';
   for(const raw of attachments){
-   const a=raw as {url?:unknown;mime?:unknown;size?:unknown};
-   const kind=typeof a.mime!=='string'?undefined:a.mime.startsWith('image/')?'image':a.mime.startsWith('video/')?'video':a.mime.startsWith('audio/')&&owner&&sttConfig().enabled?'audio':undefined;
+   const a=raw as {url?:unknown;mime?:unknown;size?:unknown;filename?:unknown};
+   const isAudio=typeof a.mime==='string'&&a.mime.startsWith('audio/')||typeof a.filename==='string'&&/\.(?:ogg|opus|mp3|wav|m4a|flac)$/i.test(a.filename);
+   const kind=typeof a.mime==='string'&&a.mime.startsWith('image/')?'image':typeof a.mime==='string'&&a.mime.startsWith('video/')?'video':isAudio&&sttConfig().enabled?'audio':undefined;
    if(!(addressed||followUp)){suffix=' [Attachment not opened.]';continue;}
    try{
-    if(!kind||typeof a.url!=='string'||typeof a.mime!=='string'||typeof a.size!=='number'||!Number.isSafeInteger(a.size)||a.size<0||a.size>config.maxMediaBytes)throw new Error('Attachment');
+    if(!kind||typeof a.url!=='string'||typeof a.size!=='number'||!Number.isSafeInteger(a.size)||a.size<0||a.size>config.maxMediaBytes)throw new Error('Attachment');
     const data=await this.download(a.url,'discord',config.maxMediaBytes,AbortSignal.any([this.abort.signal,AbortSignal.timeout(config.mediaTimeoutMs)]));
-    if(!current())return;media.push({kind,mime:a.mime,data});
+    if(!current())return;media.push({kind,mime:typeof a.mime==='string'&&a.mime?a.mime:'audio/ogg',data});
    }catch{suffix=' [Attachment unavailable or unsupported. Do not pretend to have seen it.]';}
   }
   if(!current()||!this.groups.has(chat))return;

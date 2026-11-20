@@ -292,8 +292,9 @@ export class SandboxManager {
       try {
         if (this.settings.allowSoftQuota) {
           const usage = await this.execute(container, 'du -s -B1 /work');
-          const bytes = Number(usage.output.match(/^\s*(\d+)/)?.[1]);
-          if (usage.exitCode !== 0 || !Number.isFinite(bytes)) throw new Error('Cannot check workspace usage');
+          // GNU `du` exits 1 if a transient temp/part file vanished mid-scan, while still printing the total for /work.
+          const bytes = Number(usage.output.match(/^\s*(\d+)\s+\/work\b/m)?.[1] ?? usage.output.match(/^\s*(\d+)/)?.[1]);
+          if ((usage.exitCode !== 0 && usage.exitCode !== 1) || !Number.isFinite(bytes)) throw new Error('Cannot check workspace usage');
           if (bytes >= this.settings.disk) throw new Error('Workspace soft disk limit reached; operator must clean it up');
         }
         const result = await this.execute(container, command);

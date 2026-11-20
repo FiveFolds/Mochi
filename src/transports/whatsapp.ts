@@ -406,10 +406,10 @@ export class WhatsAppTransport implements Transport {
     const followUp = !addressed && !toOthers && !talksAboutHer(text) && Date.now() - (this.lastSpoke.get(remote) ?? 0) < FOLLOW_UP_MS && this.exchanges.continues(remote, participant, [cleanName(msg.pushName ?? ""), peopleStore().get("whatsapp:" + remote, `wa-guest:${pn ?? jidNormalizedUser(participant)}`)?.nickname ?? ""]);
     if (addressed || followUp) this.exchanges.joined(remote, participant);
     if (!(await this.store.claim(remote + ":" + participant + ":" + id)) || !current()) return;
-    // Media only when she is asked, and a guest's voice note is never transcribed.
+    // Media only when she is asked; in joined groups voice notes transcribe when STT is enabled.
     const media: MediaInput[] = []; let suffix = "";
     const kind: MediaInput["kind"] | undefined = m.imageMessage ? "image" : m.audioMessage ? "audio" : m.videoMessage ? "video" : undefined;
-    if ((addressed || followUp) && (m.imageMessage || m.videoMessage || (m.audioMessage && owner && sttConfig().enabled))) {
+    if ((addressed || followUp) && (m.imageMessage || m.videoMessage || (m.audioMessage && sttConfig().enabled))) {
       try {
         const item = m.imageMessage ?? m.videoMessage ?? m.audioMessage!, type = m.imageMessage ? "image" as const : m.videoMessage ? "video" as const : "audio" as const;
         const data = await this.mediaDownload(item, type, this.cfg.maxMediaBytes, AbortSignal.any([this.mediaAbort.signal, AbortSignal.timeout(config.mediaTimeoutMs)]));
