@@ -24,7 +24,7 @@ export function sentImageType(data:Uint8Array):string|undefined{
  if(String.fromCharCode(...b.subarray(0,4))==='RIFF'&&String.fromCharCode(...b.subarray(8,12))==='WEBP')return 'image/webp';
  if(String.fromCharCode(...b.subarray(0,4))==='GIF8')return 'image/gif';
 }
-type SendResult={sent:boolean;bytes:number;receipt:string;image?:{mediaType:string;data:string}};
+type SendResult={sent:boolean;bytes:number;receipt:string;to?:string;image?:{mediaType:string;data:string}};
 export async function executionArtifacts(m:IncomingMessage,started:number){
  const scope=localDMScope(m);if(!scope||Date.now()-scope.at>120000||m.text!==scope.original)return [];
  for(const [key,value] of artifacts)if(value.expires<=Date.now()||value.used)artifacts.delete(key);
@@ -78,10 +78,13 @@ export function sendFileTools(m:IncomingMessage,signal?:AbortSignal):ToolSet{
   await recordSentFile?.(`${m.transport}:${destination}`,scope.owner,`[sent a file: ${file.path.split('/').at(-1)!}]`).catch(()=>{});
   // Whoever sends a picture sees it, so it never describes what it sent from someone else's report.
   const mediaType=file.bytes<=3*1024*1024?sentImageType(file.data):undefined;
-  return {sent:true,bytes:file.bytes,receipt:sent.receipt,...(mediaType?{image:{mediaType,data:Buffer.from(file.data).toString('base64')}}:{})} satisfies SendResult;
+  // Where it went, in her words: a worker reported "sent to the china group, though the result doesn't confirm the group
+  // name" (Nov 19) because the result never said.
+  const to=group?`the ${group} group`:m.isGroup?'this group':'this chat';
+  return {sent:true,bytes:file.bytes,receipt:sent.receipt,to,...(mediaType?{image:{mediaType,data:Buffer.from(file.data).toString('base64')}}:{})} satisfies SendResult;
  },toModelOutput:({output}:{output:SendResult})=>({type:'content' as const,value:[
   // The receipt stays in the result for the checks that read it; she only needs to know it landed, or she quotes the hash.
-  {type:'text' as const,text:JSON.stringify({sent:output.sent,bytes:output.bytes,delivered:Boolean(output.receipt),...(output.image?{image:'This is the image you just sent. Describe it only from what you see here.'}:{})})},
+  {type:'text' as const,text:JSON.stringify({sent:output.sent,to:output.to,bytes:output.bytes,delivered:Boolean(output.receipt),...(output.image?{image:'This is the image you just sent. Describe it only from what you see here.'}:{})})},
   ...(output.image?[{type:'file' as const,mediaType:output.image.mediaType,data:{type:'data' as const,data:output.image.data}}]:[]),
  ]})})};
 }
