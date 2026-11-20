@@ -59,14 +59,17 @@ export function casualReplyIssue(reply:string,ownerText:string):string|undefined
  if(theirs.length>=3&&mine.length>=3&&word(mine[0]!)===word(theirs[0]!)&&word(mine[1]!)===word(theirs[1]!))return 'That reply is built out of their own words. Say your own thing instead of turning their message into a comeback.';
  if(describesBack(reply,theirs.join(' ')))return 'That describes their message back to them and then comments on it, like a narrator. Nobody says that out loud: say what you would actually say to them (react, ask, or call it) in your own words.';
  if(AI_APHORISM.test(reply))return 'That reads like a written aphorism or essay punchline. Say what you would actually text in a few plain words.';
- if(STIFF_LINE.test(reply))return 'That sounds stiff or scripted. Say it the way people actually text ("hell nah", "fuck no", "fuh nah", "its not loading", "cant see it").';
+ if(STIFF_LINE.test(reply))return 'That is a stock comeback, stiff or scripted. Say it the way people here actually text, plain and blunt ("hell nah", "fuck no", "fuh nah", "shut up lmao", "its not loading", "cant see it").';
 }
 // Literary antithesis / essayist tics DeepSeek falls into in banter (Nov 20 screenshot: "plagued is a generous word for
 // it", "notes on everyone is the easy bit making it actually stick is where it breaks").
 const AI_APHORISM=/\b(?:is a (?:generous|kind|strong|polite|bold) word|the easy (?:bit|part)\b.{0,50}\b(?:breaks|hard|actual)|doing (?:a lot of )?(?:heavy lifting|work)|with no idea what to do with)\b/i;
 // Movie-villain refusals & debate-club replies nobody actually texts on Discord (Nov 20: "not a chance, prick",
 // "cant open that so its useless as an argument").
-const STIFF_LINE=/\b(?:not a chance|useless as an? (?:argument|point|reply|comeback)|weak argument)\b/i;
+// The same family over a week of her group lines, none of which the people there ever used: "bold words from…" 9 times,
+// "tragic" as a tag 9, "says the…" 5, "keep dreaming" 4, "groundbreaking", "cope", "not happening"; and "hell nah" or
+// "fuck no", which they did use, never (Nov 20).
+const STIFF_LINE=/\b(?:not a chance|useless as an? (?:argument|point|reply|comeback)|weak argument|bold (?:words|talk|claim|of you|coming)|keep dreaming|dream on|in your dreams|not happening|groundbreaking|how original|riveting)\b|^says the\b|^bold\b.*\bfrom\b|(?:^|[\s,])(?:tragic|cope)[.!]*$/i;
 // "a base64 button on a keyboard, and conveniently right next to your keyboard broke story", "bread falling, groundbreaking"
 // (Nov 19): a lead clause made of their message's words, nobody in it, then a comment. 21 of 2392 group replies.
 const ECHO_STOP=new Set('the and but for not you your youre are was were with that this have has had just like what when then than them they its thats whats dont cant wont didnt isnt also very really still even only about from into over some more much one all any been being would could should will can did does doing get got say said lol lmao bro'.split(' '));

@@ -227,5 +227,8 @@ test('bare GIF links stay casual (<=4 words) and stiff movie-villain / debate-cl
   for (const ok of ['its not loading', 'cant see it', 'broken link', '??']) assert.equal(casualReplyIssue(ok, 'https://klipy.com/gifs/animation-cartoons-GUb'), undefined, ok);
   assert.match(casualReplyIssue('not a chance, prick', 'come on do it')!, /stiff or scripted/);
   assert.match(casualReplyIssue('useless as an argument', 'look at this proof')!, /stiff or scripted/);
+  for (const stock of ['bold words from a hyperos apologist', 'says the guy who cant read', 'keep dreaming', 'then you cant come try one, tragic', 'not happening', 'cope'])
+    assert.match(casualReplyIssue(stock, 'you are so mid at baking and you know it')!, /stiff or scripted/, stock);
+  for (const plain of ['hell nah', 'fuck no lmao', 'thats tragic about your cat', 'bold move tbh']) assert.equal(casualReplyIssue(plain, 'you are so mid at baking and you know it'), undefined, plain);
   for (const ok of ['hell nah', 'fuck no', 'fuh nah']) assert.equal(casualReplyIssue(ok, 'come on do it'), undefined, ok);
 });
