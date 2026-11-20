@@ -244,7 +244,8 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   const liveCapabilities = capabilities.startsWith(staticCapabilities) ? capabilities.slice(staticCapabilities.length).trim() : capabilities;
   const key = chatKey(incoming);
   // How the people in this chat text: their slang and emoji, and the fillers that are hers, not theirs (register.ts).
-  const register = conversation ? await chatRegister(key, () => conversation.history.chatLines(key, Date.now() - 14 * 86400000, 800)).catch(() => undefined) : undefined;
+  // 2000 lines: 800 was two days of the busiest group.
+  const register = conversation ? await chatRegister(key, () => conversation.history.chatLines(key, Date.now() - 14 * 86400000, 2000)).catch(() => undefined) : undefined;
   const owner = incoming.senderId ?? incoming.sender;
   const timeZone = ownerTimeZone(owner, config.time);
   const occurrences=new Map<string,number>();
