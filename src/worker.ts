@@ -27,7 +27,7 @@ import { ActivityLog, type ActivityEntry } from './activity-log.js';
 import { reminders } from './reminder-store.js';
 import { DeferDelivery, type Reminder } from './reminders.js';
 import { lessonTools, lessonsContext } from './self-improve.js';
-import { AUTO_RETIRE, awakeAt, captureObservation, noteRoutineResult, recordProactive, observeTask, unavailableNotice, profileContext, profileStore, profileTools, retiredRoutine, suppressPattern } from './owner-profile.js';
+import { AUTO_RETIRE, awakeAt, inQuietHours, captureObservation, noteRoutineResult, recordProactive, observeTask, unavailableNotice, profileContext, profileStore, profileTools, retiredRoutine, suppressPattern } from './owner-profile.js';
 import { MAX_ROUTINES, MIN_INTERVAL_MINUTES, QUIET_REPLY, WEEKDAYS, describeRoutine, nextRun, parseAt, routineTask, type Routine } from './routines.js';
 import type { Transport } from './types.js';
 import type { ModelMessage, StepResult, ToolSet } from 'ai';
@@ -458,6 +458,9 @@ export const followupTask = (task: string) => `${task}\n\nIf one of the earlier 
  * owner was told it would check back, and the result is the message.
  */
 export async function fireFollowup(item: Pick<Reminder, 'id' | 'chat' | 'owner' | 'text' | 'depth' | 'tier'> & Partial<Pick<Reminder, 'transport' | 'routine' | 'due'>>, transport: Pick<Transport, 'scheduledOwnerMessage'>): Promise<void> {
+  // A check-back she promised that comes due while the owner sleeps waits until they are usually up (routines: below).
+  const rhythm = profileStore().get(item.owner)?.rhythm, now = Date.now();
+  if (!item.routine && rhythm && inQuietHours(item.owner, now)) throw new DeferDelivery(Math.min(12 * 3600000, Math.max(15 * 60000, awakeAt(rhythm, now) - now)), false);
   const message = transport.scheduledOwnerMessage?.(item.chat, item.owner, `[Scheduled ${item.routine ? 'routine' : 'follow-up'} #${item.id} from earlier in this chat; not a new owner message]\n${item.text}`, 'followup:' + item.id);
   if (!message) throw new DeferDelivery();
   if (item.routine) { await fireRoutine({ ...item, routine: item.routine, transport: item.transport ?? message.transport }, message); return; }
@@ -477,8 +480,9 @@ async function fireRoutine(item: Pick<Reminder, 'id' | 'chat' | 'owner' | 'text'
   const { routine } = item;
   // A self-made check that keeps finding nothing stops costing worker runs.
   if (routine.auto && !routine.until && !routine.observe && retiredRoutine(item.owner, routine)) { logger.info({ event: 'owner_routine_retired', quietRuns: AUTO_RETIRE }, 'Self-made check found nothing for a while; stopped'); return; }
-  // Her own checks wait out the owner's quiet hours (and "quiet today"): no worker runs and no 3am reports.
-  const own = routine.auto ? profileStore().get(item.owner) : undefined, rhythm = own?.rhythm;
+  // Her own checks wait out the owner's quiet hours (and "quiet today"): no worker runs and no 3am reports. An interval
+  // routine has no time he chose either: a 12-hourly retry of a song send texted him a sandbox login report at 04:13 (Nov 19).
+  const own = routine.auto || routine.every === 'interval' ? profileStore().get(item.owner) : undefined, rhythm = own?.rhythm;
   const awake = Math.max(rhythm ? awakeAt(rhythm, Date.now()) : Date.now(), routine.auto && !routine.observe ? own?.quietUntil ?? 0 : 0);
   if (awake > Date.now() + 60000) {
     try { await reminders.schedule(item.transport, item.chat, item.owner, item.text, awake, { kind: 'task', depth: 1, tier: item.tier ?? 'quick', routine }); } catch (error) { logger.warn({ event: 'routine_reschedule_failed', err: errorType(error) }, 'Routine next run could not be booked'); }
