@@ -204,12 +204,20 @@ export function chatTools(incoming:IncomingMessage, history:HistoryStore, delive
  const autoQuote=!id&&!voice&&bubbles===0&&purpose!=='progress'&&busyGroup(incoming,recent);
  if(autoQuote)id=incoming.id;
  try{delivery.preflight?.(voice?"voice":"send",id);}catch(error){if(!autoQuote)throw error;id=undefined;delivery.preflight?.("send");}
- if(config.casualGroupDelay&&incoming.isGroup&&casual&&!voice&&bubbles===0&&purpose!=='answer'&&purpose!=='progress'){
-  const {readMs,typeMs}=casualGroupDelay(incoming.text,cleaned,monotonicNow()-turnStart);
-  if(!await abortablePause(readMs,()=>delivery.current(),signal)){check(id);signal?.throwIfAborted();}
-  const stopTyping=delivery.startTyping?.();
-  try{if(!await abortablePause(typeMs,()=>delivery.current(),signal)){check(id);signal?.throwIfAborted();}}finally{stopTyping?.();}
-  check(id);signal?.throwIfAborted();
+ if(config.casualGroupDelay&&!voice){
+  if(incoming.isGroup&&casual&&bubbles===0&&purpose!=='answer'&&purpose!=='progress'){
+   const {readMs,typeMs}=casualGroupDelay(incoming.text,cleaned,monotonicNow()-turnStart);
+   if(!await abortablePause(readMs,()=>delivery.current(),signal)){check(id);signal?.throwIfAborted();}
+   const stopTyping=delivery.startTyping?.();
+   try{if(!await abortablePause(typeMs,()=>delivery.current(),signal)){check(id);signal?.throwIfAborted();}}finally{stopTyping?.();}
+   check(id);signal?.throwIfAborted();
+  }else if(incoming.transport==='discord'){
+   // On Discord, show the typing indicator only while genuinely typing the already-generated bubble, never while thinking or running workers.
+   const typeMs=Math.min(1400,Math.max(350,cleaned.length*18));
+   const stopTyping=delivery.startTyping?.();
+   try{if(!await abortablePause(typeMs,()=>delivery.current(),signal)){check(id);signal?.throwIfAborted();}}finally{stopTyping?.();}
+   check(id);signal?.throwIfAborted();
+  }
  }
  bubbles++;deliveredTexts.add(cleaned);const priorBubbleKey=lastBubbleKey;lastBubbleKey=bubbleKey;const deliver=(quote?:string)=>measureSend(async()=>{if(voice)return delivery.voice!(cleaned,quote);const parts=bubbleParts(cleaned);for(const [index,part] of parts.entries())await delivery.send(parts.length>1?textLike(part,purpose==='answer'):part,index?undefined:quote);});
  try{
