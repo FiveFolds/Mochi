@@ -51,9 +51,11 @@ export function casualReplyIssue(reply:string,ownerText:string):string|undefined
  if(!theirs.length||nothingToSay(ownerText))return mine.length>3?`There is nothing in their message to answer, you wrote ${mine.length} words. React in three words or fewer, or just "?".`:undefined;
  // A bare reaction GIF link (loaded or not): 2-4 words ("its not loading", "cant see it", "lmao", "tf is that"), never a debate sentence.
  if(bareGifLink(ownerText)&&mine.length>4)return `They just dropped a GIF link, you wrote ${mine.length} words. Keep it to 4 words or fewer ("its not loading", "cant see it", "lmao", "??").`;
- // People in her groups reply in about 4-5 words however long the message, 75% in 8 or fewer; hers grew with it, to a
- // median of 11 words for a long message (Nov 19, 2016 human replies). So the limit stops growing at 8.
- const limit=Math.min(8,Math.max(4,theirs.length+2));
+ const bareText=theirs.join(' ');
+ const isQuestion=/\?$|^(?:what|why|how|who|where|when|wdym|is|are|do|does|did|can|could|will|would)\b/i.test(bareText);
+ // People in her groups reply in about 4-5 words for statements/banter; questions need slightly more room so real
+ // answers aren't bounced into 3-word hallucinations (Nov 21: "Wdym" / "Nino tell him" bounced into nonsense).
+ const limit=isQuestion?Math.min(12,Math.max(6,theirs.length+4)):Math.min(8,Math.max(4,theirs.length+2));
  if(mine.length>limit)return `Too long for what they sent: they wrote ${theirs.length} words, you wrote ${mine.length}. Text back in ${limit} words or fewer: drop the explanation, the correction and the setup, keep the one thing you'd actually say (often one or two words, or a bare "?").`;
  const word=(w:string)=>w.toLowerCase().replace(/[^\p{L}\p{N}']/gu,'');
  if(theirs.length>=3&&mine.length>=3&&word(mine[0]!)===word(theirs[0]!)&&word(mine[1]!)===word(theirs[1]!))return 'That reply is built out of their own words. Say your own thing instead of turning their message into a comeback.';
@@ -80,8 +82,8 @@ function describesBack(reply:string,theirs:string):boolean{
  const words=contentWords(lead),them=new Set(contentWords(theirs)),shared=words.filter(w=>them.has(w)).length;
  return words.length>=2&&shared>=2&&shared/words.length>=0.6;
 }
-// Words that make a short message an instruction ("check smb"), not banter.
-const TASK_VERB=/\b(?:open|close|launch|quit|send|show|check|find|search|look\s+up|download|install|uninstall|run|start|stop|cancel|set|make|fix|build|play|pause|skim|screenshot|remind|schedule|watch|move|delete|rename|copy|upload|convert|summari[sz]e|translate|write|draft|explain|restart|update|message|ping)\b/i;
+// Words that make a short message an instruction or real explanation ask ("check smb", "wdym", "tell him"), not banter.
+const TASK_VERB=/\b(?:open|close|launch|quit|send|show|check|find|search|look\s+up|download|install|uninstall|run|start|stop|cancel|set|make|fix|build|play|pause|skim|screenshot|remind|schedule|watch|move|delete|rename|copy|upload|convert|summari[sz]e|translate|write|draft|explain|restart|update|message|ping|wdym|what do you mean|what happened|tell (?:him|her|them|me|us)|get to .{0,15}work)\b/i;
 /** A short plain message (at most six words, no link, not an instruction): chat, even with a word like "why" in it. */
 export function shortChat(text:string):boolean{const bare=text.replace(/^(?:\s*\[[^\]\n]{0,80}\]\s*)+/,'').trim(),words=bare.split(/\s+/).filter(Boolean);return nothingToSay(text)||words.length>0&&words.length<=6&&!/https?:\/\//i.test(bare)&&!TASK_VERB.test(bare);}
 const BIT_FILLER=new Set(['that','this','with','your','have','just','like','what','when','they','them','then','than','been','were','will','would','could','should','about','still','even','only','really','cause','because','dont','cant','wont','thats','whats','youre','theyre','there','their','here','some','more','much','very','also','into','from','over','again','never','always','maybe','gonna','wanna','gotta','yeah','okay','lmao','bruh','know','think','thing','said','want','good','make','getting','going','doing','time','actually']);

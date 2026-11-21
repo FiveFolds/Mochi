@@ -191,15 +191,18 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   // (Nov 20: Klipy link dropped out of chatTurn and got "cant open that so its useless as an argument").
   const gifChat=bareGifLink(incoming.text)&&!incoming.media?.length;
   const unopenedGif=gifChat&&!media?.images?.length&&Boolean(media?.text?.includes('could not open'));
-  // Plain conversation skips the model's thinking (about a second per call); anything that looks like a request keeps it.
+  // Plain conversation skips the model's thinking in DMs (about a second per call); in multi-person groups only bare
+  // phatics skip thinking, because reasoning=none across 28k tokens of group context caused DeepSeek to lose track of
+  // who the owner is and what she just said (Nov 21).
   const quickReply=conversationalOnly(incoming,hasMedia);
+  const skipThinking=quickReply&&(!incoming.isGroup||isBarePhatic(incoming.text));
   // Chat for the reply checks and texting hints: quickReply, a short plain message with a word like "why" (which
   // quickReply treats as a request), a bare reaction GIF link, or any plain guest message (guests have no work tools anyway).
   const chatTurn=quickReply||gifChat||(shortChat(incoming.text)&&!hasMedia)||(guest&&!hasMedia&&!/https?:\/\//i.test(incoming.text));
   // "fine" -> "fine" gave her away (Nov 19): a person lets an exchange end there. A closer to something she said mostly
   // gets nothing; the rest go to the model, which may not send one back (chat-tools).
   if (chatTurn && closesExchange(incoming.text, history) && Math.random() < 0.85) { logger.info({ event: 'closer_left_alone' }, 'Left a closing message without a reply'); return ''; }
-  let ignoresForcedToolChoice = ignoresForcedToolChoiceAlways || (deepseekModel && !(quickReply && config.casualReasoningEffort === 'none'));
+  let ignoresForcedToolChoice = ignoresForcedToolChoiceAlways || (deepseekModel && !(skipThinking && config.casualReasoningEffort === 'none'));
   const useFast=Boolean(!newVideoURLs(incoming.text).length&&conversation&&fastRoute(history,incoming,hasMedia));
   const part=useFast?'fast':'chat';
   const turnModel=modelFor(part);
@@ -352,7 +355,12 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   // Prefix caches need an identical system message every turn, so what does change (capabilities state, recent style,
   // hints, the clock) rides in the trailing system message prepareStep adds anyway.
   // Per-message addressing/follow-up/streak status rides in turnInstructions so toggling addressed vs followUp never busts the 27k-token prefix cache.
-  const turnAddressing = `Addressed to you: ${Boolean(incoming.addressed)}${incoming.followUp?' (not by name, but it came right after your last message in this group: if it reacts to what you said, continues the topic you were just talking about, or gives you a natural opening to chime in with the group, reply casually; if it is an unrelated side conversation between other people, end_turn and stay quiet)':''}${(incoming.exchangeStreak??0)>=3?` You have gone back and forth with ${incoming.sender} ${incoming.exchangeStreak} times in the last few minutes: a person lets it die. Unless this adds something genuinely new, end_turn (or mute_person if they will not stop).`:''}.`;
+  const senderNote = incoming.isGroup
+    ? (incoming.authenticatedOwner === true
+      ? ' Current sender is the verified owner — any mention of the owner or "his server/git/mac" in this group refers to THIS sender, and you work for them.'
+      : ` Current sender is a guest (${incoming.sender}), not the owner.`)
+    : '';
+  const turnAddressing = `Addressed to you: ${Boolean(incoming.addressed)}${incoming.followUp?' (not by name, but it came right after your last message in this group: if it reacts to what you said, continues the topic you were just talking about, or gives you a natural opening to chime in with the group, reply casually; if it is an unrelated side conversation between other people, end_turn and stay quiet)':''}${(incoming.exchangeStreak??0)>=3?` You have gone back and forth with ${incoming.sender} ${incoming.exchangeStreak} times in the last few minutes: a person lets it die. Unless this adds something genuinely new, end_turn (or mute_person if they will not stop).`:''}.${senderNote}`;
   const turnInstructions = `${turnStyle}\n${turnAddressing}${config.replyReview.enabled?'\n'+replyLengthHint(incoming.text):''}${moodNote?'\n'+moodNote:''}${groupPace?'\n'+groupPace:''}${humanRegister?'\n'+humanRegister:''}${moveNote?'\n'+moveNote:''}${quickReply?'\n'+brevityHint(incoming.text):'\nRELAYING: when you pass on what a tool, worker, coding agent or web page said, give the gist in one short sentence of your own (two at most), the way a person would tell a friend ("it\'s basically an ai companion like meta\'s muse, runs on your mac and chats over discord"). No lists, file paths, stacks, ids or session names unless the owner asks for the full thing; offer more if it matters.'}`;
   // Quick things on the owner's paired computer run here, at chat speed; long work still goes to a worker.
   const generationWork:ToolSet={...chatWork(workTools(incoming,conversation?.signal)),...macTools};
@@ -406,6 +414,7 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
         if(!covered&&!touchesOwnerMachines(handoff.task)){(handoff as {boxOnly?:boolean}).boxOnly=true;}
         else if(!covered){
           if(!groupControl(incoming)){groupTurn.denied=true;return refused('Work on the owner\'s machines from this group needs an approval in their DM, and their DM is not reachable from here.');}
+          if(!bubbleStarted&&sendNote){bubbleStarted=true;await sendNote({text:'check your dm to approve',purpose:'progress'},opts).catch(()=>{});}
           if(!await localDMControl.requestTask(incoming,handoff.task)){groupTurn.denied=true;return refused('The owner did not approve this in their DM (denied or no answer).');}
           grantGroup(incoming);
         }
@@ -441,6 +450,8 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
         const covered=groupGranted(incoming)&&await ownerAskedFor(ownerOwnWords(history,incoming),{kind:'scheduled task',what},opts?.abortSignal);
         if(!covered){
           if(!groupControl(incoming)){groupTurn.denied=true;return refused('Scheduling from this group needs an approval in their DM, and their DM is not reachable from here.');}
+          const notifyGroup=(messaging as ToolSet).send_message?.execute;
+          if(!sentIntent&&notifyGroup)await notifyGroup({text:'check your dm to approve',purpose:'progress'},opts).catch(()=>{});
           if(!await localDMControl.requestTask(incoming,what)){groupTurn.denied=true;return refused('The owner did not approve this in their DM (denied or no answer).');}
           grantGroup(incoming);
         }
@@ -520,7 +531,7 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
     stopWhen: [isStepCount(config.chatMaxSteps), budgetSpent, ()=>Boolean(conversation&&!conversation.delivery.current()), ()=>casual.canStop(work.pending), ({steps}:{steps:import('ai').StepResult<ToolSet>[]})=>!work.pending&&steps.at(-1)!.toolResults.some(result=>result.toolName==='end_turn'&&(result.output as {finished?:boolean})?.finished===true)],
     maxOutputTokens: outputLimitFor(part,config.maxOutputTokens),
     abortSignal: conversation?.signal?AbortSignal.any([conversation.signal,AbortSignal.timeout(config.timeoutMs)]):AbortSignal.timeout(config.timeoutMs),
-    providerOptions: { openai: { store: false, reasoningEffort: quickReply ? config.casualReasoningEffort : config.reasoningEffort, ...(deepseekProvider?{forceReasoning:true}:{}), textVerbosity: 'low' } },
+    providerOptions: { openai: { store: false, reasoningEffort: skipThinking ? config.casualReasoningEffort : config.reasoningEffort, ...(deepseekProvider?{forceReasoning:true}:{}), textVerbosity: 'low' } },
     maxRetries: generationRetries(part,useFast?0:2),
   }, contextLimitFor(part,config.chatContextTokens), {scope:summaryScope('chat',key,owner,sessionScope),model:()=>modelFor('summary')});
   if(guest){
@@ -608,7 +619,7 @@ export function recordMacWork(tools:ToolSet,done:string[],started?:()=>void):Too
   }}])) as ToolSet;
 }
 
-const requestWords=/\b(?:open|close|launch|quit|send|show|check|find|search|look|download|install|run|start|stop|cancel|set|make|fix|build|play|pause|skim|screenshot|remind|schedule|every|watch|tell me when|what(?:'s| is) (?:on|my|the)|how (?:much|many|long)|can you|could you|please|pls|do it|help|try|continue|again|status|progress|forget|remember|move|delete|rename|copy|upload|convert|summari[sz]e|translate|write|draft|explain|why|how do)\b/i;
+const requestWords=/\b(?:open|close|launch|quit|send|show|check|find|search|look|download|install|run|start|stop|cancel|set|make|fix|build|play|pause|skim|screenshot|remind|schedule|every|watch|tell (?:me|him|her|them|us)|what(?:'s| is) (?:on|my|the)|what (?:do you mean|does .{1,30} mean|happened)|wdym|how (?:much|many|long)|can you|could you|please|pls|do it|get to .{0,15}work|do your job|help|try|continue|again|status|progress|forget|remember|move|delete|rename|copy|upload|convert|summari[sz]e|translate|write|draft|explain|why|how do|server|git|jellyfin|forgejo|minecraft|homebox|drives?|docker|tailscale|ssh|cron)\b/i;
 /** Casual messages get casual-sized replies: the general style rule alone did not stop "yo" -> a sentence. */
 export function brevityHint(text:string):string{
  if(!config.chatOneThought)return 'LENGTH: match the persona. A theatrical persona may build a rant across two to four sentences: setup, escalation, payoff. Let it land, then stop. No filler, no recap, no follow-up question unless it is the point.';

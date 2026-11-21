@@ -231,4 +231,7 @@ test('bare GIF links stay casual (<=4 words) and stiff movie-villain / debate-cl
     assert.match(casualReplyIssue(stock, 'you are so mid at baking and you know it')!, /stiff or scripted/, stock);
   for (const plain of ['hell nah', 'fuck no lmao', 'thats tragic about your cat', 'bold move tbh']) assert.equal(casualReplyIssue(plain, 'you are so mid at baking and you know it'), undefined, plain);
   for (const ok of ['hell nah', 'fuck no', 'fuh nah']) assert.equal(casualReplyIssue(ok, 'come on do it'), undefined, ok);
+  const {shortChat} = await import('../src/chat-tools.js');
+  for (const ask of ['wdym', 'Nino tell him', 'what happened', 'now get to fucking work']) assert.equal(shortChat(ask), false, ask);
+  assert.equal(casualReplyIssue('the external drive disconnected earlier so forgejo went down', 'so why did it go down?'), undefined, 'questions get room for a real answer');
 });
