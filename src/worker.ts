@@ -10,7 +10,7 @@ import {internalVoiceOwner} from './voice-owner-context.js';
 import { currentTimeContext, messageTimestamp, ownerTimeZone } from './time-context.js';
 import {localDeviceTools} from './local-device-tools.js';
 import {localDevices} from './local-device-service.js';
-import {extendLocalUpload} from './local-dm-context.js';
+import {extendLocalUpload,groupControl} from './local-dm-context.js';
 import { budgetOptions, summaryScope } from './context-budget.js';
 import { captureCredentials, redactCredentials } from './credentials.js';
 import { modelFor, contextLimitFor, generationRetries, workerModelFor } from './model-provider.js';
@@ -384,34 +384,51 @@ export function workLogNote(incoming: IncomingMessage, now = Date.now()): string
 }
 
 const MAX_FOLLOWUP_DEPTH = 3, MAX_PENDING_FOLLOWUPS = 5;
-/** Owner-chat check-backs: after a delay a new worker runs a self-contained task and reports here. */
-/** The scheduler delivers only to private owner chats, so a WhatsApp or Discord group (and a worker started there) cannot book anything. */
-const groupChat = (incoming: IncomingMessage) => ownedGroup(incoming);
+/**
+ * Where scheduled follow-ups and routines deliver: this private owner chat directly, or — for the owner's own typed
+ * message in a joined Discord/WhatsApp group — their linked private DM on the same transport (groupControl is never
+ * minted for guests, forwards, or background workers).
+ */
+function scheduleTarget(incoming: IncomingMessage): { transport: IncomingMessage['transport']; chatId: string; viaGroupDM: boolean } | undefined {
+  if (!['telegram', 'discord', 'whatsapp'].includes(incoming.transport) || isDiscordVoiceDM(incoming) || internalVoiceOwner(incoming) || !canWork(incoming)) return undefined;
+  if (!ownedGroup(incoming)) return { transport: incoming.transport, chatId: incoming.chatId, viaGroupDM: false };
+  const ctrl = groupControl(incoming);
+  if (!ctrl || !['telegram', 'discord', 'whatsapp'].includes(ctrl.dm.transport)) return undefined;
+  return { transport: ctrl.dm.transport as IncomingMessage['transport'], chatId: ctrl.dm.chat, viaGroupDM: true };
+}
+/** Owner-chat check-backs: after a delay a new worker runs a self-contained task and reports to the owner's private DM. */
 export function followupTool(incoming: IncomingMessage, depth: number): ToolSet {
-  if (groupChat(incoming) || !['telegram', 'discord', 'whatsapp'].includes(incoming.transport) || isDiscordVoiceDM(incoming) || internalVoiceOwner(incoming) || !canWork(incoming)) return {};
+  const initial = scheduleTarget(incoming);
+  if (!initial) return {};
   return { schedule_followup: tool({
-    description: `Schedule a background check-back in this chat: after delay_minutes (3 to 1440) a new worker runs the task and reports here. Use it when work keeps going in the background (downloads, builds, waiting on a service) instead of ending with "it's still running", or when the owner asks you to check something later. The task must be self-contained: what to check, where, and what to report. It runs without a new owner message, so external actions still need the owner's /confirm at that time. At most ${MAX_PENDING_FOLLOWUPS} pending per owner; follow-ups chain at most ${MAX_FOLLOWUP_DEPTH} deep.`,
+    description: `Schedule a background check-back ${initial.viaGroupDM ? 'delivered to the owner\'s private DM' : 'in this chat'}: after delay_minutes (3 to 1440) a new worker runs the task and reports ${initial.viaGroupDM ? 'to the owner\'s DM' : 'here'}. Use it when work keeps going in the background (downloads, builds, waiting on a service) instead of ending with "it's still running", or when the owner asks you to check something later. The task must be self-contained: what to check, where, and what to report. It runs without a new owner message, so external actions still need the owner's /confirm at that time. At most ${MAX_PENDING_FOLLOWUPS} pending per owner; follow-ups chain at most ${MAX_FOLLOWUP_DEPTH} deep.`,
     inputSchema: z.object({ delay_minutes: z.number().int().min(3).max(1440), task: z.string().trim().min(1).max(1000), tier: z.enum(['quick', 'deep']).default('quick') }),
     execute: async ({ delay_minutes, task, tier }) => {
-      if (!canWork(incoming)) throw new Error('Follow-ups require an authenticated authorized owner and chat');
+      const target = scheduleTarget(incoming);
+      if (!target) throw new Error('Follow-ups require an authenticated authorized owner and chat');
       if (depth > MAX_FOLLOWUP_DEPTH) throw new Error('Follow-up chain limit reached; report the current state to the owner instead');
       const owner = incoming.senderId!;
-      const pending = (await reminders.list(incoming.chatId, owner)).filter(r => r.kind === 'task' && !r.routine).length;
+      const pending = (await reminders.list(target.chatId, owner)).filter(r => r.kind === 'task' && !r.routine).length;
       if (pending >= MAX_PENDING_FOLLOWUPS) throw new Error(`This owner already has ${pending} follow-ups pending`);
       const due = Date.now() + delay_minutes * 60000;
-      const id = await reminders.schedule(incoming.transport, incoming.chatId, owner, task, due, { kind: 'task', depth, tier });
-      return { id, scheduledFor: new Date(due).toISOString() };
+      const id = await reminders.schedule(target.transport, target.chatId, owner, task, due, { kind: 'task', depth, tier });
+      return { id, scheduledFor: new Date(due).toISOString(), ...(target.viaGroupDM ? { deliversTo: 'owner DM' } : {}) };
     },
   }) };
 }
 /** Owner-requested recurring tasks and watches, for the chat (never created by workers on their own). */
 export function routineTools(incoming: IncomingMessage): ToolSet {
-  if (groupChat(incoming) || !['telegram', 'discord', 'whatsapp'].includes(incoming.transport) || isDiscordVoiceDM(incoming) || internalVoiceOwner(incoming) || !canWork(incoming)) return {};
+  const initial = scheduleTarget(incoming);
+  if (!initial) return {};
   const owner = incoming.senderId!;
-  const check = () => { if (!canWork(incoming)) throw new Error('Routines require an authenticated authorized owner and chat'); };
+  const resolveTarget = () => {
+    const target = scheduleTarget(incoming);
+    if (!target) throw new Error('Routines require an authenticated authorized owner and chat');
+    return target;
+  };
   return {
     schedule_routine: tool({
-      description: `Set up a recurring background task the owner asked for, run by a worker on a schedule in the owner's timezone and reported here. Use it for "every morning/day/week/N hours ..." requests, and with notify only_when_needed for watches ("keep an eye on X", "tell me when/if X"): those runs stay silent unless something needs the owner. Use stop_after_first_report for one-time events ("tell me when the download finishes"). Write task as a self-contained instruction for the worker (what to check, where, what counts as worth reporting). label is a short owner-facing name, e.g. "morning download check". At most ${MAX_ROUTINES} per owner; intervals are at least ${MIN_INTERVAL_MINUTES} minutes, and each run is a worker run, so prefer hourly or daily unless the owner wants faster. Only when the owner asked for it.`,
+      description: `Set up a recurring background task the owner asked for, run by a worker on a schedule in the owner's timezone and reported ${initial.viaGroupDM ? 'privately to the owner\'s DM' : 'here'}. Use it for "every morning/day/week/N hours ..." requests, and with notify only_when_needed for watches ("keep an eye on X", "tell me when/if X"): those runs stay silent unless something needs the owner. Use stop_after_first_report for one-time events ("tell me when the download finishes"). Write task as a self-contained instruction for the worker (what to check, where, what counts as worth reporting). label is a short owner-facing name, e.g. "morning download check". At most ${MAX_ROUTINES} per owner; intervals are at least ${MIN_INTERVAL_MINUTES} minutes, and each run is a worker run, so prefer hourly or daily unless the owner wants faster. Only when the owner asked for it.`,
       inputSchema: z.object({
         task: z.string().trim().min(1).max(1000),
         label: z.string().trim().min(1).max(60),
@@ -424,30 +441,30 @@ export function routineTools(incoming: IncomingMessage): ToolSet {
         tier: z.enum(['quick', 'deep']).default('quick'),
       }),
       execute: async ({ task, label, every, at, weekday, minutes, notify, stop_after_first_report, tier }) => {
-        check();
+        const target = resolveTarget();
         if (every !== 'interval' && !parseAt(at)) throw new Error('daily and weekly routines need at, e.g. "09:00"');
         if (every === 'weekly' && !weekday) throw new Error('weekly routines need a weekday');
         if (every === 'interval' && !minutes) throw new Error('interval routines need minutes');
-        const keys = new Set((await routineRuns(incoming.chatId, owner)).map(r => r.routine!.key));
+        const keys = new Set((await routineRuns(target.chatId, owner)).map(r => r.routine!.key));
         if (keys.size >= MAX_ROUTINES) throw new Error(`This owner already has ${keys.size} routines; cancel one first`);
         const routine: Routine = { key: randomUUID(), label, every, ...(at ? { at } : {}), ...(weekday ? { weekday: WEEKDAYS.indexOf(weekday) } : {}), ...(minutes ? { minutes } : {}), tz: ownerTimeZone(owner, config.time), quiet: notify === 'only_when_needed', once: stop_after_first_report };
         const due = nextRun(routine, Date.now());
-        await reminders.schedule(incoming.transport, incoming.chatId, owner, task, due, { kind: 'task', depth: 1, tier, routine });
-        return { routine: routine.key, label, schedule: describeRoutine(routine), firstRun: messageTimestamp(due, routine.tz) };
+        await reminders.schedule(target.transport, target.chatId, owner, task, due, { kind: 'task', depth: 1, tier, routine });
+        return { routine: routine.key, label, schedule: describeRoutine(routine), firstRun: messageTimestamp(due, routine.tz), ...(target.viaGroupDM ? { deliversTo: 'owner DM' } : {}) };
       },
     }),
     list_routines: tool({
-      description: 'List the owner\'s routines in this chat: id, label, schedule, next run, and whether they stay silent unless needed.',
+      description: `List the owner's routines ${initial.viaGroupDM ? 'in their private DM' : 'in this chat'}: id, label, schedule, next run, and whether they stay silent unless needed.`,
       inputSchema: z.object({}),
-      execute: async () => { check(); return { routines: (await routineRuns(incoming.chatId, owner)).map(r => ({ id: r.routine!.key, label: r.routine!.label, setUpByYou: r.routine!.auto === true, schedule: describeRoutine(r.routine!), nextRun: messageTimestamp(r.due, r.routine!.tz) })) }; },
+      execute: async () => { const target = resolveTarget(); return { routines: (await routineRuns(target.chatId, owner)).map(r => ({ id: r.routine!.key, label: r.routine!.label, setUpByYou: r.routine!.auto === true, schedule: describeRoutine(r.routine!), nextRun: messageTimestamp(r.due, r.routine!.tz) })) }; },
     }),
     cancel_routine: tool({
       description: 'Stop one of the owner\'s routines by the id from list_routines. Only when the owner asks.',
       inputSchema: z.object({ id: z.string().uuid() }),
       execute: async ({ id }) => {
-        check();
-        const runs = await routineRuns(incoming.chatId, owner, id);
-        for (const run of runs) await reminders.cancel(incoming.chatId, owner, run.id);
+        const target = resolveTarget();
+        const runs = await routineRuns(target.chatId, owner, id);
+        for (const run of runs) await reminders.cancel(target.chatId, owner, run.id);
         const routine = runs[0]?.routine;
         if (routine?.auto) suppressPattern(profileStore(), owner, routine.label);
         return { cancelled: runs.length > 0 };

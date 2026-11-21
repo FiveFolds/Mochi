@@ -124,3 +124,29 @@ test('Discord groups: substantive replies from other guests right after she spea
     assert.deepEqual(f.received.slice(-4).map(m => [m.addressed, m.followUp ?? false]), [[false, true], [false, false], [false, true], [false, true]]);
   } finally { f.done(); }
 });
+
+test('Discord groups: owner with linked DM can schedule routines and follow-ups delivering to their DM; guests and forwards cannot', async () => {
+  const { routineTools, followupTool } = await import('../src/worker.js');
+  const { reminders } = await import('../src/brain.js');
+  config.sandbox.allowed.add(owner); const f = fixture();
+  try {
+    f.groups.enable(chat, owner);
+    f.tr.destinations.set('dm:' + a, { account: a, owner, channel: '999999999999999999' });
+    await f.say(a, 'nino check my drives every hour');
+    await f.say(guest, 'nino check my drives every hour');
+    await f.say(a, 'nino check my drives every hour', { snapshots: true });
+    const [mine, fromGuest, forwarded] = f.received.slice(-3);
+    const rTools = routineTools(mine!);
+    const fTools = followupTool(mine!, 1);
+    assert.ok(rTools.schedule_routine && rTools.list_routines && rTools.cancel_routine && fTools.schedule_followup, 'owner in joined group with DM link gets routine and followup tools');
+    assert.deepEqual(routineTools(fromGuest!), {}, 'guest never gets routine tools');
+    assert.deepEqual(followupTool(fromGuest!, 1), {}, 'guest never gets followup tools');
+    assert.deepEqual(routineTools(forwarded!), {}, 'forwarded owner message never gets routine tools');
+    const booked = await rTools.schedule_routine!.execute!({ task: 'Check mounted drives over ssh', label: 'drive watch', every: 'interval', minutes: 60, notify: 'only_when_needed', stop_after_first_report: false, tier: 'quick' }, { toolCallId: 'r1', messages: [] }) as { routine: string; deliversTo?: string };
+    assert.equal(booked.deliversTo, 'owner DM');
+    const listed = await rTools.list_routines!.execute!({}, { toolCallId: 'r2', messages: [] }) as { routines: { id: string; label: string }[] };
+    assert.ok(listed.routines.some(r => r.id === booked.routine && r.label === 'drive watch'), 'booked into owner DM reminders');
+    await rTools.cancel_routine!.execute!({ id: booked.routine }, { toolCallId: 'r3', messages: [] });
+    await reminders.close();
+  } finally { config.sandbox.allowed.delete(owner); f.done(); }
+});

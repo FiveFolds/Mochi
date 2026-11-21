@@ -427,6 +427,27 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
       catch(error){return {...result,reply:{sent:false,reason:(error as Error)?.message?.slice(0,200)??'not sent'}};}
     }};
   }
+  // Routines and follow-ups booked from a group run later in the owner's DM with full worker scope, so require DM approval once (same as start_worker).
+  if(incoming.isGroup){
+    for(const name of ['schedule_routine','schedule_followup'] as const){
+      const entry=generationWorkers[name];
+      if(!entry?.execute)continue;
+      const execute=entry.execute;
+      generationWorkers[name]={...entry,execute:async(args,opts)=>{
+        const a=args as {task:string;label?:string};
+        const refused=(why:string)=>({scheduled:false,reason:`${why} Do not try another way. Tell the owner in a few words that it needs their approval in DM.`});
+        if(groupTurn.denied)return refused('The owner did not approve this in their DM.');
+        const what=a.label?`Scheduled ${name==='schedule_routine'?'routine':'check-back'} "${a.label}": ${a.task}`:`Scheduled ${name==='schedule_routine'?'routine':'check-back'}: ${a.task}`;
+        const covered=groupGranted(incoming)&&await ownerAskedFor(ownerOwnWords(history,incoming),{kind:'scheduled task',what},opts?.abortSignal);
+        if(!covered){
+          if(!groupControl(incoming)){groupTurn.denied=true;return refused('Scheduling from this group needs an approval in their DM, and their DM is not reachable from here.');}
+          if(!await localDMControl.requestTask(incoming,what)){groupTurn.denied=true;return refused('The owner did not approve this in their DM (denied or no answer).');}
+          grantGroup(incoming);
+        }
+        return execute(args,opts);
+      }};
+    }
+  }
   guardVideoSources(generationWork,()=>[incoming.text,incoming.replyContext?.text??'',...history.map(row=>row.text),...(canWork(incoming)?activityLog.recent(owner,incoming.transport,incoming.chatId,10).map(entry=>entry.task):[])]);
   if(generationWork.identify_song?.execute){const execute=generationWork.identify_song.execute;generationWork.identify_song={...generationWork.identify_song,execute:async(args,opts)=>{const result=await execute(args,opts);videoGate.satisfy();return result;}};}
   if(generationWork.inspect_video_url?.execute){const execute=generationWork.inspect_video_url.execute;generationWork.inspect_video_url={...generationWork.inspect_video_url,execute:(args,opts)=>videoGate.inspect((args as {url?:string}).url,async()=>await execute(args,opts))};}
