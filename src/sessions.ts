@@ -50,6 +50,17 @@ export class SessionsStore {
    return true;
   });
  }
+ async rename(scope:string,id:string,title:string):Promise<boolean>{
+  return this.mutate(scope,s=>{const x=s.sessions.find(x=>x.id===id);if(!x)return false;x.title=title.replace(/\s+/g,' ').trim().slice(0,80);return true;});
+ }
+ /** Create a session without making it active (used by dashboard import). */
+ async add(scope:string,at:number,title:string,count:number):Promise<string>{
+  return this.mutate(scope,s=>{
+   const id=randomUUID().slice(0,12);
+   s.sessions=[{id,title:title.replace(/\s+/g,' ').trim().slice(0,80),createdAt:at,lastAt:at,count},...s.sessions].slice(0,20);
+   return id;
+  });
+ }
  async switch(scope:string,id:string):Promise<boolean>{
   return this.mutate(scope,s=>{if(id!==''&&!s.sessions.some(x=>x.id===id))return false;s.active=id;return true;});
  }

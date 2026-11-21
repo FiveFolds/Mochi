@@ -1,0 +1,1581 @@
+import {
+  closeSync,
+  constants,
+  existsSync,
+  fchmodSync,
+  fsyncSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { isIP } from 'node:net';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { config, endpoint, expandPath, sizeBytes } from './config.js';
+import { hasCredentials } from './credentials.js';
+import type { EnvManager } from './env-manager.js';
+import { logger } from './logger.js';
+import { ownerId } from './owner-id.js';
+import { providerUrl } from './provider-settings.js';
+import { validateTimeZone } from './time-context.js';
+
+export type ConfigHttpStatus = 400 | 404 | 413;
+
+export type ConfigErrorCode =
+  | 'CONFIG_VALIDATION_ERROR'
+  | 'CONFIG_SECRET_REJECTED'
+  | 'CONFIG_NOT_FOUND';
+
+export class ConfigManagerError extends Error {
+  readonly statusCode: ConfigHttpStatus;
+  readonly code: ConfigErrorCode;
+  readonly field?: string;
+
+  constructor(
+    statusCode: ConfigHttpStatus,
+    code: ConfigErrorCode,
+    message: string,
+    field?: string,
+  ) {
+    super(message);
+    this.name = 'ConfigManagerError';
+    this.statusCode = statusCode;
+    this.code = code;
+    if (field !== undefined) this.field = field;
+  }
+
+  toJSON(): { error: string; code: ConfigErrorCode; field?: string } {
+    return {
+      error: this.message,
+      code: this.code,
+      ...(this.field !== undefined ? { field: this.field } : {}),
+    };
+  }
+}
+
+export type ConfigCategoryId =
+  | 'general'
+  | 'chat'
+  | 'models'
+  | 'providers'
+  | 'sandbox'
+  | 'memory'
+  | 'security'
+  | 'voice'
+  | 'logging'
+  | 'channels'
+  | 'dashboard';
+
+export interface ConfigCategoryMeta {
+  readonly id: ConfigCategoryId;
+  readonly label: string;
+  readonly description: string;
+}
+
+export type ConfigFieldType =
+  | 'string'
+  | 'integer'
+  | 'number'
+  | 'boolean'
+  | 'enum'
+  | 'string[]'
+  | 'record';
+
+export type ConfigFieldValidator =
+  | 'timezone'
+  | 'httpUrlOrEmpty'
+  | 'wsOrHttpUrlOrEmpty'
+  | 'httpsOriginOrEmpty'
+  | 'sizeBytes'
+  | 'ownerIdOrEmpty'
+  | 'ipOrEmpty'
+  | 'absolutePathOrEmpty'
+  | 'ownerTimeZones';
+
+export type ConfigFieldValue = string | number | boolean | string[] | Record<string, string>;
+
+export interface ConfigFieldDescriptor {
+  readonly key: string;
+  readonly path: string;
+  readonly category: ConfigCategoryId;
+  readonly label: string;
+  readonly description: string;
+  readonly type: ConfigFieldType;
+  readonly defaultValue: ConfigFieldValue;
+  readonly options?: readonly string[];
+  readonly min?: number;
+  readonly max?: number;
+  readonly maxBytes?: number;
+  readonly pattern?: string;
+  readonly validator?: ConfigFieldValidator;
+  readonly envVar?: string;
+  readonly hotReloadable: boolean;
+  readonly restartRequired: boolean;
+  readonly secret: false;
+}
+
+export interface ConfigSchemaResult {
+  categories: ConfigCategoryMeta[];
+  fields: ConfigFieldDescriptor[];
+}
+
+export interface ConfigUpdateResult {
+  config: Record<string, unknown>;
+  applied: string[];
+  restartRequired: string[];
+}
+
+export interface ConfigRawResult {
+  raw: string;
+  format: 'json';
+  path: string;
+  exists: boolean;
+}
+
+export interface ConfigResetScope {
+  category?: string;
+  keys?: string[];
+  paths?: string[];
+}
+
+export interface ConfigResetPreviewResult {
+  config: Record<string, unknown>;
+  resetKeys: string[];
+}
+
+export interface ConfigResetResult extends ConfigUpdateResult {
+  resetKeys: string[];
+}
+
+export interface ConfigManagerOptions {
+  dataDir?: string;
+  filePath?: string;
+  configFilePath?: string;
+  runtimeConfig?: typeof config | undefined;
+  envManager?: EnvManager;
+  loggerLevelSetter?: (level: string) => void;
+  maxBytes?: number;
+}
+
+const CATEGORIES: readonly ConfigCategoryMeta[] = [
+  { id: 'general', label: 'General', description: 'Identity, persona paths, timezone, and plugins' },
+  { id: 'chat', label: 'Chat', description: 'Conversation style, batching, limits, and media flags' },
+  { id: 'models', label: 'Models', description: 'Model IDs, reasoning effort, context budgets, and workers' },
+  { id: 'providers', label: 'Providers', description: 'Non-secret provider endpoints, API styles, and search URLs' },
+  { id: 'sandbox', label: 'Sandbox', description: 'Container resource limits, images, and network boundaries' },
+  { id: 'memory', label: 'Memory', description: 'Lesson learning, owner profiling, and reply review settings' },
+  { id: 'security', label: 'Security', description: 'Local devices, desktop gateway, and web access endpoints' },
+  { id: 'voice', label: 'Voice & Media', description: 'Discord voice bridge, TTS/STT options, and media caps' },
+  { id: 'logging', label: 'Logging', description: 'Log verbosity, event journal, and disk warning thresholds' },
+  { id: 'channels', label: 'Channels', description: 'Telegram, Discord, and WhatsApp transport configuration' },
+  { id: 'dashboard', label: 'Dashboard', description: 'Web UI theme, typography, layout, and display preferences' },
+];
+
+const CATEGORY_IDS = new Set<string>(CATEGORIES.map((c) => c.id));
+
+const DANGEROUS_KEYS = new Set<string>(['__proto__', 'constructor', 'prototype']);
+
+const SECRET_KEY_RE = /api[_-]?key|private[_-]?key|token|secret|password|credential/i;
+
+const DEFAULT_MAX_BYTES = 262_144;
+
+function f(
+  category: ConfigCategoryId,
+  key: string,
+  label: string,
+  description: string,
+  type: ConfigFieldType,
+  defaultValue: ConfigFieldValue,
+  opts: {
+    options?: readonly string[];
+    min?: number;
+    max?: number;
+    maxBytes?: number;
+    pattern?: string;
+    validator?: ConfigFieldValidator;
+    envVar?: string;
+    hotReloadable: boolean;
+  },
+): ConfigFieldDescriptor {
+  return {
+    key,
+    path: `${category}.${key}`,
+    category,
+    label,
+    description,
+    type,
+    defaultValue,
+    ...(opts.options ? { options: opts.options } : {}),
+    ...(opts.min !== undefined ? { min: opts.min } : {}),
+    ...(opts.max !== undefined ? { max: opts.max } : {}),
+    ...(opts.maxBytes !== undefined ? { maxBytes: opts.maxBytes } : {}),
+    ...(opts.pattern !== undefined ? { pattern: opts.pattern } : {}),
+    ...(opts.validator !== undefined ? { validator: opts.validator } : {}),
+    ...(opts.envVar !== undefined ? { envVar: opts.envVar } : {}),
+    hotReloadable: opts.hotReloadable,
+    restartRequired: !opts.hotReloadable,
+    secret: false,
+  };
+}
+
+const REASONING_EFFORTS = ['none', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
+const API_STYLES = ['', 'responses', 'chat', 'anthropic'] as const;
+const LLM_PROVIDERS = ['openai', 'builder'] as const;
+
+export const CONFIG_SCHEMA_FIELDS: readonly ConfigFieldDescriptor[] = [
+  // === 1. general ===
+  f('general', 'botName', 'Bot Name', 'Display name override ({{BOT_NAME}})', 'string', 'Kamakura', { envVar: 'BOT_NAME', hotReloadable: false, maxBytes: 256 }),
+  f('general', 'personality', 'Personality', 'Additional operator personality text', 'string', '', { envVar: 'BOT_PERSONALITY', hotReloadable: false, maxBytes: 16384 }),
+  f('general', 'systemPrompt', 'System Prompt', 'Inline system presentation override', 'string', '', { envVar: 'SYSTEM_PROMPT', hotReloadable: false, maxBytes: 32768 }),
+  f('general', 'systemPromptPath', 'System Prompt Path', 'System prompt file path inside core', 'string', '', { envVar: 'SYSTEM_PROMPT_PATH', hotReloadable: false, maxBytes: 1024 }),
+  f('general', 'persona', 'Persona Path', 'Persona markdown path inside core', 'string', './persona.md', { envVar: 'PERSONA_PATH', hotReloadable: false, maxBytes: 1024 }),
+  f('general', 'personaText', 'Persona Text', 'Inline persona fallback text', 'string', '', { envVar: 'PERSONA_TEXT', hotReloadable: false, maxBytes: 32768 }),
+  f('general', 'defaultTimeZone', 'Default Timezone', 'Default IANA timezone', 'string', 'UTC', { envVar: 'DEFAULT_TIMEZONE', validator: 'timezone', hotReloadable: true }),
+  f('general', 'ownerTimeZones', 'Owner Timezones', 'Map of canonical owner ID to IANA timezone', 'record', {}, { envVar: 'OWNER_TIMEZONES', validator: 'ownerTimeZones', hotReloadable: true }),
+  f('general', 'pluginsEnabled', 'Plugins Enabled', 'Enable in-repo plugin system', 'boolean', false, { envVar: 'ENABLE_PLUGINS', hotReloadable: false }),
+  f('general', 'pluginsNames', 'Enabled Plugins', 'Plugin registry names to activate', 'string[]', [], { envVar: 'ENABLED_PLUGINS', hotReloadable: false }),
+  f('general', 'animeDefaultHost', 'Anime Default Host', 'Default SSH host alias for anime plugin', 'string', '', { envVar: 'ANIME_DEFAULT_HOST', hotReloadable: true, maxBytes: 256 }),
+
+  // === 2. chat ===
+  f('chat', 'styleMode', 'Style Mode', 'Conversation style mode', 'enum', 'default', { options: ['default', 'persona', 'custom'], envVar: 'CHAT_STYLE_MODE', hotReloadable: true }),
+  f('chat', 'styleText', 'Style Text', 'Inline custom style text', 'string', '', { envVar: 'CHAT_STYLE_TEXT', hotReloadable: true, maxBytes: 16384 }),
+  f('chat', 'stylePath', 'Style Path', 'Custom style file path', 'string', '', { envVar: 'CHAT_STYLE_PATH', hotReloadable: true, maxBytes: 1024 }),
+  f('chat', 'historyLimit', 'History Limit', 'Retained messages per chat window', 'integer', 40, { min: 2, max: 200, envVar: 'HISTORY_LIMIT', hotReloadable: false }),
+  f('chat', 'historyContextMessages', 'History Context Messages', 'Same-owner chronological neighbor messages', 'integer', 3, { min: 0, max: 10, envVar: 'HISTORY_CONTEXT_MESSAGES', hotReloadable: true }),
+  f('chat', 'debounceMs', 'Debounce (ms)', 'Incoming message batch debounce window', 'integer', 1500, { min: 100, max: 60000, envVar: 'DEBOUNCE_MS', hotReloadable: false }),
+  f('chat', 'messageDelayMs', 'Message Delay (ms)', 'Multi-bubble pacing delay', 'integer', 800, { min: 0, max: 10000, envVar: 'MESSAGE_DELAY_MS', hotReloadable: true }),
+  f('chat', 'maxReplyMessages', 'Max Reply Messages', 'Max chat bubbles per turn', 'integer', 3, { min: 1, max: 10, envVar: 'MAX_REPLY_MESSAGES', hotReloadable: true }),
+  f('chat', 'maxReplyChars', 'Max Reply Chars', 'Max characters per bubble', 'integer', 1200, { min: 100, max: 4000, envVar: 'MAX_REPLY_CHARS', hotReloadable: true }),
+  f('chat', 'maxInputChars', 'Max Input Chars', 'Max incoming batch characters', 'integer', 8000, { min: 100, max: 50000, envVar: 'MAX_INPUT_CHARS', hotReloadable: false }),
+  f('chat', 'maxOutputTokens', 'Max Output Tokens', 'Chat max output tokens per step', 'integer', 2048, { min: 64, max: 65536, envVar: 'MAX_OUTPUT_TOKENS', hotReloadable: false }),
+  f('chat', 'concurrency', 'Max Concurrent Requests', 'Max concurrent chat turns', 'integer', 2, { min: 1, max: 10, envVar: 'MAX_CONCURRENT_REQUESTS', hotReloadable: false }),
+  f('chat', 'timeoutMs', 'Request Timeout (ms)', 'Chat turn timeout in milliseconds', 'integer', 120000, { min: 1000, max: 300000, envVar: 'REQUEST_TIMEOUT_MS', hotReloadable: true }),
+  f('chat', 'elideToolOutputs', 'Elide Tool Outputs', 'Elide older passive read outputs before compaction', 'boolean', true, { envVar: 'ELIDE_TOOL_OUTPUTS', hotReloadable: true }),
+  f('chat', 'visionEnabled', 'Vision Enabled', 'Allow image attachments and frame inspection', 'boolean', true, { envVar: 'VISION_ENABLED', hotReloadable: true }),
+  f('chat', 'latencyMetrics', 'Latency Metrics', 'Log stage timing and cache counts', 'boolean', false, { envVar: 'LATENCY_METRICS', hotReloadable: true }),
+  f('chat', 'reactions', 'Reactions Enabled', 'Allow emoji reaction tool in chat', 'boolean', true, { envVar: 'ENABLE_REACTIONS', hotReloadable: true }),
+  f('chat', 'maxSteps', 'Chat Max Steps', 'Maximum chat tool steps per turn', 'integer', 12, { min: 2, max: 30, envVar: 'CHAT_MAX_STEPS', hotReloadable: true }),
+
+  // === 3. models ===
+  f('models', 'chatModel', 'Chat Model', 'Primary chat model ID', 'string', 'gpt-6-luna', { envVar: 'OPENAI_MODEL', hotReloadable: true, maxBytes: 200 }),
+  f('models', 'reasoningEffort', 'Chat Reasoning Effort', 'Reasoning effort for chat turns', 'enum', 'low', { options: REASONING_EFFORTS, envVar: 'OPENAI_REASONING_EFFORT', hotReloadable: true }),
+  f('models', 'casualReasoningEffort', 'Casual Reasoning Effort', 'Reasoning effort for plain casual turns', 'enum', 'none', { options: REASONING_EFFORTS, envVar: 'CHAT_CASUAL_REASONING_EFFORT', hotReloadable: true }),
+  f('models', 'chatMaxSteps', 'Chat Max Steps', 'Maximum chat tool steps per turn', 'integer', 12, { min: 2, max: 30, envVar: 'CHAT_MAX_STEPS', hotReloadable: true }),
+  f('models', 'chatContextTokens', 'Chat Context Tokens', 'Chat context compaction budget', 'integer', 256000, { min: 4096, max: 2000000, envVar: 'CHAT_CONTEXT_TOKENS', hotReloadable: true }),
+  f('models', 'fastModel', 'Fast Model', 'Optional casual-turn model ID', 'string', '', { envVar: 'FAST_MODEL', hotReloadable: true, maxBytes: 200 }),
+  f('models', 'workerModel', 'Worker Model', 'Primary worker model ID', 'string', 'gpt-6-luna', { envVar: 'OPENAI_WORKER_MODEL', hotReloadable: true, maxBytes: 200 }),
+  f('models', 'workerEffort', 'Worker Effort', 'Deep worker reasoning effort', 'enum', 'high', { options: REASONING_EFFORTS, envVar: 'OPENAI_WORKER_EFFORT', hotReloadable: true }),
+  f('models', 'workerQuickModel', 'Worker Quick Model', 'Faster model on worker provider for quick tasks', 'string', '', { envVar: 'WORKER_QUICK_MODEL', hotReloadable: true, maxBytes: 200 }),
+  f('models', 'workerQuickEffort', 'Worker Quick Effort', 'Quick worker reasoning effort', 'enum', 'low', { options: REASONING_EFFORTS, envVar: 'WORKER_QUICK_EFFORT', hotReloadable: true }),
+  f('models', 'workerVisionModel', 'Worker Vision Model', 'Fallback vision model on worker provider', 'string', '', { envVar: 'WORKER_VISION_MODEL', hotReloadable: true, maxBytes: 200 }),
+  f('models', 'workerContextTokens', 'Worker Context Tokens', 'Worker context compaction budget', 'integer', 256000, { min: 4096, max: 2000000, envVar: 'WORKER_CONTEXT_TOKENS', hotReloadable: true }),
+  f('models', 'workerMaxOutputTokens', 'Worker Max Output Tokens', 'Worker per-step max output tokens', 'integer', 4096, { min: 512, max: 65536, envVar: 'WORKER_MAX_OUTPUT_TOKENS', hotReloadable: true }),
+  f('models', 'workerMaxSteps', 'Worker Max Steps', 'Worker maximum tool steps', 'integer', 24, { min: 2, max: 200, envVar: 'WORKER_MAX_STEPS', hotReloadable: true }),
+  f('models', 'workerTimeoutMs', 'Worker Timeout (ms)', 'Worker job timeout in milliseconds', 'integer', 600000, { min: 1000, max: 1800000, envVar: 'WORKER_TIMEOUT_MS', hotReloadable: false }),
+  f('models', 'workerConcurrency', 'Worker Concurrency', 'Maximum concurrent background workers', 'integer', 2, { min: 1, max: 10, envVar: 'WORKER_MAX_CONCURRENT', hotReloadable: false }),
+  f('models', 'workerPerOwner', 'Workers Per Owner', 'Maximum concurrent workers per owner', 'integer', 3, { min: 1, max: 10, envVar: 'WORKER_MAX_PER_OWNER', hotReloadable: false }),
+  f('models', 'workerSupervisor', 'Worker Supervisor', 'Enable worker evidence/continuation supervisor', 'enum', 'on', { options: ['on', 'off'], envVar: 'WORKER_SUPERVISOR', hotReloadable: false }),
+  f('models', 'workerSupervisorModel', 'Worker Supervisor Model', 'Model on worker provider for supervisor', 'string', '', { envVar: 'WORKER_SUPERVISOR_MODEL', hotReloadable: true, maxBytes: 200 }),
+  f('models', 'workerAutoContinue', 'Worker Auto Continue', 'Automatic continuations of cut-off worker runs', 'integer', 2, { min: 0, max: 5, envVar: 'WORKER_AUTO_CONTINUE', hotReloadable: false }),
+  f('models', 'workerReportCondense', 'Worker Report Condense', 'Condense long worker reports into chat message', 'enum', 'on', { options: ['on', 'off'], envVar: 'WORKER_REPORT_CONDENSE', hotReloadable: true }),
+  f('models', 'summaryModel', 'Summary Model', 'Compaction summary model ID', 'string', 'gpt-6-luna', { envVar: 'OPENAI_SUMMARY_MODEL', hotReloadable: true, maxBytes: 200 }),
+  f('models', 'learningModel', 'Learning Model', 'Learning reflection model ID', 'string', 'gpt-6-luna', { envVar: 'OPENAI_LEARNING_MODEL', hotReloadable: true, maxBytes: 200 }),
+  f('models', 'reviewModel', 'Review Model', 'Reply review model ID', 'string', 'gpt-6-luna', { envVar: 'OPENAI_REVIEW_MODEL', hotReloadable: true, maxBytes: 200 }),
+  f('models', 'transcriptionModel', 'Transcription Model', 'Video audio transcription model ID', 'string', 'gpt-transcribe', { envVar: 'OPENAI_TRANSCRIBE_MODEL', hotReloadable: true, maxBytes: 200 }),
+  f('models', 'speechModel', 'Speech TTS Model', 'Optional TTS model ID', 'string', '', { envVar: 'SPEECH_TTS_MODEL', hotReloadable: true, maxBytes: 200 }),
+  f('models', 'speechVoice', 'Speech TTS Voice', 'Optional TTS voice name', 'string', '', { envVar: 'SPEECH_TTS_VOICE', hotReloadable: true, maxBytes: 200 }),
+  f('models', 'sttModel', 'Voice-Note STT Model', 'Voice-note STT model ID', 'string', 'Systran/faster-distil-whisper-large-v3', { envVar: 'STT_MODEL', hotReloadable: true, maxBytes: 200 }),
+  f('models', 'embeddingModel', 'Embedding Model', 'Embedding model ID', 'string', '', { envVar: 'EMBEDDING_MODEL', hotReloadable: false, maxBytes: 200 }),
+  f('models', 'geminiVideoModel', 'Gemini Video Model', 'Native Gemini video model ID', 'string', '', { envVar: 'GEMINI_VIDEO_MODEL', pattern: '^(?:|[a-zA-Z0-9][a-zA-Z0-9._-]{0,127})$', hotReloadable: true }),
+
+  // === 4. providers ===
+  f('providers', 'chatSelector', 'Chat Provider Selector', 'Chat generation provider type', 'enum', 'openai', { options: LLM_PROVIDERS, envVar: 'LLM_PROVIDER', hotReloadable: false }),
+  f('providers', 'chatBaseUrl', 'Chat Base URL', 'Chat OpenAI-compatible base URL', 'string', 'https://api.openai.com/v1', { envVar: 'OPENAI_BASE_URL', validator: 'httpUrlOrEmpty', hotReloadable: true }),
+  f('providers', 'chatApiStyle', 'Chat API Style', 'Chat wire API style', 'enum', '', { options: API_STYLES, envVar: 'OPENAI_API_STYLE', hotReloadable: true }),
+  f('providers', 'fastSelector', 'Fast Provider Selector', 'Fast casual-turn provider type', 'enum', 'openai', { options: LLM_PROVIDERS, envVar: 'FAST_LLM_PROVIDER', hotReloadable: false }),
+  f('providers', 'fastBaseUrl', 'Fast Base URL', 'Fast casual-turn base URL', 'string', '', { envVar: 'FAST_BASE_URL', validator: 'httpUrlOrEmpty', hotReloadable: true }),
+  f('providers', 'fastApiStyle', 'Fast API Style', 'Fast casual-turn wire API style', 'enum', '', { options: API_STYLES, envVar: 'FAST_API_STYLE', hotReloadable: true }),
+  f('providers', 'workerSelector', 'Worker Provider Selector', 'Worker generation provider type', 'enum', 'openai', { options: LLM_PROVIDERS, envVar: 'WORKER_LLM_PROVIDER', hotReloadable: false }),
+  f('providers', 'workerBaseUrl', 'Worker Base URL', 'Worker OpenAI-compatible base URL', 'string', 'https://api.openai.com/v1', { envVar: 'OPENAI_WORKER_BASE_URL', validator: 'httpUrlOrEmpty', hotReloadable: true }),
+  f('providers', 'workerApiStyle', 'Worker API Style', 'Worker wire API style', 'enum', '', { options: API_STYLES, envVar: 'OPENAI_WORKER_API_STYLE', hotReloadable: true }),
+  f('providers', 'summarySelector', 'Summary Provider Selector', 'Compaction summary provider type', 'enum', 'openai', { options: LLM_PROVIDERS, envVar: 'SUMMARY_LLM_PROVIDER', hotReloadable: false }),
+  f('providers', 'summaryBaseUrl', 'Summary Base URL', 'Compaction summary base URL', 'string', 'https://api.openai.com/v1', { envVar: 'OPENAI_SUMMARY_BASE_URL', validator: 'httpUrlOrEmpty', hotReloadable: true }),
+  f('providers', 'summaryApiStyle', 'Summary API Style', 'Compaction summary wire API style', 'enum', '', { options: API_STYLES, envVar: 'OPENAI_SUMMARY_API_STYLE', hotReloadable: true }),
+  f('providers', 'learningSelector', 'Learning Provider Selector', 'Learning reflection provider type', 'enum', 'openai', { options: LLM_PROVIDERS, envVar: 'LEARNING_LLM_PROVIDER', hotReloadable: false }),
+  f('providers', 'learningBaseUrl', 'Learning Base URL', 'Learning reflection base URL', 'string', 'https://api.openai.com/v1', { envVar: 'OPENAI_LEARNING_BASE_URL', validator: 'httpUrlOrEmpty', hotReloadable: true }),
+  f('providers', 'learningApiStyle', 'Learning API Style', 'Learning reflection wire API style', 'enum', '', { options: API_STYLES, envVar: 'OPENAI_LEARNING_API_STYLE', hotReloadable: true }),
+  f('providers', 'reviewSelector', 'Review Provider Selector', 'Reply review provider type', 'enum', 'openai', { options: LLM_PROVIDERS, envVar: 'REVIEW_LLM_PROVIDER', hotReloadable: false }),
+  f('providers', 'reviewBaseUrl', 'Review Base URL', 'Reply review base URL', 'string', 'https://api.openai.com/v1', { envVar: 'OPENAI_REVIEW_BASE_URL', validator: 'httpUrlOrEmpty', hotReloadable: true }),
+  f('providers', 'reviewApiStyle', 'Review API Style', 'Reply review wire API style', 'enum', '', { options: API_STYLES, envVar: 'OPENAI_REVIEW_API_STYLE', hotReloadable: true }),
+  f('providers', 'embeddingBaseUrl', 'Embedding Base URL', 'Embedding provider base URL', 'string', '', { envVar: 'EMBEDDING_BASE_URL', validator: 'httpUrlOrEmpty', hotReloadable: false }),
+  f('providers', 'embeddingDimensions', 'Embedding Dimensions', 'Embedding vector dimensions', 'integer', 768, { min: 1, max: 8192, envVar: 'EMBEDDING_DIMENSIONS', hotReloadable: false }),
+  f('providers', 'embeddingTimeoutMs', 'Embedding Timeout (ms)', 'Embedding request timeout ms', 'integer', 5000, { min: 1, max: 60000, envVar: 'EMBEDDING_TIMEOUT_MS', hotReloadable: false }),
+  f('providers', 'embeddingMinScore', 'Embedding Min Score', 'Cosine similarity threshold (-1..1)', 'number', 0.3, { min: -1, max: 1, envVar: 'EMBEDDING_MIN_SCORE', hotReloadable: false }),
+  f('providers', 'embeddingKeepAlive', 'Embedding Keep-Alive', 'Ollama /api/embed keep-alive duration', 'string', '', { envVar: 'EMBEDDING_KEEP_ALIVE', pattern: '^(?:-1|\\d+[smh]?|)$', hotReloadable: false }),
+  f('providers', 'transcriptionBaseUrl', 'Transcription Base URL', 'Video audio transcription base URL', 'string', '', { envVar: 'OPENAI_TRANSCRIBE_BASE_URL', validator: 'httpUrlOrEmpty', hotReloadable: true }),
+  f('providers', 'transcriptionApiStyle', 'Transcription API Style', 'Video audio transcription API style', 'enum', '', { options: ['', 'transcriptions', 'chat'], envVar: 'OPENAI_TRANSCRIBE_API_STYLE', hotReloadable: true }),
+  f('providers', 'speechBaseUrl', 'Speech TTS Base URL', 'Optional TTS base URL', 'string', '', { envVar: 'SPEECH_TTS_BASE_URL', validator: 'httpUrlOrEmpty', hotReloadable: true }),
+  f('providers', 'sttUrl', 'Voice-Note STT URL', 'Voice-note STT base URL', 'string', '', { envVar: 'STT_URL', validator: 'httpUrlOrEmpty', hotReloadable: true }),
+  f('providers', 'sttApiStyle', 'Voice-Note STT API Style', 'Voice-note STT API style', 'enum', '', { options: ['', 'transcriptions', 'chat'], envVar: 'STT_API_STYLE', hotReloadable: true }),
+  f('providers', 'sttRequestTimeoutSeconds', 'STT Timeout (s)', 'Voice-note STT deadline seconds', 'integer', 60, { min: 1, max: 120, envVar: 'STT_REQUEST_TIMEOUT_SECONDS', hotReloadable: true }),
+  f('providers', 'webSearchEnabled', 'Web Search Enabled', 'Enable web_search and web_read tools', 'boolean', false, { envVar: 'ENABLE_WEB_SEARCH', hotReloadable: true }),
+  f('providers', 'webSearchProvider', 'Web Search Provider', 'Web search backend', 'enum', 'searxng', { options: ['searxng', 'deepseek', 'commandcode'], envVar: 'WEB_SEARCH_PROVIDER', hotReloadable: true }),
+  f('providers', 'webSearchModel', 'Web Search Model', 'Model for commandcode web_search', 'string', 'gpt-5.6-luna', { envVar: 'WEB_SEARCH_MODEL', hotReloadable: true, maxBytes: 200 }),
+  f('providers', 'searxngUrl', 'SearXNG URL', 'SearXNG service base URL', 'string', 'http://searxng:8080', { envVar: 'SEARXNG_URL', validator: 'httpUrlOrEmpty', hotReloadable: true }),
+  f('providers', 'webSearchTimeoutMs', 'Web Search Timeout (ms)', 'Web search HTTP timeout ms', 'integer', 15000, { min: 1000, max: 60000, envVar: 'WEB_SEARCH_TIMEOUT_MS', hotReloadable: true }),
+  f('providers', 'webToolsBaseUrl', 'Web Tools Base URL', 'DeepSeek hosted web tools base URL', 'string', 'https://api.deepseek.com', { envVar: 'WEB_TOOLS_BASE_URL', validator: 'httpUrlOrEmpty', hotReloadable: true }),
+  f('providers', 'webReadPageChars', 'Web Read Page Chars', 'Characters returned per web_read page', 'integer', 6000, { min: 1000, max: 20000, envVar: 'WEB_READ_PAGE_CHARS', hotReloadable: true }),
+
+  // === 5. sandbox ===
+  f('sandbox', 'allowed', 'Allowed Owners', 'Authorized canonical owner IDs', 'string[]', [], { envVar: 'SANDBOX_ALLOWED_USERS', hotReloadable: false }),
+  f('sandbox', 'image', 'Sandbox Image', 'Owner sandbox container image', 'string', 'kamakura-sandbox:local', { envVar: 'SANDBOX_IMAGE', hotReloadable: false, maxBytes: 512 }),
+  f('sandbox', 'egressImage', 'Egress Image', 'Owner egress firewall container image', 'string', 'kamakura-egress:local', { envVar: 'SANDBOX_EGRESS_IMAGE', hotReloadable: false, maxBytes: 512 }),
+  f('sandbox', 'instance', 'Sandbox Instance', 'Sandbox instance slug', 'string', 'default', { envVar: 'SANDBOX_INSTANCE', pattern: '^[a-z0-9-]{1,32}$', hotReloadable: false }),
+  f('sandbox', 'distro', 'Sandbox Distro', 'Build-time sandbox target distro', 'string', 'ubuntu', { envVar: 'SANDBOX_DISTRO', hotReloadable: false, maxBytes: 64 }),
+  f('sandbox', 'cpus', 'Sandbox CPUs', 'CPU quota per owner sandbox', 'number', 2, { min: 0.1, max: 32, envVar: 'SANDBOX_CPUS', hotReloadable: false }),
+  f('sandbox', 'memory', 'Sandbox Memory', 'Memory limit (e.g. 3g, 512m)', 'string', '3g', { envVar: 'SANDBOX_MEMORY', validator: 'sizeBytes', hotReloadable: false }),
+  f('sandbox', 'disk', 'Sandbox Disk', 'Soft disk quota (e.g. 35G)', 'string', '35G', { envVar: 'SANDBOX_DISK', validator: 'sizeBytes', hotReloadable: false }),
+  f('sandbox', 'pids', 'Sandbox PIDs', 'PID limit per owner sandbox', 'integer', 256, { min: 16, max: 1024, envVar: 'SANDBOX_PIDS', hotReloadable: false }),
+  f('sandbox', 'idleSeconds', 'Idle Pause (s)', 'Seconds of inactivity before pausing sandbox', 'integer', 1800, { min: 0, max: 2592000, envVar: 'SANDBOX_IDLE_SECONDS', hotReloadable: false }),
+  f('sandbox', 'stopIdleSeconds', 'Idle Stop (s)', 'Seconds of total inactivity before stopping sandbox', 'integer', 21600, { min: 0, max: 2592000, envVar: 'SANDBOX_STOP_IDLE_SECONDS', hotReloadable: false }),
+  f('sandbox', 'commandTimeoutSeconds', 'Command Timeout (s)', 'Sandbox command timeout seconds', 'integer', 30, { min: 1, max: 120, envVar: 'SANDBOX_COMMAND_TIMEOUT_SECONDS', hotReloadable: false }),
+  f('sandbox', 'maxOutputBytes', 'Max Output Bytes', 'Sandbox command output cap bytes', 'integer', 16000, { min: 1024, max: 100000, envVar: 'SANDBOX_MAX_OUTPUT_BYTES', hotReloadable: false }),
+  f('sandbox', 'root', 'Sandbox Root', 'Host bind root for sandbox workspaces', 'string', './sandboxes', { envVar: 'SANDBOX_ROOT', hotReloadable: false, maxBytes: 1024 }),
+  f('sandbox', 'rootView', 'Sandbox Root View', 'Read-only container view of sandbox root', 'string', '/app/sandboxes', { envVar: 'SANDBOX_ROOT_VIEW', hotReloadable: false, maxBytes: 1024 }),
+  f('sandbox', 'rootfsSize', 'Rootfs Quota Size', 'Optional XFS project quota rootfs size', 'string', '', { envVar: 'SANDBOX_ROOTFS_SIZE', hotReloadable: false, maxBytes: 64 }),
+  f('sandbox', 'allowSoftQuota', 'Allow Soft Quota', 'Accept soft disk check without XFS hard quota', 'boolean', false, { envVar: 'SANDBOX_ALLOW_SOFT_QUOTA', hotReloadable: false }),
+  f('sandbox', 'socketPath', 'Sandbox Docker Socket', 'Sandbox Docker socket path inside core', 'string', '/var/run/kamakura-sandbox.sock', { envVar: 'DOCKER_SOCKET_PATH', hotReloadable: false, maxBytes: 1024 }),
+  f('sandbox', 'coreSocketPath', 'Core Docker Socket', 'Core Docker socket path', 'string', '/var/run/docker.sock', { envVar: 'CORE_DOCKER_SOCKET_PATH', hotReloadable: false, maxBytes: 1024 }),
+  f('sandbox', 'networkName', 'Sandbox Network Name', 'Custom Docker bridge network name', 'string', '', { envVar: 'SANDBOX_NETWORK_NAME', hotReloadable: false, maxBytes: 128 }),
+  f('sandbox', 'deniedIps', 'Denied IPs', 'Host/LAN IPs blocked from sandboxes', 'string[]', [], { envVar: 'SANDBOX_DENIED_IPS', hotReloadable: false }),
+  f('sandbox', 'hostSshIp', 'Host SSH IP', 'Optional IPv4 for direct host SSH from sandbox', 'string', '', { envVar: 'SANDBOX_HOST_SSH_IP', validator: 'ipOrEmpty', hotReloadable: false }),
+
+  // === 6. memory ===
+  f('memory', 'learningEnabled', 'Learning Enabled', 'Enable owner lesson learning and reflection', 'boolean', true, { envVar: 'ENABLE_LEARNING', hotReloadable: true }),
+  f('memory', 'learningOwners', 'Learning Owners', 'Authorized owner IDs allowed to teach lessons', 'string[]', [], { envVar: 'LEARNING_OWNER_IDS', hotReloadable: true }),
+  f('memory', 'learningMaxBytes', 'Learning Max Bytes', 'Maximum lesson store bytes per owner', 'integer', 16384, { min: 2048, max: 32768, envVar: 'LEARNING_MAX_BYTES', hotReloadable: true }),
+  f('memory', 'learningMaxLessons', 'Learning Max Lessons', 'Maximum lessons per owner', 'integer', 32, { min: 1, max: 64, envVar: 'LEARNING_MAX_LESSONS', hotReloadable: true }),
+  f('memory', 'learningRevisions', 'Learning Revisions', 'Retained lesson history revisions', 'integer', 10, { min: 1, max: 20, envVar: 'LEARNING_REVISIONS', hotReloadable: true }),
+  f('memory', 'learningDebounceMs', 'Learning Debounce (ms)', 'Lesson reflection debounce window', 'integer', 15000, { min: 100, max: 300000, envVar: 'LEARNING_DEBOUNCE_MS', hotReloadable: true }),
+  f('memory', 'learningIntervalMs', 'Learning Interval (ms)', 'Minimum interval between reflections', 'integer', 60000, { min: 100, max: 3600000, envVar: 'LEARNING_INTERVAL_MS', hotReloadable: true }),
+  f('memory', 'learningTimeoutMs', 'Learning Timeout (ms)', 'Learning model call timeout ms', 'integer', 30000, { min: 1000, max: 120000, envVar: 'LEARNING_TIMEOUT_MS', hotReloadable: true }),
+  f('memory', 'profileEnabled', 'Owner Profile Enabled', 'Enable owner rhythm/profile modeling', 'boolean', true, { envVar: 'OWNER_PROFILE', hotReloadable: true }),
+  f('memory', 'profileInitiative', 'Profile Initiative', 'Enable proactive initiative suggestions', 'boolean', true, { envVar: 'OWNER_PROFILE_INITIATIVE', hotReloadable: true }),
+  f('memory', 'profileObserve', 'Profile Observe', 'Observe paired device activity for rhythm', 'boolean', true, { envVar: 'OWNER_OBSERVE', hotReloadable: true }),
+  f('memory', 'profileModel', 'Profile Model', 'Model on review provider for owner profiling', 'string', '', { envVar: 'OWNER_PROFILE_MODEL', hotReloadable: true, maxBytes: 200 }),
+  f('memory', 'replyReviewEnabled', 'Reply Review Enabled', 'Enable casual reply editor pass', 'boolean', false, { envVar: 'ENABLE_REPLY_REVIEW', hotReloadable: true }),
+  f('memory', 'replyReviewTimeoutMs', 'Reply Review Timeout (ms)', 'Reply review call timeout ms', 'integer', 12000, { min: 1000, max: 30000, envVar: 'REPLY_REVIEW_TIMEOUT_MS', hotReloadable: true }),
+  f('memory', 'claimCheckEnabled', 'Claim Check Enabled', 'Enable pre-delivery claim-check pass', 'boolean', false, { envVar: 'ENABLE_CLAIM_CHECK', hotReloadable: true }),
+  f('memory', 'claimCheckTimeoutMs', 'Claim Check Timeout (ms)', 'Claim-check call timeout ms', 'integer', 8000, { min: 1000, max: 30000, envVar: 'CLAIM_CHECK_TIMEOUT_MS', hotReloadable: true }),
+  f('memory', 'claimCheckModel', 'Claim Check Model', 'Fast model on review provider for claim-check', 'string', '', { envVar: 'CLAIM_CHECK_MODEL', hotReloadable: true, maxBytes: 200 }),
+  f('memory', 'storageBufferMaxBytes', 'Storage Buffer Max Bytes', 'Pending history recovery journal byte cap', 'integer', 16777216, { min: 65536, max: 268435456, envVar: 'STORAGE_BUFFER_MAX_BYTES', hotReloadable: false }),
+
+  // === 7. security ===
+  f('security', 'localDevicesEnabled', 'Local Devices Enabled', 'Enable owner-local device connector', 'boolean', false, { envVar: 'LOCAL_DEVICES_ENABLED', hotReloadable: false }),
+  f('security', 'localDevicesHost', 'Local Devices Host', 'Local devices WS listener IP', 'string', '0.0.0.0', { envVar: 'LOCAL_DEVICES_HOST', hotReloadable: false, maxBytes: 256 }),
+  f('security', 'localDevicesPort', 'Local Devices Port', 'Local devices WS port', 'integer', 47943, { min: 1024, max: 65535, envVar: 'LOCAL_DEVICES_PORT', hotReloadable: false }),
+  f('security', 'localDevicesPublicUrl', 'Local Devices Public URL', 'Public WSS/HTTPS origin for local devices', 'string', '', { envVar: 'LOCAL_DEVICES_PUBLIC_URL', validator: 'wsOrHttpUrlOrEmpty', hotReloadable: false }),
+  f('security', 'desktopPublicBaseUrl', 'Desktop Public URL', 'HTTPS origin for owner desktop links', 'string', '', { envVar: 'NOVNC_PUBLIC_URL', validator: 'httpUrlOrEmpty', hotReloadable: false }),
+  f('security', 'desktopHost', 'Desktop Host', 'Desktop gateway container listener IP', 'string', '0.0.0.0', { envVar: 'NOVNC_HOST', hotReloadable: false, maxBytes: 256 }),
+  f('security', 'desktopPort', 'Desktop Port', 'Desktop gateway listen/publish port', 'integer', 47831, { min: 1024, max: 65535, envVar: 'NOVNC_PORT', hotReloadable: false }),
+  f('security', 'desktopTrustedProxies', 'Desktop Trusted Proxies', 'Immediate reverse-proxy peer IPs', 'string[]', [], { envVar: 'NOVNC_TRUSTED_PROXIES', hotReloadable: false }),
+  f('security', 'desktopTtlMs', 'Desktop Token TTL (ms)', 'Desktop link/session lifetime ms', 'integer', 3600000, { min: 1000, max: 86400000, envVar: 'DESKTOP_TOKEN_TTL_MS', hotReloadable: true }),
+  f('security', 'webchatEnabled', 'Web UI Enabled', 'Enable Web UI / HTTP+WS transport', 'boolean', false, { envVar: 'DEBUG_WEBCHAT', hotReloadable: false }),
+  f('security', 'webchatHost', 'Web UI Host', 'Web transport bind host', 'string', '127.0.0.1', { envVar: 'DEBUG_WEBCHAT_HOST', hotReloadable: false, maxBytes: 256 }),
+  f('security', 'webchatPort', 'Web UI Port', 'Web transport listen port', 'integer', 47863, { min: 0, max: 65535, envVar: 'DEBUG_WEBCHAT_PORT', hotReloadable: false }),
+  f('security', 'webchatOwnerId', 'Web UI Owner ID', 'Numeric owner ID for Web transport', 'string', '', { envVar: 'DEBUG_WEBCHAT_OWNER_ID', validator: 'ownerIdOrEmpty', hotReloadable: false }),
+
+  // === 8. voice ===
+  f('voice', 'discordVoiceEnabled', 'Discord Voice Enabled', 'Enable Discord voice sidecar', 'boolean', false, { envVar: 'DISCORD_VOICE_ENABLED', hotReloadable: false }),
+  f('voice', 'provider', 'Voice Provider', 'Discord voice realtime provider', 'enum', 'gpt-live', { options: ['gpt-live', 'xai'], envVar: 'DISCORD_VOICE_PROVIDER', hotReloadable: false }),
+  f('voice', 'backendProvider', 'Voice Backend Provider', 'Discord voice delegation backend provider', 'enum', 'openai', { options: ['openai', 'xai'], envVar: 'DISCORD_VOICE_BACKEND_PROVIDER', hotReloadable: false }),
+  f('voice', 'voice', 'Discord Voice Speaker', 'Discord voice speaker name', 'string', 'marin', { envVar: 'DISCORD_VOICE_VOICE', hotReloadable: false, maxBytes: 128 }),
+  f('voice', 'maxSeconds', 'Voice Max Seconds', 'Max voice call duration seconds', 'integer', 300, { min: 10, max: 300, envVar: 'DISCORD_VOICE_MAX_SECONDS', hotReloadable: false }),
+  f('voice', 'selfId', 'Discord Voice Self ID', 'Discord self-account snowflake for voice/DM', 'string', '', { envVar: 'DISCORD_VOICE_SELF_ID', pattern: '^(?:|[1-9]\\d{16,19})$', hotReloadable: false }),
+  f('voice', 'allowedUsers', 'Voice Allowed Users', 'Caller Discord snowflakes', 'string[]', [], { envVar: 'DISCORD_VOICE_ALLOWED_USERS', hotReloadable: false }),
+  f('voice', 'ownerIds', 'Voice Owner Mappings', 'Map of voice caller snowflake to canonical owner ID', 'record', {}, { envVar: 'DISCORD_VOICE_OWNER_IDS', hotReloadable: false }),
+  f('voice', 'contextEnabled', 'Voice Context Bridge', 'Inject owner chat context into voice sessions', 'boolean', false, { envVar: 'DISCORD_VOICE_CONTEXT_ENABLED', hotReloadable: false }),
+  f('voice', 'mainAgentEnabled', 'Voice Main Agent Bridge', 'Allow voice delegation to main agent', 'boolean', false, { envVar: 'DISCORD_VOICE_MAIN_AGENT_ENABLED', hotReloadable: false }),
+  f('voice', 'transcriptEnabled', 'Voice Transcript Persistence', 'Persist voice call transcripts to chat history', 'boolean', false, { envVar: 'DISCORD_VOICE_TRANSCRIPT_ENABLED', hotReloadable: false }),
+  f('voice', 'contextBytes', 'Voice Context Bytes', 'Voice context budget in bytes', 'integer', 4000, { min: 256, max: 5000, envVar: 'DISCORD_VOICE_CONTEXT_BYTES', hotReloadable: false }),
+  f('voice', 'transcriptBytes', 'Voice Transcript Bytes', 'Voice transcript byte cap', 'integer', 1048576, { min: 12000, max: 4194304, envVar: 'DISCORD_VOICE_TRANSCRIPT_BYTES', hotReloadable: false }),
+  f('voice', 'openaiLiveBaseUrl', 'OpenAI Live Base URL', 'Discord voice GPT Live HTTP(S) root', 'string', 'https://api.openai.com/v1', { envVar: 'OPENAI_LIVE_BASE_URL', validator: 'httpUrlOrEmpty', hotReloadable: false }),
+  f('voice', 'openaiLiveEndpoint', 'OpenAI Live Endpoint', 'Optional GPT Live WS/HTTP override', 'string', '', { envVar: 'OPENAI_LIVE_ENDPOINT', validator: 'wsOrHttpUrlOrEmpty', hotReloadable: false }),
+  f('voice', 'openaiLiveModel', 'OpenAI Live Model', 'Discord voice GPT Live model', 'string', 'gpt-live-1', { envVar: 'OPENAI_LIVE_MODEL', hotReloadable: false, maxBytes: 200 }),
+  f('voice', 'xaiBaseUrl', 'xAI Voice Base URL', 'Discord voice xAI Realtime base URL', 'string', 'https://api.x.ai/v1', { envVar: 'XAI_VOICE_BASE_URL', validator: 'httpUrlOrEmpty', hotReloadable: false }),
+  f('voice', 'xaiEndpoint', 'xAI Voice Endpoint', 'Optional xAI Realtime WS override', 'string', '', { envVar: 'XAI_VOICE_ENDPOINT', validator: 'wsOrHttpUrlOrEmpty', hotReloadable: false }),
+  f('voice', 'xaiModel', 'xAI Voice Model', 'Discord voice xAI model', 'string', 'grok-voice-3.0', { envVar: 'XAI_VOICE_MODEL', hotReloadable: false, maxBytes: 200 }),
+  f('voice', 'xaiVoice', 'xAI Voice Speaker', 'Discord voice xAI speaker name', 'string', 'Eve', { envVar: 'XAI_VOICE_VOICE', pattern: '^(?:|[A-Za-z0-9_-]{1,128})$', hotReloadable: false }),
+  f('voice', 'backendBaseUrl', 'Voice Backend Base URL', 'Voice delegation backend base URL', 'string', 'https://api.openai.com/v1', { envVar: 'DISCORD_VOICE_BACKEND_BASE_URL', validator: 'httpUrlOrEmpty', hotReloadable: false }),
+  f('voice', 'backendModel', 'Voice Backend Model', 'Voice delegation backend model', 'string', 'gpt-6-luna', { envVar: 'DISCORD_VOICE_BACKEND_MODEL', hotReloadable: false, maxBytes: 200 }),
+  f('voice', 'songId', 'Song ID', 'Shazam song recognition tool (on/off)', 'enum', 'on', { options: ['on', 'off'], envVar: 'SONG_ID', hotReloadable: false }),
+  f('voice', 'videoLinkEnabled', 'Video Link Enabled', 'Enable public video link inspection tools', 'boolean', false, { envVar: 'VIDEO_LINK_ENABLED', hotReloadable: true }),
+  f('voice', 'geminiVideoBaseUrl', 'Gemini Video Base URL', 'Native Gemini video HTTPS origin', 'string', '', { envVar: 'GEMINI_VIDEO_BASE_URL', validator: 'httpsOriginOrEmpty', hotReloadable: true }),
+  f('voice', 'geminiVideoGoogleSearch', 'Gemini Video Search Grounding', 'Opt-in Gemini Google Search grounding', 'boolean', false, { envVar: 'GEMINI_VIDEO_GOOGLE_SEARCH', hotReloadable: false }),
+  f('voice', 'mediaMaxBytes', 'Max Media Bytes', 'Max incoming media size bytes', 'integer', 20971520, { min: 1024, max: 20971520, envVar: 'MAX_MEDIA_BYTES', hotReloadable: true }),
+  f('voice', 'mediaTimeoutMs', 'Media Timeout (ms)', 'Media processing timeout ms', 'integer', 90000, { min: 1000, max: 300000, envVar: 'MEDIA_TIMEOUT_MS', hotReloadable: true }),
+  f('voice', 'videoMaxSeconds', 'Video Max Seconds', 'Max direct video attachment seconds', 'integer', 20, { min: 1, max: 20, envVar: 'VIDEO_MAX_SECONDS', hotReloadable: true }),
+  f('voice', 'audioMaxSeconds', 'Audio Max Seconds', 'Max direct audio attachment seconds', 'integer', 300, { min: 1, max: 1200, envVar: 'AUDIO_MAX_SECONDS', hotReloadable: true }),
+
+  // === 9. logging ===
+  f('logging', 'logLevel', 'Log Level', 'Pino log level', 'enum', 'info', { options: ['trace', 'debug', 'info', 'warn', 'error', 'fatal'], envVar: 'LOG_LEVEL', hotReloadable: true }),
+  f('logging', 'eventLog', 'Event Log', 'Persist scrubbed events.log across restarts', 'boolean', true, { envVar: 'EVENT_LOG', hotReloadable: false }),
+  f('logging', 'lowDiskWarningBytes', 'Low Disk Warning Bytes', 'DATA_DIR free-space warning threshold bytes', 'integer', 1073741824, { min: 1048576, max: 1099511627776, envVar: 'LOW_DISK_WARNING_BYTES', hotReloadable: true }),
+
+  // === 10. channels ===
+  f('channels', 'telegramGroupMode', 'Telegram Group Mode', 'Telegram group reply mode', 'enum', 'ambient', { options: ['ambient', 'mentions'], envVar: 'TELEGRAM_GROUP_MODE', hotReloadable: false }),
+  f('channels', 'telegramAllowed', 'Telegram Allowed Chats', 'Allowed Telegram chat IDs', 'string[]', [], { envVar: 'TELEGRAM_ALLOWED_CHATS', hotReloadable: false }),
+  f('channels', 'discordEnabled', 'Discord Enabled', 'Enable Discord bot transport', 'boolean', false, { envVar: 'DISCORD_ENABLED', hotReloadable: false }),
+  f('channels', 'discordSelfDmEnabled', 'Discord Self DM Enabled', 'Enable self-account Discord DM transport', 'boolean', false, { envVar: 'DISCORD_SELF_DM_ENABLED', hotReloadable: false }),
+  f('channels', 'discordAllowedUsers', 'Discord Allowed Users', 'Allowed Discord user snowflakes', 'string[]', [], { envVar: 'DISCORD_ALLOWED_USERS', hotReloadable: false }),
+  f('channels', 'discordOwnerIds', 'Discord Owner Mappings', 'Map of Discord snowflake to canonical owner ID', 'record', {}, { envVar: 'DISCORD_OWNER_IDS', hotReloadable: false }),
+  f('channels', 'whatsappEnabled', 'WhatsApp Enabled', 'Enable WhatsApp Baileys transport', 'boolean', false, { envVar: 'WHATSAPP_ENABLED', hotReloadable: false }),
+  f('channels', 'whatsappAuthDir', 'WhatsApp Auth Dir', 'Private absolute WhatsApp auth volume path', 'string', '/run/kamakura-whatsapp', { envVar: 'WHATSAPP_AUTH_DIR', validator: 'absolutePathOrEmpty', hotReloadable: false }),
+  f('channels', 'whatsappAllowedNumbers', 'WhatsApp Allowed Numbers', 'Allowed +E.164 WhatsApp numbers', 'string[]', [], { envVar: 'WHATSAPP_ALLOWED_NUMBERS', hotReloadable: false }),
+  f('channels', 'whatsappOwnerNumbers', 'WhatsApp Owner Mappings', 'Map of +E.164 number to canonical owner ID', 'record', {}, { envVar: 'WHATSAPP_OWNER_NUMBERS', hotReloadable: false }),
+  f('channels', 'whatsappLidBindings', 'WhatsApp LID Bindings', 'Map of <digits>@lid to +E.164', 'record', {}, { envVar: 'WHATSAPP_LID_BINDINGS', hotReloadable: false }),
+
+  // === 11. dashboard ===
+  f('dashboard', 'theme', 'Dashboard Theme', 'Color theme for the Web UI dashboard', 'enum', 'default', { options: ['default', 'default-large', 'nous-blue', 'midnight', 'ember', 'mono', 'cyberpunk', 'rose', 'light', 'dark'], hotReloadable: true }),
+  f('dashboard', 'font', 'Dashboard Font', 'Typography family for the Web UI dashboard', 'enum', 'system', { options: ['system', 'inter', 'jetbrains-mono', 'ibm-plex', 'source-sans', 'fira-code', 'space-grotesk'], hotReloadable: true }),
+  f('dashboard', 'layout', 'Dashboard Layout', 'Workspace density and panel layout', 'enum', 'standard', { options: ['standard', 'cockpit', 'tiled'], hotReloadable: true }),
+  f('dashboard', 'showTokenAnalytics', 'Show Token Analytics', 'Display Analytics page and token usage charts', 'boolean', true, { hotReloadable: true }),
+  f('dashboard', 'sidebarCollapsed', 'Sidebar Collapsed', 'Start with navigation sidebar collapsed', 'boolean', false, { hotReloadable: true }),
+  f('dashboard', 'autoRefreshIntervalMs', 'Auto Refresh Interval (ms)', 'Dashboard polling interval in milliseconds', 'integer', 5000, { min: 1000, max: 60000, hotReloadable: true }),
+  f('dashboard', 'customCss', 'Custom CSS', 'Optional dashboard CSS overrides', 'string', '', { maxBytes: 32768, hotReloadable: true }),
+  f('dashboard', 'publicUrl', 'Dashboard Public URL', 'Optional public HTTP(S) URL for dashboard links', 'string', '', { validator: 'httpUrlOrEmpty', hotReloadable: true }),
+  f('dashboard', 'defaultPage', 'Default Page', 'Initial landing page in the Web UI dashboard', 'enum', 'status', { options: ['status', 'chat', 'config', 'keys', 'sessions', 'logs', 'analytics', 'cron', 'profiles', 'skills', 'mcp', 'webhooks', 'pairing', 'channels', 'system'], hotReloadable: true }),
+];
+
+const FIELD_MAP = new Map<string, ConfigFieldDescriptor>(
+  CONFIG_SCHEMA_FIELDS.map((field) => [field.path, field]),
+);
+
+const CATEGORY_FIELDS_MAP = new Map<ConfigCategoryId, ConfigFieldDescriptor[]>();
+for (const cat of CATEGORIES) {
+  CATEGORY_FIELDS_MAP.set(cat.id, []);
+}
+for (const field of CONFIG_SCHEMA_FIELDS) {
+  CATEGORY_FIELDS_MAP.get(field.category)!.push(field);
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function cloneSafe<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => cloneSafe(item)) as unknown as T;
+  }
+  if (isPlainObject(value)) {
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value)) {
+      if (DANGEROUS_KEYS.has(key)) continue;
+      out[key] = cloneSafe(value[key]);
+    }
+    return out as T;
+  }
+  return value;
+}
+
+function deepMergeSafe(
+  base: Record<string, unknown>,
+  patch: Record<string, unknown>,
+): Record<string, unknown> {
+  const result = cloneSafe(base);
+  for (const key of Object.keys(patch)) {
+    if (DANGEROUS_KEYS.has(key)) continue;
+    const patchVal = patch[key];
+    if (patchVal === undefined) continue;
+    const baseVal = result[key];
+    if (isPlainObject(baseVal) && isPlainObject(patchVal)) {
+      result[key] = deepMergeSafe(baseVal, patchVal);
+    } else {
+      result[key] = cloneSafe(patchVal);
+    }
+  }
+  return result;
+}
+
+function sanitizeParsedObject(raw: Record<string, unknown>): Record<string, unknown> {
+  return cloneSafe(raw);
+}
+
+function buildDefaultsObject(): Record<string, Record<string, ConfigFieldValue>> {
+  const out: Record<string, Record<string, ConfigFieldValue>> = {};
+  for (const cat of CATEGORIES) {
+    out[cat.id] = {};
+  }
+  for (const field of CONFIG_SCHEMA_FIELDS) {
+    out[field.category]![field.key] = cloneSafe(field.defaultValue);
+  }
+  return out;
+}
+
+function getAtPath(obj: Record<string, unknown>, dotPath: string): unknown {
+  const parts = dotPath.split('.');
+  let cur: unknown = obj;
+  for (const part of parts) {
+    if (!isPlainObject(cur) || !Object.hasOwn(cur, part)) return undefined;
+    cur = cur[part];
+  }
+  return cur;
+}
+
+function setAtPath(obj: Record<string, unknown>, dotPath: string, value: unknown): void {
+  const parts = dotPath.split('.');
+  let cur: Record<string, unknown> = obj;
+  for (let i = 0; i < parts.length - 1; i++) {
+    const part = parts[i]!;
+    if (DANGEROUS_KEYS.has(part)) return;
+    if (!isPlainObject(cur[part])) {
+      cur[part] = {};
+    }
+    cur = cur[part] as Record<string, unknown>;
+  }
+  const last = parts[parts.length - 1]!;
+  if (!DANGEROUS_KEYS.has(last)) {
+    cur[last] = cloneSafe(value);
+  }
+}
+
+function valuesEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((v, idx) => valuesEqual(v, b[idx]));
+  }
+  if (isPlainObject(a) && isPlainObject(b)) {
+    const keysA = Object.keys(a);
+    const keysB = Object.keys(b);
+    return (
+      keysA.length === keysB.length &&
+      keysA.every((k) => Object.hasOwn(b, k) && valuesEqual(a[k], b[k]))
+    );
+  }
+  return false;
+}
+
+function modelFamily(model: string): 'deepseek' | 'glm' | 'lfm' | 'other' {
+  if (/deepseek/i.test(model)) return 'deepseek';
+  if (/glm/i.test(model)) return 'glm';
+  if (/lfm/i.test(model)) return 'lfm';
+  return 'other';
+}
+
+function serializeForEnv(field: ConfigFieldDescriptor, value: unknown): string {
+  if (field.envVar === 'DEBUG_WEBCHAT') {
+    return value === true ? '1' : '0';
+  }
+  if (field.type === 'boolean') {
+    return value === true ? 'true' : 'false';
+  }
+  if (field.type === 'integer' || field.type === 'number') {
+    return String(value);
+  }
+  if (field.type === 'string[]') {
+    return Array.isArray(value) ? value.join(',') : '';
+  }
+  if (field.type === 'record') {
+    return JSON.stringify(value ?? {});
+  }
+  return typeof value === 'string' ? value : '';
+}
+
+function atomicWritePrivate(filePath: string, content: string): void {
+  const dir = dirname(filePath);
+  if (!existsSync(dir)) {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+  }
+  if (existsSync(filePath)) {
+    const lst = lstatSync(filePath);
+    if (lst.isSymbolicLink() || !lst.isFile()) {
+      throw new ConfigManagerError(
+        400,
+        'CONFIG_VALIDATION_ERROR',
+        `Refusing to write non-regular config file: ${filePath}`,
+      );
+    }
+  }
+  const tmp = `${filePath}.tmp.${process.pid}.${randomBytes(4).toString('hex')}`;
+  let fd: number | undefined;
+  try {
+    fd = openSync(
+      tmp,
+      constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW,
+      0o600,
+    );
+    fchmodSync(fd, 0o600);
+    writeFileSync(fd, content, 'utf8');
+    fsyncSync(fd);
+    closeSync(fd);
+    fd = undefined;
+    renameSync(tmp, filePath);
+    try {
+      const dirFd = openSync(dir, constants.O_RDONLY);
+      try {
+        fsyncSync(dirFd);
+      } finally {
+        closeSync(dirFd);
+      }
+    } catch {
+      // Directory fsync may not be supported on all filesystems.
+    }
+  } catch (err) {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch {
+        // ignore close failure
+      }
+    }
+    try {
+      if (existsSync(tmp)) unlinkSync(tmp);
+    } catch {
+      // ignore temp cleanup failure
+    }
+    throw err;
+  }
+}
+
+export class ConfigManager {
+  readonly dataDir: string;
+  readonly filePath: string;
+  private readonly runtimeConfig: typeof config | undefined;
+  private readonly envManager?: EnvManager;
+  private readonly loggerLevelSetter: (level: string) => void;
+  private readonly maxBytes: number;
+
+  constructor(options: ConfigManagerOptions = {}) {
+    this.dataDir = resolve(options.dataDir ?? config.dataDir);
+    const explicitPath = options.filePath ?? options.configFilePath;
+    this.filePath = explicitPath
+      ? resolve(explicitPath)
+      : join(this.dataDir, 'dashboard-config.json');
+    this.runtimeConfig =
+      'runtimeConfig' in options ? options.runtimeConfig : config;
+    this.envManager = options.envManager;
+    this.loggerLevelSetter =
+      options.loggerLevelSetter ??
+      ((level: string) => {
+        logger.level = level;
+      });
+    this.maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
+  }
+
+  getSchema(): ConfigSchemaResult {
+    return {
+      categories: CATEGORIES.map((c) => ({ ...c })),
+      fields: CONFIG_SCHEMA_FIELDS.map((field) => ({
+        ...field,
+        defaultValue: cloneSafe(field.defaultValue),
+        ...(field.options ? { options: [...field.options] } : {}),
+      })),
+    };
+  }
+
+  getDefaults(): Record<string, unknown> {
+    return buildDefaultsObject();
+  }
+
+  private readPersisted(): { exists: boolean; data: Record<string, unknown> } {
+    if (!existsSync(this.filePath)) {
+      return { exists: false, data: {} };
+    }
+    try {
+      const lst = lstatSync(this.filePath);
+      if (lst.isSymbolicLink() || !lst.isFile()) {
+        return { exists: false, data: {} };
+      }
+      const parsed = JSON.parse(readFileSync(this.filePath, 'utf8')) as unknown;
+      if (!isPlainObject(parsed)) {
+        return { exists: true, data: {} };
+      }
+      return { exists: true, data: sanitizeParsedObject(parsed) };
+    } catch {
+      return { exists: false, data: {} };
+    }
+  }
+
+  getConfig(): Record<string, unknown> {
+    const defaults = this.getDefaults();
+    const persisted = this.readPersisted();
+    return deepMergeSafe(defaults, persisted.data);
+  }
+
+  getRaw(): ConfigRawResult {
+    const persisted = this.readPersisted();
+    const target = persisted.exists
+      ? deepMergeSafe(this.getDefaults(), persisted.data)
+      : this.getDefaults();
+    return {
+      raw: JSON.stringify(target, null, 2) + '\n',
+      format: 'json',
+      path: this.filePath,
+      exists: persisted.exists,
+    };
+  }
+
+  private rejectUnknownFields(patch: Record<string, unknown>): void {
+    for (const [cat, value] of Object.entries(patch)) {
+      if (!isPlainObject(value)) continue;
+      const known = new Set(CONFIG_SCHEMA_FIELDS.filter(f => f.category === cat).map(f => f.key));
+      if (!known.size) continue;
+      for (const key of Object.keys(value)) {
+        if (!known.has(key)) {
+          throw new ConfigManagerError(400, 'CONFIG_VALIDATION_ERROR', `Unknown setting ${cat}.${key}.`, `${cat}.${key}`);
+        }
+      }
+    }
+  }
+
+  updateConfig(patch: unknown): ConfigUpdateResult {
+    if (!isPlainObject(patch)) {
+      throw new ConfigManagerError(
+        400,
+        'CONFIG_VALIDATION_ERROR',
+        'Configuration patch must be a plain JSON object.',
+      );
+    }
+
+    this.rejectSecretsRecursive(patch, '');
+    this.rejectUnknownFields(patch);
+
+    const previousEffective = this.getConfig();
+    const persisted = this.readPersisted();
+    const nextPersisted = deepMergeSafe(persisted.data, patch);
+    const nextEffective = deepMergeSafe(this.getDefaults(), nextPersisted);
+
+    this.validateAllPresentFields(nextEffective);
+
+    atomicWritePrivate(this.filePath, JSON.stringify(nextPersisted, null, 2) + '\n');
+
+    const { applied, restartRequired } = this.applyChangesAndSync(
+      previousEffective,
+      nextEffective,
+    );
+
+    return {
+      config: nextEffective,
+      applied,
+      restartRequired,
+    };
+  }
+
+  updateRaw(raw: string): ConfigUpdateResult {
+    if (typeof raw !== 'string') {
+      throw new ConfigManagerError(
+        400,
+        'CONFIG_VALIDATION_ERROR',
+        'Raw configuration payload must be a string.',
+      );
+    }
+    if (Buffer.byteLength(raw, 'utf8') > this.maxBytes) {
+      throw new ConfigManagerError(
+        413,
+        'CONFIG_VALIDATION_ERROR',
+        `Raw configuration exceeds maximum allowed size of ${this.maxBytes} bytes.`,
+      );
+    }
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      throw new ConfigManagerError(
+        400,
+        'CONFIG_VALIDATION_ERROR',
+        'Raw configuration is not valid JSON.',
+      );
+    }
+    if (!isPlainObject(parsed)) {
+      throw new ConfigManagerError(
+        400,
+        'CONFIG_VALIDATION_ERROR',
+        'Raw configuration root must be a JSON object.',
+      );
+    }
+
+    const sanitized = sanitizeParsedObject(parsed);
+    this.rejectSecretsRecursive(sanitized, '');
+
+    const previousEffective = this.getConfig();
+    const nextEffective = deepMergeSafe(this.getDefaults(), sanitized);
+    this.validateAllPresentFields(nextEffective);
+
+    atomicWritePrivate(this.filePath, JSON.stringify(sanitized, null, 2) + '\n');
+
+    const { applied, restartRequired } = this.applyChangesAndSync(
+      previousEffective,
+      nextEffective,
+    );
+
+    return {
+      config: nextEffective,
+      applied,
+      restartRequired,
+    };
+  }
+
+  previewReset(scope?: ConfigResetScope): ConfigResetPreviewResult {
+    const resetFields = this.resolveResetFields(scope);
+    const currentPersisted = this.readPersisted().data;
+    const candidatePersisted = cloneSafe(currentPersisted);
+    const defaults = this.getDefaults();
+
+    for (const field of resetFields) {
+      const defVal = getAtPath(defaults, field.path);
+      setAtPath(candidatePersisted, field.path, defVal);
+    }
+
+    const candidateConfig = deepMergeSafe(defaults, candidatePersisted);
+    return {
+      config: candidateConfig,
+      resetKeys: resetFields.map((field) => field.path),
+    };
+  }
+
+  resetConfig(scope?: ConfigResetScope): ConfigResetResult {
+    const resetFields = this.resolveResetFields(scope);
+    const previousEffective = this.getConfig();
+    const persisted = this.readPersisted();
+    const nextPersisted = cloneSafe(persisted.data);
+    const defaults = this.getDefaults();
+
+    for (const field of resetFields) {
+      const defVal = getAtPath(defaults, field.path);
+      setAtPath(nextPersisted, field.path, defVal);
+    }
+
+    const nextEffective = deepMergeSafe(defaults, nextPersisted);
+    this.validateAllPresentFields(nextEffective);
+
+    atomicWritePrivate(this.filePath, JSON.stringify(nextPersisted, null, 2) + '\n');
+
+    const { applied, restartRequired } = this.applyChangesAndSync(
+      previousEffective,
+      nextEffective,
+    );
+
+    return {
+      config: nextEffective,
+      resetKeys: resetFields.map((field) => field.path),
+      applied,
+      restartRequired,
+    };
+  }
+
+  private resolveResetFields(scope?: ConfigResetScope): ConfigFieldDescriptor[] {
+    if (!scope || (scope.category === undefined && !scope.keys && !scope.paths)) {
+      return [...CONFIG_SCHEMA_FIELDS];
+    }
+
+    const selected = new Map<string, ConfigFieldDescriptor>();
+
+    if (scope.category !== undefined) {
+      if (!CATEGORY_IDS.has(scope.category)) {
+        throw new ConfigManagerError(
+          404,
+          'CONFIG_NOT_FOUND',
+          `Unknown configuration category: ${scope.category}`,
+          scope.category,
+        );
+      }
+      const catFields = CATEGORY_FIELDS_MAP.get(scope.category as ConfigCategoryId) ?? [];
+      for (const field of catFields) {
+        selected.set(field.path, field);
+      }
+    }
+
+    const keyList = [...(scope.keys ?? []), ...(scope.paths ?? [])];
+    for (const keyPath of keyList) {
+      const field = FIELD_MAP.get(keyPath);
+      if (!field) {
+        throw new ConfigManagerError(
+          404,
+          'CONFIG_NOT_FOUND',
+          `Unknown configuration field: ${keyPath}`,
+          keyPath,
+        );
+      }
+      selected.set(field.path, field);
+    }
+
+    return [...selected.values()];
+  }
+
+  private rejectSecretsRecursive(obj: Record<string, unknown>, prefix: string): void {
+    for (const key of Object.keys(obj)) {
+      if (DANGEROUS_KEYS.has(key)) continue;
+      const dotPath = prefix ? `${prefix}.${key}` : key;
+      const val = obj[key];
+
+      if (!FIELD_MAP.has(dotPath) && SECRET_KEY_RE.test(key)) {
+        throw new ConfigManagerError(
+          400,
+          'CONFIG_SECRET_REJECTED',
+          `Secret-shaped field "${dotPath}" cannot be stored in config; store secrets via EnvManager / .env instead.`,
+          dotPath,
+        );
+      }
+
+      if (typeof val === 'string') {
+        if (hasCredentials(val)) {
+          throw new ConfigManagerError(
+            400,
+            'CONFIG_SECRET_REJECTED',
+            `Field "${dotPath}" appears to contain embedded credentials; store secrets via EnvManager / .env instead.`,
+            dotPath,
+          );
+        }
+      } else if (Array.isArray(val)) {
+        for (const item of val) {
+          if (typeof item === 'string' && hasCredentials(item)) {
+            throw new ConfigManagerError(
+              400,
+              'CONFIG_SECRET_REJECTED',
+              `Field "${dotPath}" appears to contain embedded credentials; store secrets via EnvManager / .env instead.`,
+              dotPath,
+            );
+          } else if (isPlainObject(item)) {
+            this.rejectSecretsRecursive(item, dotPath);
+          }
+        }
+      } else if (isPlainObject(val)) {
+        this.rejectSecretsRecursive(val, dotPath);
+      }
+    }
+  }
+
+  private validateAllPresentFields(effective: Record<string, unknown>): void {
+    for (const field of CONFIG_SCHEMA_FIELDS) {
+      const val = getAtPath(effective, field.path);
+      if (val === undefined) {
+        throw new ConfigManagerError(
+          400,
+          'CONFIG_VALIDATION_ERROR',
+          `Missing configuration field ${field.path}.`,
+          field.path,
+        );
+      }
+      this.validateFieldValue(field, val);
+    }
+
+    // Cross-field validation: chat.styleMode === 'custom' requires styleText or stylePath.
+    const styleMode = getAtPath(effective, 'chat.styleMode');
+    const styleText = getAtPath(effective, 'chat.styleText');
+    const stylePath = getAtPath(effective, 'chat.stylePath');
+    if (
+      styleMode === 'custom' &&
+      (typeof styleText !== 'string' || !styleText.trim()) &&
+      (typeof stylePath !== 'string' || !stylePath.trim())
+    ) {
+      throw new ConfigManagerError(
+        400,
+        'CONFIG_VALIDATION_ERROR',
+        'Custom style mode requires chat.styleText or chat.stylePath.',
+        'chat.styleMode',
+      );
+    }
+  }
+
+  private validateFieldValue(field: ConfigFieldDescriptor, value: unknown): void {
+    switch (field.type) {
+      case 'boolean': {
+        if (typeof value !== 'boolean') {
+          throw new ConfigManagerError(
+            400,
+            'CONFIG_VALIDATION_ERROR',
+            `${field.path} must be a boolean.`,
+            field.path,
+          );
+        }
+        return;
+      }
+      case 'integer': {
+        if (typeof value !== 'number' || !Number.isInteger(value)) {
+          throw new ConfigManagerError(
+            400,
+            'CONFIG_VALIDATION_ERROR',
+            `${field.path} must be an integer.`,
+            field.path,
+          );
+        }
+        if (
+          (field.min !== undefined && value < field.min) ||
+          (field.max !== undefined && value > field.max)
+        ) {
+          throw new ConfigManagerError(
+            400,
+            'CONFIG_VALIDATION_ERROR',
+            `${field.path} must be between ${field.min ?? '-Infinity'} and ${field.max ?? 'Infinity'}.`,
+            field.path,
+          );
+        }
+        return;
+      }
+      case 'number': {
+        if (typeof value !== 'number' || !Number.isFinite(value)) {
+          throw new ConfigManagerError(
+            400,
+            'CONFIG_VALIDATION_ERROR',
+            `${field.path} must be a finite number.`,
+            field.path,
+          );
+        }
+        if (
+          (field.min !== undefined && value < field.min) ||
+          (field.max !== undefined && value > field.max)
+        ) {
+          throw new ConfigManagerError(
+            400,
+            'CONFIG_VALIDATION_ERROR',
+            `${field.path} must be between ${field.min ?? '-Infinity'} and ${field.max ?? 'Infinity'}.`,
+            field.path,
+          );
+        }
+        return;
+      }
+      case 'enum': {
+        if (
+          typeof value !== 'string' ||
+          !field.options ||
+          !field.options.includes(value)
+        ) {
+          throw new ConfigManagerError(
+            400,
+            'CONFIG_VALIDATION_ERROR',
+            `${field.path} must be one of: ${(field.options ?? []).join(', ')}.`,
+            field.path,
+          );
+        }
+        return;
+      }
+      case 'string[]': {
+        if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) {
+          throw new ConfigManagerError(
+            400,
+            'CONFIG_VALIDATION_ERROR',
+            `${field.path} must be an array of strings.`,
+            field.path,
+          );
+        }
+        if (value.some((item) => item.includes('\0'))) {
+          throw new ConfigManagerError(
+            400,
+            'CONFIG_VALIDATION_ERROR',
+            `${field.path} entries must not contain NUL bytes.`,
+            field.path,
+          );
+        }
+        return;
+      }
+      case 'record': {
+        if (!isPlainObject(value)) {
+          throw new ConfigManagerError(
+            400,
+            'CONFIG_VALIDATION_ERROR',
+            `${field.path} must be a plain object mapping strings to strings.`,
+            field.path,
+          );
+        }
+        for (const [k, v] of Object.entries(value)) {
+          if (typeof v !== 'string' || v.includes('\0')) {
+            throw new ConfigManagerError(
+              400,
+              'CONFIG_VALIDATION_ERROR',
+              `${field.path} values must be valid strings.`,
+              field.path,
+            );
+          }
+          if (field.validator === 'ownerTimeZones') {
+            if (!ownerId(k)) {
+              throw new ConfigManagerError(
+                400,
+                'CONFIG_VALIDATION_ERROR',
+                `${field.path} contains invalid owner ID: ${k}`,
+                field.path,
+              );
+            }
+            try {
+              validateTimeZone(v);
+            } catch {
+              throw new ConfigManagerError(
+                400,
+                'CONFIG_VALIDATION_ERROR',
+                `${field.path} contains invalid IANA timezone for ${k}.`,
+                field.path,
+              );
+            }
+          }
+        }
+        return;
+      }
+      case 'string': {
+        if (typeof value !== 'string' || value.includes('\0')) {
+          throw new ConfigManagerError(
+            400,
+            'CONFIG_VALIDATION_ERROR',
+            `${field.path} must be a string without NUL bytes.`,
+            field.path,
+          );
+        }
+        if (field.maxBytes !== undefined && Buffer.byteLength(value, 'utf8') > field.maxBytes) {
+          throw new ConfigManagerError(
+            400,
+            'CONFIG_VALIDATION_ERROR',
+            `${field.path} exceeds maximum length of ${field.maxBytes} bytes.`,
+            field.path,
+          );
+        }
+        if (field.pattern !== undefined && !new RegExp(field.pattern).test(value)) {
+          throw new ConfigManagerError(
+            400,
+            'CONFIG_VALIDATION_ERROR',
+            `${field.path} failed pattern validation.`,
+            field.path,
+          );
+        }
+        if (field.validator) {
+          this.runStringValidator(field, value);
+        }
+        return;
+      }
+    }
+  }
+
+  private runStringValidator(field: ConfigFieldDescriptor, value: string): void {
+    switch (field.validator) {
+      case 'timezone': {
+        try {
+          validateTimeZone(value);
+        } catch {
+          throw new ConfigManagerError(
+            400,
+            'CONFIG_VALIDATION_ERROR',
+            `${field.path} must be a valid IANA timezone.`,
+            field.path,
+          );
+        }
+        return;
+      }
+      case 'httpUrlOrEmpty': {
+        if (!value) return;
+        try {
+          endpoint(value, field.path);
+        } catch {
+          throw new ConfigManagerError(
+            400,
+            'CONFIG_VALIDATION_ERROR',
+            `${field.path} must be an HTTP(S) URL without credentials, query, or fragment.`,
+            field.path,
+          );
+        }
+        return;
+      }
+      case 'wsOrHttpUrlOrEmpty': {
+        if (!value) return;
+        try {
+          providerUrl(value, field.path, true);
+        } catch {
+          throw new ConfigManagerError(
+            400,
+            'CONFIG_VALIDATION_ERROR',
+            `${field.path} must be a valid HTTP(S)/WS(S) URL without credentials, query, or fragment.`,
+            field.path,
+          );
+        }
+        return;
+      }
+      case 'httpsOriginOrEmpty': {
+        if (!value) return;
+        let url: URL;
+        try {
+          url = new URL(value);
+        } catch {
+          throw new ConfigManagerError(
+            400,
+            'CONFIG_VALIDATION_ERROR',
+            `${field.path} must be a valid HTTPS origin.`,
+            field.path,
+          );
+        }
+        if (
+          url.protocol !== 'https:' ||
+          url.username ||
+          url.password ||
+          url.search ||
+          url.hash ||
+          url.pathname !== '/' ||
+          (url.port && url.port !== '443')
+        ) {
+          throw new ConfigManagerError(
+            400,
+            'CONFIG_VALIDATION_ERROR',
+            `${field.path} must be a credential-free HTTPS origin.`,
+            field.path,
+          );
+        }
+        return;
+      }
+      case 'sizeBytes': {
+        try {
+          sizeBytes(value);
+        } catch {
+          throw new ConfigManagerError(
+            400,
+            'CONFIG_VALIDATION_ERROR',
+            `${field.path} must be a valid byte size (e.g. 3g, 512m, 35G).`,
+            field.path,
+          );
+        }
+        return;
+      }
+      case 'ownerIdOrEmpty': {
+        if (!value) return;
+        if (!/^[1-9]\d{0,19}$/.test(value)) {
+          throw new ConfigManagerError(
+            400,
+            'CONFIG_VALIDATION_ERROR',
+            `${field.path} must be a numeric owner ID.`,
+            field.path,
+          );
+        }
+        return;
+      }
+      case 'ipOrEmpty': {
+        if (!value) return;
+        if (isIP(value) === 0) {
+          throw new ConfigManagerError(
+            400,
+            'CONFIG_VALIDATION_ERROR',
+            `${field.path} must be a valid IP address.`,
+            field.path,
+          );
+        }
+        return;
+      }
+      case 'absolutePathOrEmpty': {
+        if (!value) return;
+        if (!isAbsolute(value)) {
+          throw new ConfigManagerError(
+            400,
+            'CONFIG_VALIDATION_ERROR',
+            `${field.path} must be an absolute path.`,
+            field.path,
+          );
+        }
+        return;
+      }
+    }
+  }
+
+  private applyChangesAndSync(
+    previousEffective: Record<string, unknown>,
+    nextEffective: Record<string, unknown>,
+  ): { applied: string[]; restartRequired: string[] } {
+    const applied: string[] = [];
+    const restartRequired: string[] = [];
+
+    for (const field of CONFIG_SCHEMA_FIELDS) {
+      const prevVal = getAtPath(previousEffective, field.path);
+      const nextVal = getAtPath(nextEffective, field.path);
+      if (valuesEqual(prevVal, nextVal)) continue;
+
+      applied.push(field.path);
+
+      let requiresRestart = !field.hotReloadable;
+
+      if (field.path === 'models.chatModel') {
+        const prevFamily = modelFamily(typeof prevVal === 'string' ? prevVal : '');
+        const nextFamily = modelFamily(typeof nextVal === 'string' ? nextVal : '');
+        if (prevFamily !== nextFamily) {
+          requiresRestart = true;
+        }
+      }
+
+      if (requiresRestart) {
+        restartRequired.push(field.path);
+      }
+
+      if (this.runtimeConfig && !requiresRestart) {
+        this.applyToRuntimeConfig(field.path, nextVal);
+      }
+
+      if (this.envManager && field.envVar) {
+        const serialized = serializeForEnv(field, nextVal);
+        // EnvManager rejects multiline env values; multiline prompt fields persist in dashboard-config.json only.
+        if (!/[\x00-\x1f\x7f]/.test(serialized)) {
+          this.envManager.setEnv(field.envVar, serialized);
+        } else if (!requiresRestart) {
+          restartRequired.push(field.path);
+        }
+      }
+    }
+
+    return { applied, restartRequired };
+  }
+
+  private applyToRuntimeConfig(path: string, val: unknown): void {
+    const rt = this.runtimeConfig;
+    if (!rt) return;
+
+    switch (path) {
+      case 'general.defaultTimeZone':
+        rt.time.defaultTimeZone = val as string;
+        return;
+      case 'general.ownerTimeZones':
+        rt.time.ownerTimeZones = { ...(val as Record<string, string>) };
+        return;
+      case 'chat.styleMode':
+        rt.chatStyleMode = (val as string) || 'default';
+        return;
+      case 'chat.styleText':
+        rt.chatStyleText = val as string;
+        return;
+      case 'chat.stylePath':
+        rt.chatStylePath = val ? expandPath(val as string) : '';
+        return;
+      case 'chat.historyContextMessages':
+        rt.historyContextMessages = val as number;
+        return;
+      case 'chat.messageDelayMs':
+        rt.messageDelayMs = val as number;
+        return;
+      case 'chat.maxReplyMessages':
+        rt.maxReplyMessages = val as number;
+        return;
+      case 'chat.maxReplyChars':
+        rt.maxReplyChars = val as number;
+        return;
+      case 'chat.timeoutMs':
+        rt.timeoutMs = val as number;
+        return;
+      case 'chat.elideToolOutputs':
+        rt.elideToolOutputs = val as boolean;
+        return;
+      case 'chat.visionEnabled':
+        rt.visionEnabled = val as boolean;
+        return;
+      case 'chat.latencyMetrics':
+        rt.latencyMetrics = val as boolean;
+        return;
+      case 'chat.reactions':
+        rt.reactions = val as boolean;
+        return;
+      case 'chat.maxSteps':
+        rt.chatMaxSteps = val as number;
+        return;
+      case 'models.chatModel':
+        rt.model = val as string;
+        return;
+      case 'models.reasoningEffort':
+        rt.reasoningEffort = val as typeof rt.reasoningEffort;
+        return;
+      case 'models.casualReasoningEffort':
+        rt.casualReasoningEffort = val as typeof rt.casualReasoningEffort;
+        return;
+      case 'models.chatMaxSteps':
+        rt.chatMaxSteps = val as number;
+        return;
+      case 'models.chatContextTokens':
+        rt.chatContextTokens = val as number;
+        return;
+      case 'models.fastModel':
+        rt.fastModel = val as string;
+        return;
+      case 'models.workerModel':
+        rt.workerModel = val as string;
+        return;
+      case 'models.workerEffort':
+        rt.workerEffort = val as typeof rt.workerEffort;
+        return;
+      case 'models.workerQuickModel':
+        rt.workerQuickModel = val as string;
+        return;
+      case 'models.workerQuickEffort':
+        rt.workerQuickEffort = val as typeof rt.workerQuickEffort;
+        return;
+      case 'models.workerVisionModel':
+        rt.workerVisionModel = val as string;
+        return;
+      case 'models.workerContextTokens':
+        rt.workerContextTokens = val as number;
+        return;
+      case 'models.workerMaxOutputTokens':
+        rt.workerMaxOutputTokens = val as number;
+        return;
+      case 'models.workerMaxSteps':
+        rt.workerMaxSteps = val as number;
+        return;
+      case 'models.workerSupervisorModel':
+        rt.workerSupervisorModel = val as string;
+        return;
+      case 'models.workerReportCondense':
+        rt.workerReportCondense = val === 'on';
+        return;
+      case 'models.summaryModel':
+        rt.summaryModel = val as string;
+        return;
+      case 'models.learningModel':
+        rt.learningModel = val as string;
+        return;
+      case 'models.reviewModel':
+        rt.reviewModel = val as string;
+        return;
+      case 'models.transcriptionModel':
+        rt.transcriptionModel = val as string;
+        return;
+      case 'models.speechModel':
+        rt.speech.model = val as string;
+        return;
+      case 'models.speechVoice':
+        rt.speech.voice = val as string;
+        return;
+      case 'providers.chatBaseUrl':
+        rt.provider.baseUrl = val as string;
+        return;
+      case 'providers.chatApiStyle':
+        if (val) rt.provider.apiStyle = val as string;
+        else delete rt.provider.apiStyle;
+        return;
+      case 'providers.fastBaseUrl':
+        rt.fastProvider.baseUrl = val as string;
+        return;
+      case 'providers.fastApiStyle':
+        if (val) rt.fastProvider.apiStyle = val as string;
+        else delete rt.fastProvider.apiStyle;
+        return;
+      case 'providers.workerBaseUrl':
+        rt.workerProvider.baseUrl = val as string;
+        return;
+      case 'providers.workerApiStyle':
+        if (val) rt.workerProvider.apiStyle = val as string;
+        else delete rt.workerProvider.apiStyle;
+        return;
+      case 'providers.summaryBaseUrl':
+        rt.summaryProvider.baseUrl = val as string;
+        return;
+      case 'providers.summaryApiStyle':
+        if (val) rt.summaryProvider.apiStyle = val as string;
+        else delete rt.summaryProvider.apiStyle;
+        return;
+      case 'providers.learningBaseUrl':
+        rt.learningProvider.baseUrl = val as string;
+        return;
+      case 'providers.learningApiStyle':
+        if (val) rt.learningProvider.apiStyle = val as string;
+        else delete rt.learningProvider.apiStyle;
+        return;
+      case 'providers.reviewBaseUrl':
+        rt.reviewProvider.baseUrl = val as string;
+        return;
+      case 'providers.reviewApiStyle':
+        if (val) rt.reviewProvider.apiStyle = val as string;
+        else delete rt.reviewProvider.apiStyle;
+        return;
+      case 'providers.transcriptionBaseUrl':
+        rt.transcriptionBaseUrl = val as string;
+        return;
+      case 'providers.speechBaseUrl':
+        rt.speech.baseUrl = val as string;
+        return;
+      case 'providers.webSearchEnabled':
+        rt.webSearch = val as boolean;
+        return;
+      case 'providers.webSearchProvider':
+        rt.webSearchProvider = val as typeof rt.webSearchProvider;
+        return;
+      case 'providers.webSearchModel':
+        rt.webSearchModel = val as string;
+        return;
+      case 'providers.searxngUrl':
+        rt.searxngUrl = val as string;
+        return;
+      case 'providers.webSearchTimeoutMs':
+        rt.webSearchTimeoutMs = val as number;
+        return;
+      case 'providers.webToolsBaseUrl':
+        rt.webTools.baseUrl = val as string;
+        return;
+      case 'providers.webReadPageChars':
+        rt.webTools.pageChars = val as number;
+        return;
+      case 'memory.learningEnabled':
+        rt.learning.enabled = val as boolean;
+        return;
+      case 'memory.learningOwners':
+        rt.learning.owners = new Set(val as string[]);
+        return;
+      case 'memory.learningMaxBytes':
+        rt.learning.maxBytes = val as number;
+        return;
+      case 'memory.learningMaxLessons':
+        rt.learning.maxLessons = val as number;
+        return;
+      case 'memory.learningRevisions':
+        rt.learning.revisions = val as number;
+        return;
+      case 'memory.learningDebounceMs':
+        rt.learning.debounceMs = val as number;
+        return;
+      case 'memory.learningIntervalMs':
+        rt.learning.intervalMs = val as number;
+        return;
+      case 'memory.learningTimeoutMs':
+        rt.learning.timeoutMs = val as number;
+        return;
+      case 'memory.profileEnabled':
+        rt.profile.enabled = val as boolean;
+        return;
+      case 'memory.profileInitiative':
+        rt.profile.initiative = val as boolean;
+        return;
+      case 'memory.profileObserve':
+        rt.profile.observe = val as boolean;
+        return;
+      case 'memory.profileModel':
+        rt.profile.model = val as string;
+        return;
+      case 'memory.replyReviewEnabled':
+        rt.replyReview.enabled = val as boolean;
+        return;
+      case 'memory.replyReviewTimeoutMs':
+        rt.replyReview.timeoutMs = val as number;
+        return;
+      case 'memory.claimCheckEnabled':
+        rt.claimCheck.enabled = val as boolean;
+        return;
+      case 'memory.claimCheckTimeoutMs':
+        rt.claimCheck.timeoutMs = val as number;
+        return;
+      case 'memory.claimCheckModel':
+        rt.claimCheck.model = val as string;
+        return;
+      case 'security.desktopTtlMs':
+        rt.desktopTtlMs = val as number;
+        return;
+      case 'voice.mediaMaxBytes':
+        rt.maxMediaBytes = val as number;
+        return;
+      case 'voice.mediaTimeoutMs':
+        rt.mediaTimeoutMs = val as number;
+        return;
+      case 'voice.videoMaxSeconds':
+        rt.videoSeconds = val as number;
+        return;
+      case 'voice.audioMaxSeconds':
+        rt.audioSeconds = val as number;
+        return;
+      case 'logging.logLevel':
+        rt.logLevel = val as string;
+        this.loggerLevelSetter(val as string);
+        return;
+    }
+  }
+}

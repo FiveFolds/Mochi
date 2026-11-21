@@ -73,6 +73,7 @@ export function initWorkspace(options = {}) {
  * Loads and renders the file tree for a given workspace-relative directory path.
  */
 export async function loadDirectory(dirPath = '.') {
+  if (typeof document === 'undefined') return;
   currentDirectory = dirPath || '.';
   closeFilePreviewUI();
 
@@ -105,6 +106,7 @@ export async function loadDirectory(dirPath = '.') {
 }
 
 function renderFileTree(entries) {
+  if (typeof document === 'undefined') return;
   const fileTree = document.getElementById('fileTree');
   if (!fileTree) return;
 

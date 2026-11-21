@@ -229,6 +229,7 @@ export async function deleteSession(sessionId, event) {
  * Renders session items in #sessionList with real-time search filtering.
  */
 export function renderSessionList() {
+  if (typeof document === 'undefined') return;
   const container = document.getElementById('sessionList');
   if (!container) return;
 

@@ -11,6 +11,13 @@ import { redactCredentials } from '../credentials.js';
 import { sessions as defaultSessions, type SessionsStore, type Session } from '../sessions.js';
 import type { HistoryStore } from '../history.js';
 import { config } from '../config.js';
+import { ConfigManager } from '../config-manager.js';
+import { EnvManager } from '../env-manager.js';
+import { ProfilesStore } from '../profiles.js';
+import { SkillsStore } from '../skills.js';
+import { McpManager } from '../mcp.js';
+import { WebhooksManager } from '../webhooks.js';
+import { handleDashboardRoute, HttpError, PUBLIC_PREFIXES, type WebRouteDeps, type RouteContext } from '../web-routes/index.js';
 
 export const webEvents = new EventEmitter();
 
@@ -29,6 +36,16 @@ export interface WebTransportOptions {
   history?: HistoryStore;
   workspaceRoot?: string;
   staticDir?: string;
+  dataDir?: string;
+  envPath?: string;
+  advancedEnvPath?: string;
+  /** Injectable subsystems (default: created per-transport from dataDir/envPath). */
+  env?: EnvManager;
+  configManager?: ConfigManager;
+  profiles?: ProfilesStore;
+  skills?: SkillsStore;
+  mcp?: McpManager;
+  webhooks?: WebhooksManager;
 }
 
 export interface SessionSummary extends Session {
@@ -101,6 +118,18 @@ async function parseJsonBody(req: HttpIncomingMessage, maxSize: number = 32768):
   return body.trim() ? JSON.parse(body) : {};
 }
 
+async function readBody(req: HttpIncomingMessage, maxSize: number): Promise<string> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += buf.length;
+    if (size > maxSize) throw new Error('PAYLOAD_TOO_LARGE');
+    chunks.push(buf);
+  }
+  return Buffer.concat(chunks).toString('utf-8');
+}
+
 export class DebugWebTransport implements Transport {
   readonly name = 'web' as const;
   private server?: Server;
@@ -119,6 +148,8 @@ export class DebugWebTransport implements Transport {
   private readonly history?: HistoryStore;
   private readonly workspaceRoot: string;
   private readonly staticDir: string;
+  private readonly deps: WebRouteDeps;
+  private readonly startedAt = Date.now();
   private eventListeners: Array<{ event: string; listener: (...args: any[]) => void }> = [];
 
   get port(): number {
@@ -142,6 +173,58 @@ export class DebugWebTransport implements Transport {
     this.history = opts.history;
     this.workspaceRoot = resolve(opts.workspaceRoot ?? config.workspaceDir ?? process.cwd());
     this.staticDir = resolve(opts.staticDir ?? config.staticDir ?? fileURLToPath(new URL('../../static', import.meta.url)));
+    this.deps = this.createDeps(opts);
+  }
+
+  /** Services shared by the dashboard route handlers (src/web-routes). */
+  getDeps(): WebRouteDeps {
+    return this.deps;
+  }
+
+  private createDeps(opts: WebTransportOptions): WebRouteDeps {
+    const dataDir = resolve(opts.dataDir ?? process.env.DATA_DIR ?? config.dataDir);
+    const envPath = resolve(opts.envPath ?? process.env.DOTENV_CONFIG_PATH ?? '.env');
+    const advancedEnvPath = resolve(opts.advancedEnvPath ?? join(envPath, '..', '.env.advanced'));
+    const env = opts.env ?? new EnvManager({ envPath, advancedPath: advancedEnvPath, dataDir });
+    const configManager = opts.configManager ?? new ConfigManager({ dataDir, envManager: env });
+    const profiles = opts.profiles ?? new ProfilesStore(dataDir);
+    const mcp = opts.mcp ?? new McpManager({ dataDir });
+    const skills = opts.skills ?? new SkillsStore({
+      dataDir,
+      getMcpServers: () => mcp.list().map(s => ({ name: s.name, enabled: s.enabled, transport: s.transport } as any)),
+    });
+    const webhooks = opts.webhooks ?? new WebhooksManager({ dataDir });
+    return {
+      dataDir, envPath, advancedEnvPath,
+      startedAt: this.startedAt,
+      owner: this.config.owner,
+      host: this.config.host,
+      port: () => this.port,
+      env, configManager, profiles, skills, mcp, webhooks,
+      sessions: this.sessions,
+      ...(this.history ? { history: this.history } : {}),
+      scope: () => this.getScope(),
+      getActiveSessionId: () => this.activeSessionId,
+      switchSession: async (id: string) => {
+        const ok = await this.sessions.switch(this.getScope(), id);
+        if (!ok) return false;
+        this.activeSessionId = id;
+        await this.loadEntriesForSession(id);
+        return true;
+      },
+      resyncSessions: async () => {
+        const active = await this.sessions.active(this.getScope());
+        this.activeSessionId = active;
+        this.sessionEntries.delete(active);
+        await this.loadEntriesForSession(active);
+      },
+      getEntries: (sessionId?: string) => (sessionId && sessionId !== this.activeSessionId ? this.sessionEntries.get(sessionId) ?? [] : this.entries),
+      seedSession: (id, entries) => { this.sessionEntries.set(id, entries.slice(-500)); },
+      broadcast: m => this.broadcast(m),
+      dispatchMessage: m => this.onMessageCallback?.(m),
+      sendToWebChat: text => this.send(this.config.owner, text),
+      transportNames: () => ['web'],
+    };
   }
 
   private append(role: Entry['role'], text: string, id: string = randomUUID()): void {
@@ -244,6 +327,15 @@ export class DebugWebTransport implements Transport {
     }
     if (decoded.includes('\0')) {
       reply(400, { error: 'Invalid path' });
+      return true;
+    }
+    const rawPathname = req.url?.split('?')[0] ?? url.pathname;
+    if (rawPathname.startsWith('/static/') && !decoded.startsWith('/static/')) {
+      reply(403, { error: 'Forbidden' });
+      return true;
+    }
+    if (/(?:^|\/)(?:\.\.|%2e%2e)(?:\/|$)/i.test(rawPathname)) {
+      reply(403, { error: 'Forbidden' });
       return true;
     }
 
@@ -389,7 +481,45 @@ export class DebugWebTransport implements Transport {
       }
 
       // 1. Static file serving (bypasses token auth)
+      const rawUrlPath = (req.url || '').split('?')[0] ?? '';
+      if (!url.pathname.startsWith('/api/') && url.pathname !== '/messages' && (rawUrlPath.includes('..') || /%2e%2e/i.test(rawUrlPath) || /^\/(?:src|test|cli|config|data|deploy|docs|dist|node_modules|package\.json|tsconfig\.json|\.env)(?:\/|$)/i.test(url.pathname))) {
+        reply(403, { error: 'Forbidden' });
+        return;
+      }
       if (await this.serveStatic(req, res, url, reply)) return;
+
+      const dashCtx: RouteContext = {
+        req, res, url, method: req.method || 'GET', path: url.pathname, deps: this.deps, reply,
+        readJson: async (max = 262144) => {
+          const ct = req.headers['content-type'];
+          if (ct && !ct.includes('application/json')) throw new HttpError(415, 'JSON required');
+          let raw: string;
+          try { raw = await readBody(req, max); } catch (e: any) { throw new HttpError(e?.message === 'PAYLOAD_TOO_LARGE' ? 413 : 400, e?.message === 'PAYLOAD_TOO_LARGE' ? 'Payload too large' : 'Invalid body'); }
+          if (!raw.trim()) return {};
+          try { return JSON.parse(raw); } catch { throw new HttpError(400, 'Invalid JSON'); }
+        },
+        readRaw: async (max = 262144) => {
+          try { return await readBody(req, max); } catch (e: any) { throw new HttpError(e?.message === 'PAYLOAD_TOO_LARGE' ? 413 : 400, e?.message === 'PAYLOAD_TOO_LARGE' ? 'Payload too large' : 'Invalid body'); }
+        },
+      };
+      const runDashboard = async (): Promise<boolean> => {
+        try {
+          return await handleDashboardRoute(dashCtx);
+        } catch (err: any) {
+          if (res.headersSent) { res.end(); return true; }
+          if (err instanceof HttpError) reply(err.status, { error: err.message });
+          else if (typeof err?.statusCode === 'number' && err.statusCode >= 400 && err.statusCode < 600 && typeof err.toJSON === 'function') reply(err.statusCode, err.toJSON());
+          else if (typeof err?.statusCode === 'number' && err.statusCode >= 400 && err.statusCode < 600) reply(err.statusCode, { error: redactCredentials(String(err.message ?? 'Error')) });
+          else if (typeof err?.status === 'number' && err.status >= 400 && err.status < 600) reply(err.status, { error: redactCredentials(String(err.message ?? 'Error')) });
+          else reply(500, { error: 'Internal error' });
+          return true;
+        }
+      };
+
+      // 1b. Self-authenticated public routes (e.g. signed inbound webhooks)
+      if (PUBLIC_PREFIXES.some(p => url.pathname.startsWith(p))) {
+        if (await runDashboard()) return;
+      }
 
       // 2. Token authentication for all API endpoints
       if (!this.checkAuth(req, url)) {
@@ -397,7 +527,9 @@ export class DebugWebTransport implements Transport {
         return;
       }
 
-      // 3. REST endpoints
+      // 3. Dashboard REST endpoints (src/web-routes), then legacy session/workspace/chat endpoints
+      if (await runDashboard()) return;
+
       // GET /api/sessions
       if (url.pathname === '/api/sessions' && req.method === 'GET') {
         const sc = this.getScope();
@@ -903,6 +1035,7 @@ export class DebugWebTransport implements Transport {
 
     this.tunnel?.kill('SIGTERM');
     this.tunnel = undefined;
+    await this.deps.mcp.shutdown().catch(() => undefined);
 
     if (this.server) {
       this.server.closeAllConnections();

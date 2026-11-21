@@ -1,14 +1,14 @@
 /**
- * static/chat.js - Mochi Web UI Chat, Live Streaming & Tool Cards Controller
- * 
+ * static/chat.js - Mochi Web UI Chat, Live Streaming, Slash Commands & Tool Cards Controller
+ *
  * Responsibilities:
- * 1. User message bubble rendering with HTML escaping and timestamps.
- * 2. Assistant prose rendering with live token streaming delta accumulation.
+ * 1. User message bubble rendering with HTML escaping, timestamps, and edit/copy actions.
+ * 2. Assistant prose rendering with live token streaming delta accumulation & copy/regenerate actions.
  * 3. Self-contained zero-dependency Markdown & Fenced Code renderer.
  * 4. Quiet metadata tool-call cards (.tool-card) with running/completed/error states.
  * 5. Collapsible tool card chevrons, argument formatting, and output copying.
  * 6. Autoscroll latching with user scroll-up lock detection (distance > 40px).
- * 7. Message form submission and send button state management.
+ * 7. Open WebUI style `/` slash commands menu, `#` workspace file insertion, and welcome prompt chips.
  */
 
 // ── State Variables ──────────────────────────────────────────────────────────
@@ -18,12 +18,23 @@ let isResponding = false;
 let isUserScrolledUp = false;
 let streamingTurn = null; // { rowEl, bodyEl, contentEl, cursorEl, rawText }
 const activeToolCards = new Map(); // id -> { cardEl, name, args, status }
+let lastUserPrompt = '';
 
 let wsSendCallback = null;
 let getActiveSessionIdCallback = null;
 let fetchAuthCallback = null;
 
 const SCROLL_THRESHOLD_PX = 40;
+
+const SLASH_COMMANDS = [
+  { cmd: '/memories', desc: 'List stored owner facts and learned lessons' },
+  { cmd: '/memories edit F1 ', desc: 'Rewrite a stored fact or lesson by reference ID' },
+  { cmd: '/memories forget F1', desc: 'Remove a stored fact or lesson by reference ID' },
+  { cmd: '/new', desc: 'Start a fresh conversation session' },
+  { cmd: '/sessions', desc: 'List available chat sessions' },
+  { cmd: '/sandbox', desc: 'Open Sandbox Control dashboard' },
+  { cmd: '/clear', desc: 'Clear current conversation view' },
+];
 
 // ── Initialization ───────────────────────────────────────────────────────────
 
@@ -36,17 +47,66 @@ export function initChat(options = {}) {
   const messageInput = document.getElementById('messageInput');
   const messagesContainer = getMessagesContainer();
   const scrollToBottomBtn = getScrollToBottomBtn();
+  const slashMenu = document.getElementById('slashMenu');
+  const btnSlashTrigger = document.getElementById('btnSlashTrigger');
+  const btnAttachFile = document.getElementById('btnAttachWorkspaceFile');
+  const suggestions = document.getElementById('emptySuggestions');
 
   // Chat Form submission
   if (chatForm) {
     chatForm.addEventListener('submit', handleFormSubmit);
   }
 
+  // Welcome suggestion chips
+  if (suggestions) {
+    suggestions.querySelectorAll('.suggestion-chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        const prompt = chip.getAttribute('data-prompt');
+        if (!prompt || !messageInput) return;
+        messageInput.value = prompt;
+        messageInput.focus();
+        updateSendButtonState();
+        handleFormSubmit();
+      });
+    });
+  }
+
+  // Slash command trigger button
+  if (btnSlashTrigger && messageInput) {
+    btnSlashTrigger.addEventListener('click', () => {
+      if (!messageInput.value.startsWith('/')) {
+        messageInput.value = '/';
+      }
+      messageInput.focus();
+      updateSlashMenu(messageInput.value);
+      updateSendButtonState();
+    });
+  }
+
+  // Workspace file reference button (#)
+  if (btnAttachFile && messageInput) {
+    btnAttachFile.addEventListener('click', () => {
+      const previewPath = document.getElementById('previewFilePath');
+      const pathTitle = previewPath && previewPath.getAttribute('title') ? previewPath.getAttribute('title') : 'README.md';
+      const insertion = `#${pathTitle} `;
+      messageInput.value = (messageInput.value ? messageInput.value + ' ' : '') + insertion;
+      messageInput.focus();
+      updateSendButtonState();
+    });
+  }
+
   // Textarea Enter key handling & auto-resize
   if (messageInput) {
     messageInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && slashMenu && !slashMenu.hidden) {
+        slashMenu.hidden = true;
+        return;
+      }
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
+        if (slashMenu && !slashMenu.hidden) {
+          slashMenu.hidden = true;
+        }
         handleFormSubmit(e);
       }
     });
@@ -55,6 +115,7 @@ export function initChat(options = {}) {
       messageInput.style.height = 'auto';
       messageInput.style.height = Math.min(messageInput.scrollHeight, 200) + 'px';
       updateSendButtonState();
+      updateSlashMenu(messageInput.value);
     });
   }
 
@@ -73,6 +134,52 @@ export function initChat(options = {}) {
   }
 }
 
+function updateSlashMenu(val) {
+  const slashMenu = document.getElementById('slashMenu');
+  const messageInput = document.getElementById('messageInput');
+  if (!slashMenu || !messageInput) return;
+
+  const trimmed = String(val || '').trimStart();
+  if (!trimmed.startsWith('/') || trimmed.includes('\n')) {
+    slashMenu.hidden = true;
+    return;
+  }
+
+  const query = trimmed.toLowerCase();
+  const matches = SLASH_COMMANDS.filter((c) => c.cmd.toLowerCase().startsWith(query) || c.desc.toLowerCase().includes(query.slice(1)));
+  if (!matches.length) {
+    slashMenu.hidden = true;
+    return;
+  }
+
+  slashMenu.replaceChildren();
+  for (const item of matches) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'slash-menu-item';
+    btn.setAttribute('role', 'option');
+
+    const cmdSpan = document.createElement('code');
+    cmdSpan.className = 'slash-cmd-name';
+    cmdSpan.textContent = item.cmd;
+
+    const descSpan = document.createElement('span');
+    descSpan.className = 'slash-cmd-desc';
+    descSpan.textContent = item.desc;
+
+    btn.appendChild(cmdSpan);
+    btn.appendChild(descSpan);
+    btn.addEventListener('click', () => {
+      messageInput.value = item.cmd;
+      slashMenu.hidden = true;
+      messageInput.focus();
+      updateSendButtonState();
+    });
+    slashMenu.appendChild(btn);
+  }
+  slashMenu.hidden = false;
+}
+
 export function setActiveSession(sessionId) {
   activeSessionId = sessionId;
 }
@@ -80,28 +187,86 @@ export function setActiveSession(sessionId) {
 // ── Message Submission ───────────────────────────────────────────────────────
 
 function handleFormSubmit(e) {
-  if (e) e.preventDefault();
+  if (e && e.preventDefault) e.preventDefault();
   const input = document.getElementById('messageInput');
   if (!input) return;
 
   const text = input.value.trim();
   if (!text || isResponding) return;
 
+  if (text === '/clear') {
+    input.value = '';
+    clearMessages();
+    return;
+  }
+  if (text === '/sandbox') {
+    input.value = '';
+    window.location.hash = '#sandbox';
+    return;
+  }
+
+  submitPromptText(text);
+  input.value = '';
+  input.style.height = 'auto';
+  const slashMenu = document.getElementById('slashMenu');
+  if (slashMenu) slashMenu.hidden = true;
+  updateSendButtonState();
+}
+
+export function submitPromptText(text) {
+  if (!text || isResponding) return;
+  lastUserPrompt = text;
   const sessionId = getActiveSessionIdCallback ? getActiveSessionIdCallback() : activeSessionId;
   activeSessionId = sessionId;
 
   // 1. Immediately render user message
   appendUserMessage(text, Date.now());
 
-  // 2. Clear input and reset height
-  input.value = '';
-  input.style.height = 'auto';
-  updateSendButtonState();
+  if (text.trim() === '/memories' && fetchAuthCallback) {
+    setResponding(true);
+    fetchAuthCallback('/api/memories')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!data || typeof document === 'undefined') return;
+        const c = data.counts || {};
+        const lines = [
+          `### Mochi Memory Store Summary (\`${data.owner || 'owner'}\`)`,
+          `- **Owner Facts**: ${c.facts ?? 0}  |  **Learned Lessons**: ${c.lessons ?? 0}  |  **Self-Corrections**: ${c.selfLessons ?? 0}  |  **Procedures**: ${c.procedures ?? 0}  |  **Habits**: ${c.habits ?? 0}`,
+        ];
+        if (Array.isArray(data.facts) && data.facts.length > 0) {
+          lines.push('', '**Recent Facts:**');
+          for (const f of data.facts.slice(0, 8)) {
+            lines.push(`- ${f.text}`);
+          }
+        }
+        if (Array.isArray(data.lessons) && data.lessons.length > 0) {
+          lines.push('', '**Learned Lessons:**');
+          for (const l of data.lessons.slice(0, 8)) {
+            lines.push(`- \`[${l.kind}]\` ${l.text}`);
+          }
+        }
+        if (Array.isArray(data.selfLessons) && data.selfLessons.length > 0) {
+          lines.push('', '**Self-Correction Rules:**');
+          for (const s of data.selfLessons.slice(0, 6)) {
+            lines.push(`- \`[${s.kind}]\` ${s.text}`);
+          }
+        }
+        if ((c.total ?? 0) === 0 && data.diagnostics?.webTransportNote) {
+          lines.push('', `> **Why are memories empty?** ${data.diagnostics.webTransportNote}`);
+        }
+        lines.push('', 'Open the **[Memories](#memories)** dashboard tab in the sidebar to add, edit, import, export, or browse Hindsight knowledge pages.');
+        appendAssistantMessage(lines.join('\n'), Date.now());
+      })
+      .catch(() => {})
+      .finally(() => setResponding(false));
+    scrollToBottom(true);
+    return;
+  }
 
-  // 3. Set responding state
+  // 2. Set responding state
   setResponding(true);
 
-  // 4. Send WebSocket payload
+  // 3. Send WebSocket payload
   if (wsSendCallback) {
     wsSendCallback({
       type: 'chat',
@@ -110,7 +275,7 @@ function handleFormSubmit(e) {
     });
   }
 
-  // 5. Scroll to bottom
+  // 4. Scroll to bottom
   scrollToBottom(true);
 }
 
@@ -136,7 +301,7 @@ export function setResponding(responding) {
   if (messageInput) {
     messageInput.placeholder = responding
       ? 'Assistant is responding...'
-      : 'Message Mochi... (Shift+Enter for newline)';
+      : 'Message Mochi… (Type / for commands, Shift+Enter for new line)';
   }
 
   if (!responding) {
@@ -146,9 +311,6 @@ export function setResponding(responding) {
 
 // ── WebSocket Event Handlers ─────────────────────────────────────────────────
 
-/**
- * Handles incoming streamed token deltas.
- */
 export function handleStreamToken(sessionId, delta) {
   if (!delta) return;
   if (sessionId && activeSessionId && sessionId !== activeSessionId) return;
@@ -167,9 +329,6 @@ export function handleStreamToken(sessionId, delta) {
   }
 }
 
-/**
- * Handles tool call start event from server.
- */
 export function handleToolCall(event) {
   const { id, name, args, sessionId } = event;
   if (sessionId && activeSessionId && sessionId !== activeSessionId) return;
@@ -189,9 +348,6 @@ export function handleToolCall(event) {
   }
 }
 
-/**
- * Handles tool result event from server.
- */
 export function handleToolResult(event) {
   const { id, output, status, sessionId } = event;
   if (sessionId && activeSessionId && sessionId !== activeSessionId) return;
@@ -203,7 +359,6 @@ export function handleToolResult(event) {
     updateToolCardResult(entry.cardEl, output || '', finalStatus);
     entry.status = finalStatus;
   } else {
-    // If tool_call was missed or arrived late, create completed card
     const card = createToolCardElement(id, event.name || 'tool', {}, finalStatus);
     updateToolCardResult(card, output || '', finalStatus);
     activeToolCards.set(id, { cardEl: card, name: event.name, args: {}, status: finalStatus });
@@ -216,9 +371,6 @@ export function handleToolResult(event) {
   }
 }
 
-/**
- * Handles complete message arrival.
- */
 export function handleMessage(msg) {
   const { role, text, sessionId } = msg;
   if (sessionId && activeSessionId && sessionId !== activeSessionId) return;
@@ -226,6 +378,7 @@ export function handleMessage(msg) {
   hideEmptyState();
 
   if (role === 'user') {
+    lastUserPrompt = text;
     if (!hasRecentUserMessage(text)) {
       appendUserMessage(text, Date.now());
     }
@@ -247,9 +400,6 @@ export function handleMessage(msg) {
 
 // ── Transcript Loading & Switching ───────────────────────────────────────────
 
-/**
- * Clears current transcript and loads messages from history for a session.
- */
 export async function loadSessionMessages(sessionId) {
   activeSessionId = sessionId;
   clearMessages();
@@ -269,6 +419,7 @@ export async function loadSessionMessages(sessionId) {
 
     for (const entry of entries) {
       if (entry.role === 'user') {
+        lastUserPrompt = entry.text;
         appendUserMessage(entry.text);
       } else if (entry.role === 'assistant') {
         appendAssistantMessage(entry.text);
@@ -281,9 +432,9 @@ export async function loadSessionMessages(sessionId) {
 }
 
 export function clearMessages() {
+  if (typeof document === 'undefined') return;
   const inner = getMessagesInner();
   if (inner) {
-    // Preserve emptyState element if present
     const emptyState = document.getElementById('emptyState');
     inner.replaceChildren();
     if (emptyState) {
@@ -309,7 +460,51 @@ function showEmptyState() {
   if (emptyState) emptyState.style.display = 'flex';
 }
 
-// ── DOM Message Builders ─────────────────────────────────────────────────────
+// ── DOM Message Builders (with Open WebUI Action Bar) ────────────────────────
+
+function createMessageActionBar(role, rawText) {
+  const bar = document.createElement('div');
+  bar.className = 'msg-actions-bar';
+
+  const copyBtn = document.createElement('button');
+  copyBtn.type = 'button';
+  copyBtn.className = 'msg-action-btn';
+  copyBtn.title = 'Copy message';
+  copyBtn.textContent = 'Copy';
+  copyBtn.addEventListener('click', () => copyToClipboard(rawText, copyBtn));
+  bar.appendChild(copyBtn);
+
+  if (role === 'user') {
+    const editBtn = document.createElement('button');
+    editBtn.type = 'button';
+    editBtn.className = 'msg-action-btn';
+    editBtn.title = 'Edit message in composer';
+    editBtn.textContent = 'Edit';
+    editBtn.addEventListener('click', () => {
+      const input = document.getElementById('messageInput');
+      if (input) {
+        input.value = rawText;
+        input.focus();
+        updateSendButtonState();
+      }
+    });
+    bar.appendChild(editBtn);
+  } else {
+    const regenBtn = document.createElement('button');
+    regenBtn.type = 'button';
+    regenBtn.className = 'msg-action-btn';
+    regenBtn.title = 'Regenerate response';
+    regenBtn.textContent = 'Regenerate';
+    regenBtn.addEventListener('click', () => {
+      if (lastUserPrompt && !isResponding) {
+        submitPromptText(lastUserPrompt);
+      }
+    });
+    bar.appendChild(regenBtn);
+  }
+
+  return bar;
+}
 
 function appendUserMessage(text, timestamp = Date.now()) {
   hideEmptyState();
@@ -324,12 +519,18 @@ function appendUserMessage(text, timestamp = Date.now()) {
   body.className = 'msg-body user-bubble';
   body.innerHTML = formatUserText(text);
 
+  const footer = document.createElement('div');
+  footer.className = 'msg-footer-row';
+
   const meta = document.createElement('div');
   meta.className = 'msg-meta';
   meta.textContent = formatTimestamp(timestamp);
 
+  footer.appendChild(meta);
+  footer.appendChild(createMessageActionBar('user', text));
+
   row.appendChild(body);
-  row.appendChild(meta);
+  row.appendChild(footer);
   inner.appendChild(row);
 
   if (!isUserScrolledUp) {
@@ -350,12 +551,18 @@ function appendAssistantMessage(text, timestamp = Date.now()) {
   body.className = 'msg-body assistant-body';
   body.innerHTML = renderMarkdown(text);
 
+  const footer = document.createElement('div');
+  footer.className = 'msg-footer-row';
+
   const meta = document.createElement('div');
   meta.className = 'msg-meta';
   meta.textContent = formatTimestamp(timestamp);
 
+  footer.appendChild(meta);
+  footer.appendChild(createMessageActionBar('assistant', text));
+
   row.appendChild(body);
-  row.appendChild(meta);
+  row.appendChild(footer);
   inner.appendChild(row);
 
   attachCopyButtons(body);
@@ -393,11 +600,14 @@ function finalizeStreamingTurn() {
   if (!streamingTurn) return;
   if (streamingTurn.rowEl) {
     streamingTurn.rowEl.classList.remove('streaming');
-    // Add meta timestamp
+    const footer = document.createElement('div');
+    footer.className = 'msg-footer-row';
     const meta = document.createElement('div');
     meta.className = 'msg-meta';
     meta.textContent = formatTimestamp(Date.now());
-    streamingTurn.rowEl.appendChild(meta);
+    footer.appendChild(meta);
+    footer.appendChild(createMessageActionBar('assistant', streamingTurn.rawText));
+    streamingTurn.rowEl.appendChild(footer);
   }
   streamingTurn = null;
 }
@@ -497,15 +707,17 @@ function formatToolArgs(args) {
     return '<span class="tool-args-empty">None</span>';
   }
 
-  return Object.entries(args).map(([k, v]) => {
-    const displayVal = typeof v === 'object' ? JSON.stringify(v, null, 2) : String(v);
-    return `
+  return Object.entries(args)
+    .map(([k, v]) => {
+      const displayVal = typeof v === 'object' ? JSON.stringify(v, null, 2) : String(v);
+      return `
       <div class="tool-arg-row">
         <span class="tool-arg-key">${escapeHtml(k)}:</span>
         <span class="tool-arg-val">${escapeHtml(displayVal)}</span>
       </div>
     `;
-  }).join('');
+    })
+    .join('');
 }
 
 // ── Self-Contained Markdown Renderer ─────────────────────────────────────────
@@ -515,8 +727,6 @@ export function renderMarkdown(markdownText) {
 
   let text = String(markdownText).replace(/\r\n/g, '\n');
 
-  // 1. Extract fenced code blocks first to protect against HTML and markdown parsing.
-  // Uses safe delimiters without underscores or asterisks to prevent regex collision.
   const codeBlocks = [];
   const fenceRegex = /```([a-zA-Z0-9_+#.-]*)\n([\s\S]*?)```/g;
   text = text.replace(fenceRegex, (_, lang, code) => {
@@ -525,10 +735,8 @@ export function renderMarkdown(markdownText) {
     return `\n\n${token}\n\n`;
   });
 
-  // 2. Escape raw HTML entities to strictly prevent XSS
   text = escapeHtml(text);
 
-  // 3. Extract inline code using safe non-colliding placeholder tokens before bold/italic replacements
   const inlineCodes = [];
   text = text.replace(/`([^`]+)`/g, (_, code) => {
     const token = `\x00INLINECODE${inlineCodes.length}\x00`;
@@ -536,7 +744,6 @@ export function renderMarkdown(markdownText) {
     return token;
   });
 
-  // 4. Protect markdown link URLs before bold/italic to prevent underscore corruption
   const linkUrls = [];
   text = text.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, label, url) => {
     const token = `\x00LINKURL${linkUrls.length}\x00`;
@@ -544,30 +751,24 @@ export function renderMarkdown(markdownText) {
     return `[${label}](${token})`;
   });
 
-  // 5. Headers (# h1 .. #### h4)
   text = text.replace(/^#### (.*?)$/gm, '<h4>$1</h4>');
   text = text.replace(/^### (.*?)$/gm, '<h3>$1</h3>');
   text = text.replace(/^## (.*?)$/gm, '<h2>$1</h2>');
   text = text.replace(/^# (.*?)$/gm, '<h1>$1</h1>');
 
-  // 6. Blockquotes
   text = text.replace(/^> (.*?)$/gm, '<blockquote>$1</blockquote>');
 
-  // 7. Bold & Italic
   text = text.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
   text = text.replace(/__([^_]+)__/g, '<strong>$1</strong>');
   text = text.replace(/\*([^*]+)\*/g, '<em>$1</em>');
   text = text.replace(/_([^_]+)_/g, '<em>$1</em>');
 
-  // 8. Unordered lists
   text = text.replace(/^\s*[-*]\s+(.*)$/gm, '<ul><li>$1</li></ul>');
-  text = text.replace(/<\/ul>\s*<ul>/g, ''); // merge adjacent lists
+  text = text.replace(/<\/ul>\s*<ul>/g, '');
 
-  // 9. Ordered lists
   text = text.replace(/^\s*\d+\.\s+(.*)$/gm, '<ol><li>$1</li></ol>');
   text = text.replace(/<\/ol>\s*<ol>/g, '');
 
-  // 10. Restore links [text](url) with safe URL validation
   text = text.replace(/\[([^\]]+)\]\(\x00LINKURL(\d+)\x00\)/g, (_, label, idx) => {
     const rawUrl = linkUrls[Number(idx)];
     const safeUrl = sanitizeUrl(rawUrl);
@@ -575,8 +776,7 @@ export function renderMarkdown(markdownText) {
     return `<a href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
   });
 
-  // 11. Paragraphs & line breaks
-  const paragraphs = text.split(/\n{2,}/).map(para => {
+  const paragraphs = text.split(/\n{2,}/).map((para) => {
     const trimmed = para.trim();
     if (!trimmed) return '';
     if (/^<(h[1-4]|ul|ol|blockquote)/.test(trimmed)) return trimmed;
@@ -585,13 +785,11 @@ export function renderMarkdown(markdownText) {
   });
   text = paragraphs.filter(Boolean).join('\n');
 
-  // 12. Restore inline code
   text = text.replace(/\x00INLINECODE(\d+)\x00/g, (_, idx) => {
     const code = inlineCodes[Number(idx)];
     return `<code class="inline-code">${code}</code>`;
   });
 
-  // 13. Restore code blocks with headers & copy buttons
   text = text.replace(/\x00CODEBLOCK(\d+)\x00/g, (_, idx) => {
     const item = codeBlocks[Number(idx)];
     if (!item) return '';
@@ -612,7 +810,7 @@ export function renderMarkdown(markdownText) {
 function attachCopyButtons(container) {
   if (!container) return;
   const buttons = container.querySelectorAll('.btn-copy-code');
-  buttons.forEach(btn => {
+  buttons.forEach((btn) => {
     if (btn.hasAttribute('data-wired')) return;
     btn.setAttribute('data-wired', 'true');
     btn.onclick = (e) => {
@@ -627,7 +825,6 @@ function attachCopyButtons(container) {
 
 function formatUserText(text) {
   let safe = escapeHtml(text);
-  // Auto-link URLs
   safe = safe.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
   return safe.replace(/\n/g, '<br>');
 }
@@ -636,9 +833,10 @@ function sanitizeUrl(url) {
   if (!url || typeof url !== 'string') return null;
   const cleanUrl = url.trim().replace(/&amp;/g, '&');
   try {
-    const base = typeof window !== 'undefined' && window && window.location && window.location.origin
-      ? window.location.origin
-      : 'http://localhost';
+    const base =
+      typeof window !== 'undefined' && window && window.location && window.location.origin
+        ? window.location.origin
+        : 'http://localhost';
     const parsed = new URL(cleanUrl, base);
     if (['http:', 'https:'].includes(parsed.protocol)) {
       if (cleanUrl.startsWith('/') || cleanUrl.startsWith('./') || cleanUrl.startsWith('#')) {
