@@ -186,7 +186,7 @@ export class DiscordSelfTransport implements Transport {
   // Within a few minutes of her last message a plain message may be an answer to her; the turn decides, silence is fine.
   // ...from someone in an exchange with her, or someone her last message named (or called by the nickname she uses).
   const shown=typeof m.name==='string'?cleanName(m.name):'';
-  const followUp=!addressed&&!toOthers&&!talksAboutHer(text)&&Date.now()-(this.lastSpoke.get(chat)??0)<FOLLOW_UP_MS&&this.exchanges.continues(chat,author,[shown,peopleStore().get('discord:'+chat,`discord-guest:${author}`)?.nickname??'']);
+  const followUp=!addressed&&!toOthers&&!talksAboutHer(text)&&Date.now()-(this.lastSpoke.get(chat)??0)<FOLLOW_UP_MS&&this.exchanges.continues(chat,author,[shown,peopleStore().get('discord:'+chat,`discord-guest:${author}`)?.nickname??''],text);
   if(addressed||followUp)this.exchanges.joined(chat,author);
   if(!await this.claims.claim(channel,id)||!current())return;
   // Media only when she is asked; in joined groups both owner and guest voice notes transcribe when STT is enabled.

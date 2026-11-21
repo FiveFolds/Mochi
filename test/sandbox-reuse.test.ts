@@ -58,3 +58,29 @@ test('namespace probe error never leaves newly resumed owner admitted',async()=>
  await assert.rejects(f.internal.container('42'),/namespace mismatch/);
  assert.deepEqual(f.calls,['network','verified-policy','start-original','stop-original']);
 });
+
+test('consecutive run() calls within 30s reuse verified container and soft-quota cache instead of re-probing and re-running du every step',async()=>{
+ const guardId='a'.repeat(64);
+ const calls:string[]=[];
+ let now=100000;
+ const settings={...config.sandbox,allowed:new Set(['42']),instance:'fast-test',root:'/workspace',rootView:undefined,idleMs:21600000,allowSoftQuota:true,disk:10*1024*1024*1024};
+ const state={Running:true,Paused:false};
+ const info={Id:'box-1',Image:'image1',Config:{Labels:{'kamakura.sandbox':settings.instance,'kamakura.owner':'42','kamakura.config':''}},HostConfig:{NetworkMode:'container:'+guardId},Mounts:[{Type:'bind',Source:'/workspace/42',Destination:'/work'}],State:state};
+ const box={id:'box-1',inspect:async()=>info};
+ const guardBox={inspect:async()=>({Id:guardId,State:{Running:true}})};
+ const docker={info:async()=>({}),getContainer:(id:string)=>id===guardId?guardBox:box,getImage:()=>({inspect:async()=>({Id:'image1'})})};
+ const m=new SandboxManager(settings,docker as never,async()=>({path:'/workspace/42',hard:false}),()=>now);
+ const internal=m as any;
+ info.Config.Labels['kamakura.config']=internal.fingerprint('42','stable-policy');
+ internal.guards={network:async()=>{calls.push('network');return ['172.30.0.1'];},ready:async()=>{calls.push('guard-ready');return {container:guardBox,identity:'stable-policy',namespace:'net:[123]'};}};
+ internal.processNetworkNamespace=async()=>{calls.push('netns');return 'net:[123]';};
+ internal.execute=async(_c:unknown,cmd:string)=>{calls.push(cmd.startsWith('du ') ? 'du' : 'cmd:'+cmd);return {output:cmd.startsWith('du ')?'1048576\t/work\n':'ok\n',exitCode:0,timedOut:false,truncated:false};};
+ await m.run('42','echo 1');
+ now+=2000;
+ await m.run('42','echo 2');
+ assert.deepEqual(calls,['network','guard-ready','netns','du','cmd:echo 1','cmd:echo 2']);
+ // After 30s TTL expires, full verification and du run again.
+ now+=31000;
+ await m.run('42','echo 3');
+ assert.deepEqual(calls,['network','guard-ready','netns','du','cmd:echo 1','cmd:echo 2','network','guard-ready','netns','du','cmd:echo 3']);
+});

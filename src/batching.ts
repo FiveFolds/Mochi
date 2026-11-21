@@ -31,7 +31,7 @@ export class ReplyBatches {
     private readonly groupDebounceMs = debounceMs) {}
 
   private delayFor(message: IncomingMessage): number {
-    return ownedGroup(message) ? this.groupDebounceMs : this.debounceMs;
+    return ownedGroup(message) && message.authenticatedOwner !== true ? this.groupDebounceMs : this.debounceMs;
   }
 
   receive(message: IncomingMessage): void {

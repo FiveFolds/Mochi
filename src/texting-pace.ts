@@ -22,15 +22,15 @@ export function casualGroupDelay(
 ): CasualDelay {
   const incomingWords = incomingText.replace(LABELS, '').trim().split(/\s+/).filter(Boolean).length;
   const replyChars = replyText.trim().length;
-  const jitter = 0.75 + jitterRoll * 0.6; // 0.75x .. 1.35x
-  // ~10% of casual replies have a brief "glanced away" beat before typing.
-  const extraBeat = beatRoll < 0.1 ? Math.round(2500 + (beatRoll / 0.1) * 3500) : 0;
-  const rawRead = Math.round((500 + Math.min(2500, incomingWords * 120)) * jitter) + extraBeat;
-  const rawType = Math.round((650 + Math.min(4200, replyChars * 48)) * jitter);
+  const jitter = 0.75 + jitterRoll * 0.5; // 0.75x .. 1.25x
+  // ~10% of casual replies have a brief natural beat before typing.
+  const extraBeat = beatRoll < 0.1 ? Math.round(800 + (beatRoll / 0.1) * 700) : 0;
+  const rawRead = Math.round((250 + Math.min(950, incomingWords * 60)) * jitter) + extraBeat;
+  const rawType = Math.round((450 + Math.min(1400, replyChars * 28)) * jitter);
   const spent = Math.max(0, Number.isFinite(elapsedMs) ? elapsedMs : 0);
-  // Model generation time overlaps with "reading", not typing: people still show a short typing beat before sending.
-  const readMs = Math.min(7000, Math.max(0, rawRead - spent));
-  const typeMs = Math.min(5000, Math.max(450, rawType - Math.max(0, spent - rawRead) * 0.5));
+  // Model generation time overlaps with "reading", not typing: keep a short typing flash without feeling laggy.
+  const readMs = Math.min(2500, Math.max(0, rawRead - spent));
+  const typeMs = Math.min(1800, Math.max(450, rawType - Math.max(0, spent - rawRead) * 0.5));
   return { readMs: Math.round(readMs), typeMs: Math.round(typeMs) };
 }
 

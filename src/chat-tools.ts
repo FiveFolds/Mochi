@@ -1,6 +1,6 @@
 import {imageFinder,gifLinks,bareGifLink,openGifLink} from './image-search.js';
 import {ownedGroup} from './whatsapp-groups.js';
-import { measureSend } from './latency.js';
+import { measureSend, monotonicNow } from './latency.js';
 import {outgoingText,firstSentence} from './outgoing-text.js';
 import {textLike,bubbleParts,groupCommas} from './texting.js';
 import {closer,nothingToSay} from './texting-moves.js';
@@ -188,6 +188,7 @@ export function busyGroup(incoming:IncomingMessage,recent:readonly StoredMessage
  return recent.filter(m=>m.id!==incoming.id).slice(-4).some(m=>m.role==='user'&&Boolean(m.senderId)&&m.senderId!==incoming.senderId);
 }
 export function chatTools(incoming:IncomingMessage, history:HistoryStore, delivery:ChatDelivery, recent:StoredMessage[], didSend:(text:string,purpose?:string,finishTurn?:boolean)=>void,didSearch:()=>void=()=>{},canEnd:()=>boolean=()=>true,review?:ReplyReviewer,onFallback?:(deliver:ChatFallbackDelivery)=>void,verify?:ClaimVerifier,casual=false){
+ const turnStart=monotonicNow();
  let queue=Promise.resolve();let bubbles=0;let imaged=0;let reacted=false;let recalled=false;let claimRejections=0;let lengthRejections=0;let casualRejections=0;let progressSent=false;const deliveredTexts=new Set<string>();let lastBubbleKey = "";
  const known=new Set([incoming.id,...(incoming.transport==='telegram'&&incoming.replyContext?[incoming.replyContext.id]:[]),...recent.filter(m=>m.id&&(!m.sourceChat||m.sourceChat===chatKey(incoming))&&(!m.provenance||m.provenance.chat===chatKey(incoming))).map(m=>m.id!)]);
  const remember=(id:string)=>{known.add(id);while(known.size>256)known.delete(known.values().next().value!);};
@@ -204,7 +205,7 @@ export function chatTools(incoming:IncomingMessage, history:HistoryStore, delive
  if(autoQuote)id=incoming.id;
  try{delivery.preflight?.(voice?"voice":"send",id);}catch(error){if(!autoQuote)throw error;id=undefined;delivery.preflight?.("send");}
  if(config.casualGroupDelay&&incoming.isGroup&&casual&&!voice&&bubbles===0&&purpose!=='answer'&&purpose!=='progress'){
-  const {readMs,typeMs}=casualGroupDelay(incoming.text,cleaned,Date.now()-incoming.timestamp);
+  const {readMs,typeMs}=casualGroupDelay(incoming.text,cleaned,monotonicNow()-turnStart);
   if(!await abortablePause(readMs,()=>delivery.current(),signal)){check(id);signal?.throwIfAborted();}
   const stopTyping=delivery.startTyping?.();
   try{if(!await abortablePause(typeMs,()=>delivery.current(),signal)){check(id);signal?.throwIfAborted();}}finally{stopTyping?.();}

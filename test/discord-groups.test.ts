@@ -106,3 +106,21 @@ test('Discord groups: a line about her in the third person is not a follow-up to
     assert.deepEqual(f.received.slice(-3).map(m => [m.addressed, m.followUp ?? false]), [[true, false], [false, false], [false, true]]);
   } finally { f.done(); }
 });
+
+test('Discord groups: substantive replies from other guests right after she speaks join the conversation; worker delivery refreshes partner window', async () => {
+  config.sandbox.allowed.add(owner); const f = fixture();
+  try {
+    f.groups.enable(chat, owner);
+    await f.say(a, 'nino what do you think of kde');
+    await f.tr.send(chat, 'kde is for people who like fixing kde');
+    // Another group member jumps in with a real take (not bare 1-word noise like "dawg").
+    await f.say('444444444444444444', 'it was okay for me', { name: 'Vampire' });
+    await f.say('555555555555555556', 'dawg', { name: 'Null' });
+    await f.say('444444444444444444', 'really?', { name: 'Vampire' });
+    // Even after >3 min waiting for a worker, when she posts her result, the owner's follow-up reaches her.
+    f.tr.exchanges.joined(chat, a, Date.now() - 6 * 60000);
+    await f.tr.send(chat, 'done, jellyfin is back up');
+    await f.say(a, 'what was the issue?');
+    assert.deepEqual(f.received.slice(-4).map(m => [m.addressed, m.followUp ?? false]), [[false, true], [false, false], [false, true], [false, true]]);
+  } finally { f.done(); }
+});
