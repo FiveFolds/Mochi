@@ -29,6 +29,7 @@ import pLimit from 'p-limit';
 import {think,reminders,facts} from './brain.js';
 import {prepareIncomingMedia} from './media.js';
 import {config} from './config.js';
+import {bootstrapStoredConfig} from './config-manager.js';
 import {HistoryStore} from './history.js';
 import {errorType,logger} from './logger.js';
 import {chatKey,type IncomingMessage,type Transport} from './types.js';
@@ -57,6 +58,7 @@ import {checkStorageDisk} from './storage-disk.js';
 import {ownerTimeZone} from './time-context.js';
 
 rmSync('/tmp/kamakura-ready',{force:true});
+bootstrapStoredConfig();
 const startupVoice=validateStartupProviders();
 assertPlugins();
 const history=new HistoryStore(config.dataDir,config.historyLimit,sessions);const limit=pLimit(config.concurrency);const transports=new Map<string,Transport>();

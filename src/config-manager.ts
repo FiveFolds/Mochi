@@ -16,7 +16,7 @@ import { randomBytes } from 'node:crypto';
 import { isIP } from 'node:net';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { config, endpoint, expandPath, sizeBytes } from './config.js';
-import { hasCredentials } from './credentials.js';
+import { hasCredentials, redactCredentials } from './credentials.js';
 import type { EnvManager } from './env-manager.js';
 import { logger } from './logger.js';
 import { ownerId } from './owner-id.js';
@@ -165,6 +165,17 @@ export interface ConfigResetResult extends ConfigUpdateResult {
   resetKeys: string[];
 }
 
+export interface ConfigBootLogger {
+  info(obj: Record<string, unknown>, msg: string): void;
+  warn(obj: Record<string, unknown>, msg: string): void;
+}
+
+export interface ConfigBootApplyResult {
+  applied: string[];
+  skipped: string[];
+  parseError?: string;
+}
+
 export interface ConfigManagerOptions {
   dataDir?: string;
   filePath?: string;
@@ -172,6 +183,7 @@ export interface ConfigManagerOptions {
   runtimeConfig?: typeof config | undefined;
   envManager?: EnvManager;
   loggerLevelSetter?: (level: string) => void;
+  bootLogger?: ConfigBootLogger;
   maxBytes?: number;
 }
 
@@ -725,12 +737,576 @@ function atomicWritePrivate(filePath: string, content: string): void {
   }
 }
 
+type RuntimeConfig = typeof config;
+
+interface RuntimeBindingContext {
+  loggerLevelSetter: (level: string) => void;
+}
+
+interface RuntimeBinding {
+  get: (rt: RuntimeConfig) => unknown;
+  set: (rt: RuntimeConfig, val: unknown, ctx: RuntimeBindingContext) => void;
+  normalize?: (val: unknown) => unknown;
+}
+
+function setBinding(
+  getSet: (rt: RuntimeConfig) => Set<string> | undefined,
+  setSet: (rt: RuntimeConfig, next: Set<string>) => void,
+): RuntimeBinding {
+  return {
+    get: (rt) => [...(getSet(rt) ?? [])],
+    normalize: (val) => [...new Set(val as string[])],
+    set: (rt, val) => {
+      setSet(rt, new Set(val as string[]));
+    },
+  };
+}
+
+function providerBindings(
+  prefix: string,
+  part: 'chat' | 'fast' | 'worker' | 'summary' | 'learning' | 'review',
+  getProvider: (rt: RuntimeConfig) => { baseUrl: string; apiStyle?: string },
+): Record<string, RuntimeBinding> {
+  return {
+    [`providers.${prefix}Selector`]: {
+      get: (rt) => rt.generation?.[part]?.provider,
+      set: (rt, val) => {
+        rt.generation[part].provider = val as 'openai' | 'builder';
+      },
+    },
+    [`providers.${prefix}BaseUrl`]: {
+      get: (rt) => getProvider(rt)?.baseUrl,
+      set: (rt, val) => {
+        getProvider(rt).baseUrl = val as string;
+      },
+    },
+    [`providers.${prefix}ApiStyle`]: {
+      get: (rt) => getProvider(rt)?.apiStyle ?? '',
+      set: (rt, val) => {
+        const provider = getProvider(rt);
+        if (val) provider.apiStyle = val as string;
+        else delete provider.apiStyle;
+      },
+    },
+  };
+}
+
+const RUNTIME_BINDINGS: Record<string, RuntimeBinding> = {
+  'general.botName': {
+    get: (rt) => rt.botName,
+    set: (rt, val) => { rt.botName = val as string; },
+  },
+  'general.personality': {
+    get: (rt) => rt.personality,
+    set: (rt, val) => { rt.personality = val as string; },
+  },
+  'general.systemPrompt': {
+    get: (rt) => rt.systemPrompt,
+    set: (rt, val) => { rt.systemPrompt = val as string; },
+  },
+  'general.systemPromptPath': {
+    get: (rt) => rt.systemPromptPath,
+    normalize: (val) => (val ? expandPath(val as string) : ''),
+    set: (rt, val) => { rt.systemPromptPath = val ? expandPath(val as string) : ''; },
+  },
+  'general.persona': {
+    get: (rt) => rt.persona,
+    normalize: (val) => expandPath((val as string) || './persona.md'),
+    set: (rt, val) => { rt.persona = expandPath((val as string) || './persona.md'); },
+  },
+  'general.personaText': {
+    get: (rt) => rt.personaText,
+    set: (rt, val) => { rt.personaText = val as string; },
+  },
+  'general.defaultTimeZone': {
+    get: (rt) => rt.time?.defaultTimeZone,
+    set: (rt, val) => { rt.time.defaultTimeZone = val as string; },
+  },
+  'general.ownerTimeZones': {
+    get: (rt) => rt.time?.ownerTimeZones,
+    set: (rt, val) => { rt.time.ownerTimeZones = { ...(val as Record<string, string>) }; },
+  },
+  'general.pluginsEnabled': {
+    get: (rt) => rt.plugins?.enabled,
+    set: (rt, val) => { rt.plugins.enabled = val as boolean; },
+  },
+  'general.pluginsNames': setBinding(
+    (rt) => rt.plugins?.names,
+    (rt, next) => { rt.plugins.names = next; },
+  ),
+  'chat.styleMode': {
+    get: (rt) => rt.chatStyleMode,
+    normalize: (val) => (val as string) || 'default',
+    set: (rt, val) => { rt.chatStyleMode = (val as string) || 'default'; },
+  },
+  'chat.styleText': {
+    get: (rt) => rt.chatStyleText,
+    set: (rt, val) => { rt.chatStyleText = val as string; },
+  },
+  'chat.stylePath': {
+    get: (rt) => rt.chatStylePath,
+    normalize: (val) => (val ? expandPath(val as string) : ''),
+    set: (rt, val) => { rt.chatStylePath = val ? expandPath(val as string) : ''; },
+  },
+  'chat.historyLimit': {
+    get: (rt) => rt.historyLimit,
+    set: (rt, val) => { rt.historyLimit = val as number; },
+  },
+  'chat.historyContextMessages': {
+    get: (rt) => rt.historyContextMessages,
+    set: (rt, val) => { rt.historyContextMessages = val as number; },
+  },
+  'chat.debounceMs': {
+    get: (rt) => rt.debounceMs,
+    set: (rt, val) => { rt.debounceMs = val as number; },
+  },
+  'chat.messageDelayMs': {
+    get: (rt) => rt.messageDelayMs,
+    set: (rt, val) => { rt.messageDelayMs = val as number; },
+  },
+  'chat.maxReplyMessages': {
+    get: (rt) => rt.maxReplyMessages,
+    set: (rt, val) => { rt.maxReplyMessages = val as number; },
+  },
+  'chat.maxReplyChars': {
+    get: (rt) => rt.maxReplyChars,
+    set: (rt, val) => { rt.maxReplyChars = val as number; },
+  },
+  'chat.maxInputChars': {
+    get: (rt) => rt.maxInputChars,
+    set: (rt, val) => { rt.maxInputChars = val as number; },
+  },
+  'chat.maxOutputTokens': {
+    get: (rt) => rt.maxOutputTokens,
+    set: (rt, val) => { rt.maxOutputTokens = val as number; },
+  },
+  'chat.concurrency': {
+    get: (rt) => rt.concurrency,
+    set: (rt, val) => { rt.concurrency = val as number; },
+  },
+  'chat.timeoutMs': {
+    get: (rt) => rt.timeoutMs,
+    set: (rt, val) => { rt.timeoutMs = val as number; },
+  },
+  'chat.elideToolOutputs': {
+    get: (rt) => rt.elideToolOutputs,
+    set: (rt, val) => { rt.elideToolOutputs = val as boolean; },
+  },
+  'chat.visionEnabled': {
+    get: (rt) => rt.visionEnabled,
+    set: (rt, val) => { rt.visionEnabled = val as boolean; },
+  },
+  'chat.latencyMetrics': {
+    get: (rt) => rt.latencyMetrics,
+    set: (rt, val) => { rt.latencyMetrics = val as boolean; },
+  },
+  'chat.reactions': {
+    get: (rt) => rt.reactions,
+    set: (rt, val) => { rt.reactions = val as boolean; },
+  },
+  'chat.maxSteps': {
+    get: (rt) => rt.chatMaxSteps,
+    set: (rt, val) => { rt.chatMaxSteps = val as number; },
+  },
+  'models.chatModel': {
+    get: (rt) => rt.model,
+    set: (rt, val) => { rt.model = val as string; },
+  },
+  'models.reasoningEffort': {
+    get: (rt) => rt.reasoningEffort,
+    set: (rt, val) => { rt.reasoningEffort = val as RuntimeConfig['reasoningEffort']; },
+  },
+  'models.casualReasoningEffort': {
+    get: (rt) => rt.casualReasoningEffort,
+    set: (rt, val) => { rt.casualReasoningEffort = val as RuntimeConfig['casualReasoningEffort']; },
+  },
+  'models.chatMaxSteps': {
+    get: (rt) => rt.chatMaxSteps,
+    set: (rt, val) => { rt.chatMaxSteps = val as number; },
+  },
+  'models.chatContextTokens': {
+    get: (rt) => rt.chatContextTokens,
+    set: (rt, val) => { rt.chatContextTokens = val as number; },
+  },
+  'models.fastModel': {
+    get: (rt) => rt.fastModel,
+    set: (rt, val) => { rt.fastModel = val as string; },
+  },
+  'models.workerModel': {
+    get: (rt) => rt.workerModel,
+    set: (rt, val) => { rt.workerModel = val as string; },
+  },
+  'models.workerEffort': {
+    get: (rt) => rt.workerEffort,
+    set: (rt, val) => { rt.workerEffort = val as RuntimeConfig['workerEffort']; },
+  },
+  'models.workerQuickModel': {
+    get: (rt) => rt.workerQuickModel,
+    set: (rt, val) => { rt.workerQuickModel = val as string; },
+  },
+  'models.workerQuickEffort': {
+    get: (rt) => rt.workerQuickEffort,
+    set: (rt, val) => { rt.workerQuickEffort = val as RuntimeConfig['workerQuickEffort']; },
+  },
+  'models.workerVisionModel': {
+    get: (rt) => rt.workerVisionModel,
+    set: (rt, val) => { rt.workerVisionModel = val as string; },
+  },
+  'models.workerContextTokens': {
+    get: (rt) => rt.workerContextTokens,
+    set: (rt, val) => { rt.workerContextTokens = val as number; },
+  },
+  'models.workerMaxOutputTokens': {
+    get: (rt) => rt.workerMaxOutputTokens,
+    set: (rt, val) => { rt.workerMaxOutputTokens = val as number; },
+  },
+  'models.workerMaxSteps': {
+    get: (rt) => rt.workerMaxSteps,
+    set: (rt, val) => { rt.workerMaxSteps = val as number; },
+  },
+  'models.workerTimeoutMs': {
+    get: (rt) => rt.workerTimeoutMs,
+    set: (rt, val) => { rt.workerTimeoutMs = val as number; },
+  },
+  'models.workerConcurrency': {
+    get: (rt) => rt.workerConcurrency,
+    set: (rt, val) => { rt.workerConcurrency = val as number; },
+  },
+  'models.workerPerOwner': {
+    get: (rt) => rt.workerPerOwner,
+    set: (rt, val) => { rt.workerPerOwner = val as number; },
+  },
+  'models.workerSupervisor': {
+    get: (rt) => (rt.workerSupervisor ? 'on' : 'off'),
+    set: (rt, val) => { rt.workerSupervisor = val === 'on'; },
+  },
+  'models.workerSupervisorModel': {
+    get: (rt) => rt.workerSupervisorModel,
+    set: (rt, val) => { rt.workerSupervisorModel = val as string; },
+  },
+  'models.workerAutoContinue': {
+    get: (rt) => rt.workerAutoContinue,
+    set: (rt, val) => { rt.workerAutoContinue = val as number; },
+  },
+  'models.workerReportCondense': {
+    get: (rt) => (rt.workerReportCondense ? 'on' : 'off'),
+    set: (rt, val) => { rt.workerReportCondense = val === 'on'; },
+  },
+  'models.summaryModel': {
+    get: (rt) => rt.summaryModel,
+    set: (rt, val) => { rt.summaryModel = val as string; },
+  },
+  'models.learningModel': {
+    get: (rt) => rt.learningModel,
+    set: (rt, val) => { rt.learningModel = val as string; },
+  },
+  'models.reviewModel': {
+    get: (rt) => rt.reviewModel,
+    set: (rt, val) => { rt.reviewModel = val as string; },
+  },
+  'models.transcriptionModel': {
+    get: (rt) => rt.transcriptionModel,
+    set: (rt, val) => { rt.transcriptionModel = val as string; },
+  },
+  'models.speechModel': {
+    get: (rt) => rt.speech?.model,
+    set: (rt, val) => { rt.speech.model = val as string; },
+  },
+  'models.speechVoice': {
+    get: (rt) => rt.speech?.voice,
+    set: (rt, val) => { rt.speech.voice = val as string; },
+  },
+  ...providerBindings('chat', 'chat', (rt) => rt.provider),
+  ...providerBindings('fast', 'fast', (rt) => rt.fastProvider),
+  ...providerBindings('worker', 'worker', (rt) => rt.workerProvider),
+  ...providerBindings('summary', 'summary', (rt) => rt.summaryProvider),
+  ...providerBindings('learning', 'learning', (rt) => rt.learningProvider),
+  ...providerBindings('review', 'review', (rt) => rt.reviewProvider),
+  'providers.transcriptionBaseUrl': {
+    get: (rt) => rt.transcriptionBaseUrl,
+    set: (rt, val) => { rt.transcriptionBaseUrl = val as string; },
+  },
+  'providers.speechBaseUrl': {
+    get: (rt) => rt.speech?.baseUrl,
+    set: (rt, val) => { rt.speech.baseUrl = val as string; },
+  },
+  'providers.webSearchEnabled': {
+    get: (rt) => rt.webSearch,
+    set: (rt, val) => { rt.webSearch = val as boolean; },
+  },
+  'providers.webSearchProvider': {
+    get: (rt) => rt.webSearchProvider,
+    set: (rt, val) => { rt.webSearchProvider = val as RuntimeConfig['webSearchProvider']; },
+  },
+  'providers.webSearchModel': {
+    get: (rt) => rt.webSearchModel,
+    set: (rt, val) => { rt.webSearchModel = val as string; },
+  },
+  'providers.searxngUrl': {
+    get: (rt) => rt.searxngUrl,
+    set: (rt, val) => { rt.searxngUrl = val as string; },
+  },
+  'providers.webSearchTimeoutMs': {
+    get: (rt) => rt.webSearchTimeoutMs,
+    set: (rt, val) => { rt.webSearchTimeoutMs = val as number; },
+  },
+  'providers.webToolsBaseUrl': {
+    get: (rt) => rt.webTools?.baseUrl,
+    set: (rt, val) => { rt.webTools.baseUrl = val as string; },
+  },
+  'providers.webReadPageChars': {
+    get: (rt) => rt.webTools?.pageChars,
+    set: (rt, val) => { rt.webTools.pageChars = val as number; },
+  },
+  'sandbox.allowed': setBinding(
+    (rt) => rt.sandbox?.allowed,
+    (rt, next) => { rt.sandbox.allowed = next; },
+  ),
+  'sandbox.image': {
+    get: (rt) => rt.sandbox?.image,
+    set: (rt, val) => { rt.sandbox.image = val as string; },
+  },
+  'sandbox.egressImage': {
+    get: (rt) => rt.sandbox?.egressImage,
+    set: (rt, val) => { rt.sandbox.egressImage = val as string; },
+  },
+  'sandbox.instance': {
+    get: (rt) => rt.sandbox?.instance,
+    set: (rt, val) => { rt.sandbox.instance = val as string; },
+  },
+  'sandbox.cpus': {
+    get: (rt) => rt.sandbox?.cpus,
+    set: (rt, val) => { rt.sandbox.cpus = val as number; },
+  },
+  'sandbox.memory': {
+    get: (rt) => rt.sandbox?.memory,
+    normalize: (val) => sizeBytes(val as string),
+    set: (rt, val) => { rt.sandbox.memory = sizeBytes(val as string); },
+  },
+  'sandbox.disk': {
+    get: (rt) => rt.sandbox?.disk,
+    normalize: (val) => sizeBytes(val as string),
+    set: (rt, val) => { rt.sandbox.disk = sizeBytes(val as string); },
+  },
+  'sandbox.pids': {
+    get: (rt) => rt.sandbox?.pids,
+    set: (rt, val) => { rt.sandbox.pids = val as number; },
+  },
+  'sandbox.idleSeconds': {
+    get: (rt) => (rt.sandbox ? rt.sandbox.idleMs / 1000 : undefined),
+    set: (rt, val) => { rt.sandbox.idleMs = (val as number) * 1000; },
+  },
+  'sandbox.stopIdleSeconds': {
+    get: (rt) => (rt.sandbox ? rt.sandbox.stopIdleMs / 1000 : undefined),
+    set: (rt, val) => { rt.sandbox.stopIdleMs = (val as number) * 1000; },
+  },
+  'sandbox.commandTimeoutSeconds': {
+    get: (rt) => (rt.sandbox ? rt.sandbox.commandMs / 1000 : undefined),
+    set: (rt, val) => { rt.sandbox.commandMs = (val as number) * 1000; },
+  },
+  'sandbox.maxOutputBytes': {
+    get: (rt) => rt.sandbox?.maxOutput,
+    set: (rt, val) => { rt.sandbox.maxOutput = val as number; },
+  },
+  'sandbox.root': {
+    get: (rt) => rt.sandbox?.root,
+    normalize: (val) => expandPath((val as string) || './sandboxes'),
+    set: (rt, val) => { rt.sandbox.root = expandPath((val as string) || './sandboxes'); },
+  },
+  'sandbox.rootView': {
+    get: (rt) => rt.sandbox?.rootView ?? '',
+    normalize: (val) => (val ? expandPath(val as string) : ''),
+    set: (rt, val) => { rt.sandbox.rootView = val ? expandPath(val as string) : undefined; },
+  },
+  'sandbox.allowSoftQuota': {
+    get: (rt) => rt.sandbox?.allowSoftQuota,
+    set: (rt, val) => { rt.sandbox.allowSoftQuota = val as boolean; },
+  },
+  'sandbox.socketPath': {
+    get: (rt) => rt.sandbox?.socketPath,
+    set: (rt, val) => { rt.sandbox.socketPath = val as string; },
+  },
+  'sandbox.coreSocketPath': {
+    get: (rt) => rt.sandbox?.coreSocketPath,
+    set: (rt, val) => { rt.sandbox.coreSocketPath = val as string; },
+  },
+  'memory.learningEnabled': {
+    get: (rt) => rt.learning?.enabled,
+    set: (rt, val) => { rt.learning.enabled = val as boolean; },
+  },
+  'memory.learningOwners': setBinding(
+    (rt) => rt.learning?.owners,
+    (rt, next) => { rt.learning.owners = next; },
+  ),
+  'memory.learningMaxBytes': {
+    get: (rt) => rt.learning?.maxBytes,
+    set: (rt, val) => { rt.learning.maxBytes = val as number; },
+  },
+  'memory.learningMaxLessons': {
+    get: (rt) => rt.learning?.maxLessons,
+    set: (rt, val) => { rt.learning.maxLessons = val as number; },
+  },
+  'memory.learningRevisions': {
+    get: (rt) => rt.learning?.revisions,
+    set: (rt, val) => { rt.learning.revisions = val as number; },
+  },
+  'memory.learningDebounceMs': {
+    get: (rt) => rt.learning?.debounceMs,
+    set: (rt, val) => { rt.learning.debounceMs = val as number; },
+  },
+  'memory.learningIntervalMs': {
+    get: (rt) => rt.learning?.intervalMs,
+    set: (rt, val) => { rt.learning.intervalMs = val as number; },
+  },
+  'memory.learningTimeoutMs': {
+    get: (rt) => rt.learning?.timeoutMs,
+    set: (rt, val) => { rt.learning.timeoutMs = val as number; },
+  },
+  'memory.profileEnabled': {
+    get: (rt) => rt.profile?.enabled,
+    set: (rt, val) => { rt.profile.enabled = val as boolean; },
+  },
+  'memory.profileInitiative': {
+    get: (rt) => rt.profile?.initiative,
+    set: (rt, val) => { rt.profile.initiative = val as boolean; },
+  },
+  'memory.profileObserve': {
+    get: (rt) => rt.profile?.observe,
+    set: (rt, val) => { rt.profile.observe = val as boolean; },
+  },
+  'memory.profileModel': {
+    get: (rt) => rt.profile?.model,
+    set: (rt, val) => { rt.profile.model = val as string; },
+  },
+  'memory.replyReviewEnabled': {
+    get: (rt) => rt.replyReview?.enabled,
+    set: (rt, val) => { rt.replyReview.enabled = val as boolean; },
+  },
+  'memory.replyReviewTimeoutMs': {
+    get: (rt) => rt.replyReview?.timeoutMs,
+    set: (rt, val) => { rt.replyReview.timeoutMs = val as number; },
+  },
+  'memory.claimCheckEnabled': {
+    get: (rt) => rt.claimCheck?.enabled,
+    set: (rt, val) => { rt.claimCheck.enabled = val as boolean; },
+  },
+  'memory.claimCheckTimeoutMs': {
+    get: (rt) => rt.claimCheck?.timeoutMs,
+    set: (rt, val) => { rt.claimCheck.timeoutMs = val as number; },
+  },
+  'memory.claimCheckModel': {
+    get: (rt) => rt.claimCheck?.model,
+    set: (rt, val) => { rt.claimCheck.model = val as string; },
+  },
+  'security.localDevicesEnabled': {
+    get: (rt) => rt.localDevices?.enabled,
+    set: (rt, val) => { rt.localDevices.enabled = val as boolean; },
+  },
+  'security.localDevicesHost': {
+    get: (rt) => rt.localDevices?.host,
+    set: (rt, val) => { rt.localDevices.host = val as string; },
+  },
+  'security.localDevicesPort': {
+    get: (rt) => rt.localDevices?.port,
+    set: (rt, val) => { rt.localDevices.port = val as number; },
+  },
+  'security.localDevicesPublicUrl': {
+    get: (rt) => rt.localDevices?.publicUrl,
+    set: (rt, val) => { rt.localDevices.publicUrl = val as string; },
+  },
+  'security.desktopPublicBaseUrl': {
+    get: (rt) => rt.desktopPublicBaseUrl,
+    set: (rt, val) => { rt.desktopPublicBaseUrl = val as string; },
+  },
+  'security.desktopHost': {
+    get: (rt) => rt.desktopHost,
+    set: (rt, val) => { rt.desktopHost = val as string; },
+  },
+  'security.desktopPort': {
+    get: (rt) => rt.desktopPort,
+    set: (rt, val) => { rt.desktopPort = val as number; },
+  },
+  'security.desktopTrustedProxies': setBinding(
+    (rt) => rt.desktopTrustedProxies,
+    (rt, next) => { rt.desktopTrustedProxies = next; },
+  ),
+  'security.desktopTtlMs': {
+    get: (rt) => rt.desktopTtlMs,
+    set: (rt, val) => { rt.desktopTtlMs = val as number; },
+  },
+  'voice.songId': {
+    get: (rt) => (rt.songId ? 'on' : 'off'),
+    set: (rt, val) => { rt.songId = val === 'on'; },
+  },
+  'voice.mediaMaxBytes': {
+    get: (rt) => rt.maxMediaBytes,
+    set: (rt, val) => { rt.maxMediaBytes = val as number; },
+  },
+  'voice.mediaTimeoutMs': {
+    get: (rt) => rt.mediaTimeoutMs,
+    set: (rt, val) => { rt.mediaTimeoutMs = val as number; },
+  },
+  'voice.videoMaxSeconds': {
+    get: (rt) => rt.videoSeconds,
+    set: (rt, val) => { rt.videoSeconds = val as number; },
+  },
+  'voice.audioMaxSeconds': {
+    get: (rt) => rt.audioSeconds,
+    set: (rt, val) => { rt.audioSeconds = val as number; },
+  },
+  'logging.logLevel': {
+    get: (rt) => rt.logLevel,
+    set: (rt, val, ctx) => {
+      rt.logLevel = val as string;
+      ctx.loggerLevelSetter(val as string);
+    },
+  },
+  'channels.telegramGroupMode': {
+    get: (rt) => rt.groupMode,
+    set: (rt, val) => { rt.groupMode = val as string; },
+  },
+  'channels.telegramAllowed': setBinding(
+    (rt) => rt.telegramAllowed,
+    (rt, next) => { rt.telegramAllowed = next; },
+  ),
+  'channels.discordEnabled': {
+    get: (rt) => rt.discord?.enabled,
+    normalize: (val) => Boolean(val),
+    set: (rt, val) => { rt.discord.enabled = (val as boolean) || rt.discord.self === true; },
+  },
+  'channels.discordSelfDmEnabled': {
+    get: (rt) => Boolean(rt.discord?.self),
+    set: (rt, val) => {
+      rt.discord.self = val as boolean;
+      if (val) rt.discord.enabled = true;
+    },
+  },
+  'channels.discordOwnerIds': {
+    get: (rt) => (rt.discord?.owners ? Object.fromEntries(rt.discord.owners) : undefined),
+    set: (rt, val) => { rt.discord.owners = new Map(Object.entries(val as Record<string, string>)); },
+  },
+};
+
+function hasCustomStyleSource(styleText: unknown, stylePath: unknown): boolean {
+  return (
+    (typeof styleText === 'string' && Boolean(styleText.trim())) ||
+    (typeof stylePath === 'string' && Boolean(stylePath.trim()))
+  );
+}
+
+function formatBootValue(value: unknown): string {
+  const raw = typeof value === 'string' ? value : JSON.stringify(value);
+  const redacted = redactCredentials(raw);
+  return redacted.length > 120 ? redacted.slice(0, 117) + '...' : redacted;
+}
+
 export class ConfigManager {
   readonly dataDir: string;
   readonly filePath: string;
   private readonly runtimeConfig: typeof config | undefined;
   private readonly envManager?: EnvManager;
   private readonly loggerLevelSetter: (level: string) => void;
+  private readonly bootLogger: ConfigBootLogger;
   private readonly maxBytes: number;
 
   constructor(options: ConfigManagerOptions = {}) {
@@ -747,6 +1323,7 @@ export class ConfigManager {
       ((level: string) => {
         logger.level = level;
       });
+    this.bootLogger = options.bootLogger ?? logger;
     this.maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
   }
 
@@ -765,23 +1342,50 @@ export class ConfigManager {
     return buildDefaultsObject();
   }
 
-  private readPersisted(): { exists: boolean; data: Record<string, unknown> } {
+  private readPersistedDetailed(): {
+    exists: boolean;
+    data: Record<string, unknown>;
+    parseError?: string;
+  } {
     if (!existsSync(this.filePath)) {
       return { exists: false, data: {} };
     }
     try {
       const lst = lstatSync(this.filePath);
       if (lst.isSymbolicLink() || !lst.isFile()) {
-        return { exists: false, data: {} };
+        return {
+          exists: false,
+          data: {},
+          parseError: 'Persisted config path is not a regular file.',
+        };
       }
       const parsed = JSON.parse(readFileSync(this.filePath, 'utf8')) as unknown;
       if (!isPlainObject(parsed)) {
-        return { exists: true, data: {} };
+        return {
+          exists: true,
+          data: {},
+          parseError: 'Persisted config root must be a plain JSON object.',
+        };
       }
       return { exists: true, data: sanitizeParsedObject(parsed) };
-    } catch {
+    } catch (err) {
+      return {
+        exists: true,
+        data: {},
+        parseError: err instanceof Error ? err.message : 'Failed to parse persisted config JSON.',
+      };
+    }
+  }
+
+  private readPersisted(): { exists: boolean; data: Record<string, unknown> } {
+    const res = this.readPersistedDetailed();
+    if (res.parseError === 'Persisted config root must be a plain JSON object.') {
+      return { exists: true, data: {} };
+    }
+    if (res.parseError) {
       return { exists: false, data: {} };
     }
+    return { exists: res.exists, data: res.data };
   }
 
   private resolveFieldFromPersisted(
@@ -1137,11 +1741,7 @@ export class ConfigManager {
     const styleMode = getAtPath(effective, 'chat.styleMode');
     const styleText = getAtPath(effective, 'chat.styleText');
     const stylePath = getAtPath(effective, 'chat.stylePath');
-    if (
-      styleMode === 'custom' &&
-      (typeof styleText !== 'string' || !styleText.trim()) &&
-      (typeof stylePath !== 'string' || !stylePath.trim())
-    ) {
+    if (styleMode === 'custom' && !hasCustomStyleSource(styleText, stylePath)) {
       throw new ConfigManagerError(
         400,
         'CONFIG_VALIDATION_ERROR',
@@ -1488,261 +2088,138 @@ export class ConfigManager {
     return { applied, restartRequired };
   }
 
-  private applyToRuntimeConfig(path: string, val: unknown): void {
+  applyPersistedOverrides(): ConfigBootApplyResult {
     const rt = this.runtimeConfig;
-    if (!rt) return;
-
-    switch (path) {
-      case 'general.defaultTimeZone':
-        rt.time.defaultTimeZone = val as string;
-        return;
-      case 'general.ownerTimeZones':
-        rt.time.ownerTimeZones = { ...(val as Record<string, string>) };
-        return;
-      case 'chat.styleMode':
-        rt.chatStyleMode = (val as string) || 'default';
-        return;
-      case 'chat.styleText':
-        rt.chatStyleText = val as string;
-        return;
-      case 'chat.stylePath':
-        rt.chatStylePath = val ? expandPath(val as string) : '';
-        return;
-      case 'chat.historyContextMessages':
-        rt.historyContextMessages = val as number;
-        return;
-      case 'chat.messageDelayMs':
-        rt.messageDelayMs = val as number;
-        return;
-      case 'chat.maxReplyMessages':
-        rt.maxReplyMessages = val as number;
-        return;
-      case 'chat.maxReplyChars':
-        rt.maxReplyChars = val as number;
-        return;
-      case 'chat.timeoutMs':
-        rt.timeoutMs = val as number;
-        return;
-      case 'chat.elideToolOutputs':
-        rt.elideToolOutputs = val as boolean;
-        return;
-      case 'chat.visionEnabled':
-        rt.visionEnabled = val as boolean;
-        return;
-      case 'chat.latencyMetrics':
-        rt.latencyMetrics = val as boolean;
-        return;
-      case 'chat.reactions':
-        rt.reactions = val as boolean;
-        return;
-      case 'chat.maxSteps':
-        rt.chatMaxSteps = val as number;
-        return;
-      case 'models.chatModel':
-        rt.model = val as string;
-        return;
-      case 'models.reasoningEffort':
-        rt.reasoningEffort = val as typeof rt.reasoningEffort;
-        return;
-      case 'models.casualReasoningEffort':
-        rt.casualReasoningEffort = val as typeof rt.casualReasoningEffort;
-        return;
-      case 'models.chatMaxSteps':
-        rt.chatMaxSteps = val as number;
-        return;
-      case 'models.chatContextTokens':
-        rt.chatContextTokens = val as number;
-        return;
-      case 'models.fastModel':
-        rt.fastModel = val as string;
-        return;
-      case 'models.workerModel':
-        rt.workerModel = val as string;
-        return;
-      case 'models.workerEffort':
-        rt.workerEffort = val as typeof rt.workerEffort;
-        return;
-      case 'models.workerQuickModel':
-        rt.workerQuickModel = val as string;
-        return;
-      case 'models.workerQuickEffort':
-        rt.workerQuickEffort = val as typeof rt.workerQuickEffort;
-        return;
-      case 'models.workerVisionModel':
-        rt.workerVisionModel = val as string;
-        return;
-      case 'models.workerContextTokens':
-        rt.workerContextTokens = val as number;
-        return;
-      case 'models.workerMaxOutputTokens':
-        rt.workerMaxOutputTokens = val as number;
-        return;
-      case 'models.workerMaxSteps':
-        rt.workerMaxSteps = val as number;
-        return;
-      case 'models.workerSupervisorModel':
-        rt.workerSupervisorModel = val as string;
-        return;
-      case 'models.workerReportCondense':
-        rt.workerReportCondense = val === 'on';
-        return;
-      case 'models.summaryModel':
-        rt.summaryModel = val as string;
-        return;
-      case 'models.learningModel':
-        rt.learningModel = val as string;
-        return;
-      case 'models.reviewModel':
-        rt.reviewModel = val as string;
-        return;
-      case 'models.transcriptionModel':
-        rt.transcriptionModel = val as string;
-        return;
-      case 'models.speechModel':
-        rt.speech.model = val as string;
-        return;
-      case 'models.speechVoice':
-        rt.speech.voice = val as string;
-        return;
-      case 'providers.chatBaseUrl':
-        rt.provider.baseUrl = val as string;
-        return;
-      case 'providers.chatApiStyle':
-        if (val) rt.provider.apiStyle = val as string;
-        else delete rt.provider.apiStyle;
-        return;
-      case 'providers.fastBaseUrl':
-        rt.fastProvider.baseUrl = val as string;
-        return;
-      case 'providers.fastApiStyle':
-        if (val) rt.fastProvider.apiStyle = val as string;
-        else delete rt.fastProvider.apiStyle;
-        return;
-      case 'providers.workerBaseUrl':
-        rt.workerProvider.baseUrl = val as string;
-        return;
-      case 'providers.workerApiStyle':
-        if (val) rt.workerProvider.apiStyle = val as string;
-        else delete rt.workerProvider.apiStyle;
-        return;
-      case 'providers.summaryBaseUrl':
-        rt.summaryProvider.baseUrl = val as string;
-        return;
-      case 'providers.summaryApiStyle':
-        if (val) rt.summaryProvider.apiStyle = val as string;
-        else delete rt.summaryProvider.apiStyle;
-        return;
-      case 'providers.learningBaseUrl':
-        rt.learningProvider.baseUrl = val as string;
-        return;
-      case 'providers.learningApiStyle':
-        if (val) rt.learningProvider.apiStyle = val as string;
-        else delete rt.learningProvider.apiStyle;
-        return;
-      case 'providers.reviewBaseUrl':
-        rt.reviewProvider.baseUrl = val as string;
-        return;
-      case 'providers.reviewApiStyle':
-        if (val) rt.reviewProvider.apiStyle = val as string;
-        else delete rt.reviewProvider.apiStyle;
-        return;
-      case 'providers.transcriptionBaseUrl':
-        rt.transcriptionBaseUrl = val as string;
-        return;
-      case 'providers.speechBaseUrl':
-        rt.speech.baseUrl = val as string;
-        return;
-      case 'providers.webSearchEnabled':
-        rt.webSearch = val as boolean;
-        return;
-      case 'providers.webSearchProvider':
-        rt.webSearchProvider = val as typeof rt.webSearchProvider;
-        return;
-      case 'providers.webSearchModel':
-        rt.webSearchModel = val as string;
-        return;
-      case 'providers.searxngUrl':
-        rt.searxngUrl = val as string;
-        return;
-      case 'providers.webSearchTimeoutMs':
-        rt.webSearchTimeoutMs = val as number;
-        return;
-      case 'providers.webToolsBaseUrl':
-        rt.webTools.baseUrl = val as string;
-        return;
-      case 'providers.webReadPageChars':
-        rt.webTools.pageChars = val as number;
-        return;
-      case 'memory.learningEnabled':
-        rt.learning.enabled = val as boolean;
-        return;
-      case 'memory.learningOwners':
-        rt.learning.owners = new Set(val as string[]);
-        return;
-      case 'memory.learningMaxBytes':
-        rt.learning.maxBytes = val as number;
-        return;
-      case 'memory.learningMaxLessons':
-        rt.learning.maxLessons = val as number;
-        return;
-      case 'memory.learningRevisions':
-        rt.learning.revisions = val as number;
-        return;
-      case 'memory.learningDebounceMs':
-        rt.learning.debounceMs = val as number;
-        return;
-      case 'memory.learningIntervalMs':
-        rt.learning.intervalMs = val as number;
-        return;
-      case 'memory.learningTimeoutMs':
-        rt.learning.timeoutMs = val as number;
-        return;
-      case 'memory.profileEnabled':
-        rt.profile.enabled = val as boolean;
-        return;
-      case 'memory.profileInitiative':
-        rt.profile.initiative = val as boolean;
-        return;
-      case 'memory.profileObserve':
-        rt.profile.observe = val as boolean;
-        return;
-      case 'memory.profileModel':
-        rt.profile.model = val as string;
-        return;
-      case 'memory.replyReviewEnabled':
-        rt.replyReview.enabled = val as boolean;
-        return;
-      case 'memory.replyReviewTimeoutMs':
-        rt.replyReview.timeoutMs = val as number;
-        return;
-      case 'memory.claimCheckEnabled':
-        rt.claimCheck.enabled = val as boolean;
-        return;
-      case 'memory.claimCheckTimeoutMs':
-        rt.claimCheck.timeoutMs = val as number;
-        return;
-      case 'memory.claimCheckModel':
-        rt.claimCheck.model = val as string;
-        return;
-      case 'security.desktopTtlMs':
-        rt.desktopTtlMs = val as number;
-        return;
-      case 'voice.mediaMaxBytes':
-        rt.maxMediaBytes = val as number;
-        return;
-      case 'voice.mediaTimeoutMs':
-        rt.mediaTimeoutMs = val as number;
-        return;
-      case 'voice.videoMaxSeconds':
-        rt.videoSeconds = val as number;
-        return;
-      case 'voice.audioMaxSeconds':
-        rt.audioSeconds = val as number;
-        return;
-      case 'logging.logLevel':
-        rt.logLevel = val as string;
-        this.loggerLevelSetter(val as string);
-        return;
+    if (!rt) {
+      return { applied: [], skipped: [] };
     }
+
+    const persisted = this.readPersistedDetailed();
+    if (persisted.parseError) {
+      this.bootLogger.warn(
+        { path: this.filePath, error: persisted.parseError },
+        'Failed to parse persisted config; skipping boot overrides',
+      );
+      this.bootLogger.info({ applied: 0, skipped: 0 }, 'Bootstrapped stored config overrides');
+      return { applied: [], skipped: [], parseError: persisted.parseError };
+    }
+    if (!persisted.exists) {
+      this.bootLogger.info({ applied: 0, skipped: 0 }, 'Bootstrapped stored config overrides');
+      return { applied: [], skipped: [] };
+    }
+
+    const applied: string[] = [];
+    const skipped: string[] = [];
+
+    for (const field of CONFIG_SCHEMA_FIELDS) {
+      if (field.category === 'dashboard') continue;
+
+      const persistedVal = getAtPath(persisted.data, field.path);
+      const hasPersisted =
+        persistedVal !== undefined &&
+        !(typeof persistedVal === 'string' && persistedVal === '');
+      if (!hasPersisted) continue;
+
+      try {
+        this.validateFieldValue(field, persistedVal);
+      } catch (err) {
+        this.bootLogger.warn(
+          {
+            field: field.path,
+            error: err instanceof Error ? err.message : String(err),
+          },
+          'Skipping invalid persisted config override',
+        );
+        skipped.push(field.path);
+        continue;
+      }
+
+      if (field.path === 'chat.styleMode' && persistedVal === 'custom') {
+        const rawStyleText = getAtPath(persisted.data, 'chat.styleText');
+        const rawStylePath = getAtPath(persisted.data, 'chat.stylePath');
+        const effStyleText =
+          typeof rawStyleText === 'string' && rawStyleText !== ''
+            ? rawStyleText
+            : rt.chatStyleText;
+        const effStylePath =
+          typeof rawStylePath === 'string' && rawStylePath !== ''
+            ? rawStylePath
+            : rt.chatStylePath;
+        if (!hasCustomStyleSource(effStyleText, effStylePath)) {
+          this.bootLogger.warn(
+            {
+              field: field.path,
+              error: 'Custom style mode requires chat.styleText or chat.stylePath.',
+            },
+            'Skipping invalid persisted config override',
+          );
+          skipped.push(field.path);
+          continue;
+        }
+      }
+
+      const binding = RUNTIME_BINDINGS[field.path];
+      if (!binding) {
+        skipped.push(field.path);
+        continue;
+      }
+
+      const currentVal = binding.get(rt);
+      const nextComparable = binding.normalize
+        ? binding.normalize(persistedVal)
+        : persistedVal;
+      if (valuesEqual(currentVal, nextComparable)) {
+        continue;
+      }
+
+      this.applyToRuntimeConfig(field.path, persistedVal);
+      applied.push(field.path);
+
+      const rawEnv = field.envVar ? process.env[field.envVar] : undefined;
+      const hasEnv = rawEnv !== undefined && rawEnv.trim() !== '';
+      const parsedEnv = hasEnv ? parseEnvFieldValue(field, rawEnv) : undefined;
+      const envVal = parsedEnv ?? (hasEnv ? rawEnv.trim() : undefined);
+      const envDiffers = hasEnv && !valuesEqual(envVal, persistedVal);
+      const msg = envDiffers
+        ? `Applied config override ${field.path}: ${formatBootValue(persistedVal)} (overrode ${field.envVar}=${formatBootValue(envVal)})`
+        : `Applied config override ${field.path}: ${formatBootValue(persistedVal)}`;
+
+      this.bootLogger.info(
+        {
+          field: field.path,
+          source: 'override',
+          ...(field.envVar ? { envVar: field.envVar } : {}),
+        },
+        msg,
+      );
+    }
+
+    this.bootLogger.info(
+      { applied: applied.length, skipped: skipped.length },
+      'Bootstrapped stored config overrides',
+    );
+    return { applied, skipped };
   }
+
+  private applyToRuntimeConfig(path: string, val: unknown): boolean {
+    const rt = this.runtimeConfig;
+    if (!rt) return false;
+    const binding = RUNTIME_BINDINGS[path];
+    if (!binding) return false;
+    binding.set(rt, val, { loggerLevelSetter: this.loggerLevelSetter });
+    return true;
+  }
+}
+
+export function bootstrapStoredConfig(
+  options: ConfigManagerOptions = {},
+): ConfigBootApplyResult {
+  const dataDir = resolve(
+    options.dataDir ?? (process.env.DATA_DIR || config.dataDir),
+  );
+  const manager = new ConfigManager({
+    ...options,
+    dataDir,
+  });
+  return manager.applyPersistedOverrides();
 }
