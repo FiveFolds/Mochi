@@ -18,3 +18,20 @@ sandboxes/
 
 # Operator-only persona, never publish.
 persona.local.md
+
+# Generated/runtime state and test artifacts.
+token
+test-workspace/
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+coverage/
+.nyc_output/
+.venv/
+venv/
+playwright-report/
+test-results/
+.env.advanced
