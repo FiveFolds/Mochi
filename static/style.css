@@ -4099,20 +4099,26 @@ textarea.dp-input { resize: vertical; }
   }
   .app-shell.sidebar-collapsed .sidebar .sidebar-brand,
   .app-shell.sidebar-collapsed .sidebar .sidebar-version-badge,
-  .app-shell.sidebar-collapsed .sidebar .sidebar-group-label,
-  .app-shell.sidebar-collapsed .sidebar .sidebar-sessions-header,
+  .app-shell.sidebar-collapsed .sidebar .sidebar-section-label,
+  .app-shell.sidebar-collapsed .sidebar .sidebar-conv-header,
+  .app-shell.sidebar-collapsed .sidebar .sidebar-conversations,
   .app-shell.sidebar-collapsed .sidebar .sidebar-search,
   .app-shell.sidebar-collapsed .sidebar .session-list,
-  .app-shell.sidebar-collapsed .sidebar .dash-nav-link span,
+  .app-shell.sidebar-collapsed .sidebar .dash-nav-link > span:not(.dash-nav-link-inner),
+  .app-shell.sidebar-collapsed .sidebar .dash-nav-link-inner > span,
+  .app-shell.sidebar-collapsed .sidebar .nav-status-dot,
   .app-shell.sidebar-collapsed .sidebar .new-chat-btn span,
   .app-shell.sidebar-collapsed .sidebar .sidebar-profile-btn,
   :root[data-sidebar-collapsed="true"] .sidebar .sidebar-brand,
   :root[data-sidebar-collapsed="true"] .sidebar .sidebar-version-badge,
-  :root[data-sidebar-collapsed="true"] .sidebar .sidebar-group-label,
-  :root[data-sidebar-collapsed="true"] .sidebar .sidebar-sessions-header,
+  :root[data-sidebar-collapsed="true"] .sidebar .sidebar-section-label,
+  :root[data-sidebar-collapsed="true"] .sidebar .sidebar-conv-header,
+  :root[data-sidebar-collapsed="true"] .sidebar .sidebar-conversations,
   :root[data-sidebar-collapsed="true"] .sidebar .sidebar-search,
   :root[data-sidebar-collapsed="true"] .sidebar .session-list,
-  :root[data-sidebar-collapsed="true"] .sidebar .dash-nav-link span,
+  :root[data-sidebar-collapsed="true"] .sidebar .dash-nav-link > span:not(.dash-nav-link-inner),
+  :root[data-sidebar-collapsed="true"] .sidebar .dash-nav-link-inner > span,
+  :root[data-sidebar-collapsed="true"] .sidebar .nav-status-dot,
   :root[data-sidebar-collapsed="true"] .sidebar .new-chat-btn span,
   :root[data-sidebar-collapsed="true"] .sidebar .sidebar-profile-btn {
     display: none;
@@ -4126,15 +4132,29 @@ textarea.dp-input { resize: vertical; }
   :root[data-sidebar-collapsed="true"] .sidebar .sidebar-header-right {
     margin: 0;
   }
+  .app-shell.sidebar-collapsed .sidebar .sidebar-action-bar,
+  :root[data-sidebar-collapsed="true"] .sidebar .sidebar-action-bar {
+    padding: 8px 10px;
+  }
   .app-shell.sidebar-collapsed .sidebar .new-chat-btn,
   :root[data-sidebar-collapsed="true"] .sidebar .new-chat-btn {
     justify-content: center;
     padding: 9px;
   }
+  .app-shell.sidebar-collapsed .sidebar .sidebar-nav,
+  :root[data-sidebar-collapsed="true"] .sidebar .sidebar-nav {
+    padding: 8px 10px;
+  }
   .app-shell.sidebar-collapsed .sidebar .dash-nav-link,
-  :root[data-sidebar-collapsed="true"] .sidebar .dash-nav-link {
+  .app-shell.sidebar-collapsed .sidebar .dash-nav-link-inner,
+  :root[data-sidebar-collapsed="true"] .sidebar .dash-nav-link,
+  :root[data-sidebar-collapsed="true"] .sidebar .dash-nav-link-inner {
     justify-content: center;
     padding: 9px;
+  }
+  .app-shell.sidebar-collapsed .sidebar .dash-nav-link-inner,
+  :root[data-sidebar-collapsed="true"] .sidebar .dash-nav-link-inner {
+    padding: 0;
   }
   .app-shell.sidebar-collapsed .sidebar .sidebar-footer,
   :root[data-sidebar-collapsed="true"] .sidebar .sidebar-footer {

@@ -674,6 +674,9 @@ function toggleDesktopSidebarCollapsed() {
     document.documentElement.removeAttribute('data-sidebar-collapsed');
     if (shell) shell.classList.remove('sidebar-collapsed');
   }
+  if (typeof window !== 'undefined') {
+    window.__mochiDashboardPrefs = { ...(window.__mochiDashboardPrefs || {}), sidebarCollapsed: next };
+  }
   const btn = document.getElementById('btnSidebarToggle');
   if (btn) btn.setAttribute('aria-expanded', String(!next));
   writeStorage(localStorage, 'mochi-sidebar-collapsed', String(next));
@@ -803,6 +806,10 @@ export async function refreshDashboardConfig() {
         const savedLocal = typeof localStorage !== 'undefined' ? readStorage(localStorage, THEME_STORAGE_KEY) : '';
         if (dash.theme === 'default' && (savedLocal === 'light' || savedLocal === 'dark')) {
           dash.theme = savedLocal;
+        }
+        const savedSidebar = typeof localStorage !== 'undefined' ? readStorage(localStorage, 'mochi-sidebar-collapsed') : '';
+        if (dash.sidebarCollapsed === false && (savedSidebar === 'true' || savedSidebar === 'false')) {
+          dash.sidebarCollapsed = savedSidebar === 'true';
         }
         applyDashboardPrefs(dash, { persistLocal: false });
       }
