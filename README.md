@@ -100,4 +100,4 @@ Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for developmen
 
 GNU Affero General Public License v3.0 or later. See [LICENSE](LICENSE).
 
-Copyright (C) 2026 the Kamakura/Mochi authors.
+Copyright (C) 2026 FiveFolds.
