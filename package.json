@@ -1,6 +1,23 @@
 {
   "name": "kamakura",
   "version": "1.0.0",
+  "description": "Self-hosted single-owner AI assistant with Telegram, WhatsApp, Discord, web UI, and isolated Docker sandboxes",
+  "homepage": "https://git.operator.dev/operator/Mochi",
+  "bugs": "https://git.operator.dev/operator/Mochi/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://git.operator.dev/operator/Mochi.git"
+  },
+  "keywords": [
+    "self-hosted",
+    "ai-assistant",
+    "telegram-bot",
+    "discord-bot",
+    "whatsapp",
+    "llm",
+    "sqlite"
+  ],
+  "license": "AGPL-3.0-or-later",
   "private": true,
   "type": "module",
   "engines": {
