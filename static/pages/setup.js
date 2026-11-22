@@ -1,0 +1,740 @@
+/**
+ * static/pages/setup.js - Full-Page 5-Step First-Time Setup & Onboarding Page
+ */
+
+import { h, clear, pageHeader, button, pillBadge, icon } from './_ui.js';
+import { animatePageEnter } from '../motion.js';
+
+const SETUP_STORAGE_KEY = 'mochi-setup-complete';
+const OPERATOR_NAME_KEY = 'mochi-operator-name';
+
+const THEME_OPTIONS = [
+  { id: 'dark', label: 'Mochi Obsidian', swatch: '#000000', accent: '#0A84FF' },
+  { id: 'light', label: 'Apple Light', swatch: '#F5F5F7', accent: '#007AFF' },
+  { id: 'yotsuba', label: 'Yotsuba (428)', swatch: '#040906', accent: '#22C55E' },
+  { id: 'nous-blue', label: 'Nous Blue', swatch: '#050914', accent: '#38BDF8' },
+  { id: 'midnight', label: 'Midnight', swatch: '#070612', accent: '#818CF8' },
+  { id: 'ember', label: 'Ember', swatch: '#0A0705', accent: '#F97316' },
+  { id: 'cyberpunk', label: 'Cyberpunk', swatch: '#05020D', accent: '#06B6D4' },
+  { id: 'rose', label: 'Rose', swatch: '#0A0508', accent: '#FB7185' },
+  { id: 'mono', label: 'Mono', swatch: '#000000', accent: '#F4F4F5' },
+];
+
+const PERSONALITY_PRESETS = [
+  { label: 'Concise & Technical', text: 'Quietly authoritative, technical, and direct. No filler.' },
+  { label: 'Warm & Friendly', text: 'Warm, encouraging, and clear while staying sharp on details.' },
+  { label: 'Direct Operator', text: 'Ultra-concise systems operator style with bulleted findings.' },
+];
+
+const PROVIDER_PRESETS = [
+  { id: 'openai', label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', style: '', defaultModel: 'gpt-5' },
+  { id: 'openrouter', label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', style: 'chat', defaultModel: 'anthropic/claude-sonnet-4.6' },
+  { id: 'ollama', label: 'Ollama (Local)', baseUrl: 'http://127.0.0.1:11434/v1', style: 'chat', defaultModel: 'qwen3:32b' },
+  { id: 'lmstudio', label: 'LM Studio (Local)', baseUrl: 'http://127.0.0.1:1234/v1', style: 'chat', defaultModel: 'local-model' },
+  { id: 'custom', label: 'Custom OpenAI-Compatible', baseUrl: '', style: '', defaultModel: '' },
+];
+
+export function markSetupCompletedLocally() {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(SETUP_STORAGE_KEY, '1');
+  } catch {
+    /* ignore */
+  }
+}
+
+export async function render(root, ctx) {
+  const wrap = h('div', { class: 'dp-body dp-body-narrow setup-page-shell' });
+  const container = h('div', { class: 'setup-page-card' });
+
+  const [cfgRes, envRes, sandboxRes] = await Promise.all([
+    ctx.api('/api/config').catch(() => ({ ok: false })),
+    ctx.api('/api/env').catch(() => ({ ok: false })),
+    ctx.api('/api/sandbox').catch(() => ({ ok: false })),
+  ]);
+
+  const cfg = cfgRes.ok && cfgRes.data?.config ? cfgRes.data.config : {};
+  const envs = envRes.ok && Array.isArray(envRes.data?.vars) ? envRes.data.vars : [];
+  const envMap = new Map(envs.map((v) => [v.key, v]));
+  const sandboxData = sandboxRes.ok ? sandboxRes.data || {} : {};
+
+  const detectedTz = (() => {
+    try {
+      return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    } catch {
+      return 'UTC';
+    }
+  })();
+
+  const state = {
+    step: 0,
+    operatorName: (() => {
+      try {
+        return localStorage.getItem(OPERATOR_NAME_KEY) || '';
+      } catch {
+        return '';
+      }
+    })(),
+    botName: cfg?.general?.botName || 'Mochi',
+    personality: cfg?.general?.personality || '',
+    timezone: cfg?.general?.defaultTimeZone || detectedTz,
+    theme: cfg?.dashboard?.theme && cfg.dashboard.theme !== 'default'
+      ? cfg.dashboard.theme
+      : document.documentElement.classList.contains('dark')
+        ? 'dark'
+        : 'light',
+    font: cfg?.dashboard?.font || 'system',
+    layout: cfg?.dashboard?.layout || 'standard',
+    defaultPage: cfg?.dashboard?.defaultPage || 'chat',
+    sidebarCollapsed: Boolean(cfg?.dashboard?.sidebarCollapsed),
+    showTokenAnalytics: cfg?.dashboard?.showTokenAnalytics !== false,
+    providerPreset: 'openai',
+    baseUrl: cfg?.providers?.chatBaseUrl || envMap.get('OPENAI_BASE_URL')?.value || 'https://api.openai.com/v1',
+    apiStyle: cfg?.providers?.chatApiStyle || '',
+    apiKey: '',
+    hasExistingKey: Boolean(envMap.get('OPENAI_API_KEY')?.isSet),
+    model: cfg?.models?.chatModel || envMap.get('OPENAI_MODEL')?.value || 'gpt-5',
+    reasoningEffort: cfg?.models?.reasoningEffort || 'low',
+    embeddingBaseUrl: envMap.get('EMBEDDING_BASE_URL')?.value || '',
+    embeddingApiKey: '',
+    embeddingModel: envMap.get('EMBEDDING_MODEL')?.value || '',
+    operatorPassword: '',
+    telegramToken: '',
+    telegramChats: envMap.get('TELEGRAM_ALLOWED_CHATS')?.value || '',
+    discordEnabled: String(envMap.get('DISCORD_ENABLED')?.value || 'false') === 'true',
+    discordToken: '',
+    sandboxCpus: envMap.get('SANDBOX_CPUS')?.value || '2',
+    sandboxMemory: envMap.get('SANDBOX_MEMORY')?.value || '3g',
+    discoveredModels: [],
+    probeStatus: '',
+    saving: false,
+  };
+
+  if (state.baseUrl.includes('openrouter.ai')) state.providerPreset = 'openrouter';
+  else if (state.baseUrl.includes('11434')) state.providerPreset = 'ollama';
+  else if (state.baseUrl.includes('1234')) state.providerPreset = 'lmstudio';
+  else if (state.baseUrl && !state.baseUrl.includes('api.openai.com')) state.providerPreset = 'custom';
+
+  const STEPS = [
+    'Identity & Persona',
+    'Visual Studio',
+    'AI Provider & Models',
+    'Channels, Auth & Sandbox',
+    'Review & Launch',
+  ];
+
+  root.append(
+    pageHeader(
+      'First-Time Setup',
+      'Configure your identity, theme, AI provider, security, and workspace preferences',
+      button('Skip setup', () => {
+        markSetupCompletedLocally();
+        window.location.hash = '#chat';
+      }),
+    ),
+    wrap,
+  );
+  wrap.append(container);
+
+  function renderStep() {
+    clear(container);
+
+    const stepper = h(
+      'div',
+      { class: 'setup-stepper', role: 'tablist', 'aria-label': 'Setup steps' },
+      STEPS.map((label, idx) =>
+        h(
+          'button',
+          {
+            type: 'button',
+            role: 'tab',
+            'aria-selected': idx === state.step ? 'true' : 'false',
+            class: `setup-step-pill${idx === state.step ? ' active' : idx < state.step ? ' done' : ''}`,
+            onclick: () => {
+              state.step = idx;
+              renderStep();
+            },
+          },
+          h('span', { class: 'setup-step-num', text: String(idx + 1) }),
+          h('span', { text: label }),
+        ),
+      ),
+    );
+
+    const body = h('div', { class: 'setup-wizard-body' });
+
+    if (state.step === 0) {
+      const opInput = h('input', {
+        type: 'text',
+        class: 'dp-input',
+        placeholder: 'e.g. Alex',
+        value: state.operatorName,
+        oninput: (e) => { state.operatorName = e.target.value; },
+      });
+      const botInput = h('input', {
+        type: 'text',
+        class: 'dp-input',
+        placeholder: 'Mochi',
+        value: state.botName,
+        oninput: (e) => { state.botName = e.target.value; },
+      });
+      const personalityInput = h('textarea', {
+        class: 'dp-input',
+        rows: '3',
+        placeholder: 'Optional additional instructions or tone for your assistant...',
+        oninput: (e) => { state.personality = e.target.value; },
+      });
+      personalityInput.value = state.personality;
+
+      const tzInput = h('input', {
+        type: 'text',
+        class: 'dp-input dp-mono',
+        value: state.timezone,
+        oninput: (e) => { state.timezone = e.target.value; },
+      });
+
+      body.append(
+        h('div', { class: 'dp-grid-2' },
+          h('label', { class: 'dp-field' }, h('span', { class: 'dp-field-label', text: 'Your Name' }), opInput),
+          h('label', { class: 'dp-field' }, h('span', { class: 'dp-field-label', text: 'Assistant Name (BOT_NAME)' }), botInput),
+        ),
+        h('div', { class: 'dp-field' },
+          h('span', { class: 'dp-field-label', text: 'Assistant Tone & Personality' }),
+          h('div', { class: 'setup-preset-row', style: 'margin-bottom:6px' },
+            PERSONALITY_PRESETS.map((p) =>
+              h('button', {
+                type: 'button',
+                class: `dp-cat-pill${state.personality === p.text ? ' active' : ''}`,
+                text: p.label,
+                onclick: () => {
+                  state.personality = p.text;
+                  personalityInput.value = p.text;
+                  renderStep();
+                },
+              }),
+            ),
+          ),
+          personalityInput,
+        ),
+        h('div', { class: 'dp-field' },
+          h('span', { class: 'dp-field-label', text: 'Timezone (DEFAULT_TIMEZONE)' }),
+          h('div', { class: 'dp-row', style: 'margin:0' },
+            tzInput,
+            button(`Auto-detect (${detectedTz})`, () => {
+              state.timezone = detectedTz;
+              tzInput.value = detectedTz;
+            }),
+          ),
+        ),
+      );
+    } else if (state.step === 1) {
+      const themeGrid = h(
+        'div',
+        { class: 'setup-theme-grid' },
+        THEME_OPTIONS.map((t) =>
+          h(
+            'button',
+            {
+              type: 'button',
+              class: `setup-theme-card${state.theme === t.id ? ' active' : ''}`,
+              onclick: () => {
+                state.theme = t.id;
+                if (typeof window.applyDashboardPrefs === 'function') {
+                  window.applyDashboardPrefs({ theme: t.id }, { persistLocal: true });
+                }
+                renderStep();
+              },
+            },
+            h(
+              'span',
+              { class: 'setup-theme-swatch', style: `background:${t.swatch}` },
+              h('span', { class: 'setup-theme-accent', style: `background:${t.accent}` }),
+            ),
+            h('span', { class: 'setup-theme-label', text: t.label }),
+          ),
+        ),
+      );
+
+      const fontSelect = h(
+        'select',
+        {
+          class: 'dp-input',
+          onchange: (e) => {
+            state.font = e.target.value;
+            if (typeof window.applyDashboardPrefs === 'function') {
+              window.applyDashboardPrefs({ font: state.font }, { persistLocal: false });
+            }
+          },
+        },
+        [
+          { v: 'system', l: 'System Default (SF Pro / Segoe)' },
+          { v: 'inter', l: 'Inter' },
+          { v: 'jetbrains-mono', l: 'JetBrains Mono' },
+          { v: 'space-grotesk', l: 'Space Grotesk' },
+          { v: 'ibm-plex', l: 'IBM Plex Sans' },
+          { v: 'source-sans', l: 'Source Sans 3' },
+        ].map((o) => h('option', { value: o.v, text: o.l, selected: state.font === o.v })),
+      );
+
+      const layoutSelect = h(
+        'select',
+        {
+          class: 'dp-input',
+          onchange: (e) => {
+            state.layout = e.target.value;
+            if (typeof window.applyDashboardPrefs === 'function') {
+              window.applyDashboardPrefs({ layout: state.layout }, { persistLocal: false });
+            }
+          },
+        },
+        [
+          { v: 'standard', l: 'Standard (Balanced Spacing)' },
+          { v: 'cockpit', l: 'Cockpit (Compact High-Density)' },
+          { v: 'tiled', l: 'Tiled (Full-Width Cards)' },
+        ].map((o) => h('option', { value: o.v, text: o.l, selected: state.layout === o.v })),
+      );
+
+      const landingSelect = h(
+        'select',
+        { class: 'dp-input', onchange: (e) => { state.defaultPage = e.target.value; } },
+        [
+          { v: 'chat', l: 'Chat Workspace' },
+          { v: 'status', l: 'Status & Telemetry' },
+          { v: 'memories', l: 'Memories Browser' },
+          { v: 'config', l: 'Configuration' },
+        ].map((o) => h('option', { value: o.v, text: o.l, selected: state.defaultPage === o.v })),
+      );
+
+      const sidebarCb = h('input', {
+        type: 'checkbox',
+        checked: state.sidebarCollapsed,
+        onchange: (e) => { state.sidebarCollapsed = e.target.checked; },
+      });
+      const analyticsCb = h('input', {
+        type: 'checkbox',
+        checked: state.showTokenAnalytics,
+        onchange: (e) => { state.showTokenAnalytics = e.target.checked; },
+      });
+
+      body.append(
+        h('div', { class: 'dp-field' }, h('span', { class: 'dp-field-label', text: 'Theme (Live Preview)' }), themeGrid),
+        h('div', { class: 'dp-grid-3' },
+          h('label', { class: 'dp-field' }, h('span', { class: 'dp-field-label', text: 'Typography' }), fontSelect),
+          h('label', { class: 'dp-field' }, h('span', { class: 'dp-field-label', text: 'Workspace Density' }), layoutSelect),
+          h('label', { class: 'dp-field' }, h('span', { class: 'dp-field-label', text: 'Default Landing Page' }), landingSelect),
+        ),
+        h('div', { class: 'dp-divided-list' },
+          h('label', { class: 'dp-divided-item', style: 'cursor:pointer;align-items:center' },
+            h('div', null, h('strong', { text: 'Show Token Analytics' }), h('p', { class: 'dp-muted', style: 'margin:2px 0 0;font-size:12px', text: 'Display cost, throughput, and model usage charts' })),
+            analyticsCb,
+          ),
+          h('label', { class: 'dp-divided-item', style: 'cursor:pointer;align-items:center' },
+            h('div', null, h('strong', { text: 'Compact Icon Sidebar' }), h('p', { class: 'dp-muted', style: 'margin:2px 0 0;font-size:12px', text: 'Start with navigation sidebar collapsed on desktop' })),
+            sidebarCb,
+          ),
+        ),
+      );
+    } else if (state.step === 2) {
+      const presetRow = h(
+        'div',
+        { class: 'setup-preset-row' },
+        PROVIDER_PRESETS.map((p) =>
+          h('button', {
+            type: 'button',
+            class: `dp-cat-pill${state.providerPreset === p.id ? ' active' : ''}`,
+            text: p.label,
+            onclick: () => {
+              state.providerPreset = p.id;
+              if (p.baseUrl) state.baseUrl = p.baseUrl;
+              if (p.style !== undefined) state.apiStyle = p.style;
+              if (p.defaultModel) state.model = p.defaultModel;
+              renderStep();
+            },
+          }),
+        ),
+      );
+
+      const urlInput = h('input', {
+        type: 'url',
+        class: 'dp-input dp-mono',
+        placeholder: 'https://api.openai.com/v1',
+        value: state.baseUrl,
+        oninput: (e) => { state.baseUrl = e.target.value; },
+      });
+
+      const styleSelect = h(
+        'select',
+        { class: 'dp-input', onchange: (e) => { state.apiStyle = e.target.value; } },
+        [
+          { v: '', l: 'Auto-detect' },
+          { v: 'responses', l: 'OpenAI Responses API' },
+          { v: 'chat', l: 'Chat Completions (/v1/chat/completions)' },
+          { v: 'anthropic', l: 'Anthropic Messages' },
+        ].map((o) => h('option', { value: o.v, text: o.l, selected: state.apiStyle === o.v })),
+      );
+
+      let keyVisible = false;
+      const keyInput = h('input', {
+        type: 'password',
+        class: 'dp-input dp-mono',
+        placeholder: state.hasExistingKey ? '•••••••• (already configured — leave blank to keep)' : 'sk-...',
+        value: state.apiKey,
+        autocomplete: 'off',
+        oninput: (e) => { state.apiKey = e.target.value; },
+      });
+      const toggleKeyBtn = button('Show', () => {
+        keyVisible = !keyVisible;
+        keyInput.type = keyVisible ? 'text' : 'password';
+        toggleKeyBtn.textContent = keyVisible ? 'Hide' : 'Show';
+      });
+
+      const modelInput = h('input', {
+        type: 'text',
+        class: 'dp-input dp-mono',
+        value: state.model,
+        oninput: (e) => { state.model = e.target.value; },
+      });
+
+      const effortSelect = h(
+        'select',
+        { class: 'dp-input', onchange: (e) => { state.reasoningEffort = e.target.value; } },
+        ['none', 'minimal', 'low', 'medium', 'high'].map((o) =>
+          h('option', { value: o, text: o, selected: state.reasoningEffort === o }),
+        ),
+      );
+
+      const probeNote = h('div', { class: 'dp-muted', style: 'font-size:12px;min-height:18px', text: state.probeStatus || '' });
+      const testBtn = button('Test & Fetch Models', async () => {
+        state.probeStatus = 'Probing provider endpoint...';
+        probeNote.textContent = state.probeStatus;
+        try {
+          if (state.apiKey.trim()) {
+            await ctx.api('/api/env', { method: 'PUT', body: { key: 'OPENAI_API_KEY', value: state.apiKey.trim() } });
+            state.hasExistingKey = true;
+          }
+          if (state.baseUrl.trim()) {
+            await ctx.api('/api/env', { method: 'PUT', body: { key: 'OPENAI_BASE_URL', value: state.baseUrl.trim() } });
+            await ctx.api('/api/config', { method: 'PUT', body: { providers: { chatBaseUrl: state.baseUrl.trim() } } });
+          }
+          const res = await ctx.api('/api/providers/models');
+          if (res.ok && res.data && Array.isArray(res.data.models)) {
+            state.discoveredModels = res.data.models.map((m) => m.id);
+            state.probeStatus = res.data.fetchedLive
+              ? `Connected! Loaded ${state.discoveredModels.length} models from provider.`
+              : (res.data.note || 'Endpoint saved. Enter your model ID below.');
+            renderStep();
+          } else {
+            state.probeStatus = res.data?.error || 'Could not reach provider /models endpoint.';
+            probeNote.textContent = state.probeStatus;
+          }
+        } catch (err) {
+          state.probeStatus = err?.message || 'Probe failed';
+          probeNote.textContent = state.probeStatus;
+        }
+      });
+
+      const modelChips = state.discoveredModels.length
+        ? h(
+            'div',
+            { class: 'setup-model-chips' },
+            state.discoveredModels.slice(0, 12).map((id) =>
+              h('button', {
+                type: 'button',
+                class: `dp-cat-pill${state.model === id ? ' active' : ''}`,
+                text: id,
+                onclick: () => {
+                  state.model = id;
+                  modelInput.value = id;
+                  renderStep();
+                },
+              }),
+            ),
+          )
+        : null;
+
+      const embUrl = h('input', {
+        type: 'url',
+        class: 'dp-input dp-mono',
+        placeholder: 'Optional (uses chat provider if blank)',
+        value: state.embeddingBaseUrl,
+        oninput: (e) => { state.embeddingBaseUrl = e.target.value; },
+      });
+      const embModel = h('input', {
+        type: 'text',
+        class: 'dp-input dp-mono',
+        placeholder: 'text-embedding-3-small',
+        value: state.embeddingModel,
+        oninput: (e) => { state.embeddingModel = e.target.value; },
+      });
+
+      body.append(
+        h('div', { class: 'dp-field' }, h('span', { class: 'dp-field-label', text: 'Provider Preset' }), presetRow),
+        h('div', { class: 'dp-grid-2' },
+          h('label', { class: 'dp-field' }, h('span', { class: 'dp-field-label', text: 'Base URL (OPENAI_BASE_URL)' }), urlInput),
+          h('label', { class: 'dp-field' }, h('span', { class: 'dp-field-label', text: 'Wire API Style' }), styleSelect),
+        ),
+        h('div', { class: 'dp-field' },
+          h('span', { class: 'dp-field-label', text: 'API Key (OPENAI_API_KEY)' }),
+          h('div', { class: 'dp-row', style: 'margin:0' }, keyInput, toggleKeyBtn, testBtn),
+          probeNote,
+        ),
+        h('div', { class: 'dp-grid-2' },
+          h('label', { class: 'dp-field' }, h('span', { class: 'dp-field-label', text: 'Default Chat Model (OPENAI_MODEL)' }), modelInput),
+          h('label', { class: 'dp-field' }, h('span', { class: 'dp-field-label', text: 'Reasoning Effort' }), effortSelect),
+        ),
+        modelChips,
+        h('div', { class: 'dp-card' },
+          h('div', { class: 'dp-row dp-between', style: 'margin:0 0 8px' },
+            h('strong', { text: 'Memory Embeddings (Optional)' }),
+            pillBadge('Restart required', 'warn'),
+          ),
+          h('div', { class: 'dp-grid-2' },
+            h('label', { class: 'dp-field' }, h('span', { class: 'dp-field-label', text: 'EMBEDDING_BASE_URL' }), embUrl),
+            h('label', { class: 'dp-field' }, h('span', { class: 'dp-field-label', text: 'EMBEDDING_MODEL' }), embModel),
+          ),
+        ),
+      );
+    } else if (state.step === 3) {
+      const pwInput = h('input', {
+        type: 'password',
+        class: 'dp-input dp-mono',
+        placeholder: 'Optional operator password (6+ chars, leave blank for token-only)',
+        value: state.operatorPassword,
+        autocomplete: 'new-password',
+        oninput: (e) => { state.operatorPassword = e.target.value; },
+      });
+
+      const tgToken = h('input', {
+        type: 'password',
+        class: 'dp-input dp-mono',
+        placeholder: envMap.get('TELEGRAM_BOT_TOKEN')?.isSet ? '•••••••• (already set)' : 'Optional Telegram Bot Token',
+        value: state.telegramToken,
+        oninput: (e) => { state.telegramToken = e.target.value; },
+      });
+      const tgChats = h('input', {
+        type: 'text',
+        class: 'dp-input dp-mono',
+        placeholder: 'Allowed Telegram chat IDs (comma-separated)',
+        value: state.telegramChats,
+        oninput: (e) => { state.telegramChats = e.target.value; },
+      });
+
+      const dcCb = h('input', {
+        type: 'checkbox',
+        checked: state.discordEnabled,
+        onchange: (e) => { state.discordEnabled = e.target.checked; },
+      });
+      const dcToken = h('input', {
+        type: 'password',
+        class: 'dp-input dp-mono',
+        placeholder: envMap.get('DISCORD_BOT_TOKEN')?.isSet ? '•••••••• (already set)' : 'Optional Discord Bot Token',
+        value: state.discordToken,
+        oninput: (e) => { state.discordToken = e.target.value; },
+      });
+
+      const cpuInput = h('input', {
+        type: 'text',
+        class: 'dp-input dp-mono',
+        value: state.sandboxCpus,
+        oninput: (e) => { state.sandboxCpus = e.target.value; },
+      });
+      const memInput = h('input', {
+        type: 'text',
+        class: 'dp-input dp-mono',
+        value: state.sandboxMemory,
+        oninput: (e) => { state.sandboxMemory = e.target.value; },
+      });
+
+      const dockerOnline = Boolean(sandboxData?.dockerAvailable);
+
+      body.append(
+        h('div', { class: 'dp-card' },
+          h('div', { class: 'dp-row dp-between', style: 'margin:0 0 8px' },
+            h('strong', { text: 'Web UI Operator Password (Optional)' }),
+            pillBadge('Sign-In Security', 'ok'),
+          ),
+          h('p', { class: 'dp-muted', style: 'margin:0 0 10px;font-size:12.5px', text: 'Set a memorable passphrase so you can sign in without pasting the 64-character hex token.' }),
+          pwInput,
+        ),
+        h('div', { class: 'dp-grid-2' },
+          h('div', { class: 'dp-card' },
+            h('div', { class: 'dp-row dp-between', style: 'margin:0 0 8px' },
+              h('strong', { text: 'Telegram Bot (Optional)' }),
+              pillBadge('Restart required', 'warn'),
+            ),
+            h('label', { class: 'dp-field' }, h('span', { class: 'dp-field-label', text: 'TELEGRAM_BOT_TOKEN' }), tgToken),
+            h('label', { class: 'dp-field' }, h('span', { class: 'dp-field-label', text: 'TELEGRAM_ALLOWED_CHATS' }), tgChats),
+          ),
+          h('div', { class: 'dp-card' },
+            h('div', { class: 'dp-row dp-between', style: 'margin:0 0 8px' },
+              h('strong', { text: 'Discord Bot (Optional)' }),
+              pillBadge('Restart required', 'warn'),
+            ),
+            h('label', { class: 'dp-inline', style: 'margin-bottom:8px;cursor:pointer' }, dcCb, h('span', { text: 'Enable Discord Transport' })),
+            h('label', { class: 'dp-field' }, h('span', { class: 'dp-field-label', text: 'DISCORD_BOT_TOKEN' }), dcToken),
+          ),
+        ),
+        h('div', { class: 'dp-card' },
+          h('div', { class: 'dp-row dp-between', style: 'margin:0 0 8px' },
+            h('strong', { text: 'Docker Sandbox Quotas' }),
+            pillBadge(dockerOnline ? 'Docker Online' : 'Docker Offline', dockerOnline ? 'ok' : 'warn'),
+          ),
+          h('div', { class: 'dp-grid-2' },
+            h('label', { class: 'dp-field' }, h('span', { class: 'dp-field-label', text: 'SANDBOX_CPUS' }), cpuInput),
+            h('label', { class: 'dp-field' }, h('span', { class: 'dp-field-label', text: 'SANDBOX_MEMORY' }), memInput),
+          ),
+        ),
+      );
+    } else {
+      const token = (() => {
+        try {
+          return localStorage.getItem('mochi_token') || sessionStorage.getItem('mochi_token') || '';
+        } catch {
+          return '';
+        }
+      })();
+      const accessUrl = token ? `${window.location.origin}/?token=${encodeURIComponent(token)}` : window.location.origin;
+
+      const summaryRows = [
+        ['Operator / Assistant', `${state.operatorName || 'Operator'} -> ${state.botName || 'Mochi'}`],
+        ['Timezone', state.timezone || 'UTC'],
+        ['Theme & Font', `${state.theme} · ${state.font} (${state.layout})`],
+        ['Provider & Model', `${state.baseUrl} · ${state.model}`],
+        ['Web UI Password', state.operatorPassword.trim() ? 'Will be configured' : 'Keep current'],
+        ['Sandbox Quotas', `${state.sandboxCpus} CPUs · ${state.sandboxMemory} RAM`],
+      ];
+
+      body.append(
+        h('div', { class: 'setup-summary-grid' },
+          summaryRows.map(([k, v]) =>
+            h('div', { class: 'dp-card' },
+              h('div', { class: 'dp-metric-label', text: k }),
+              h('div', { class: 'dp-mono', style: 'font-size:13px;margin-top:4px;word-break:break-word', text: v }),
+            ),
+          ),
+        ),
+        h('div', { class: 'dp-card' },
+          h('div', { class: 'dp-row dp-between', style: 'margin:0' },
+            h('div', { style: 'min-width:0' },
+              h('div', { class: 'dp-field-label', text: 'Direct Web UI Access URL' }),
+              h('code', { class: 'dp-mono dp-muted', style: 'font-size:11.5px;word-break:break-all', text: accessUrl }),
+            ),
+            button('Copy URL', async () => {
+              try {
+                await navigator.clipboard.writeText(accessUrl);
+                ctx.toast('Web UI URL copied to clipboard', 'success');
+              } catch {
+                ctx.toast('Clipboard unavailable', 'error');
+              }
+            }),
+          ),
+        ),
+      );
+    }
+
+    const finishSetup = async () => {
+      if (state.saving) return;
+      state.saving = true;
+      try {
+        try {
+          if (typeof localStorage !== 'undefined') {
+            if (state.operatorName.trim()) localStorage.setItem(OPERATOR_NAME_KEY, state.operatorName.trim());
+            else localStorage.removeItem(OPERATOR_NAME_KEY);
+          }
+        } catch {
+          /* ignore */
+        }
+
+        const envUpdates = [];
+        if (state.apiKey.trim()) envUpdates.push(['OPENAI_API_KEY', state.apiKey.trim()]);
+        if (state.baseUrl.trim()) envUpdates.push(['OPENAI_BASE_URL', state.baseUrl.trim()]);
+        if (state.model.trim()) envUpdates.push(['OPENAI_MODEL', state.model.trim()]);
+        if (state.botName.trim()) envUpdates.push(['BOT_NAME', state.botName.trim()]);
+        if (state.timezone.trim()) envUpdates.push(['DEFAULT_TIMEZONE', state.timezone.trim()]);
+        if (state.embeddingBaseUrl.trim()) envUpdates.push(['EMBEDDING_BASE_URL', state.embeddingBaseUrl.trim()]);
+        if (state.embeddingModel.trim()) envUpdates.push(['EMBEDDING_MODEL', state.embeddingModel.trim()]);
+        if (state.telegramToken.trim()) envUpdates.push(['TELEGRAM_BOT_TOKEN', state.telegramToken.trim()]);
+        if (state.telegramChats.trim()) envUpdates.push(['TELEGRAM_ALLOWED_CHATS', state.telegramChats.trim()]);
+        if (state.discordEnabled) envUpdates.push(['DISCORD_ENABLED', 'true']);
+        if (state.discordToken.trim()) envUpdates.push(['DISCORD_BOT_TOKEN', state.discordToken.trim()]);
+        if (state.sandboxCpus.trim()) envUpdates.push(['SANDBOX_CPUS', state.sandboxCpus.trim()]);
+        if (state.sandboxMemory.trim()) envUpdates.push(['SANDBOX_MEMORY', state.sandboxMemory.trim()]);
+
+        for (const [key, value] of envUpdates) {
+          await ctx.api('/api/env', { method: 'PUT', body: { key, value } }).catch(() => {});
+        }
+
+        if (state.operatorPassword.trim() || state.operatorName.trim()) {
+          await ctx.api('/api/auth/password', {
+            method: 'PUT',
+            body: {
+              ...(state.operatorName.trim() ? { operatorName: state.operatorName.trim() } : {}),
+              ...(state.operatorPassword.trim() ? { newPassword: state.operatorPassword.trim() } : {}),
+            },
+          }).catch(() => {});
+        }
+
+        const cfgPatch = {
+          general: {
+            botName: state.botName.trim() || 'Mochi',
+            personality: state.personality.trim(),
+            defaultTimeZone: state.timezone.trim() || 'UTC',
+          },
+          models: {
+            ...(state.model.trim() ? { chatModel: state.model.trim() } : {}),
+            reasoningEffort: state.reasoningEffort,
+          },
+          providers: {
+            ...(state.baseUrl.trim() ? { chatBaseUrl: state.baseUrl.trim() } : {}),
+            chatApiStyle: state.apiStyle,
+          },
+          dashboard: {
+            theme: state.theme,
+            font: state.font,
+            layout: state.layout,
+            defaultPage: state.defaultPage,
+            sidebarCollapsed: state.sidebarCollapsed,
+            showTokenAnalytics: state.showTokenAnalytics,
+            setupCompleted: true,
+          },
+        };
+        await ctx.api('/api/config', { method: 'PUT', body: cfgPatch }).catch(() => {});
+
+        if (typeof window.applyDashboardPrefs === 'function') {
+          window.applyDashboardPrefs(cfgPatch.dashboard, { persistLocal: true });
+        }
+        if (state.model.trim() && typeof window.setActiveModelPill === 'function') {
+          window.setActiveModelPill(state.model.trim());
+        }
+
+        markSetupCompletedLocally();
+        ctx.toast(
+          state.operatorName.trim()
+            ? `Setup complete — welcome, ${state.operatorName.trim()}!`
+            : 'Setup complete — Mochi is ready!',
+          'success',
+        );
+        window.location.hash = `#${state.defaultPage || 'chat'}`;
+      } finally {
+        state.saving = false;
+      }
+    };
+
+    const footer = h(
+      'div',
+      { class: 'setup-wizard-footer' },
+      state.step > 0 ? button('Back', () => { state.step -= 1; renderStep(); }) : h('span'),
+      h(
+        'div',
+        { class: 'dp-row', style: 'margin:0' },
+        state.step < STEPS.length - 1
+          ? button('Next', () => { state.step += 1; renderStep(); }, { primary: true })
+          : button('Save & Launch Mochi', finishSetup, { primary: true }),
+      ),
+    );
+
+    container.append(stepper, body, footer);
+    animatePageEnter(container);
+  }
+
+  renderStep();
+}
