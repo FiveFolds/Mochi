@@ -440,7 +440,7 @@ export const CONFIG_SCHEMA_FIELDS: readonly ConfigFieldDescriptor[] = [
   f('channels', 'whatsappLidBindings', 'WhatsApp LID Bindings', 'Map of <digits>@lid to +E.164', 'record', {}, { envVar: 'WHATSAPP_LID_BINDINGS', hotReloadable: false }),
 
   // === 11. dashboard ===
-  f('dashboard', 'theme', 'Dashboard Theme', 'Color theme for the Web UI dashboard', 'enum', 'default', { options: ['default', 'default-large', 'nous-blue', 'midnight', 'ember', 'mono', 'cyberpunk', 'rose', 'light', 'dark'], hotReloadable: true }),
+  f('dashboard', 'theme', 'Dashboard Theme', 'Color theme for the Web UI dashboard', 'enum', 'default', { options: ['default', 'default-large', 'nous-blue', 'midnight', 'ember', 'mono', 'cyberpunk', 'rose', 'yotsuba', 'light', 'dark'], hotReloadable: true }),
   f('dashboard', 'font', 'Dashboard Font', 'Typography family for the Web UI dashboard', 'enum', 'system', { options: ['system', 'inter', 'jetbrains-mono', 'ibm-plex', 'source-sans', 'fira-code', 'space-grotesk'], hotReloadable: true }),
   f('dashboard', 'layout', 'Dashboard Layout', 'Workspace density and panel layout', 'enum', 'standard', { options: ['standard', 'cockpit', 'tiled'], hotReloadable: true }),
   f('dashboard', 'showTokenAnalytics', 'Show Token Analytics', 'Display Analytics page and token usage charts', 'boolean', true, { hotReloadable: true }),
@@ -449,6 +449,7 @@ export const CONFIG_SCHEMA_FIELDS: readonly ConfigFieldDescriptor[] = [
   f('dashboard', 'customCss', 'Custom CSS', 'Optional dashboard CSS overrides', 'string', '', { maxBytes: 32768, hotReloadable: true }),
   f('dashboard', 'publicUrl', 'Dashboard Public URL', 'Optional public HTTP(S) URL for dashboard links', 'string', '', { validator: 'httpUrlOrEmpty', hotReloadable: true }),
   f('dashboard', 'defaultPage', 'Default Page', 'Initial landing page in the Web UI dashboard', 'enum', 'status', { options: ['status', 'chat', 'config', 'keys', 'sessions', 'logs', 'analytics', 'cron', 'profiles', 'skills', 'mcp', 'webhooks', 'pairing', 'channels', 'system'], hotReloadable: true }),
+  f('dashboard', 'setupCompleted', 'Setup Completed', 'Whether the first-run onboarding setup wizard has been completed', 'boolean', false, { hotReloadable: true }),
 ];
 
 const FIELD_MAP = new Map<string, ConfigFieldDescriptor>(

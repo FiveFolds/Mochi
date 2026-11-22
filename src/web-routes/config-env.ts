@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RouteContext, RouteHandler } from './types.js';
+import { config as runtimeConfig } from '../config.js';
 import { ConfigManager, ConfigManagerError } from '../config-manager.js';
 import { EnvManagerError } from '../env-manager.js';
 import { ProfileError } from '../profiles.js';
@@ -52,7 +53,7 @@ function withProfileManager<T>(
 
 export const routes: RouteHandler = async (ctx) => {
   const { path, method, reply, deps } = ctx;
-  if (!(path === '/api/config' || path.startsWith('/api/config/') || path === '/api/env' || path === '/api/env/reveal' || path === '/api/providers/validate')) {
+  if (!(path === '/api/config' || path.startsWith('/api/config/') || path === '/api/env' || path === '/api/env/reveal' || path === '/api/providers/validate' || path === '/api/providers/models' || path === '/api/providers/model')) {
     return false;
   }
   const notAllowed = (): true => (reply(405, { error: 'Method not allowed' }), true);
@@ -199,6 +200,130 @@ export const routes: RouteHandler = async (ctx) => {
       if (typeof body.probe === 'boolean') opts.probe = body.probe;
       const result = await deps.env.validateProviderKey(body.provider, opts as any);
       reply(200, result);
+      return true;
+    }
+
+    // ---- provider model listing & hot-swap ----
+    if (path === '/api/providers/models') {
+      if (method !== 'GET') return notAllowed();
+      const profile = profileParam(ctx);
+      if (profile === null) return true;
+      const cfg = (profile ? withProfileManager(ctx, profile, (m) => m.getConfig(), false) : deps.configManager.getConfig()) as Record<string, any>;
+      const provider = String(cfg?.providers?.chatSelector || process.env.LLM_PROVIDER || 'openai');
+      const baseUrl = String(cfg?.providers?.chatBaseUrl || runtimeConfig.provider?.baseUrl || process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, '');
+      const activeProf = profile ? deps.profiles.get(profile) : deps.profiles.get(deps.profiles.getActiveId());
+      const activeModel = String(cfg?.models?.chatModel || activeProf?.model || runtimeConfig.model || process.env.OPENAI_MODEL || 'default');
+      const apiKey = String(runtimeConfig.provider?.apiKey || process.env.OPENAI_API_KEY || '').trim();
+
+      const seen = new Map<string, { id: string; ownedBy?: string; source: 'provider' | 'configured' }>();
+      let fetchedLive = false;
+      let note = '';
+
+      // Query upstream OpenAI-compatible /models endpoint when baseUrl is valid HTTP(S)
+      if (/^https?:\/\//i.test(baseUrl)) {
+        const modelsUrl = baseUrl.endsWith('/models') ? baseUrl : `${baseUrl}/models`;
+        const headers: Record<string, string> = { Accept: 'application/json' };
+        if (apiKey && !apiKey.startsWith('«redacted:')) {
+          headers.Authorization = `Bearer ${apiKey}`;
+        }
+        try {
+          const res = await fetch(modelsUrl, {
+            method: 'GET',
+            headers,
+            signal: AbortSignal.timeout(4500),
+          });
+          if (res.ok) {
+            const payload = await res.json().catch(() => null) as any;
+            const rows: any[] = Array.isArray(payload?.data)
+              ? payload.data
+              : Array.isArray(payload?.models)
+                ? payload.models
+                : Array.isArray(payload)
+                  ? payload
+                  : [];
+            for (const item of rows) {
+              const id = typeof item === 'string' ? item : String(item?.id || item?.name || '').trim();
+              if (!id) continue;
+              const cleanId = id.startsWith('models/') ? id.slice('models/'.length) : id;
+              if (!seen.has(cleanId)) {
+                seen.set(cleanId, {
+                  id: cleanId,
+                  ownedBy: typeof item?.owned_by === 'string' ? item.owned_by : undefined,
+                  source: 'provider',
+                });
+              }
+            }
+            fetchedLive = seen.size > 0;
+            if (!fetchedLive) note = 'Provider responded but returned no model entries';
+          } else {
+            note = `Provider /models returned HTTP ${res.status}`;
+          }
+        } catch (err: any) {
+          note = err?.name === 'TimeoutError'
+            ? 'Provider /models timed out; showing configured models'
+            : 'Provider /models unreachable; showing configured models';
+        }
+      }
+
+      // Always include active, configured, and profile models so switcher is never empty
+      const configuredCandidates = [
+        activeModel,
+        cfg?.models?.chatModel,
+        cfg?.models?.fastModel,
+        cfg?.models?.workerModel,
+        cfg?.models?.workerQuickModel,
+        cfg?.models?.summaryModel,
+        runtimeConfig.model,
+        ...deps.profiles.list().map((p) => p.model),
+      ];
+      for (const candidate of configuredCandidates) {
+        const id = typeof candidate === 'string' ? candidate.trim() : '';
+        if (!id || seen.has(id)) continue;
+        seen.set(id, { id, source: 'configured' });
+      }
+
+      const models = Array.from(seen.values()).sort((a, b) => {
+        if (a.id === activeModel) return -1;
+        if (b.id === activeModel) return 1;
+        if (a.source !== b.source) return a.source === 'provider' ? -1 : 1;
+        return a.id.localeCompare(b.id);
+      });
+
+      reply(200, {
+        provider,
+        baseUrl,
+        activeModel,
+        fetchedLive,
+        note: note || undefined,
+        models,
+      });
+      return true;
+    }
+
+    if (path === '/api/providers/model') {
+      if (method !== 'PUT' && method !== 'POST') return notAllowed();
+      const profile = profileParam(ctx);
+      if (profile === null) return true;
+      const body = obj(await ctx.readJson());
+      const model = typeof body?.model === 'string' ? body.model.trim() : '';
+      if (!model || model.length > 200 || /[\x00-\x1f\x7f]/.test(model)) {
+        return reply(400, { error: 'Valid model ID is required (1..200 chars)', code: 'CONFIG_VALIDATION_ERROR', field: 'model' }), true;
+      }
+      if (profile) {
+        withProfileManager(ctx, profile, (m) => m.updateConfig({ models: { chatModel: model } }), true);
+        deps.profiles.update(profile, { model });
+      } else {
+        deps.configManager.updateConfig({ models: { chatModel: model } });
+        const activeId = deps.profiles.getActiveId();
+        if (activeId && deps.profiles.get(activeId)) {
+          try {
+            deps.profiles.update(activeId, { model });
+          } catch {
+            /* built-in or immutable profile metadata is optional */
+          }
+        }
+      }
+      reply(200, { ok: true, activeModel: model, hotReloaded: true });
       return true;
     }
   } catch (e) {
