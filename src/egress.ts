@@ -112,7 +112,11 @@ export class EgressGuards {
       await network.connect({ Container: info.Id });
       info = await core.inspect();
     }
-    return Object.values(info.NetworkSettings.Networks ?? {}).flatMap(n => [n.IPAddress, n.GlobalIPv6Address]).filter(x => Boolean(x));
+    // Only core's address on the network the guard itself runs on. The box can reach no other,
+    // and counting them locked every owner box whenever an unrelated network re-assigned core
+    // (searxng flipped 192.168.155.2/.3 three times, Nov 18-19).
+    const shared = info.NetworkSettings.Networks?.[name];
+    return [shared?.IPAddress, shared?.GlobalIPv6Address].filter((x): x is string => Boolean(x));
   }
   async ready(user: string, coreIps: string[], removeOwner: () => Promise<void>, tailscalePort = TAILSCALE_UDP_PORT): Promise<{ container: Docker.Container; identity: string; namespace: string; legacyIdentity: string }> {
     const name = `kamakura-${this.instance}-egress-u${user}`;
