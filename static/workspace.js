@@ -12,6 +12,7 @@
  */
 
 import { renderMarkdown } from './chat.js';
+import { icon as svgIcon } from './icons.js';
 
 // ── State Variables ──────────────────────────────────────────────────────────
 
@@ -97,6 +98,14 @@ export async function loadDirectory(dirPath = '.') {
 
     const data = await res.json();
     renderFileTree(data.entries || []);
+    const bar = document.getElementById('breadcrumbBar');
+    if (bar) {
+      const n = (data.entries || []).length;
+      const c = document.createElement('span');
+      c.className = 'breadcrumb-count';
+      c.textContent = `${n} ${n === 1 ? 'item' : 'items'}`;
+      bar.appendChild(c);
+    }
   } catch (err) {
     console.error('[workspace] loadDirectory error:', err);
     if (fileTree) {
@@ -129,7 +138,9 @@ function renderFileTree(entries) {
 
     const icon = document.createElement('span');
     icon.className = 'file-item-icon';
-    icon.textContent = entry.isDirectory ? '📁' : getFileIcon(entry.name);
+    const spec = entry.isDirectory ? ['folder', 16, 'var(--on-warning-container)'] : getFileIconSpec(entry.name);
+    const svg = svgIcon(spec[0], spec[1]);
+    if (svg) { icon.appendChild(svg); icon.style.color = spec[2]; } else { icon.textContent = entry.isDirectory ? '📁' : getFileIcon(entry.name); }
 
     const name = document.createElement('span');
     name.className = 'file-item-name';
@@ -526,6 +537,15 @@ export function getFileExtension(path) {
   if (typeof path !== 'string') return '';
   const idx = path.lastIndexOf('.');
   return idx >= 0 ? path.slice(idx + 1).toLowerCase() : '';
+}
+
+function getFileIconSpec(name) {
+  const ext = getFileExtension(name);
+  if (ext === 'json') return ['settings', 15, 'var(--primary-container)'];
+  if (ext === 'md' || ext === 'markdown') return ['article', 15, 'var(--on-warning-container)'];
+  if (['ts','js','mjs','py','go','html','css'].includes(ext)) return ['code', 15, 'var(--primary-container)'];
+  if (ext === 'sh' || ext === 'bash') return ['terminal', 15, 'var(--on-success-container)'];
+  return ['description', 15, 'var(--on-surface-variant)'];
 }
 
 function getFileIcon(name) {

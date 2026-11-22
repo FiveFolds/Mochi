@@ -11,6 +11,9 @@
  * 7. Open WebUI style `/` slash commands menu, `#` workspace file insertion, and welcome prompt chips.
  */
 
+import { icon } from './icons.js';
+import { animateMessage } from './motion.js';
+
 // ── State Variables ──────────────────────────────────────────────────────────
 
 let activeSessionId = '';
@@ -116,6 +119,11 @@ export function initChat(options = {}) {
       messageInput.style.height = Math.min(messageInput.scrollHeight, 200) + 'px';
       updateSendButtonState();
       updateSlashMenu(messageInput.value);
+      const hint = document.querySelector('.composer-hint');
+      if (hint) {
+        const len = messageInput.value.length;
+        hint.textContent = len > 200 ? `${len} chars · Shift + Enter for new line` : 'Shift + Enter for new line';
+      }
     });
   }
 
@@ -532,9 +540,68 @@ function appendUserMessage(text, timestamp = Date.now()) {
   row.appendChild(body);
   row.appendChild(footer);
   inner.appendChild(row);
+  animateMessage(row);
 
   if (!isUserScrolledUp) {
     scrollToBottom(false);
+  }
+}
+
+function buildAssistantRow(streaming) {
+  const row = document.createElement('div');
+  row.className = 'msg-row' + (streaming ? ' streaming' : '');
+  row.setAttribute('data-role', 'assistant');
+  const turn = document.createElement('div');
+  turn.className = 'msg-assistant-turn';
+  const avatar = document.createElement('div');
+  avatar.className = 'msg-assistant-avatar';
+  const ic = icon('neurology', 15);
+  if (ic) avatar.appendChild(ic);
+  const col = document.createElement('div');
+  col.className = 'msg-assistant-col';
+  const body = document.createElement('div');
+  body.className = 'msg-body assistant-body msg-assistant-card';
+  col.appendChild(body);
+  turn.appendChild(avatar);
+  turn.appendChild(col);
+  row.appendChild(turn);
+  return { row, col, body };
+}
+
+const ERROR_RE = /something broke on my end|could you try again\?/i;
+
+function fillAssistantBody(body, text) {
+  if (ERROR_RE.test(text)) {
+    const box = document.createElement('div');
+    box.className = 'msg-error-box';
+    const ei = icon('error_outline', 18, 'msg-error-icon');
+    if (ei) box.appendChild(ei);
+    const content = document.createElement('div');
+    const prose = document.createElement('div');
+    prose.innerHTML = renderMarkdown(text);
+    const actions = document.createElement('div');
+    actions.className = 'msg-error-actions';
+    const mk = (label, ic2, fn, muted) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'dp-action-link';
+      if (muted) b.style.color = 'var(--on-surface-variant)';
+      const i2 = icon(ic2, 14);
+      if (i2) b.appendChild(i2);
+      const sp = document.createElement('span');
+      sp.textContent = label;
+      b.appendChild(sp);
+      b.addEventListener('click', fn);
+      return b;
+    };
+    actions.appendChild(mk('Retry', 'refresh', () => { if (lastUserPrompt && !isResponding) submitPromptText(lastUserPrompt); }, false));
+    actions.appendChild(mk('View Logs', 'receipt_long', () => { window.location.hash = '#logs'; }, true));
+    content.appendChild(prose);
+    content.appendChild(actions);
+    box.appendChild(content);
+    body.replaceChildren(box);
+  } else {
+    body.innerHTML = renderMarkdown(text);
   }
 }
 
@@ -543,52 +610,32 @@ function appendAssistantMessage(text, timestamp = Date.now()) {
   const inner = getMessagesInner();
   if (!inner) return;
 
-  const row = document.createElement('div');
-  row.className = 'msg-row';
-  row.setAttribute('data-role', 'assistant');
-
-  const body = document.createElement('div');
-  body.className = 'msg-body assistant-body';
-  body.innerHTML = renderMarkdown(text);
+  const { row, col, body } = buildAssistantRow(false);
+  fillAssistantBody(body, text);
 
   const footer = document.createElement('div');
   footer.className = 'msg-footer-row';
-
   const meta = document.createElement('div');
   meta.className = 'msg-meta';
   meta.textContent = formatTimestamp(timestamp);
-
   footer.appendChild(meta);
   footer.appendChild(createMessageActionBar('assistant', text));
-
-  row.appendChild(body);
-  row.appendChild(footer);
+  col.appendChild(footer);
   inner.appendChild(row);
+  animateMessage(row);
 
   attachCopyButtons(body);
-
-  if (!isUserScrolledUp) {
-    scrollToBottom(false);
-  }
+  if (!isUserScrolledUp) scrollToBottom(false);
 }
 
 function createAssistantTurn() {
   const inner = getMessagesInner();
-  const row = document.createElement('div');
-  row.className = 'msg-row streaming';
-  row.setAttribute('data-role', 'assistant');
-
-  const body = document.createElement('div');
-  body.className = 'msg-body assistant-body';
-
-  row.appendChild(body);
-  if (inner) inner.appendChild(row);
-
-  return {
-    rowEl: row,
-    bodyEl: body,
-    rawText: '',
-  };
+  const { row, col, body } = buildAssistantRow(true);
+  if (inner) {
+    inner.appendChild(row);
+    animateMessage(row);
+  }
+  return { rowEl: row, colEl: col, bodyEl: body, rawText: '' };
 }
 
 function renderAssistantContent(turn) {
@@ -607,7 +654,7 @@ function finalizeStreamingTurn() {
     meta.textContent = formatTimestamp(Date.now());
     footer.appendChild(meta);
     footer.appendChild(createMessageActionBar('assistant', streamingTurn.rawText));
-    streamingTurn.rowEl.appendChild(footer);
+    (streamingTurn.colEl || streamingTurn.rowEl).appendChild(footer);
   }
   streamingTurn = null;
 }
@@ -824,6 +871,8 @@ function attachCopyButtons(container) {
 }
 
 function formatUserText(text) {
+  const t = String(text || '').trim();
+  if (t.startsWith('/') && !t.includes('\n')) return `<code class="dp-mono">${escapeHtml(t)}</code>`;
   let safe = escapeHtml(text);
   safe = safe.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
   return safe.replace(/\n/g, '<br>');
@@ -928,4 +977,20 @@ function hasRecentUserMessage(text) {
   if (rows.length === 0) return false;
   const last = rows[rows.length - 1];
   return last.textContent.trim().includes(text.trim());
+}
+
+export function exportActiveChatMarkdown() {
+  const inner = getMessagesInner();
+  if (!inner) return '';
+  const title = document.getElementById('activeSessionTitle')?.textContent?.trim() || 'Mochi Conversation';
+  const rows = Array.from(inner.querySelectorAll('.msg-row'));
+  const lines = [`# ${title}`, ''];
+  for (const row of rows) {
+    const role = row.getAttribute('data-role') === 'user' ? 'You' : 'Mochi';
+    const body = row.querySelector('.msg-body');
+    const text = body ? body.innerText.trim() : '';
+    if (!text) continue;
+    lines.push(`## ${role}`, '', text, '');
+  }
+  return lines.join('\n');
 }
