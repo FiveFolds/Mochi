@@ -1086,3 +1086,47 @@ test('GET /api/providers/models reports env values without gpt-6-luna, and PUT /
     }
   });
 });
+
+test('ConfigManager.getRaw() returns defaults merged with persisted overrides without freezing env values', async () => {
+  await withTempDir((dir) => {
+    const dataDir = join(dir, 'data');
+    const savedModel = process.env.OPENAI_MODEL;
+    try {
+      process.env.OPENAI_MODEL = 'env-only-model-xyz';
+      const cfgMgr = new ConfigManager({ dataDir, runtimeConfig: undefined });
+
+      // 1. With OPENAI_MODEL set in env and no config file, getRaw().raw has empty schema default, not env value
+      const initialRaw = cfgMgr.getRaw();
+      assert.equal(initialRaw.exists, false);
+      assert.equal(initialRaw.raw.includes('env-only-model-xyz'), false);
+      const parsed = JSON.parse(initialRaw.raw) as Record<string, Record<string, unknown>>;
+      assert.equal(parsed.models?.chatModel, '');
+
+      // 2. Saving getRaw().raw back via updateRaw() preserves env as the source of truth
+      cfgMgr.updateRaw(initialRaw.raw);
+      assert.deepEqual(cfgMgr.resolveField('models', 'chatModel'), {
+        value: 'env-only-model-xyz',
+        source: 'env',
+        envVar: 'OPENAI_MODEL',
+      });
+
+      // 3. Explicit persisted override still round-trips through raw
+      cfgMgr.updateConfig({ models: { chatModel: 'explicit-persisted-model' } });
+      const withOverrideRaw = cfgMgr.getRaw();
+      assert.equal(withOverrideRaw.exists, true);
+      const parsedWithOverride = JSON.parse(withOverrideRaw.raw) as Record<string, Record<string, unknown>>;
+      assert.equal(parsedWithOverride.models?.chatModel, 'explicit-persisted-model');
+
+      parsedWithOverride.models!.chatModel = 'edited-via-raw-model';
+      cfgMgr.updateRaw(JSON.stringify(parsedWithOverride, null, 2));
+      assert.deepEqual(cfgMgr.resolveField('models', 'chatModel'), {
+        value: 'edited-via-raw-model',
+        source: 'override',
+        envVar: 'OPENAI_MODEL',
+      });
+    } finally {
+      if (savedModel === undefined) delete process.env.OPENAI_MODEL;
+      else process.env.OPENAI_MODEL = savedModel;
+    }
+  });
+});
