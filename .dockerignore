@@ -3,9 +3,13 @@ node_modules
 dist
 data
 sandboxes
+test-workspace
+token
 .env
 .env.*
 *.zip
 *.log
+coverage
+playwright-report
 config
 host-agent

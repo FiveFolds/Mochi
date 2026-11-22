@@ -1,0 +1,36 @@
+name: Feature request
+description: Suggest a focused improvement or capability.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What problem or gap are you hitting today?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: Describe the change you want and how it should behave.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Any workarounds or alternative designs you considered.
+    validations:
+      required: false
+
+  - type: textarea
+    id: audience
+    attributes:
+      label: Who is this for?
+      description: Which operator or deployment setup benefits (single-owner Docker, local dev, specific transport)?
+    validations:
+      required: true
