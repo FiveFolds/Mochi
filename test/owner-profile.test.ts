@@ -106,9 +106,13 @@ test('profile context is short, advisory and empty until something is learned', 
 test('a reflection reads new messages, updates the profile and books its checks and one announcement', async () => {
   const owner = '7000000032', chat = `telegram:${owner}`; config.telegramAllowed.add(owner); config.sandbox.allowed.add(owner);
   const s = store(); const prompts: string[] = []; let n = 0;
-  const messages = Array.from({ length: 40 }, (_, i) => ({ text: `any new episodes? ${i}`, at: at(10 + (i % 20), 20, i), chat }));
+  const now = Date.now();
+  const messages = Array.from({ length: 40 }, (_, i) => {
+    const d = new Date(now - (20 - (i % 20)) * 86400000);
+    return { text: `any new episodes? ${i}`, at: wallClock(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate(), 20, i, tz), chat };
+  });
   try {
-    const done = await reflectOn(owner, { store: s, messages: async (_o, from) => messages.filter(m => m.at >= from), work: () => [], now: () => Date.now(), newKey: () => '00000000-0000-4000-8000-00000000000' + n++,
+    const done = await reflectOn(owner, { store: s, messages: async (_o, from) => messages.filter(m => m.at >= from), work: () => [], now: () => now, newKey: () => '00000000-0000-4000-8000-00000000000' + n++,
       generate: async prompt => { prompts.push(prompt); return JSON.stringify(reflection({ recurring: [daily] })); } });
     assert.ok(done); assert.equal(done.chat, chat);
     assert.match(prompts[0]!, /any new episodes\? 39/);
@@ -119,7 +123,7 @@ test('a reflection reads new messages, updates the profile and books its checks 
     assert.equal(booked.filter(r => r.routine?.auto).length, 1);
     assert.equal(booked.filter(r => !r.kind && /check every evening/.test(r.text)).length, 1, 'one announcement with an opt-out');
     assert.equal(s.get(owner)!.acted.length, 1);
-    assert.equal(await reflectOn(owner, { store: s, messages: async (_o, from) => messages.filter(m => m.at >= from), work: () => [], now: () => Date.now() + 3600000, generate: async () => { throw new Error('not called'); } }), undefined, 'nothing new, no model call');
+    assert.equal(await reflectOn(owner, { store: s, messages: async (_o, from) => messages.filter(m => m.at >= from), work: () => [], now: () => now + 3600000, generate: async () => { throw new Error('not called'); } }), undefined, 'nothing new, no model call');
     const incoming: IncomingMessage = { transport: 'telegram', chatId: owner, senderId: owner, sender: 'owner', id: '9', text: 'stop the evening anime check', isGroup: false, timestamp: Date.now() };
     const tools = profileTools(incoming);
     const stopped = await tools.forget_about_me!.execute!({ text: 'evening anime check', stop_doing: true }, { toolCallId: 't', messages: [] }) as { stoppedChecks: number };

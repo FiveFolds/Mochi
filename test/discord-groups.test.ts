@@ -31,16 +31,16 @@ function fixture() {
 test('Discord groups: an owner /join opens a channel to everyone for chat; only the owner gets work and file sends', async () => {
   config.sandbox.allowed.add(owner); const f = fixture();
   try {
-    await f.say(guest, 'nino hi'); await f.say(guest, '/join');
+    await f.say(guest, 'kamakura hi'); await f.say(guest, '/join');
     assert.equal(f.received.length, 0, 'nothing from a channel that was never joined, and a guest cannot join her');
     await f.say(a, '/join');
     assert.ok(f.groups.has(chat)); assert.deepEqual(f.writes.at(-1), { type: 'groups', self, channels: [channel] }, 'the sidecar learns the joined channel');
     assert.deepEqual(f.commands.at(-1)!.slice(0, 2), [chat, 'send']);
     f.tr.destinations.set('dm:' + a, { account: a, owner, channel: '999999999999999999' });
-    await f.say(guest, 'nino what do you think');
+    await f.say(guest, 'kamakura what do you think');
     await f.say(guest, 'random chatter');
-    await f.say(a, 'nino send the screenshot here');
-    await f.say(a, 'nino send this', { snapshots: true });
+    await f.say(a, 'kamakura send the screenshot here');
+    await f.say(a, 'kamakura send this', { snapshots: true });
     await f.say(guest, 'yo', { mentioned: true });
     const [g, chatter, mine, forwarded, mention] = f.received;
     assert.deepEqual([g!.sender, g!.senderId, g!.addressed, g!.isGroup], ['Ann (guest)', 'discord-guest:' + guest, true, true]);
@@ -76,6 +76,6 @@ test('Discord groups: an owner /join opens a channel to everyone for chat; only 
     assert.equal(uploadScope(mine!), undefined, 'file sends end when she leaves');
     assert.equal(groupControl(mine!), undefined);
     assert.throws(() => f.tr.preflight(chat, 'send'), /not joined/);
-    const before = f.received.length; await f.say(guest, 'nino?'); assert.equal(f.received.length, before);
+    const before = f.received.length; await f.say(guest, 'kamakura?'); assert.equal(f.received.length, before);
   } finally { config.sandbox.allowed.delete(owner); f.done(); }
 });
