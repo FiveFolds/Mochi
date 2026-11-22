@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import Docker from 'dockerode';
 import { config } from './dist/config.js';
 import { sandboxes } from './dist/sandbox.js';
-const owners=['1000000001','7000000031'];
+const owners=['1000000001','1000000002'];
 const docker=new Docker({socketPath:config.sandbox.socketPath});
 assert.equal(config.sandbox.usernsRoot,true);
 assert.equal(config.sandbox.allowSoftQuota,false);

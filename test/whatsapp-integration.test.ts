@@ -17,7 +17,7 @@ import {replyFailureGate} from '../src/reply-failure.js';
 import type {IncomingMessage,Transport} from '../src/types.js';
 import {runtimeCapabilities} from '../src/runtime-capabilities.js';
 const owner='1000000001',chat='15551234567@s.whatsapp.net';
-const env={WHATSAPP_ENABLED:'true',WHATSAPP_AUTH_DIR:'/run/private/wa',WHATSAPP_OWNER_NUMBERS:JSON.stringify({'+15551234567':owner,'+15557654321':'7000000031'}),WHATSAPP_ALLOWED_NUMBERS:'+15551234567,+15557654321',SANDBOX_ALLOWED_USERS:owner+',7000000031'};
+const env={WHATSAPP_ENABLED:'true',WHATSAPP_AUTH_DIR:'/run/private/wa',WHATSAPP_OWNER_NUMBERS:JSON.stringify({'+15551234567':owner,'+15557654321':'1000000002'}),WHATSAPP_ALLOWED_NUMBERS:'+15551234567,+15557654321',SANDBOX_ALLOWED_USERS:owner+',1000000002'};
 const options={toolCallId:'integration',messages:[]};
 async function fixture() {
  const dir=mkdtempSync(join(tmpdir(),'wa-integration-'));
@@ -89,16 +89,16 @@ test('canonical owner shares facts but keeps channel history and privileged gate
  config.sandbox.allowed.add(owner);config.telegramAllowed.add(owner);const f=await fixture();try{
  const wa=await f.accept('SHARED');const tg={...wa,transport:'telegram' as const,chatId:owner};
  const {learningScope}=await import('../src/learning.js');const {summaryScope}=await import('../src/context-budget.js');
- assert.equal(learningScope(wa),learningScope(tg));assert.notEqual(learningScope(wa),learningScope({...wa,senderId:'7000000031'}));
+ assert.equal(learningScope(wa),learningScope(tg));assert.notEqual(learningScope(wa),learningScope({...wa,senderId:'1000000002'}));
  assert.notEqual(summaryScope('chat','whatsapp:'+chat,owner),summaryScope('chat','telegram:'+owner,owner));
  await f.history.add('telegram:'+owner,{role:'user',senderId:owner,id:'77',text:'private needle',at:1});
  await f.history.add('telegram:-100',{role:'user',senderId:owner,id:'group',text:'group forbidden needle',at:2});
- await f.history.add('whatsapp:15557654321@s.whatsapp.net',{role:'user',senderId:'7000000031',id:'other',text:'other forbidden needle',at:3});
+ await f.history.add('whatsapp:15557654321@s.whatsapp.net',{role:'user',senderId:'1000000002',id:'other',text:'other forbidden needle',at:3});
  const result=await f.history.ownerLookup(wa,{query:''});assert.deepEqual(result.messages.map(m=>m.id),['SHARED']);assert.equal(result.messages.some(m=>m.id==='77'),false);
  assert.equal((await f.history.ownerLookup(wa,{afterId:'77'})).missingAnchor,true);
  const store=new FactsStore(join(f.dir,'facts'));const direct={...wa,text:'I like green tea',learningEligible:true};
  await store.update(ownerFactKey(direct)!,owner,'I like green tea',false,direct);
- assert.deepEqual(await store.read(ownerFactKey(tg)!,owner),['I like green tea']);assert.deepEqual(await store.read(ownerFactKey(direct)!,owner),['I like green tea']);assert.deepEqual(await store.read(ownerFactKey({...direct,senderId:'7000000031',chatId:'15557654321@s.whatsapp.net'})!,'7000000031'),[]);
+ assert.deepEqual(await store.read(ownerFactKey(tg)!,owner),['I like green tea']);assert.deepEqual(await store.read(ownerFactKey(direct)!,owner),['I like green tea']);assert.deepEqual(await store.read(ownerFactKey({...direct,senderId:'1000000002',chatId:'15557654321@s.whatsapp.net'})!,'1000000002'),[]);
  for(const change of [{authenticatedOwner:false},{learningEligible:false},{replyContext:{id:'forged',text:'green tea'}},{senderId:'not-owner'}])assert.throws(()=>factConfirmation(ownerFactKey(direct)!,owner,'green tea',{...direct,...change}));
  assert.equal(canWork(wa,()=>true),true);// Owner decision (2026-10-31): her own WhatsApp number gets the same owner tools as other channels.
  const waTools=Object.keys(workTools(wa));assert.ok(waTools.includes('send_file')&&waTools.includes('watch_desktop'),waTools.join());assert.deepEqual(workTools({...wa}),{},'a copied message without the authenticated DM binding still gets nothing');assert.equal(contextOwner({...wa,authenticatedOwner:false}),undefined);
