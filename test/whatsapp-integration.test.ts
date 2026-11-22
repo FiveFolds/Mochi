@@ -139,7 +139,8 @@ test('actual brain SDK exposes opaque text/reaction schemas and no voice tools i
    for(const forbidden of ['send_voice','learn_lesson'])assert.equal(names.includes(forbidden),false,forbidden);
    assert.match(JSON.stringify(body),/WhatsApp owner-only private chat/);
    phase++;const calls=phase===1?[{name:'send_message',args:{text:'sdk answer',reply_to:old.id}},{name:'react',args:{emoji:'👍',message_id:old.id}}]:[{name:'end_turn',args:{}}];
-   return new Response(JSON.stringify({id:'resp_test',created_at:1,model:config.model,status:'completed',output:calls.map((c,i)=>({type:'function_call',id:'fc_'+phase+'_'+i,call_id:'call_'+phase+'_'+i,name:c.name,arguments:JSON.stringify(c.args),status:'completed'})),usage:{input_tokens:10,output_tokens:10,total_tokens:20}}),{headers:{'content-type':'application/json'}});
+   const tool_calls=calls.map((c,i)=>({id:'call_'+phase+'_'+i,type:'function',function:{name:c.name,arguments:JSON.stringify(c.args)}}));
+   return new Response(JSON.stringify({id:'resp_test',created_at:1,model:config.model,status:'completed',output:calls.map((c,i)=>({type:'function_call',id:'fc_'+phase+'_'+i,call_id:'call_'+phase+'_'+i,name:c.name,arguments:JSON.stringify(c.args),status:'completed'})),choices:[{index:0,message:{role:'assistant',content:calls.length?null:'done',tool_calls},finish_reason:calls.length?'tool_calls':'stop'}],usage:{input_tokens:10,output_tokens:10,total_tokens:20}}),{headers:{'content-type':'application/json'}});
   };
   await think(await f.history.get('whatsapp:'+chat),incoming,undefined,undefined,{history:f.history,delivery:chatDelivery(f.tr,incoming,{current:()=>gate.current(),deliveryStarted:()=>gate.deliveryStarted(),pace:async()=>{},delivered:async()=>{},voice:{synthesize:async()=>{throw new Error('voice forbidden');}}})});
   assert.equal(phase,2);assert.equal(f.sent[0][2].quoted.key.id,old.id);assert.equal(f.sent[1][1].react.key.id,old.id);
