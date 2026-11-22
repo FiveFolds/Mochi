@@ -14,10 +14,10 @@ const text = (value: string) => json([{ type: 'message', id: 'msg_0', role: 'ass
 
 test('a handoff with a reply note starts the worker, delivers the note and ends the turn in one model call', async () => {
   const original = globalThis.fetch; const auth = sandboxes.authorized; const key = process.env.OPENAI_API_KEY;
-  process.env.OPENAI_API_KEY = 'test-key'; sandboxes.authorized = () => true; config.telegramAllowed.add('7000000032');
+  process.env.OPENAI_API_KEY = 'test-key'; sandboxes.authorized = () => true; config.telegramAllowed.add('1000000001');
   const delivered: string[] = []; const chat: string[] = []; let chatCalls = 0; let schema = '';
   startWorkers(async (_job, value) => { delivered.push(value); });
-  const incoming = { transport: 'telegram' as const, chatId: '7000000032', senderId: '7000000032', sender: 'owner', id: '1', text: 'check the kaguya queue', isGroup: false, credentialEligible: true, timestamp: 0, learningEligible: false };
+  const incoming = { transport: 'telegram' as const, chatId: '1000000001', senderId: '1000000001', sender: 'owner', id: '1', text: 'check the kaguya queue', isGroup: false, credentialEligible: true, timestamp: 0, learningEligible: false };
   try {
     globalThis.fetch = async (_url, init) => {
       const body = JSON.parse(String(init?.body));

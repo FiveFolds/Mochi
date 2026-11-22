@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {setTimeout as idle} from 'node:timers/promises';
 import {sandboxes} from './dist/sandbox.js';
 import {cuaPython} from './dist/cua-tools.js';
-const owners=['7000000032','7000000031'];
+const owners=['1000000001','7000000031'];
 const label='kamakura-idle-smoke';
 const socket='/tmp/runtime-kamakura/cua-driver.sock';
 const call=(name,args)=>`cua-driver call ${name} --socket ${socket} --args '${JSON.stringify(args)}'`;

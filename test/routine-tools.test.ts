@@ -7,7 +7,7 @@ import { routineTools, fireFollowup, startWorkers, stopWorkers } from '../src/wo
 import { profileStore } from '../src/owner-profile.js';
 import type { IncomingMessage } from '../src/types.js';
 
-const owner = '7000000032';
+const owner = '1000000001';
 const incoming: IncomingMessage = { transport: 'telegram', chatId: owner, senderId: owner, sender: 'owner', id: '1', text: 'every morning at 9 check my downloads', isGroup: false, credentialEligible: true, timestamp: Date.now() };
 const opts = { toolCallId: 't', messages: [] };
 

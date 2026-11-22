@@ -15,7 +15,7 @@ const { stopLearning } = await import('./dist/learning-runtime.js');
 const { closeStorage } = await import('./dist/storage.js');const { namespace } = await import('./dist/keys.js');const { rows: storedRows, sqlite } = await import('./dist/sqlite.js');
 const history = new HistoryStore(dir, 30);
 try {
-  for (const owner of ['7000000032', '7000000031']) {
+  for (const owner of ['1000000001', '7000000031']) {
     const incoming = { transport: 'telegram', chatId: owner, senderId: owner, sender: 'owner', id: '91001', text: 'Give me a private link to see and control my sandbox browser desktop. Use watch_desktop now, then send the generated link in this private chat. Do not run shell commands or start a background worker.', isGroup: false, addressed: true, timestamp: Date.now(), credentialEligible: true, learningEligible: false };
     await history.add('telegram:' + owner, { role: 'user', text: incoming.text, senderId: owner, id: incoming.id, at: incoming.timestamp });
     const sent = [];

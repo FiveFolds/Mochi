@@ -26,7 +26,7 @@ test('once she mutes someone their messages stop starting turns until it ends; t
     await new Promise(resolve => setImmediate(resolve));
     assert.ok(recorded.includes('nino answer me'), 'still kept as context');
 
-    const ownerMsg = msg('7000000032', 'owner', 'nino mute tunde', { authenticatedOwner: true });
+    const ownerMsg = msg('1000000001', 'owner', 'nino mute tunde', { authenticatedOwner: true });
     const ownerTools = muteTools(ownerMsg, mutes) as typeof tools;
     assert.equal((await ownerTools.mute_person!.execute({ minutes: 60 }, call)).muted, false, 'the owner is never muted');
     assert.equal((await ownerTools.mute_person!.execute({ who: 'tunde', minutes: 30 }, call)).who, 'Tunde (guest)');
@@ -51,7 +51,7 @@ test('a long back-and-forth with one guest is counted for her and then cools; th
     for (let i = 0; i < EXCHANGE_LIMIT + 2; i++) { route(msg('wa-guest:9', 'ariaisabot (guest)', `rat ${i}`)); now += 5000; }
     assert.equal(turns.length, EXCHANGE_LIMIT, 'the bot stops getting turns');
     assert.deepEqual(turns.map(t => t.exchangeStreak), Array.from({ length: EXCHANGE_LIMIT }, (_, i) => i + 1));
-    for (let i = 0; i < EXCHANGE_LIMIT + 2; i++) route(msg('7000000032', 'owner', `nino ${i}`, { authenticatedOwner: true }));
+    for (let i = 0; i < EXCHANGE_LIMIT + 2; i++) route(msg('1000000001', 'owner', `nino ${i}`, { authenticatedOwner: true }));
     assert.equal(turns.length, EXCHANGE_LIMIT * 2 + 2, 'the owner always gets through');
     now += 4 * 60000; route(msg('wa-guest:9', 'ariaisabot (guest)', 'back'));
     assert.equal(turns.at(-1)!.exchangeStreak, 1, 'cooled down after a few quiet minutes');

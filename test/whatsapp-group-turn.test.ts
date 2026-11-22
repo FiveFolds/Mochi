@@ -8,7 +8,7 @@ const { config } = await import('../src/config.js');
 const { sandboxes } = await import('../src/sandbox.js');
 const { whatsappGroups } = await import('../src/whatsapp-groups.js');
 
-const group = '120363000000000001@g.us', owner = '7000000032';
+const group = '120363000000000001@g.us', owner = '1000000001';
 const respond = () => new Response(JSON.stringify({ id: 'c', object: 'chat.completion', created: 1, model: 'm', choices: [{ index: 0, message: { role: 'assistant', content: '', tool_calls: [{ id: 'e', type: 'function', function: { name: 'end_turn', arguments: '{}' } }] }, finish_reason: 'tool_calls' }], usage: { prompt_tokens: 1, completion_tokens: 1 } }), { headers: { 'content-type': 'application/json' } });
 
 test('a guest in a group gets only send, react, mute and end turn, and every group turn carries the group rules', async () => {

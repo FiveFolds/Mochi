@@ -16,7 +16,7 @@ import {canWork,workTools} from '../src/work-tools.js';
 import {replyFailureGate} from '../src/reply-failure.js';
 import type {IncomingMessage,Transport} from '../src/types.js';
 import {runtimeCapabilities} from '../src/runtime-capabilities.js';
-const owner='7000000032',chat='15551234567@s.whatsapp.net';
+const owner='1000000001',chat='15551234567@s.whatsapp.net';
 const env={WHATSAPP_ENABLED:'true',WHATSAPP_AUTH_DIR:'/run/private/wa',WHATSAPP_OWNER_NUMBERS:JSON.stringify({'+15551234567':owner,'+15557654321':'7000000031'}),WHATSAPP_ALLOWED_NUMBERS:'+15551234567,+15557654321',SANDBOX_ALLOWED_USERS:owner+',7000000031'};
 const options={toolCallId:'integration',messages:[]};
 async function fixture() {

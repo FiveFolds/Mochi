@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {WhatsAppTransport} from '../src/transports/whatsapp.js';
 import {whatsappConfig} from '../src/whatsapp-config.js';
 const self='15551234567@s.whatsapp.net',other='15557654321@s.whatsapp.net';
-const cfg=()=>whatsappConfig({WHATSAPP_ENABLED:'true',WHATSAPP_AUTH_DIR:'/run/private/wa',WHATSAPP_OWNER_NUMBERS:JSON.stringify({'+15551234567':'7000000032','+15557654321':'7000000031'}),WHATSAPP_ALLOWED_NUMBERS:'+15551234567,+15557654321',SANDBOX_ALLOWED_USERS:'7000000032,7000000031'});
+const cfg=()=>whatsappConfig({WHATSAPP_ENABLED:'true',WHATSAPP_AUTH_DIR:'/run/private/wa',WHATSAPP_OWNER_NUMBERS:JSON.stringify({'+15551234567':'1000000001','+15557654321':'7000000031'}),WHATSAPP_ALLOWED_NUMBERS:'+15551234567,+15557654321',SANDBOX_ALLOWED_USERS:'1000000001,7000000031'});
 function fixture(claims=new Set<string>()){
  const got:any[]=[],sent:any[]=[];
  const tr:any=new WhatsAppTransport(cfg(),{claim:async(id:string)=>{if(claims.has(id))return false;claims.add(id);return true}});
@@ -32,7 +32,7 @@ test('only linked-owner selfchat allowed; outgoing races and restart echoes deni
  await restarted.tr.receive(msg('456@lid',id,true),restarted.socket);
  assert.equal(restarted.got.length,0);
  await restarted.tr.receive(msg('456@lid','human-new',true),restarted.socket);
- assert.equal(restarted.got[0].senderId,'7000000032');
+ assert.equal(restarted.got[0].senderId,'1000000001');
 });
 test('outbound claim failure prevents send entirely',async()=>{
  const f=fixture();await f.tr.receive(msg(self,'human',true),f.socket);

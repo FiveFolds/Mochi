@@ -6,11 +6,11 @@ import { config } from '../src/config.js';
 import type { IncomingMessage } from '../src/types.js';
 
 test('her scheduled messages join the owner\'s shared history across channels', async () => {
-  const owner = 'discord-900000000000000001'; config.sandbox.allowed.add(owner);
+  const owner = 'discord-123456789012345678'; config.sandbox.allowed.add(owner);
   const sessions = new SessionsStore(config.dataDir + '/owned-sessions'), history = new HistoryStore(config.dataDir + '/owned-history', 40, sessions);
   const wa: IncomingMessage = { transport: 'whatsapp', chatId: '4242@lid', senderId: owner, sender: 'owner', id: 'w1', text: 'yes do it', isGroup: false, authenticatedOwner: true, timestamp: Date.now() };
   try {
-    const key = 'discord:dm:900000000000000001';
+    const key = 'discord:dm:123456789012345678';
     await history.add(key, { role: 'assistant', senderId: owner, text: 'want me to set up a library audit?', at: Date.now() - 1000 }, undefined, { version: 1, owner, channel: 'discord', chat: key, author: owner });
     await history.add(key, { role: 'assistant', senderId: owner, text: 'untagged reminder', at: Date.now() - 900 });
     await history.add('whatsapp:4242@lid', { role: 'user', senderId: owner, id: 'w1', text: 'yes do it', at: Date.now() }, wa);

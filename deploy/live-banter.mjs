@@ -8,7 +8,7 @@ process.env.DATA_DIR = dir;
 const { config } = await import('./dist/config.js');
 const { think, reminders } = await import('./dist/brain.js');
 const { sandboxes } = await import('./dist/sandbox.js');
-const owners = ['7000000032', '7000000031'];
+const owners = ['1000000001', '7000000031'];
 assert.deepEqual([...config.learning.owners].sort(), [...owners].sort());
 assert.equal(config.reasoningEffort, 'medium');
 const cases = [

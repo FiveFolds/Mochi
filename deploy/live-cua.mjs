@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {sandboxes} from './dist/sandbox.js';
 import {cuaPython} from './dist/cua-tools.js';
 try {
- for(const owner of ['7000000032','7000000031']) {
+ for(const owner of ['1000000001','7000000031']) {
   await sandboxes.desktopTarget(owner);
   const doctor=await sandboxes.run(owner,'cua-driver doctor --json');
   assert.equal(doctor.exitCode,0,doctor.output);assert.match(doctor.output,/x11/i);

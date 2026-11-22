@@ -13,7 +13,7 @@ import { HistoryStore } from '../src/history.js';
 import { whatsappGroups } from '../src/whatsapp-groups.js';
 import type { IncomingMessage } from '../src/types.js';
 
-const owner = '7000000032', ownerPhone = '15551234567@s.whatsapp.net', guestPhone = '15550000000@s.whatsapp.net', group = '120363000000000001@g.us';
+const owner = '1000000001', ownerPhone = '15551234567@s.whatsapp.net', guestPhone = '15550000000@s.whatsapp.net', group = '120363000000000001@g.us';
 const env = { WHATSAPP_ENABLED: 'true', WHATSAPP_AUTH_DIR: '/run/private/wa', WHATSAPP_OWNER_NUMBERS: JSON.stringify({ '+15551234567': owner }), WHATSAPP_ALLOWED_NUMBERS: '+15551234567', SANDBOX_ALLOWED_USERS: owner };
 const bot = { id: '15550001111:3@s.whatsapp.net', lid: '424242:3@lid' };
 
