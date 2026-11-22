@@ -1,7 +1,10 @@
 /**
- * static/pages/_ui.js - Shared DOM/format helpers for dashboard pages.
- * All rendering uses DOM APIs + textContent (never innerHTML with data).
+ * static/pages/_ui.js - Shared DOM/format helpers & Mochi Obsidian primitives for dashboard pages.
+ * All rendering uses DOM APIs + textContent (never innerHTML with untrusted data).
  */
+
+import { icon as renderIcon } from '../icons.js';
+import { animatePageEnter } from '../motion.js';
 
 /** Hyperscript-style element builder. */
 export function h(tag, props, ...children) {
@@ -33,12 +36,75 @@ export function clear(el) {
   return el;
 }
 
+export function icon(name, size = 16, cls = '') {
+  return renderIcon(name, size, cls);
+}
+
 export function pageHeader(title, subtitle, ...actions) {
-  return h('div', { class: 'dp-header' },
+  const flatActions = actions.flat().filter(Boolean);
+  let headerSubNav = null;
+  if (typeof document !== 'undefined') {
+    const dashEl = document.getElementById('dashPage');
+    const activePage = dashEl ? dashEl.getAttribute('data-active-page') : '';
+    const pair = activePage ? getPairedSubNav(activePage) : null;
+    if (pair) {
+      headerSubNav = subNav(pair, activePage, (nextPage) => {
+        if (typeof window !== 'undefined') window.location.hash = `#${nextPage}`;
+      });
+      if (headerSubNav) headerSubNav.classList.add('dp-header-subnav');
+    }
+
+    const mobileTitle = document.getElementById('mobileDashTitle');
+    if (mobileTitle && title) mobileTitle.textContent = title.replace(/^Sandbox Control$/i, 'Sandbox').replace(/^Personas & Profiles$/i, 'Profiles');
+    const mobileActions = document.getElementById('mobileDashActions');
+    if (mobileActions) {
+      mobileActions.replaceChildren();
+      const buttons = flatActions.filter((el) => el && el.tagName === 'BUTTON');
+      let chosenBtn = buttons.find((b) => b.className && b.className.includes('dp-btn-primary')) || buttons[buttons.length - 1];
+      if (activePage === 'config') {
+        chosenBtn = buttons.find((b) => /reload/i.test(b.textContent || '')) || chosenBtn;
+      } else if (activePage === 'sandbox') {
+        chosenBtn = buttons.find((b) => /probe/i.test(b.textContent || '')) || chosenBtn;
+      }
+      if (chosenBtn) {
+        const labelText = (chosenBtn.textContent || '').trim();
+        const shortLabel = labelText
+          .replace(/^Create Profile$/i, 'New')
+          .replace(/^Probe Docker$/i, 'Probe')
+          .replace(/^Add Memory$/i, 'Add')
+          .replace(/^Connect MCP Server$/i, 'Connect')
+          .replace(/^New Routine$/i, 'New')
+          .replace(/^New Webhook$/i, 'New')
+          .replace(/^Generate code$/i, 'Code');
+        const isPrimary = activePage === 'sandbox'
+          ? true
+          : activePage === 'config'
+            ? false
+            : Boolean(chosenBtn.className && chosenBtn.className.includes('dp-btn-primary'));
+        const clone = h(
+          'button',
+          {
+            type: 'button',
+            class: `dp-btn dp-btn-sm${isPrimary ? ' dp-btn-primary' : ''}`,
+            onclick: () => chosenBtn.click(),
+          },
+          shortLabel === 'Refresh' || shortLabel === 'Probe'
+            ? [icon('refresh', 14), h('span', { text: shortLabel })]
+            : shortLabel === 'New' || shortLabel === 'Add' || shortLabel === 'Connect'
+              ? [icon('add', 14), h('span', { text: shortLabel })]
+              : shortLabel,
+        );
+        mobileActions.append(clone);
+      }
+    }
+  }
+  return h('header', { class: 'dp-header' },
     h('div', { class: 'dp-header-text' },
-      h('h2', { class: 'dp-title', text: title }),
+      h('div', { class: 'dp-header-title-row' },
+        h('h1', { class: 'dp-title', text: title }),
+        headerSubNav),
       subtitle ? h('p', { class: 'dp-subtitle', text: subtitle }) : null),
-    h('div', { class: 'dp-actions' }, actions));
+    h('div', { class: 'dp-actions' }, flatActions));
 }
 
 export function loadingState(label = 'Loading…') {
@@ -56,22 +122,156 @@ export function errorState(message, onRetry) {
 }
 
 export function button(label, onclick, opts = {}) {
+  const cls = [
+    'dp-btn',
+    opts.primary ? 'dp-btn-primary' : '',
+    opts.danger ? 'dp-btn-danger' : '',
+    opts.size === 'sm' ? 'dp-btn-sm' : '',
+  ].filter(Boolean).join(' ');
+  const children = [];
+  if (opts.icon) {
+    const ic = icon(opts.icon, opts.size === 'sm' ? 14 : 16);
+    if (ic) children.push(ic);
+  }
+  children.push(opts.icon ? h('span', { text: label }) : label);
   return h('button', {
-    type: 'button',
-    class: `dp-btn${opts.primary ? ' dp-btn-primary' : ''}${opts.danger ? ' dp-btn-danger' : ''}`,
+    type: opts.type || 'button',
+    class: cls,
     title: opts.title,
     disabled: opts.disabled,
     onclick,
-    text: label,
-  });
+  }, children);
 }
 
 export function badge(label, kind = '') {
-  return h('span', { class: `dp-badge ${kind ? 'dp-badge-' + kind : ''}`, text: label });
+  return h('span', { class: `dp-badge${kind ? ' dp-badge-' + kind : ''}`, role: 'status', text: label });
+}
+
+export function pillBadge(text, variant = 'neutral', opts = {}) {
+  const map = { success: 'ok', warning: 'warn', error: 'bad' };
+  const norm = map[variant] || variant || 'neutral';
+  const showDot = opts.dot !== false;
+  return h(
+    'span',
+    { class: `dp-pill dp-pill-${norm}`, role: 'status' },
+    showDot ? h('span', { class: 'dp-pill-dot', 'aria-hidden': 'true' }) : null,
+    h('span', { text }),
+  );
 }
 
 export function card(title, ...body) {
   return h('section', { class: 'dp-card' }, title ? h('h3', { class: 'dp-card-title', text: title }) : null, body);
+}
+
+export function metricTile(label, value, sub = '') {
+  return h(
+    'article',
+    { class: 'dp-metric' },
+    h('span', { class: 'dp-metric-label', text: label }),
+    h('span', { class: 'dp-metric-value', text: value === undefined || value === null || value === '' ? '—' : String(value) }),
+    sub ? h('span', { class: 'dp-metric-sub', text: sub }) : null,
+  );
+}
+
+export function segmentedTabs(items, activeId, onChange) {
+  const buttons = [];
+  const root = h('div', { class: 'dp-segmented', role: 'tablist' });
+  for (const it of items) {
+    const isActive = it.id === activeId;
+    const btn = h(
+      'button',
+      {
+        type: 'button',
+        role: 'tab',
+        class: `dp-seg-btn${isActive ? ' active' : ''}`,
+        'aria-selected': isActive ? 'true' : 'false',
+        onclick: () => {
+          for (const b of buttons) {
+            const match = b === btn;
+            b.classList.toggle('active', match);
+            b.setAttribute('aria-selected', match ? 'true' : 'false');
+          }
+          if (typeof onChange === 'function') onChange(it.id);
+        },
+      },
+      h('span', { text: it.label }),
+      it.count !== undefined && it.count !== null ? h('span', { class: 'dp-seg-count', text: String(it.count) }) : null,
+    );
+    buttons.push(btn);
+    root.append(btn);
+  }
+  return root;
+}
+
+export const PAIRED_MODULES = Object.freeze([
+  [
+    { id: 'skills', label: 'Agent Skills' },
+    { id: 'mcp', label: 'MCP Servers' },
+  ],
+  [
+    { id: 'logs', label: 'Logs' },
+    { id: 'analytics', label: 'Analytics' },
+  ],
+  [
+    { id: 'sessions', label: 'Sessions' },
+    { id: 'cron', label: 'Cron Routines' },
+  ],
+  [
+    { id: 'config', label: 'Config' },
+    { id: 'keys', label: 'API Keys' },
+  ],
+  [
+    { id: 'channels', label: 'Channels' },
+    { id: 'webhooks', label: 'Webhooks' },
+  ],
+  [
+    { id: 'system', label: 'System' },
+    { id: 'pairing', label: 'Pairing' },
+  ],
+]);
+
+export function getPairedSubNav(page) {
+  const group = PAIRED_MODULES.find((g) => g.some((item) => item.id === page)) || null;
+  if (!group) return null;
+  if (typeof window !== 'undefined' && window.__mochiDashboardPrefs?.showTokenAnalytics === false) {
+    const filtered = group.filter((item) => item.id !== 'analytics');
+    return filtered.length > 1 ? filtered : null;
+  }
+  return group;
+}
+
+export function subNav(items, activePage, onSelect) {
+  if (!Array.isArray(items) || items.length === 0) return null;
+  const bar = h('div', { class: 'dp-segmented' });
+  for (const it of items) {
+    const isActive = it.id === activePage;
+    bar.append(
+      h('a', {
+        href: `#${it.id}`,
+        class: `dp-seg-btn${isActive ? ' active' : ''}`,
+        'aria-current': isActive ? 'page' : undefined,
+        text: it.label,
+        onclick: (e) => {
+          if (e && e.preventDefault) e.preventDefault();
+          if (typeof onSelect === 'function') {
+            onSelect(it.id);
+          } else if (typeof window !== 'undefined') {
+            window.location.hash = `#${it.id}`;
+          }
+        },
+      }),
+    );
+  }
+  return h('nav', { class: 'dp-subnav', 'aria-label': 'Module section' }, bar);
+}
+
+export function emptyBox(text, actionEl = null) {
+  return h(
+    'div',
+    { class: 'dp-empty-box' },
+    h('p', { class: 'dp-empty-box-text', text }),
+    actionEl || null,
+  );
 }
 
 /** key/value definition grid. rows: [label, value][] */
@@ -86,12 +286,12 @@ export function kvGrid(rows) {
 export function table(columns, rows, opts = {}) {
   const thead = h('thead', null, h('tr', null, columns.map((c) => h('th', { text: c.label }))));
   const tbody = h('tbody');
-  for (const row of rows) {
+  rows.forEach((row, rowIdx) => {
     tbody.append(h('tr', null, columns.map((c) => {
-      const v = c.render ? c.render(row) : row[c.key];
+      const v = c.render ? c.render(row, rowIdx) : row[c.key];
       return h('td', { class: c.class }, v === undefined || v === null || v === '' ? '—' : v);
     })));
-  }
+  });
   return h('div', { class: 'dp-table-wrap' }, h('table', { class: `dp-table ${opts.class || ''}` }, thead, tbody));
 }
 
@@ -176,6 +376,7 @@ export async function loadInto(container, load, draw) {
       if (typeof document === 'undefined' || (!container.isConnected && container.isConnected !== undefined)) return;
       clear(container);
       draw(container, data, run);
+      animatePageEnter(container.closest?.('#dashPage') || container);
     } catch (err) {
       if (typeof document === 'undefined' || (!container.isConnected && container.isConnected !== undefined)) return;
       clear(container).append(errorState(err && err.message ? err.message : 'Failed to load', run));
