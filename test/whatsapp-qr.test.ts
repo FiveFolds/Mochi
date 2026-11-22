@@ -19,11 +19,11 @@ const env = {
     String.fromCharCode(34) +
     ":" +
     String.fromCharCode(34) +
-    "7000000032" +
+    "1000000001" +
     String.fromCharCode(34) +
     "}",
   WHATSAPP_ALLOWED_NUMBERS: "+15551234567",
-  SANDBOX_ALLOWED_USERS: "7000000032",
+  SANDBOX_ALLOWED_USERS: "1000000001",
 };
 test("disabled requires no credentials and strict owner authorization", () => {
   assert.equal(whatsappConfig({}).enabled, false);
@@ -35,7 +35,7 @@ test("disabled requires no credentials and strict owner authorization", () => {
     { WHATSAPP_LID_BINDINGS: '{"123@lid":"15551234567@s.whatsapp.net"}' },
     { WHATSAPP_LID_BINDINGS: '{"123@g.us":"+15551234567"}' },
     { WHATSAPP_LID_BINDINGS: '[]' },
-    { WHATSAPP_LID_BINDINGS: '{"123@lid":7000000032}' },
+    { WHATSAPP_LID_BINDINGS: '{"123@lid":1000000001}' },
     { SANDBOX_ALLOWED_USERS: "*" },
     { WHATSAPP_ALLOWED_NUMBERS: "*" },
     { WHATSAPP_OWNER_NUMBERS: '{"+15551234567":"123"}' },
@@ -118,7 +118,7 @@ test("authorization precedes claims, forwards provenance, stale history, duplica
   await transport.receive(msg, socket);
   await transport.receive(msg, socket);
   assert.equal(received.length, 1);
-  assert.equal(received[0].senderId, "7000000032");
+  assert.equal(received[0].senderId, "1000000001");
   assert.equal(received[0].credentialEligible, true);
   await transport.receive(
     {

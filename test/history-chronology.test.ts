@@ -1,7 +1,7 @@
 import {storedRows,storedCount} from './storage-inspection.js';
 import test from 'node:test';import assert from 'node:assert/strict';import {mkdtempSync,rmSync,writeFileSync,readFileSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';import {HistoryStore} from '../src/history.js';import {asksAboutHistory} from '../src/brain.js';import {namespace} from '../src/keys.js';
 test('exact chronological history keeps full text beyond context and old cap, anchors and times are owner-scoped',async()=>{
- const dir=mkdtempSync(join(tmpdir(),'chronology-'));try{const key='telegram:-123',owner='7000000032';
+ const dir=mkdtempSync(join(tmpdir(),'chronology-'));try{const key='telegram:-123',owner='1000000001';
  const long='untouched text '.repeat(250);
  const retained=[{id:'20',text:'second original spelling',at:20,senderId:owner,role:'user'},{id:'10',text:'first original spelling',at:10,senderId:owner,role:'user'},{id:'12',text:'someone else',at:12,senderId:'7000000031',role:'user'},{id:'15',text:'assistant intervened',at:15,senderId:owner,role:'assistant'},{id:'30',text:long,at:30,senderId:owner,role:'user'}];
  // Persist all rows through the actual embedding-on-save path.

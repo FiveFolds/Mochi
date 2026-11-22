@@ -181,7 +181,7 @@ test('voice diagnostic stack excludes free-form messages and payloads',async()=>
 
 test('voice event entry retains only authorized diagnostic fields',async()=>{
  const {safeVoiceDiagnostic}=await import('../src/discord-voice-service.js');
- assert.deepEqual(safeVoiceDiagnostic({stage:'accept_entry',callerDiscordId:'900000000000000001',gate:'allowlist_miss',counters:{voice_clients:1},token:'SECRET'}),{stage:'accept_entry',counters:{voice_clients:1},errorType:'other',callerDiscordId:'900000000000000001',gate:'allowlist_miss'});
+ assert.deepEqual(safeVoiceDiagnostic({stage:'accept_entry',callerDiscordId:'123456789012345678',gate:'allowlist_miss',counters:{voice_clients:1},token:'SECRET'}),{stage:'accept_entry',counters:{voice_clients:1},errorType:'other',callerDiscordId:'123456789012345678',gate:'allowlist_miss'});
 });
 
 test('handshake trace accepts fixed stages and booleans only',async()=>{

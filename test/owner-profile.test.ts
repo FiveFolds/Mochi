@@ -104,7 +104,7 @@ test('profile context is short, advisory and empty until something is learned', 
 });
 
 test('a reflection reads new messages, updates the profile and books its checks and one announcement', async () => {
-  const owner = '7000000032', chat = `telegram:${owner}`; config.telegramAllowed.add(owner); config.sandbox.allowed.add(owner);
+  const owner = '1000000001', chat = `telegram:${owner}`; config.telegramAllowed.add(owner); config.sandbox.allowed.add(owner);
   const s = store(); const prompts: string[] = []; let n = 0;
   const now = Date.now();
   const messages = Array.from({ length: 40 }, (_, i) => {
@@ -134,7 +134,7 @@ test('a reflection reads new messages, updates the profile and books its checks 
 });
 
 test('her own daily checks follow the owner when their rhythm shifts, and a sleep shift of hours asks about timezone', async () => {
-  const owner = '7000000032', chat = `telegram:${owner}`; config.telegramAllowed.add(owner); config.sandbox.allowed.add(owner);
+  const owner = '1000000001', chat = `telegram:${owner}`; config.telegramAllowed.add(owner); config.sandbox.allowed.add(owner);
   // A fixed clock (tomorrow 14:00 in the owner's zone): built from Date.now() this test depended on the time of day it ran.
   const today = new Date(Date.now() + 86400000); const s = store(); const now = wallClock(today.getUTCFullYear(), today.getUTCMonth() + 1, today.getUTCDate(), 14, 0, tz);
   // Three weeks: asleep 01-05 and active 05-01 for 17 days, then up until 04 and asleep 04-10 for the last 4 days.
@@ -248,7 +248,7 @@ test('observation results are never delivered, and a check that could not look s
 });
 
 test('"stop looking at my whatsapp" stops the skim and keeps it stopped', async () => {
-  const owner = '7000000032'; config.telegramAllowed.add(owner); config.sandbox.allowed.add(owner);
+  const owner = '1000000001'; config.telegramAllowed.add(owner); config.sandbox.allowed.add(owner);
   profileStore().put(profile({ owner }));
   try {
     await reminders.schedule('telegram', owner, owner, 'observe', Date.now() + 600000, { kind: 'task', depth: 1, tier: 'quick', routine: { key: 'skim1', label: OBSERVE_LABEL, every: 'daily', at: '09:00', tz, quiet: true, once: false, auto: true, observe: true } });

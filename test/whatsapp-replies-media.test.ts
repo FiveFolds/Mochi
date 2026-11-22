@@ -7,7 +7,7 @@ import { whatsappConfig } from '../src/whatsapp-config.js';
 import { localDMOwner } from '../src/local-dm-context.js';
 import type { IncomingMessage } from '../src/types.js';
 
-const owner = '7000000032', chat = '15551234567@s.whatsapp.net', bot = { id: '15550001111:3@s.whatsapp.net', lid: '424242:3@lid' };
+const owner = '1000000001', chat = '15551234567@s.whatsapp.net', bot = { id: '15550001111:3@s.whatsapp.net', lid: '424242:3@lid' };
 const env = { WHATSAPP_ENABLED: 'true', WHATSAPP_AUTH_DIR: '/run/private/wa', WHATSAPP_OWNER_NUMBERS: JSON.stringify({ '+15551234567': owner }), WHATSAPP_ALLOWED_NUMBERS: '+15551234567', SANDBOX_ALLOWED_USERS: owner };
 
 test('a reply to one of her messages can carry file sends; a quote of anything else, or a forward, cannot', async () => {

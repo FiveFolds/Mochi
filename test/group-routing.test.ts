@@ -11,7 +11,7 @@ test('unaddressed group messages are only recorded, guests get a bounded number 
   const route = groupRouter(m => turns.push(m.text), m => recorded.push(m.text), 2, () => t);
   assert.equal(route(msg({ text: 'just chatting' })), true);
   for (const text of ['nino a', 'nino b', 'nino c']) route(msg({ text, addressed: true }));
-  for (const text of ['nino d', 'nino e', 'nino f']) route(msg({ text, addressed: true, senderId: '7000000032', sender: 'owner', authenticatedOwner: true }));
+  for (const text of ['nino d', 'nino e', 'nino f']) route(msg({ text, addressed: true, senderId: '1000000001', sender: 'owner', authenticatedOwner: true }));
   t += 3600001; route(msg({ text: 'nino later', addressed: true }));
   await delay(5);
   assert.deepEqual(turns, ['nino a', 'nino b', 'nino d', 'nino e', 'nino f', 'nino later']);

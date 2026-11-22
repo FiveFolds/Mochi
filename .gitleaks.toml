@@ -1,0 +1,23 @@
+# Extend the built-in rules; all default detectors stay active.
+[extend]
+useDefault = true
+
+# Exact literals below are fixtures in tests/docs, not credentials. There are
+# deliberately no path allowlists and no generic words, so a real key added
+# anywhere in this tree or in later history is still reported.
+[[allowlists]]
+description = "Documented fake placeholder keys used by the test suites"
+regexes = [
+  "sk-boundary-secret-1234",
+  "sk-1234567890abcdef",
+  "sk-ui-walkthrough-9999",
+  "sk-ro-key-12345678",
+  "sk-valid-test-123456",
+  "sk-1234567890",
+  "sk-proj-test1234567890abcd",
+  "sk-unreachable-9999",
+  "secret-mcp-123456",
+  "900000000000000001",
+  "123456789012345678",
+  "dGhlIHNhbXBsZSBub25jZQ==",
+]

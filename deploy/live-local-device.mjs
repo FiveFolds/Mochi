@@ -10,7 +10,7 @@ import { once } from 'node:events';
 
 const dir = await mkdtemp(join(tmpdir(), 'kama-real-core-'));
 const binary = resolve(process.argv[2] ?? '/home/operator/kama-cli-build/kama-linux-amd64');
-const owner = '7000000032', other = 'fixture-other-owner';
+const owner = '1000000001', other = 'fixture-other-owner';
 const command = "printf 'isolated-kama-roundtrip'";
 const configHome = join(dir, 'config');
 process.env.DOTENV_CONFIG_PATH = '/dev/null';

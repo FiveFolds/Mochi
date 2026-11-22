@@ -6,7 +6,7 @@ import type {HistoryStore} from '../src/history.js';
 const options={toolCallId:'recall-cleanup',messages:[],context:{}};
 
 test('recall cleanup applies to explicit delivery after lookup but preserves requested exact quotes', async () => {
-  const owner='7000000032';config.sandbox.allowed.add(owner);
+  const owner='1000000001';config.sandbox.allowed.add(owner);
   const history={lookup:async()=>({messages:[],context:[]}),ownerLookup:async()=>({messages:[],context:[]})} as unknown as HistoryStore;
   for(const [request,expected] of [['what did i say first?', 'you said wsg'], ['quote my first message', 'you said “wsg”']]) {
     const incoming={transport:'telegram' as const,chatId:owner,senderId:owner,sender:'owner',id:'1',text:request!,timestamp:1,isGroup:false};
@@ -19,7 +19,7 @@ test('recall cleanup applies to explicit delivery after lookup but preserves req
 });
 
 test('ordinary delivery leaves formatting alone without a history lookup',async()=>{
-  const incoming={transport:'telegram' as const,chatId:'7000000032',senderId:'7000000032',sender:'owner',id:'1',text:'write a command',timestamp:1,isGroup:false};
+  const incoming={transport:'telegram' as const,chatId:'1000000001',senderId:'1000000001',sender:'owner',id:'1',text:'write a command',timestamp:1,isGroup:false};
   const sent:string[]=[];
   const tools=chatTools(incoming,{} as HistoryStore,{send:async text=>{sent.push(text);},react:async()=>{},current:()=>true},[],()=>{});
   await tools.send_message.execute!({text:'run `pwd`'},options);

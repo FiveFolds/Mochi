@@ -18,7 +18,7 @@ import {think,reminders} from '../src/brain.js';
 import {prepareIncomingMedia} from '../src/media.js';
 import sharp from 'sharp';
 import type {IncomingMessage} from '../src/types.js';
-const user='123456789012345678',channel='223456789012345678',owner='7000000032';
+const user='123456789012345678',channel='223456789012345678',owner='1000000001';
 const env={DISCORD_ENABLED:'true',DISCORD_BOT_TOKEN:'fixture-only',DISCORD_ALLOWED_USERS:user,DISCORD_OWNER_IDS:JSON.stringify({[user]:owner}),SANDBOX_ALLOWED_USERS:owner};
 function message(id='323456789012345678',extra:any={}){return {partial:false,guildId:null,system:false,webhookId:null,author:{id:user,bot:false},id,channelId:channel,createdTimestamp:Date.now(),content:'hello',attachments:new Map(),embeds:[],reference:null,...extra};}
 async function fixture(download?:any){

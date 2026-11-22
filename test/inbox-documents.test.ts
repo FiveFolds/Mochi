@@ -16,7 +16,7 @@ test('attachment names become one safe path component that keeps a short extensi
 });
 
 test('documents from an authorized owner are saved in the box and the path is told to chat; others are not stored',async()=>{
- const owner='7000000032',save=sandboxes.saveInboxFile,auth=sandboxes.authorized;const saved:{user:string;name:string;bytes:number}[]=[];
+ const owner='1000000001',save=sandboxes.saveInboxFile,auth=sandboxes.authorized;const saved:{user:string;name:string;bytes:number}[]=[];
  sandboxes.saveInboxFile=async(user,name,data)=>{saved.push({user,name,bytes:data.length});return '/work/inbox/2026-10-18T00-00-00-000Z-'+name;};
  config.telegramAllowed.add(owner);
  const incoming:IncomingMessage={transport:'telegram',chatId:owner,senderId:owner,sender:'owner',id:'1',text:'convert this',isGroup:false,timestamp:Date.now()};
@@ -33,7 +33,7 @@ test('documents from an authorized owner are saved in the box and the path is to
 });
 
 test('the owner\'s videos are saved in the box for a worker to edit, even when inspecting them fails', async () => {
- const owner = '7000000032', save = sandboxes.saveInboxFile, auth = sandboxes.authorized; const saved: string[] = [];
+ const owner = '1000000001', save = sandboxes.saveInboxFile, auth = sandboxes.authorized; const saved: string[] = [];
  sandboxes.saveInboxFile = async (_user, name) => { saved.push(name); return '/work/inbox/2026-11-08T20-23-17-000Z-' + name; };
  config.telegramAllowed.add(owner);
  const incoming: IncomingMessage = { transport: 'telegram', chatId: owner, senderId: owner, sender: 'owner', id: '2', text: 'remove the first 29 seconds', isGroup: false, timestamp: Date.now() };

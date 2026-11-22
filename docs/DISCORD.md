@@ -8,7 +8,7 @@ Keep `DISCORD_ENABLED=false` until configured. Set `DISCORD_BOT_TOKEN`, `DISCORD
 DISCORD_ENABLED=true
 DISCORD_BOT_TOKEN=your_private_bot_token
 DISCORD_ALLOWED_USERS=123456789012345678
-DISCORD_OWNER_IDS={"123456789012345678":"7000000032"}
+DISCORD_OWNER_IDS={"123456789012345678":"1000000001"}
 ```
 
 Every Discord ID must be an exact decimal **string** mapped to a canonical owner already explicitly authorized in `SANDBOX_ALLOWED_USERS`. No wildcard or display-name authorization. Canonical owner IDs share confirmed user facts and learned advisory notes; Discord history/search, summaries, attachment context and delivery targets remain confined to that DM. This does not grant Discord sandbox/local-device, learning-mutation or reminder privileges. Existing Telegram/WhatsApp restrictions are unchanged.

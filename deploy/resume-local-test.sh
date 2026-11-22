@@ -19,7 +19,7 @@ if ! docker info >/dev/null 2>&1; then
   docker info >/dev/null
 fi
 sh deploy/reattach-remapped-work.sh
-for owner in 7000000032 7000000031; do
+for owner in 1000000001 7000000031; do
   test -s "/var/lib/kamakura-loopback/migration-$owner.json"
 done
 if ! docker -H "unix://$DOCKER_SOCKET_PATH" info >/dev/null 2>&1; then

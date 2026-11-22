@@ -101,7 +101,7 @@ test('the work log gives her the results of her background work instead of leavi
   const { workLogNote, activityLog } = await import('../src/worker.js');
   const { config } = await import('../src/config.js');
   const { sandboxes } = await import('../src/sandbox.js');
-  const id = '7000000032', authorized = sandboxes.authorized;
+  const id = '1000000001', authorized = sandboxes.authorized;
   config.telegramAllowed.add(id); sandboxes.authorized = () => true;
   try {
     const now = Date.now(), base = { owner: id, transport: 'telegram', chat: id, tier: 'quick' as const, steps: 3, tools: [] };
