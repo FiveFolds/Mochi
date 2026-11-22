@@ -43,7 +43,9 @@ test('send_image sends one picture as the reply bubble, remembered by what it sh
     assert.equal((await tools.send_image!.execute({ query: 'green grass field', gif: false, finish_turn: true }, { toolCallId: 't', messages: [] })).sent, true);
     assert.deepEqual(images, [['green-grass.png', '[sent a picture: green grass field]']]);
     assert.deepEqual(done, [['[sent a picture: green grass field]', 'chat', true]], 'it ends the turn like a final bubble');
-    assert.equal((await tools.send_image!.execute({ query: 'more grass', gif: false, finish_turn: true }, { toolCallId: 't', messages: [] })).sent, false, 'one per turn');
+    assert.equal((await tools.send_image!.execute({ query: 'more grass', gif: false, finish_turn: true }, { toolCallId: 't', messages: [] })).sent, true, 'a second picture is allowed when asked for more');
+    for (let n = 0; n < 3; n++) await tools.send_image!.execute({ query: 'grass again', gif: false, finish_turn: true }, { toolCallId: 't', messages: [] });
+    assert.equal((await tools.send_image!.execute({ query: 'grass once more', gif: false, finish_turn: true }, { toolCallId: 't', messages: [] })).sent, false, 'the per-turn cap holds');
     imageFinder.find = async () => { throw new Error('No images found'); };
     const fresh = chatTools(incoming, {} as never, { current: () => true, send: async () => {}, react: async () => {}, image: async () => {} }, [], () => {}) as typeof tools;
     assert.match(String((await fresh.send_image!.execute({ query: 'zzz', gif: true, finish_turn: true }, { toolCallId: 't', messages: [] })).reason), /words instead/);

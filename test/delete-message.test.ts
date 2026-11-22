@@ -17,10 +17,13 @@ test('she can delete her own recent messages; a guest turn is capped and a faile
   const tools = chatTools(owner, history, delivery, [], () => {}) as Record<string, { execute: (i: object, o: object) => Promise<Record<string, unknown>> }>;
   assert.deepEqual(await tools.delete_message!.execute({ count: 3 }, call), { deleted: true, asked: 3 });
   assert.match(notes[0]!, /^\[you deleted your last 3 messages here/);
+  // The note is written back into history: it must never repeat the words that were deleted.
+  await tools.delete_message!.execute({ count: 2, contains: 'hail hitler' }, call);
   assert.equal((await tools.delete_message!.execute({ count: 1, contains: 'missing' }, call)).deleted, false);
+  assert.equal(notes.some(note => /hitler/i.test(note)), false, 'the delete note does not re-record the deleted words');
   const guest = chatTools({ ...owner, senderId: 'g', sender: 'marcel (guest)', authenticatedOwner: false }, history, delivery, [], () => {}) as typeof tools;
   await guest.delete_message!.execute({ count: 10 }, call);
-  assert.deepEqual(asked, [[3, undefined], [1, 'missing'], [2, undefined]], 'a guest turn deletes two at most');
+  assert.deepEqual(asked, [[3, undefined], [2, 'hail hitler'], [1, 'missing'], [2, undefined]], 'a guest turn deletes two at most');
   assert.equal(Object.hasOwn(chatTools(owner, history, { current: () => true, send: async () => {}, react: async () => {} }, [], () => {}), 'delete_message'), false, 'no tool where the platform cannot delete');
   assert.equal(outgoingText('[you deleted your last message here; nobody can see it anymore]\nok gone'), 'ok gone');
 });
