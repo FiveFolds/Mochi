@@ -30,6 +30,10 @@ import {
   ConfigManager,
   ConfigManagerError,
 } from '../src/config-manager.js';
+import { createDashboardHarness } from './e2e-dashboard-harness.js';
+import { DebugWebTransport } from '../src/transports/web.js';
+import { HistoryStore } from '../src/history.js';
+import { SessionsStore } from '../src/sessions.js';
 
 function withTempDir(fn: (dir: string) => void | Promise<void>): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), 'mochi-m1-test-'));
@@ -874,5 +878,211 @@ test('ConfigManager schema, prototype-safe deep merge, secret rejection, validat
       () => cfgMgr.updateRaw('x'.repeat(40000)),
       (err: unknown) => err instanceof ConfigManagerError && err.statusCode === 413,
     );
+  });
+});
+
+test('ConfigManager resolver precedence: default < env < override, runtime env reads, and reset fallback to env', async () => {
+  await withTempDir((dir) => {
+    const dataDir = join(dir, 'data');
+    const savedEnv = {
+      OPENAI_MODEL: process.env.OPENAI_MODEL,
+      OPENAI_BASE_URL: process.env.OPENAI_BASE_URL,
+      LLM_PROVIDER: process.env.LLM_PROVIDER,
+      CHAT_MAX_STEPS: process.env.CHAT_MAX_STEPS,
+    };
+    const restoreEnv = () => {
+      for (const [k, v] of Object.entries(savedEnv)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    };
+
+    try {
+      delete process.env.OPENAI_MODEL;
+      delete process.env.OPENAI_BASE_URL;
+      delete process.env.LLM_PROVIDER;
+      delete process.env.CHAT_MAX_STEPS;
+
+      const cfgMgr = new ConfigManager({ dataDir, runtimeConfig: undefined });
+
+      // 1. Default only (no hardcoded vendor model)
+      const defModel = cfgMgr.resolveField('models', 'chatModel');
+      assert.deepEqual(defModel, { value: '', source: 'default', envVar: 'OPENAI_MODEL' });
+      assert.equal((cfgMgr.getConfig().models as Record<string, unknown>).chatModel, '');
+      assert.equal(cfgMgr.getConfigWithSources().sources.models?.chatModel, 'default');
+      assert.equal(cfgMgr.getConfigWithSources().envVars.models?.chatModel, 'OPENAI_MODEL');
+
+      // Field without envVar has only default/override
+      const themeDefault = cfgMgr.resolveField('dashboard', 'theme');
+      assert.deepEqual(themeDefault, { value: 'default', source: 'default' });
+      assert.equal('envVar' in themeDefault, false);
+
+      // 2. Env set AFTER construction is read dynamically
+      process.env.OPENAI_MODEL = 'mimo-v2.6-flash';
+      process.env.OPENAI_BASE_URL = 'https://api.xiaomimimo.com/v1';
+      process.env.CHAT_MAX_STEPS = '18';
+
+      assert.deepEqual(cfgMgr.resolveField('models', 'chatModel'), {
+        value: 'mimo-v2.6-flash',
+        source: 'env',
+        envVar: 'OPENAI_MODEL',
+      });
+      assert.deepEqual(cfgMgr.resolveField('providers', 'chatBaseUrl'), {
+        value: 'https://api.xiaomimimo.com/v1',
+        source: 'env',
+        envVar: 'OPENAI_BASE_URL',
+      });
+      assert.deepEqual(cfgMgr.resolveField('chat', 'maxSteps'), {
+        value: 18,
+        source: 'env',
+        envVar: 'CHAT_MAX_STEPS',
+      });
+      const effectiveFromEnv = cfgMgr.getConfigWithSources();
+      assert.equal((effectiveFromEnv.config.models as Record<string, unknown>).chatModel, 'mimo-v2.6-flash');
+      assert.equal(effectiveFromEnv.sources.models?.chatModel, 'env');
+      assert.equal((effectiveFromEnv.config.providers as Record<string, unknown>).chatBaseUrl, 'https://api.xiaomimimo.com/v1');
+      assert.equal(effectiveFromEnv.sources.providers?.chatBaseUrl, 'env');
+
+      // 3. Persisted override beats env
+      cfgMgr.updateConfig({ models: { chatModel: 'override-model' }, dashboard: { theme: 'midnight' } });
+      assert.deepEqual(cfgMgr.resolveField('models', 'chatModel'), {
+        value: 'override-model',
+        source: 'override',
+        envVar: 'OPENAI_MODEL',
+      });
+      assert.deepEqual(cfgMgr.resolveField('dashboard', 'theme'), {
+        value: 'midnight',
+        source: 'override',
+      });
+
+      // 4. Empty string in persisted config is treated as unset and falls back to env
+      cfgMgr.updateConfig({ models: { chatModel: '' } });
+      assert.deepEqual(cfgMgr.resolveField('models', 'chatModel'), {
+        value: 'mimo-v2.6-flash',
+        source: 'env',
+        envVar: 'OPENAI_MODEL',
+      });
+
+      // 5. Deleting override via resetConfig falls back to env
+      cfgMgr.updateConfig({ models: { chatModel: 'override-model' } });
+      const resetRes = cfgMgr.resetConfig({ keys: ['models.chatModel'] });
+      assert.equal((resetRes.config.models as Record<string, unknown>).chatModel, 'mimo-v2.6-flash');
+      assert.deepEqual(cfgMgr.resolveField('models', 'chatModel'), {
+        value: 'mimo-v2.6-flash',
+        source: 'env',
+        envVar: 'OPENAI_MODEL',
+      });
+    } finally {
+      restoreEnv();
+    }
+  });
+});
+
+test('GET /api/providers/models reports env values without gpt-6-luna, and PUT /api/providers/model reports reloadRequired accurately', async () => {
+  const savedLiveModel = liveConfigSingleton.model;
+  const h = await createDashboardHarness();
+  try {
+    // Seed environment with no dashboard-config.json file
+    process.env.OPENAI_BASE_URL = 'https://api.xiaomimimo.com/v1';
+    process.env.OPENAI_MODEL = 'mimo-v2.6-flash';
+    delete process.env.LLM_PROVIDER;
+
+    const res = await h.api('/api/providers/models');
+    assert.equal(res.status, 200);
+    assert.equal(res.rawText.includes('gpt-6-luna'), false, 'must not fabricate gpt-6-luna');
+    const data = res.json<{
+      provider: string;
+      providerSource: string;
+      baseUrl: string;
+      baseUrlSource: string;
+      activeModel: string;
+      activeModelSource: string;
+      models: Array<{ id: string; source: string }>;
+    }>();
+    assert.equal(data.provider, 'openai');
+    assert.equal(data.providerSource, 'default');
+    assert.equal(data.baseUrl, 'https://api.xiaomimimo.com/v1');
+    assert.equal(data.baseUrlSource, 'env');
+    assert.equal(data.activeModel, 'mimo-v2.6-flash');
+    assert.equal(data.activeModelSource, 'env');
+    assert.ok(data.models.some((m) => m.id === 'mimo-v2.6-flash'));
+
+    // Cross-family switch (other -> deepseek) requires restart; must NOT claim hotReloaded: true
+    const crossRes = await h.api('/api/providers/model', {
+      method: 'PUT',
+      body: JSON.stringify({ model: 'deepseek-chat' }),
+    });
+    assert.equal(crossRes.status, 200);
+    const crossData = crossRes.json<{
+      ok: boolean;
+      activeModel: string;
+      activeModelSource: string;
+      reloadRequired: boolean;
+      hotReloaded: boolean;
+    }>();
+    assert.equal(crossData.ok, true);
+    assert.equal(crossData.activeModel, 'deepseek-chat');
+    assert.equal(crossData.activeModelSource, 'override');
+    assert.equal(crossData.reloadRequired, true);
+    assert.equal(crossData.hotReloaded, false);
+
+    // Same-family switch (other -> other) updates liveConfigSingleton.model and claims hotReloaded: true
+    // First reset back to env (mimo-v2.6-flash, family 'other'), then switch to mimo-v2.6-pro
+    await h.api('/api/config/reset', { method: 'POST', body: JSON.stringify({ keys: ['models.chatModel'] }) });
+    process.env.OPENAI_MODEL = 'mimo-v2.6-flash';
+    const sameRes = await h.api('/api/providers/model', {
+      method: 'PUT',
+      body: JSON.stringify({ model: 'mimo-v2.6-pro' }),
+    });
+    assert.equal(sameRes.status, 200);
+    const sameData = sameRes.json<{
+      ok: boolean;
+      activeModel: string;
+      activeModelSource: string;
+      reloadRequired: boolean;
+      hotReloaded: boolean;
+    }>();
+    assert.equal(sameData.ok, true);
+    assert.equal(sameData.activeModel, 'mimo-v2.6-pro');
+    assert.equal(sameData.activeModelSource, 'override');
+    assert.equal(sameData.reloadRequired, false);
+    assert.equal(sameData.hotReloaded, true);
+    assert.equal(liveConfigSingleton.model, 'mimo-v2.6-pro');
+  } finally {
+    liveConfigSingleton.model = savedLiveModel;
+    await h.cleanup();
+  }
+
+  // Also verify ConfigManager without runtimeConfig reports reloadRequired: true, hotReloaded: false
+  await withTempDir(async (dir) => {
+    const dataDir = join(dir, 'data');
+    const sessionsDir = join(dataDir, 'sessions');
+    mkdirSync(sessionsDir, { recursive: true });
+    const envPath = join(dir, '.env');
+    writeFileSync(envPath, '', 'utf8');
+    const sessions = new SessionsStore(sessionsDir);
+    const history = new HistoryStore(dataDir, 40, sessions);
+    const isolatedEnv = new EnvManager({ envPath, dataDir, env: {} });
+    const cfgMgr = new ConfigManager({ dataDir, envManager: isolatedEnv, runtimeConfig: undefined });
+    const transport = new DebugWebTransport(
+      { host: '127.0.0.1', port: 0, owner: '123', token: 'tok-no-rt' },
+      { tunnelEnabled: false, dataDir, envPath, env: isolatedEnv, sessions, history, configManager: cfgMgr },
+    );
+    await transport.start(async () => {});
+    try {
+      const r = await fetch(`http://127.0.0.1:${transport.port}/api/providers/model`, {
+        method: 'PUT',
+        headers: { Authorization: 'Bearer tok-no-rt', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'mimo-v2.6-flash' }),
+      });
+      assert.equal(r.status, 200);
+      const body = (await r.json()) as { ok: boolean; activeModel: string; reloadRequired: boolean; hotReloaded: boolean };
+      assert.equal(body.ok, true);
+      assert.equal(body.activeModel, 'mimo-v2.6-flash');
+      assert.equal(body.reloadRequired, true);
+      assert.equal(body.hotReloaded, false);
+    } finally {
+      await transport.stop();
+    }
   });
 });

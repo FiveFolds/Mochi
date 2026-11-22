@@ -115,7 +115,15 @@ export const routes: RouteHandler = async (ctx) => {
       const profile = profileParam(ctx);
       if (profile === null) return true;
       if (method === 'GET') {
-        reply(200, { config: profile ? withProfileManager(ctx, profile, (m) => m.getConfig(), false) : deps.configManager.getConfig(), ...(profile ? { profile } : {}) });
+        const resolved = profile
+          ? withProfileManager(ctx, profile, (m) => m.getConfigWithSources(), false)
+          : deps.configManager.getConfigWithSources();
+        reply(200, {
+          config: resolved.config,
+          sources: resolved.sources,
+          envVars: resolved.envVars,
+          ...(profile ? { profile } : {}),
+        });
         return true;
       }
       if (method === 'PUT' || method === 'PATCH') {
@@ -208,12 +216,49 @@ export const routes: RouteHandler = async (ctx) => {
       if (method !== 'GET') return notAllowed();
       const profile = profileParam(ctx);
       if (profile === null) return true;
-      const cfg = (profile ? withProfileManager(ctx, profile, (m) => m.getConfig(), false) : deps.configManager.getConfig()) as Record<string, any>;
-      const provider = String(cfg?.providers?.chatSelector || process.env.LLM_PROVIDER || 'openai');
-      const baseUrl = String(cfg?.providers?.chatBaseUrl || runtimeConfig.provider?.baseUrl || process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, '');
+      const snapshot = profile
+        ? withProfileManager(
+            ctx,
+            profile,
+            (m) => ({
+              cfg: m.getConfig() as Record<string, any>,
+              providerRes: m.resolveField('providers', 'chatSelector'),
+              baseUrlRes: m.resolveField('providers', 'chatBaseUrl'),
+              modelRes: m.resolveField('models', 'chatModel'),
+            }),
+            false,
+          )
+        : {
+            cfg: deps.configManager.getConfig() as Record<string, any>,
+            providerRes: deps.configManager.resolveField('providers', 'chatSelector'),
+            baseUrlRes: deps.configManager.resolveField('providers', 'chatBaseUrl'),
+            modelRes: deps.configManager.resolveField('models', 'chatModel'),
+          };
+      const { cfg, providerRes, baseUrlRes, modelRes } = snapshot;
       const activeProf = profile ? deps.profiles.get(profile) : deps.profiles.get(deps.profiles.getActiveId());
-      const activeModel = String(cfg?.models?.chatModel || activeProf?.model || runtimeConfig.model || process.env.OPENAI_MODEL || 'default');
-      const apiKey = String(runtimeConfig.provider?.apiKey || process.env.OPENAI_API_KEY || '').trim();
+
+      const providerStr = String(providerRes.value ?? '').trim();
+      const provider = providerStr;
+      const providerSource: 'override' | 'env' | 'default' | 'unset' = providerStr
+        ? providerRes.source
+        : 'unset';
+
+      const rawBaseUrl = String(baseUrlRes.value ?? '').trim();
+      const baseUrl = rawBaseUrl.replace(/\/+$/, '');
+      const baseUrlSource: 'override' | 'env' | 'default' | 'unset' = rawBaseUrl
+        ? baseUrlRes.source
+        : 'unset';
+
+      const resolvedModelStr = typeof modelRes.value === 'string' ? modelRes.value.trim() : '';
+      const profileModelStr = profile && typeof activeProf?.model === 'string' ? activeProf.model.trim() : '';
+      const activeModel = resolvedModelStr || profileModelStr;
+      const activeModelSource: 'override' | 'env' | 'default' | 'unset' = resolvedModelStr
+        ? modelRes.source
+        : profileModelStr
+          ? 'override'
+          : 'unset';
+
+      const apiKey = String(process.env.OPENAI_API_KEY || runtimeConfig.provider?.apiKey || '').trim();
 
       const seen = new Map<string, { id: string; ownedBy?: string; source: 'provider' | 'configured' }>();
       let fetchedLive = false;
@@ -265,7 +310,7 @@ export const routes: RouteHandler = async (ctx) => {
         }
       }
 
-      // Always include active, configured, and profile models so switcher is never empty
+      // Always include active, configured, env, and profile models so switcher is useful
       const configuredCandidates = [
         activeModel,
         cfg?.models?.chatModel,
@@ -273,7 +318,7 @@ export const routes: RouteHandler = async (ctx) => {
         cfg?.models?.workerModel,
         cfg?.models?.workerQuickModel,
         cfg?.models?.summaryModel,
-        runtimeConfig.model,
+        process.env.OPENAI_MODEL,
         ...deps.profiles.list().map((p) => p.model),
       ];
       for (const candidate of configuredCandidates) {
@@ -291,8 +336,11 @@ export const routes: RouteHandler = async (ctx) => {
 
       reply(200, {
         provider,
+        providerSource,
         baseUrl,
+        baseUrlSource,
         activeModel,
+        activeModelSource,
         fetchedLive,
         note: note || undefined,
         models,
@@ -312,18 +360,41 @@ export const routes: RouteHandler = async (ctx) => {
       if (profile) {
         withProfileManager(ctx, profile, (m) => m.updateConfig({ models: { chatModel: model } }), true);
         deps.profiles.update(profile, { model });
-      } else {
-        deps.configManager.updateConfig({ models: { chatModel: model } });
-        const activeId = deps.profiles.getActiveId();
-        if (activeId && deps.profiles.get(activeId)) {
-          try {
-            deps.profiles.update(activeId, { model });
-          } catch {
-            /* built-in or immutable profile metadata is optional */
-          }
+        reply(200, {
+          ok: true,
+          activeModel: model,
+          activeModelSource: 'override',
+          reloadRequired: true,
+          hotReloaded: false,
+        });
+        return true;
+      }
+      const updateRes = deps.configManager.updateConfig({ models: { chatModel: model } });
+      const activeId = deps.profiles.getActiveId();
+      if (activeId && deps.profiles.get(activeId)) {
+        try {
+          deps.profiles.update(activeId, { model });
+        } catch {
+          /* built-in or immutable profile metadata is optional */
         }
       }
-      reply(200, { ok: true, activeModel: model, hotReloaded: true });
+      const resolved = deps.configManager.resolveField('models', 'chatModel');
+      const resolvedModel = typeof resolved.value === 'string' ? resolved.value : model;
+      const providerRes = deps.configManager.resolveField('providers', 'chatSelector');
+      const usesBuilderChat =
+        providerRes.value === 'builder' || runtimeConfig.generation?.chat?.provider === 'builder';
+      const hotReloaded =
+        deps.configManager.hasRuntimeConfig() &&
+        !updateRes.restartRequired.includes('models.chatModel') &&
+        !usesBuilderChat &&
+        runtimeConfig.model === resolvedModel;
+      reply(200, {
+        ok: true,
+        activeModel: resolvedModel,
+        activeModelSource: resolved.source,
+        reloadRequired: !hotReloaded,
+        hotReloaded,
+      });
       return true;
     }
   } catch (e) {
