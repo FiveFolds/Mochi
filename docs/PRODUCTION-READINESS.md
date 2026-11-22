@@ -18,7 +18,7 @@ Nothing in the tree is specific to this machine.
 
 ## What is already in place
 
-- AGPL-3.0-or-later `LICENSE`, generic "Kamakura/Mochi authors" copyright line (2026-11-22).
+- AGPL-3.0-or-later `LICENSE`, FiveFolds copyright line (2026-11-22).
 - `CONTRIBUTING.md`, `SECURITY.md`, `SUPPORT.md`, `CODE_OF_CONDUCT.md` (CC 2.1), `CHANGELOG.md`.
 - `.github/workflows/ci.yml`: `npm ci`, `npm run check`, full `npm test` (sqlite/temp TMPDIR), Docker build,
   gitleaks over full history with `.gitleaks.toml`; `.github/` issue and PR templates.
@@ -61,8 +61,7 @@ Still open before a public announcement:
 - **History.** The tree is clean, but 675 commits of development history still contain the old example
   ids (and announce the private iteration). Either publish a squashed `0.1.0` history or run
   `git filter-repo` over the placeholders; do not assume "I replaced it in HEAD" is enough.
-- **Copyright holder.** `README.md` says "the Kamakura/Mochi authors"; decide whether the LICENSE
-  notice names Tray and the owner explicitly.
+- **Copyright holder.** `README.md` and `LICENSE` name FiveFolds as the copyright holder.
 - **Third-party licences.** GSAP is gone; Lenis and the OFL fonts are recorded. Icon set and any
   remaining vendored files need the same line.
 - **Rate limits/CSRF.** Session cookies are added, but pairing/login rate limiting and CSRF on the
