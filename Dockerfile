@@ -14,6 +14,7 @@ COPY package*.json .npmrc ./
 RUN npm ci
 COPY tsconfig.json persona.md identity.json ./
 COPY src ./src
+COPY static ./static
 COPY voice ./voice
 RUN npm run build && npm prune --omit=dev && mkdir -p /app/data /app/auth && chown -R node:node /app
 USER node

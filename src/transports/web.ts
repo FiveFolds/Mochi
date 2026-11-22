@@ -17,6 +17,7 @@ import { ProfilesStore } from '../profiles.js';
 import { SkillsStore } from '../skills.js';
 import { McpManager } from '../mcp.js';
 import { WebhooksManager } from '../webhooks.js';
+import { WebAuthManager, safeEqual } from '../web-auth.js';
 import { handleDashboardRoute, HttpError, PUBLIC_PREFIXES, type WebRouteDeps, type RouteContext } from '../web-routes/index.js';
 
 export const webEvents = new EventEmitter();
@@ -149,6 +150,7 @@ export class DebugWebTransport implements Transport {
   private readonly workspaceRoot: string;
   private readonly staticDir: string;
   private readonly deps: WebRouteDeps;
+  private readonly webAuth: WebAuthManager;
   private readonly startedAt = Date.now();
   private eventListeners: Array<{ event: string; listener: (...args: any[]) => void }> = [];
 
@@ -174,6 +176,7 @@ export class DebugWebTransport implements Transport {
     this.workspaceRoot = resolve(opts.workspaceRoot ?? config.workspaceDir ?? process.cwd());
     this.staticDir = resolve(opts.staticDir ?? config.staticDir ?? fileURLToPath(new URL('../../static', import.meta.url)));
     this.deps = this.createDeps(opts);
+    this.webAuth = new WebAuthManager(this.deps.dataDir);
   }
 
   /** Services shared by the dashboard route handlers (src/web-routes). */
@@ -280,8 +283,10 @@ export class DebugWebTransport implements Transport {
   private checkAuth(req: HttpIncomingMessage, url: URL): boolean {
     if (!this.config.token) return true;
     const authHeader = req.headers.authorization;
-    if (authHeader?.startsWith('Bearer ') && authHeader.slice(7) === this.config.token) return true;
-    if (url.searchParams.get('token') === this.config.token) return true;
+    if (authHeader?.startsWith('Bearer ') && safeEqual(authHeader.slice(7), this.config.token)) return true;
+    const qToken = url.searchParams.get('token');
+    if (qToken && safeEqual(qToken, this.config.token)) return true;
+    if (this.webAuth.verifyCookieHeader(req.headers.cookie)) return true;
     return false;
   }
 
@@ -516,14 +521,102 @@ export class DebugWebTransport implements Transport {
         }
       };
 
-      // 1b. Self-authenticated public routes (e.g. signed inbound webhooks)
+      // 1b. Self-authenticated public routes (e.g. signed inbound webhooks + auth status/login/logout)
       if (PUBLIC_PREFIXES.some(p => url.pathname.startsWith(p))) {
         if (await runDashboard()) return;
       }
 
-      // 2. Token authentication for all API endpoints
+      if (url.pathname === '/api/auth/status' && req.method === 'GET') {
+        reply(200, this.webAuth.getStatus(req.headers.cookie));
+        return;
+      }
+      if (url.pathname === '/api/auth/login' && req.method === 'POST') {
+        const clientIp = req.socket?.remoteAddress || 'unknown';
+        const rl = this.webAuth.checkRateLimit(clientIp);
+        if (!rl.allowed) {
+          reply(429, { error: `Too many login attempts. Try again in ${rl.retryAfterSec}s.` });
+          return;
+        }
+        const body = await dashCtx.readJson(8192);
+        const credential = String(body?.passwordOrToken ?? body?.token ?? body?.password ?? '').trim();
+        const operatorId = typeof body?.operatorId === 'string' ? body.operatorId.trim() : '';
+        const keepPaired = body?.keepPaired !== false;
+        const tokenMatch = !this.config.token || (credential && safeEqual(credential, this.config.token));
+        const passwordMatch = Boolean(credential && this.webAuth.verifyPassword(credential));
+        if (!tokenMatch && !passwordMatch) {
+          this.webAuth.recordFailure(clientIp);
+          reply(401, { error: 'Invalid access token or password.' });
+          return;
+        }
+        this.webAuth.clearFailures(clientIp);
+        if (operatorId) this.webAuth.setOperatorName(operatorId);
+        const isSecure = Boolean(this.publicOrigin?.startsWith('https://') || req.headers['x-forwarded-proto'] === 'https');
+        const label = operatorId || (req.headers['user-agent'] ? String(req.headers['user-agent']).slice(0, 48) : 'Browser');
+        const { session, setCookie } = this.webAuth.createSessionCookie(label, keepPaired, isSecure);
+        res.writeHead(200, {
+          'Content-Type': 'application/json',
+          'Set-Cookie': setCookie,
+        });
+        res.end(JSON.stringify({ ok: true, sessionId: session.id, operatorName: operatorId || undefined }));
+        return;
+      }
+      if (url.pathname === '/api/auth/logout' && req.method === 'POST') {
+        const clearCookie = this.webAuth.revokeCookieHeader(req.headers.cookie);
+        res.writeHead(200, {
+          'Content-Type': 'application/json',
+          'Set-Cookie': clearCookie,
+        });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+
+      // 2. Token or session-cookie authentication for all API endpoints
       if (!this.checkAuth(req, url)) {
         reply(401, { error: 'Token required' });
+        return;
+      }
+
+      // Authenticated Auth Management endpoints
+      if (url.pathname === '/api/auth/sessions' && req.method === 'GET') {
+        reply(200, { sessions: this.webAuth.listSessions() });
+        return;
+      }
+      if (url.pathname.startsWith('/api/auth/sessions/') && req.method === 'DELETE') {
+        const id = decodeURIComponent(url.pathname.slice('/api/auth/sessions/'.length));
+        reply(200, { ok: this.webAuth.revokeSession(id) });
+        return;
+      }
+      if (url.pathname === '/api/auth/password' && (req.method === 'PUT' || req.method === 'POST')) {
+        const body = await dashCtx.readJson(8192);
+        const newPassword = typeof body?.newPassword === 'string' ? body.newPassword : '';
+        if (typeof body?.operatorName === 'string') {
+          this.webAuth.setOperatorName(body.operatorName);
+        }
+        if (body?.clear === true) {
+          this.webAuth.clearPassword();
+          reply(200, { ok: true, passwordConfigured: false });
+          return;
+        }
+        if (newPassword) {
+          try {
+            this.webAuth.setPassword(newPassword);
+          } catch (err: any) {
+            reply(400, { error: err?.message || 'Invalid password' });
+            return;
+          }
+        }
+        reply(200, { ok: true, passwordConfigured: Boolean(this.webAuth.getStatus(undefined).passwordConfigured) });
+        return;
+      }
+      if (url.pathname === '/api/auth/rotate-token' && req.method === 'POST') {
+        const nextToken = randomBytes(32).toString('hex');
+        (this.config as { token: string }).token = nextToken;
+        try {
+          this.deps.env.setEnv('DEBUG_WEBCHAT_TOKEN', nextToken);
+        } catch {
+          /* ephemeral test dir without writable .env */
+        }
+        reply(200, { ok: true, token: nextToken });
         return;
       }
 
@@ -799,7 +892,7 @@ export class DebugWebTransport implements Transport {
     this.wss.on('connection', (ws: WebSocket, req: HttpIncomingMessage) => {
       const url = new URL(req.url || '/', 'http://localhost');
       const token = url.searchParams.get('token') || (req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7) : undefined);
-      const hasValidToken = !this.config.token || token === this.config.token;
+      const hasValidToken = !this.config.token || Boolean(token && safeEqual(token, this.config.token)) || Boolean(this.webAuth.verifyCookieHeader(req.headers.cookie));
 
       const client: ClientConnection = {
         ws,
@@ -977,7 +1070,19 @@ export class DebugWebTransport implements Transport {
     });
 
     const displayPort = this.boundPort ?? cfg.port;
-    console.log('Debug web chat http://127.0.0.1:' + displayPort + '/?token=' + encodeURIComponent(cfg.token));
+    const tokenParam = encodeURIComponent(cfg.token);
+    const localUrl = `http://127.0.0.1:${displayPort}/?token=${tokenParam}`;
+    console.log('Debug web chat ' + localUrl);
+
+    const hostLabel = cfg.host === '0.0.0.0' || cfg.host === '::' ? 'localhost' : cfg.host;
+    const accessUrl = `http://${hostLabel}:${displayPort}/?token=${tokenParam}`;
+    console.log('');
+    console.log('============================================================');
+    console.log('  Mochi Web UI is ready!');
+    console.log('  Local URL : ' + accessUrl);
+    console.log('  Bind      : ' + cfg.host + ':' + displayPort);
+    console.log('============================================================');
+    console.log('');
 
     if (!this.tunnelEnabled) return;
     this.tunnel = spawn('cloudflared', ['tunnel', '--url', 'http://127.0.0.1:' + displayPort, '--no-autoupdate'], { stdio: ['ignore', 'ignore', 'pipe'] });
