@@ -92,7 +92,8 @@ const batches=new ReplyBatches(config.debounceMs,config.maxInputChars,async(mess
 },message=>recordIncoming(message),error=>logger.error({err:errorType(error)},'reply failed'));
 registerTelegram(transports);
 const webConfig=debugWebConfig();
-if(webConfig)transports.set('web',new DebugWebTransport(webConfig,{tunnelEnabled:true,sessions,history,profiles,skills,mcp:mcpManager,webhooks:webhooksManager}));
+// The quick tunnel is for the loopback-only debug flow. A tailnet bind can turn it off with DEBUG_WEBCHAT_TUNNEL=0.
+if(webConfig)transports.set('web',new DebugWebTransport(webConfig,{tunnelEnabled:process.env.DEBUG_WEBCHAT_TUNNEL!=='0',sessions,history,profiles,skills,mcp:mcpManager,webhooks:webhooksManager}));
 registerWhatsApp(transports,process.env,event=>logger.error({event},'WhatsApp operator intervention event'));
 registerDiscord(transports);
 const interrupted=takeInterruptedJobs();
