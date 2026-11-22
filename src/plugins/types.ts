@@ -32,6 +32,12 @@ export interface MochiPlugin {
    * delegates, workers execute.
    */
   workerOnly?: boolean;
+  /**
+   * Tool names a guest in a group may also use. A guest turn is trimmed to a fixed tool set, so a
+   * read-only lookup a guest is meant to get ("is the git up?") has to be named here. Only list
+   * tools that cannot change anything on the owner's behalf: a restart is not guest-safe.
+   */
+  guestTools?: readonly string[];
   tools?: (incoming: IncomingMessage) => ToolSet;
   context?: (incoming: IncomingMessage) => string | Promise<string>;
   hooks?: PluginHooks;

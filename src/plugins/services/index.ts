@@ -101,6 +101,8 @@ export const servicesPlugin = definePlugin({
   version: '1.0.0',
   permissions: ['tools', 'context'],
   // Not workerOnly: chat has to answer "is forgejo down?" itself, at chat speed.
+  // A guest may check status — they are the ones asking — but never restart anything.
+  guestTools: ['services_status'],
   tools: incoming => {
     const active = services();
     return active?.services.length ? serviceTools(incoming, {config: active}) : {};
