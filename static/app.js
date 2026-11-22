@@ -813,8 +813,14 @@ export async function refreshDashboardConfig() {
         }
         applyDashboardPrefs(dash, { persistLocal: false });
       }
-      if (cfg.models && typeof cfg.models.chatModel === 'string' && cfg.models.chatModel.trim()) {
-        setActiveModelPill(cfg.models.chatModel.trim());
+      if (cfg.models && typeof cfg.models.chatModel === 'string') {
+        const active = cfg.models.chatModel.trim();
+        if (active) {
+          setActiveModelPill(active);
+        } else if (typeof document !== 'undefined') {
+          const pill = document.getElementById('activeModelPill');
+          if (pill) pill.textContent = 'not set';
+        }
       }
     }
   } catch {
@@ -888,7 +894,11 @@ function initModelSwitcher() {
     if (res.ok) {
       activeModel = res.data?.activeModel || id;
       setActiveModelPill(activeModel);
-      showToast(`Switched model to ${activeModel}`, 'success');
+      if (res.data?.reloadRequired) {
+        showToast(`Saved model ${activeModel} (restart required)`, 'info');
+      } else {
+        showToast(`Switched model to ${activeModel}`, 'success');
+      }
     } else {
       showToast(res.data?.error || 'Failed to switch model', 'error');
     }
@@ -1019,6 +1029,10 @@ function initModelSwitcher() {
         activeModel = res.data.activeModel;
         const pill = document.getElementById('activeModelPill');
         if (pill && pill.textContent !== activeModel) pill.textContent = activeModel;
+      } else {
+        activeModel = '';
+        const pill = document.getElementById('activeModelPill');
+        if (pill) pill.textContent = 'not set';
       }
       providerMeta = {
         provider: res.data.provider || 'openai',

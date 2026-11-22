@@ -162,10 +162,12 @@ export async function render(root, ctx) {
         return {
           schema: schema.data || {},
           config: (cfg.data && cfg.data.config) || {},
+          sources: (cfg.data && cfg.data.sources) || {},
+          envVars: (cfg.data && cfg.data.envVars) || {},
           rawText: raw.ok && raw.data ? String(raw.data.content || raw.data.raw || JSON.stringify(cfg.data?.config ?? {}, null, 2)) : '',
         };
       },
-      (el, { schema, config, rawText }) => {
+      (el, { schema, config, sources, envVars, rawText }) => {
         const fields = Array.isArray(schema.fields) ? schema.fields : [];
         const categories = Array.isArray(schema.categoryMeta)
           ? schema.categoryMeta
@@ -199,13 +201,42 @@ export async function render(root, ctx) {
         const rawPane = h('div', { hidden: true });
         const diffPane = h('div', { hidden: true });
 
+        function sourceBadge(src) {
+          if (src === 'override') return pillBadge('override', 'primary', { dot: false });
+          if (src === 'env') return pillBadge('env', 'ok', { dot: false });
+          return pillBadge('default', 'neutral', { dot: false });
+        }
+
         for (const f of fields) {
           const path = f.path || `${f.category}.${f.key}`;
           const current = getPath(config, path);
+          const source = getPath(sources, path) || 'default';
+          const envVar = f.envVar || getPath(envVars, path) || '';
+          const isEnvLocked = source === 'env';
+          const isEmptyString = (f.type === 'string' || f.type === 'enum' || f.type === 'select') && (current === undefined || current === null || current === '');
           const inp = buildInput(f, current);
+          if (isEmptyString && inp.el && (inp.el.tagName === 'INPUT' || inp.el.tagName === 'TEXTAREA')) {
+            inp.el.placeholder = 'not set';
+          }
+          if (isEnvLocked && inp.el) {
+            inp.el.disabled = true;
+            inp.el.setAttribute('aria-readonly', 'true');
+            inp.el.title = envVar
+              ? `Controlled by ${envVar} — change it in your environment file`
+              : 'Controlled by environment — change it in your environment file';
+          }
           const defJson = JSON.stringify(f.type === 'boolean' ? Boolean(f.defaultValue) : f.defaultValue);
           const initJson = JSON.stringify(f.type === 'boolean' ? Boolean(current ?? f.defaultValue) : current ?? f.defaultValue);
-          inputs.set(path, { f, read: inp.read, el: inp.el, initial: initJson, defaultJson: defJson });
+          inputs.set(path, {
+            f,
+            read: inp.read,
+            el: inp.el,
+            initial: initJson,
+            defaultJson: defJson,
+            source,
+            envVar,
+            isEmptyString,
+          });
           if (f.category === 'dashboard' && typeof window !== 'undefined') {
             const previewDashboard = () => {
               if (typeof window.applyDashboardPrefs !== 'function') return;
@@ -280,49 +311,82 @@ export async function render(root, ctx) {
             const path = f.path || `${f.category}.${f.key}`;
             const entry = inputs.get(path);
             const isBool = f.type === 'boolean';
+            const isEnvLocked = entry.source === 'env';
+            const envHint = isEnvLocked
+              ? h('span', {
+                  class: 'dp-field-hint',
+                  text: entry.envVar
+                    ? `Controlled by ${entry.envVar} — change it in your environment file.`
+                    : 'Controlled by environment — change it in your environment file.',
+                })
+              : null;
 
             if (isBool) {
               container.append(
                 h('div', { class: 'dp-divided-item', style: 'align-items:center' },
                   h('div', { class: 'dp-kv-list', style: 'gap:4px' },
-                    h('div', { class: 'dp-row', style: 'margin:0;align-items:center;gap:8px' },
+                    h('div', { class: 'dp-row', style: 'margin:0;align-items:center;gap:8px;flex-wrap:wrap' },
                       h('span', { class: 'dp-field-label', style: 'font-size:15px;font-weight:600', text: f.label || f.key }),
-                      f.envVar ? h('code', { class: 'dp-mono dp-muted', text: f.envVar }) : null,
+                      entry.envVar ? h('code', { class: 'dp-mono dp-muted', text: entry.envVar }) : null,
+                      sourceBadge(entry.source),
                       f.restartRequired ? pillBadge('Restart required', 'warn') : null),
-                    f.description ? h('span', { class: 'dp-field-hint', text: f.description }) : null),
-                  h('label', { class: 'dp-inline', style: 'cursor:pointer;color:var(--on-surface);font-weight:500;flex-shrink:0' },
+                    f.description ? h('span', { class: 'dp-field-hint', text: f.description }) : null,
+                    envHint),
+                  h('label', { class: 'dp-inline', style: `${isEnvLocked ? 'cursor:not-allowed;opacity:0.75;' : 'cursor:pointer;'}color:var(--on-surface);font-weight:500;flex-shrink:0` },
                     entry.el,
                     h('span', { text: 'Enabled' }))),
               );
             } else {
-              const resetBtn = h('button', {
-                type: 'button',
-                class: 'dp-action-link',
-                style: 'font-size:11px',
-                text: 'Reset to default',
-                title: 'Restore default value',
-                onclick: () => {
-                  const cb = entry.el.querySelector?.('input[type="checkbox"]');
-                  if (cb) {
-                    cb.checked = Boolean(f.defaultValue);
-                    cb.dispatchEvent(new Event('change', { bubbles: true }));
-                  } else {
-                    const fresh = buildInput(f, f.defaultValue);
-                    entry.el.value = fresh.el.value;
-                    entry.el.dispatchEvent(new Event('change', { bubbles: true }));
-                  }
-                },
-              });
+              const resetBtn = !isEnvLocked && entry.source === 'override'
+                ? h('button', {
+                    type: 'button',
+                    class: 'dp-action-link',
+                    style: 'font-size:11px',
+                    text: 'Reset to default',
+                    title: entry.envVar
+                      ? `Remove override and fall back to ${entry.envVar} or default`
+                      : 'Restore default value',
+                    onclick: async () => {
+                      const r = await act(
+                        ctx,
+                        ctx.api('/api/config/reset', { method: 'POST', body: { keys: [path] } }),
+                        `Reset ${f.label || f.key}`,
+                      );
+                      if (r.ok) {
+                        if (typeof window !== 'undefined' && typeof window.refreshDashboardConfig === 'function') {
+                          window.refreshDashboardConfig();
+                        }
+                        load();
+                      }
+                    },
+                  })
+                : !isEnvLocked
+                  ? h('button', {
+                      type: 'button',
+                      class: 'dp-action-link',
+                      style: 'font-size:11px',
+                      text: 'Reset to default',
+                      title: 'Restore default value',
+                      onclick: () => {
+                        const fresh = buildInput(f, f.defaultValue);
+                        entry.el.value = fresh.el.value;
+                        entry.el.dispatchEvent(new Event('change', { bubbles: true }));
+                      },
+                    })
+                  : null;
               container.append(
                 h('div', { class: 'dp-divided-item', style: 'flex-direction:column;align-items:stretch;gap:8px' },
                   h('div', { class: 'dp-row dp-between', style: 'margin:0' },
-                    h('div', { class: 'dp-row', style: 'margin:0;align-items:center;gap:8px' },
+                    h('div', { class: 'dp-row', style: 'margin:0;align-items:center;gap:8px;flex-wrap:wrap' },
                       h('span', { class: 'dp-field-label', style: 'font-size:15px;font-weight:600', text: f.label || f.key }),
-                      f.envVar ? h('code', { class: 'dp-mono dp-muted', text: f.envVar }) : null,
+                      entry.envVar ? h('code', { class: 'dp-mono dp-muted', text: entry.envVar }) : null,
+                      sourceBadge(entry.source),
+                      entry.isEmptyString ? h('span', { class: 'dp-chip', text: 'not set' }) : null,
                       f.restartRequired ? pillBadge('Restart required', 'warn') : pillBadge('Hot-reload', 'ok')),
                     resetBtn),
                   entry.el,
-                  f.description ? h('span', { class: 'dp-field-hint', text: f.description }) : null),
+                  f.description ? h('span', { class: 'dp-field-hint', text: f.description }) : null,
+                  envHint),
               );
             }
           }
@@ -374,6 +438,7 @@ export async function render(root, ctx) {
                 savedVal: e.initial,
                 currentVal: currentJson,
                 unsaved: currentJson !== e.initial,
+                source: e.source,
               });
             }
           }
@@ -386,7 +451,7 @@ export async function render(root, ctx) {
                     { label: 'Default', render: (d) => h('code', { class: 'dp-mono', text: d.defaultVal }) },
                     { label: 'Saved', render: (d) => h('code', { class: 'dp-mono', text: d.savedVal }) },
                     { label: 'Pending Form Value', render: (d) => h('code', { class: 'dp-mono', text: d.currentVal }) },
-                    { label: 'State', render: (d) => (d.unsaved ? badge('unsaved change', 'warn') : badge('overridden', 'ok')) },
+                    { label: 'State', render: (d) => (d.unsaved ? badge('unsaved change', 'warn') : badge(d.source === 'env' ? 'env' : 'overridden', 'ok')) },
                   ], diffs)
                 : emptyBox('All settings currently match built-in defaults.'),
             ),
@@ -409,6 +474,7 @@ export async function render(root, ctx) {
           const changed = [];
           try {
             for (const [path, e] of inputs) {
+              if (e.source === 'env') continue;
               const val = e.read();
               if (JSON.stringify(val) !== e.initial) {
                 setPath(patch, path, val);
@@ -435,9 +501,10 @@ export async function render(root, ctx) {
                 Object.assign(config.dashboard || (config.dashboard = {}), patch.dashboard);
               }
               if (patch.models && typeof patch.models.chatModel === 'string' && typeof window.setActiveModelPill === 'function') {
-                window.setActiveModelPill(patch.models.chatModel);
+                window.setActiveModelPill(patch.models.chatModel.trim() || 'not set');
               }
             }
+            load();
           }
         }
 

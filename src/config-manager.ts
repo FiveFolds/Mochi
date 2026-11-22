@@ -123,6 +123,20 @@ export interface ConfigSchemaResult {
   fields: ConfigFieldDescriptor[];
 }
 
+export type ConfigValueSource = 'override' | 'env' | 'default';
+
+export interface ResolvedConfigField {
+  value: ConfigFieldValue;
+  source: ConfigValueSource;
+  envVar?: string;
+}
+
+export interface ConfigWithSourcesResult {
+  config: Record<string, unknown>;
+  sources: Record<string, Record<string, ConfigValueSource>>;
+  envVars: Record<string, Record<string, string>>;
+}
+
 export interface ConfigUpdateResult {
   config: Record<string, unknown>;
   applied: string[];
@@ -261,15 +275,15 @@ export const CONFIG_SCHEMA_FIELDS: readonly ConfigFieldDescriptor[] = [
   f('chat', 'maxSteps', 'Chat Max Steps', 'Maximum chat tool steps per turn', 'integer', 12, { min: 2, max: 30, envVar: 'CHAT_MAX_STEPS', hotReloadable: true }),
 
   // === 3. models ===
-  f('models', 'chatModel', 'Chat Model', 'Primary chat model ID', 'string', 'gpt-6-luna', { envVar: 'OPENAI_MODEL', hotReloadable: true, maxBytes: 200 }),
+  f('models', 'chatModel', 'Chat Model', 'Provider model ID (for example qwen3.5-27b or mimo-v2.6-flash). Leave blank to use the provider default.', 'string', '', { envVar: 'OPENAI_MODEL', hotReloadable: true, maxBytes: 200 }),
   f('models', 'reasoningEffort', 'Chat Reasoning Effort', 'Reasoning effort for chat turns', 'enum', 'low', { options: REASONING_EFFORTS, envVar: 'OPENAI_REASONING_EFFORT', hotReloadable: true }),
   f('models', 'casualReasoningEffort', 'Casual Reasoning Effort', 'Reasoning effort for plain casual turns', 'enum', 'none', { options: REASONING_EFFORTS, envVar: 'CHAT_CASUAL_REASONING_EFFORT', hotReloadable: true }),
   f('models', 'chatMaxSteps', 'Chat Max Steps', 'Maximum chat tool steps per turn', 'integer', 12, { min: 2, max: 30, envVar: 'CHAT_MAX_STEPS', hotReloadable: true }),
   f('models', 'chatContextTokens', 'Chat Context Tokens', 'Chat context compaction budget', 'integer', 256000, { min: 4096, max: 2000000, envVar: 'CHAT_CONTEXT_TOKENS', hotReloadable: true }),
-  f('models', 'fastModel', 'Fast Model', 'Optional casual-turn model ID', 'string', '', { envVar: 'FAST_MODEL', hotReloadable: true, maxBytes: 200 }),
-  f('models', 'workerModel', 'Worker Model', 'Primary worker model ID', 'string', 'gpt-6-luna', { envVar: 'OPENAI_WORKER_MODEL', hotReloadable: true, maxBytes: 200 }),
+  f('models', 'fastModel', 'Fast Model', 'Optional casual-turn model ID (for example qwen3.5-27b or mimo-v2.6-flash). Leave blank to disable.', 'string', '', { envVar: 'FAST_MODEL', hotReloadable: true, maxBytes: 200 }),
+  f('models', 'workerModel', 'Worker Model', 'Provider model ID (for example qwen3.5-27b or mimo-v2.6-flash). Leave blank to use the provider default.', 'string', '', { envVar: 'OPENAI_WORKER_MODEL', hotReloadable: true, maxBytes: 200 }),
   f('models', 'workerEffort', 'Worker Effort', 'Deep worker reasoning effort', 'enum', 'high', { options: REASONING_EFFORTS, envVar: 'OPENAI_WORKER_EFFORT', hotReloadable: true }),
-  f('models', 'workerQuickModel', 'Worker Quick Model', 'Faster model on worker provider for quick tasks', 'string', '', { envVar: 'WORKER_QUICK_MODEL', hotReloadable: true, maxBytes: 200 }),
+  f('models', 'workerQuickModel', 'Worker Quick Model', 'Faster model on worker provider for quick tasks (for example qwen3.5-27b or mimo-v2.6-flash). Leave blank to use the worker model.', 'string', '', { envVar: 'WORKER_QUICK_MODEL', hotReloadable: true, maxBytes: 200 }),
   f('models', 'workerQuickEffort', 'Worker Quick Effort', 'Quick worker reasoning effort', 'enum', 'low', { options: REASONING_EFFORTS, envVar: 'WORKER_QUICK_EFFORT', hotReloadable: true }),
   f('models', 'workerVisionModel', 'Worker Vision Model', 'Fallback vision model on worker provider', 'string', '', { envVar: 'WORKER_VISION_MODEL', hotReloadable: true, maxBytes: 200 }),
   f('models', 'workerContextTokens', 'Worker Context Tokens', 'Worker context compaction budget', 'integer', 256000, { min: 4096, max: 2000000, envVar: 'WORKER_CONTEXT_TOKENS', hotReloadable: true }),
@@ -282,10 +296,10 @@ export const CONFIG_SCHEMA_FIELDS: readonly ConfigFieldDescriptor[] = [
   f('models', 'workerSupervisorModel', 'Worker Supervisor Model', 'Model on worker provider for supervisor', 'string', '', { envVar: 'WORKER_SUPERVISOR_MODEL', hotReloadable: true, maxBytes: 200 }),
   f('models', 'workerAutoContinue', 'Worker Auto Continue', 'Automatic continuations of cut-off worker runs', 'integer', 2, { min: 0, max: 5, envVar: 'WORKER_AUTO_CONTINUE', hotReloadable: false }),
   f('models', 'workerReportCondense', 'Worker Report Condense', 'Condense long worker reports into chat message', 'enum', 'on', { options: ['on', 'off'], envVar: 'WORKER_REPORT_CONDENSE', hotReloadable: true }),
-  f('models', 'summaryModel', 'Summary Model', 'Compaction summary model ID', 'string', 'gpt-6-luna', { envVar: 'OPENAI_SUMMARY_MODEL', hotReloadable: true, maxBytes: 200 }),
-  f('models', 'learningModel', 'Learning Model', 'Learning reflection model ID', 'string', 'gpt-6-luna', { envVar: 'OPENAI_LEARNING_MODEL', hotReloadable: true, maxBytes: 200 }),
-  f('models', 'reviewModel', 'Review Model', 'Reply review model ID', 'string', 'gpt-6-luna', { envVar: 'OPENAI_REVIEW_MODEL', hotReloadable: true, maxBytes: 200 }),
-  f('models', 'transcriptionModel', 'Transcription Model', 'Video audio transcription model ID', 'string', 'gpt-transcribe', { envVar: 'OPENAI_TRANSCRIBE_MODEL', hotReloadable: true, maxBytes: 200 }),
+  f('models', 'summaryModel', 'Summary Model', 'Compaction summary model ID (for example qwen3.5-27b or mimo-v2.6-flash). Leave blank to use the provider default.', 'string', '', { envVar: 'OPENAI_SUMMARY_MODEL', hotReloadable: true, maxBytes: 200 }),
+  f('models', 'learningModel', 'Learning Model', 'Learning reflection model ID (for example qwen3.5-27b or mimo-v2.6-flash). Leave blank to use the provider default.', 'string', '', { envVar: 'OPENAI_LEARNING_MODEL', hotReloadable: true, maxBytes: 200 }),
+  f('models', 'reviewModel', 'Review Model', 'Reply review model ID (for example qwen3.5-27b or mimo-v2.6-flash). Leave blank to use the provider default.', 'string', '', { envVar: 'OPENAI_REVIEW_MODEL', hotReloadable: true, maxBytes: 200 }),
+  f('models', 'transcriptionModel', 'Transcription Model', 'Video audio transcription model ID. Leave blank to use the provider default.', 'string', '', { envVar: 'OPENAI_TRANSCRIBE_MODEL', hotReloadable: true, maxBytes: 200 }),
   f('models', 'speechModel', 'Speech TTS Model', 'Optional TTS model ID', 'string', '', { envVar: 'SPEECH_TTS_MODEL', hotReloadable: true, maxBytes: 200 }),
   f('models', 'speechVoice', 'Speech TTS Voice', 'Optional TTS voice name', 'string', '', { envVar: 'SPEECH_TTS_VOICE', hotReloadable: true, maxBytes: 200 }),
   f('models', 'sttModel', 'Voice-Note STT Model', 'Voice-note STT model ID', 'string', 'Systran/faster-distil-whisper-large-v3', { envVar: 'STT_MODEL', hotReloadable: true, maxBytes: 200 }),
@@ -324,7 +338,7 @@ export const CONFIG_SCHEMA_FIELDS: readonly ConfigFieldDescriptor[] = [
   f('providers', 'sttRequestTimeoutSeconds', 'STT Timeout (s)', 'Voice-note STT deadline seconds', 'integer', 60, { min: 1, max: 120, envVar: 'STT_REQUEST_TIMEOUT_SECONDS', hotReloadable: true }),
   f('providers', 'webSearchEnabled', 'Web Search Enabled', 'Enable web_search and web_read tools', 'boolean', false, { envVar: 'ENABLE_WEB_SEARCH', hotReloadable: true }),
   f('providers', 'webSearchProvider', 'Web Search Provider', 'Web search backend', 'enum', 'searxng', { options: ['searxng', 'deepseek', 'commandcode'], envVar: 'WEB_SEARCH_PROVIDER', hotReloadable: true }),
-  f('providers', 'webSearchModel', 'Web Search Model', 'Model for commandcode web_search', 'string', 'gpt-5.6-luna', { envVar: 'WEB_SEARCH_MODEL', hotReloadable: true, maxBytes: 200 }),
+  f('providers', 'webSearchModel', 'Web Search Model', 'Model for commandcode web_search (for example qwen3.5-27b or mimo-v2.6-flash). Leave blank to use the provider default.', 'string', '', { envVar: 'WEB_SEARCH_MODEL', hotReloadable: true, maxBytes: 200 }),
   f('providers', 'searxngUrl', 'SearXNG URL', 'SearXNG service base URL', 'string', 'http://searxng:8080', { envVar: 'SEARXNG_URL', validator: 'httpUrlOrEmpty', hotReloadable: true }),
   f('providers', 'webSearchTimeoutMs', 'Web Search Timeout (ms)', 'Web search HTTP timeout ms', 'integer', 15000, { min: 1000, max: 60000, envVar: 'WEB_SEARCH_TIMEOUT_MS', hotReloadable: true }),
   f('providers', 'webToolsBaseUrl', 'Web Tools Base URL', 'DeepSeek hosted web tools base URL', 'string', 'https://api.deepseek.com', { envVar: 'WEB_TOOLS_BASE_URL', validator: 'httpUrlOrEmpty', hotReloadable: true }),
@@ -405,13 +419,13 @@ export const CONFIG_SCHEMA_FIELDS: readonly ConfigFieldDescriptor[] = [
   f('voice', 'transcriptBytes', 'Voice Transcript Bytes', 'Voice transcript byte cap', 'integer', 1048576, { min: 12000, max: 4194304, envVar: 'DISCORD_VOICE_TRANSCRIPT_BYTES', hotReloadable: false }),
   f('voice', 'openaiLiveBaseUrl', 'OpenAI Live Base URL', 'Discord voice GPT Live HTTP(S) root', 'string', 'https://api.openai.com/v1', { envVar: 'OPENAI_LIVE_BASE_URL', validator: 'httpUrlOrEmpty', hotReloadable: false }),
   f('voice', 'openaiLiveEndpoint', 'OpenAI Live Endpoint', 'Optional GPT Live WS/HTTP override', 'string', '', { envVar: 'OPENAI_LIVE_ENDPOINT', validator: 'wsOrHttpUrlOrEmpty', hotReloadable: false }),
-  f('voice', 'openaiLiveModel', 'OpenAI Live Model', 'Discord voice GPT Live model', 'string', 'gpt-live-1', { envVar: 'OPENAI_LIVE_MODEL', hotReloadable: false, maxBytes: 200 }),
+  f('voice', 'openaiLiveModel', 'OpenAI Live Model', 'Discord voice Live model ID. Leave blank to use the provider default.', 'string', '', { envVar: 'OPENAI_LIVE_MODEL', hotReloadable: false, maxBytes: 200 }),
   f('voice', 'xaiBaseUrl', 'xAI Voice Base URL', 'Discord voice xAI Realtime base URL', 'string', 'https://api.x.ai/v1', { envVar: 'XAI_VOICE_BASE_URL', validator: 'httpUrlOrEmpty', hotReloadable: false }),
   f('voice', 'xaiEndpoint', 'xAI Voice Endpoint', 'Optional xAI Realtime WS override', 'string', '', { envVar: 'XAI_VOICE_ENDPOINT', validator: 'wsOrHttpUrlOrEmpty', hotReloadable: false }),
-  f('voice', 'xaiModel', 'xAI Voice Model', 'Discord voice xAI model', 'string', 'grok-voice-3.0', { envVar: 'XAI_VOICE_MODEL', hotReloadable: false, maxBytes: 200 }),
+  f('voice', 'xaiModel', 'xAI Voice Model', 'Discord voice xAI model ID. Leave blank to use the provider default.', 'string', '', { envVar: 'XAI_VOICE_MODEL', hotReloadable: false, maxBytes: 200 }),
   f('voice', 'xaiVoice', 'xAI Voice Speaker', 'Discord voice xAI speaker name', 'string', 'Eve', { envVar: 'XAI_VOICE_VOICE', pattern: '^(?:|[A-Za-z0-9_-]{1,128})$', hotReloadable: false }),
   f('voice', 'backendBaseUrl', 'Voice Backend Base URL', 'Voice delegation backend base URL', 'string', 'https://api.openai.com/v1', { envVar: 'DISCORD_VOICE_BACKEND_BASE_URL', validator: 'httpUrlOrEmpty', hotReloadable: false }),
-  f('voice', 'backendModel', 'Voice Backend Model', 'Voice delegation backend model', 'string', 'gpt-6-luna', { envVar: 'DISCORD_VOICE_BACKEND_MODEL', hotReloadable: false, maxBytes: 200 }),
+  f('voice', 'backendModel', 'Voice Backend Model', 'Voice delegation backend model ID (for example qwen3.5-27b or mimo-v2.6-flash). Leave blank to use the provider default.', 'string', '', { envVar: 'DISCORD_VOICE_BACKEND_MODEL', hotReloadable: false, maxBytes: 200 }),
   f('voice', 'songId', 'Song ID', 'Shazam song recognition tool (on/off)', 'enum', 'on', { options: ['on', 'off'], envVar: 'SONG_ID', hotReloadable: false }),
   f('voice', 'videoLinkEnabled', 'Video Link Enabled', 'Enable public video link inspection tools', 'boolean', false, { envVar: 'VIDEO_LINK_ENABLED', hotReloadable: true }),
   f('voice', 'geminiVideoBaseUrl', 'Gemini Video Base URL', 'Native Gemini video HTTPS origin', 'string', '', { envVar: 'GEMINI_VIDEO_BASE_URL', validator: 'httpsOriginOrEmpty', hotReloadable: true }),
@@ -527,6 +541,73 @@ function getAtPath(obj: Record<string, unknown>, dotPath: string): unknown {
     cur = cur[part];
   }
   return cur;
+}
+
+function deleteAtPath(obj: Record<string, unknown>, dotPath: string): void {
+  const parts = dotPath.split('.');
+  if (parts.length !== 2) return;
+  const [cat, key] = parts as [string, string];
+  if (DANGEROUS_KEYS.has(cat) || DANGEROUS_KEYS.has(key)) return;
+  const section = obj[cat];
+  if (!isPlainObject(section)) return;
+  delete section[key];
+  if (Object.keys(section).length === 0) {
+    delete obj[cat];
+  }
+}
+
+function parseEnvFieldValue(
+  field: ConfigFieldDescriptor,
+  rawEnv: string,
+): ConfigFieldValue | undefined {
+  switch (field.type) {
+    case 'boolean': {
+      const norm = rawEnv.trim().toLowerCase();
+      if (norm === 'true' || norm === '1') return true;
+      if (norm === 'false' || norm === '0') return false;
+      return undefined;
+    }
+    case 'integer': {
+      const n = Number(rawEnv.trim());
+      if (!Number.isInteger(n)) return undefined;
+      if (field.min !== undefined && n < field.min) return undefined;
+      if (field.max !== undefined && n > field.max) return undefined;
+      return n;
+    }
+    case 'number': {
+      const n = Number(rawEnv.trim());
+      if (!Number.isFinite(n)) return undefined;
+      if (field.min !== undefined && n < field.min) return undefined;
+      if (field.max !== undefined && n > field.max) return undefined;
+      return n;
+    }
+    case 'enum': {
+      const trimmed = rawEnv.trim();
+      if (field.options && field.options.includes(trimmed)) return trimmed;
+      return undefined;
+    }
+    case 'string[]': {
+      const items = rawEnv
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      return items.length > 0 ? items : undefined;
+    }
+    case 'record': {
+      try {
+        const parsed = JSON.parse(rawEnv) as unknown;
+        if (!isPlainObject(parsed)) return undefined;
+        for (const v of Object.values(parsed)) {
+          if (typeof v !== 'string') return undefined;
+        }
+        return cloneSafe(parsed) as Record<string, string>;
+      } catch {
+        return undefined;
+      }
+    }
+    case 'string':
+      return rawEnv;
+  }
 }
 
 function setAtPath(obj: Record<string, unknown>, dotPath: string, value: unknown): void {
@@ -703,17 +784,106 @@ export class ConfigManager {
     }
   }
 
-  getConfig(): Record<string, unknown> {
-    const defaults = this.getDefaults();
+  private resolveFieldFromPersisted(
+    field: ConfigFieldDescriptor,
+    persistedData: Record<string, unknown>,
+  ): ResolvedConfigField {
+    const persistedVal = getAtPath(persistedData, field.path);
+    const hasPersisted =
+      persistedVal !== undefined &&
+      !(typeof persistedVal === 'string' && persistedVal === '');
+
+    if (hasPersisted) {
+      return {
+        value: cloneSafe(persistedVal as ConfigFieldValue),
+        source: 'override',
+        ...(field.envVar ? { envVar: field.envVar } : {}),
+      };
+    }
+
+    if (field.envVar) {
+      const rawEnv = process.env[field.envVar];
+      if (rawEnv !== undefined && rawEnv.trim() !== '') {
+        const parsed = parseEnvFieldValue(field, rawEnv);
+        if (parsed !== undefined) {
+          return {
+            value: cloneSafe(parsed),
+            source: 'env',
+            envVar: field.envVar,
+          };
+        }
+      }
+    }
+
+    return {
+      value: cloneSafe(field.defaultValue),
+      source: 'default',
+      ...(field.envVar ? { envVar: field.envVar } : {}),
+    };
+  }
+
+  private resolveAllFromPersisted(
+    persistedData: Record<string, unknown>,
+  ): ConfigWithSourcesResult {
+    const configOut = cloneSafe(persistedData);
+    const sourcesOut: Record<string, Record<string, ConfigValueSource>> = {};
+    const envVarsOut: Record<string, Record<string, string>> = {};
+
+    for (const cat of CATEGORIES) {
+      if (!isPlainObject(configOut[cat.id])) {
+        configOut[cat.id] = {};
+      }
+      sourcesOut[cat.id] = {};
+      envVarsOut[cat.id] = {};
+    }
+
+    for (const field of CONFIG_SCHEMA_FIELDS) {
+      const resolved = this.resolveFieldFromPersisted(field, persistedData);
+      (configOut[field.category] as Record<string, unknown>)[field.key] = resolved.value;
+      sourcesOut[field.category]![field.key] = resolved.source;
+      if (resolved.envVar) {
+        envVarsOut[field.category]![field.key] = resolved.envVar;
+      }
+    }
+
+    return {
+      config: configOut,
+      sources: sourcesOut,
+      envVars: envVarsOut,
+    };
+  }
+
+  resolveField(category: string, key: string): ResolvedConfigField {
+    const path = `${category}.${key}`;
+    const field = FIELD_MAP.get(path);
+    if (!field) {
+      throw new ConfigManagerError(
+        404,
+        'CONFIG_NOT_FOUND',
+        `Unknown configuration field: ${path}`,
+        path,
+      );
+    }
     const persisted = this.readPersisted();
-    return deepMergeSafe(defaults, persisted.data);
+    return this.resolveFieldFromPersisted(field, persisted.data);
+  }
+
+  getConfigWithSources(): ConfigWithSourcesResult {
+    const persisted = this.readPersisted();
+    return this.resolveAllFromPersisted(persisted.data);
+  }
+
+  getConfig(): Record<string, unknown> {
+    return this.getConfigWithSources().config;
+  }
+
+  hasRuntimeConfig(): boolean {
+    return Boolean(this.runtimeConfig);
   }
 
   getRaw(): ConfigRawResult {
     const persisted = this.readPersisted();
-    const target = persisted.exists
-      ? deepMergeSafe(this.getDefaults(), persisted.data)
-      : this.getDefaults();
+    const target = this.resolveAllFromPersisted(persisted.data).config;
     return {
       raw: JSON.stringify(target, null, 2) + '\n',
       format: 'json',
@@ -750,7 +920,7 @@ export class ConfigManager {
     const previousEffective = this.getConfig();
     const persisted = this.readPersisted();
     const nextPersisted = deepMergeSafe(persisted.data, patch);
-    const nextEffective = deepMergeSafe(this.getDefaults(), nextPersisted);
+    const nextEffective = this.resolveAllFromPersisted(nextPersisted).config;
 
     this.validateAllPresentFields(nextEffective);
 
@@ -806,7 +976,7 @@ export class ConfigManager {
     this.rejectSecretsRecursive(sanitized, '');
 
     const previousEffective = this.getConfig();
-    const nextEffective = deepMergeSafe(this.getDefaults(), sanitized);
+    const nextEffective = this.resolveAllFromPersisted(sanitized).config;
     this.validateAllPresentFields(nextEffective);
 
     atomicWritePrivate(this.filePath, JSON.stringify(sanitized, null, 2) + '\n');
@@ -827,14 +997,12 @@ export class ConfigManager {
     const resetFields = this.resolveResetFields(scope);
     const currentPersisted = this.readPersisted().data;
     const candidatePersisted = cloneSafe(currentPersisted);
-    const defaults = this.getDefaults();
 
     for (const field of resetFields) {
-      const defVal = getAtPath(defaults, field.path);
-      setAtPath(candidatePersisted, field.path, defVal);
+      deleteAtPath(candidatePersisted, field.path);
     }
 
-    const candidateConfig = deepMergeSafe(defaults, candidatePersisted);
+    const candidateConfig = this.resolveAllFromPersisted(candidatePersisted).config;
     return {
       config: candidateConfig,
       resetKeys: resetFields.map((field) => field.path),
@@ -846,14 +1014,12 @@ export class ConfigManager {
     const previousEffective = this.getConfig();
     const persisted = this.readPersisted();
     const nextPersisted = cloneSafe(persisted.data);
-    const defaults = this.getDefaults();
 
     for (const field of resetFields) {
-      const defVal = getAtPath(defaults, field.path);
-      setAtPath(nextPersisted, field.path, defVal);
+      deleteAtPath(nextPersisted, field.path);
     }
 
-    const nextEffective = deepMergeSafe(defaults, nextPersisted);
+    const nextEffective = this.resolveAllFromPersisted(nextPersisted).config;
     this.validateAllPresentFields(nextEffective);
 
     atomicWritePrivate(this.filePath, JSON.stringify(nextPersisted, null, 2) + '\n');
