@@ -2004,15 +2004,21 @@ async function bootstrap() {
   initSessions({
     fetchWithAuth,
     sendWsMessage,
-    onSessionSelected: (sessionId, sessionTitle) => {
+    onSessionSelected: (sessionId, sessionTitle, userInitiated) => {
       updateActiveSessionTitle(sessionTitle);
       syncSessionCountBadge();
       loadSessionMessages(sessionId);
+      if (userInitiated && currentPage !== 'chat') {
+        window.location.hash = '#chat';
+      }
     },
     onSessionCreated: (sessionId, sessionTitle) => {
       updateActiveSessionTitle(sessionTitle);
       syncSessionCountBadge();
       clearMessages();
+      if (currentPage !== 'chat') {
+        window.location.hash = '#chat';
+      }
       const input = document.getElementById('messageInput');
       if (input) input.focus();
     },

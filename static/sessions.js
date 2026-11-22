@@ -178,7 +178,7 @@ export async function switchSession(sessionId) {
     coordinator.sendWsMessage({ type: 'switch_session', sessionId });
 
     // Notify Chat module to load messages
-    coordinator.onSessionSelected(sessionId, title);
+    coordinator.onSessionSelected(sessionId, title, true);
 
     closeMobileSidebarIfOpen();
   } catch (err) {
