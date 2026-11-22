@@ -19,3 +19,9 @@ test('commandcode gets reasoning_effort off where the SDK says none; other hosts
   assert.equal(providerBody('https://api.openai.com/v1/chat/completions', body), body);
   assert.equal(providerBody('https://api.commandcode.ai/x', JSON.stringify({ reasoning_effort: 'low' })), JSON.stringify({ reasoning_effort: 'low' }));
 });
+
+test('GLM on commandcode cannot turn thinking off: none becomes low there, off elsewhere', () => {
+  const url = 'https://api.commandcode.ai/provider/v1/chat/completions';
+  for (const model of ['z-ai/glm-5.3-flash', 'zai-org/GLM-5.3']) assert.match(String(providerBody(url, JSON.stringify({ model, reasoning_effort: 'none' }))), /"reasoning_effort":"low"/, model);
+  assert.match(String(providerBody(url, JSON.stringify({ model: 'deepseek/deepseek-v4.1-flash', reasoning_effort: 'none' }))), /"reasoning_effort":"off"/);
+});

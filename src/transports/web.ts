@@ -418,7 +418,7 @@ export class DebugWebTransport implements Transport {
       'Content-Length': st.size,
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
-      'Cache-Control': (ext === '.html' || ext === '.css' || ext === '.js') ? 'no-cache' : 'public, max-age=3600, must-revalidate',
+      'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=3600, must-revalidate',
     };
     if (ext === '.html') {
       headers['Content-Security-Policy'] = CSP_HEADER;

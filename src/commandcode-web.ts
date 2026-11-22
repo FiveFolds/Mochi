@@ -6,6 +6,8 @@ import { z } from 'zod';
 import { config } from './config.js';
 import { NOT_CHECKED } from './deepseek-web.js';
 import { logger, errorType } from './logger.js';
+import { redactCredentials } from './credentials.js';
+import { noteSearch, searchPaused } from './self-healing.js';
 
 const searchInput = z.object({ query: z.string().trim().min(1).max(400), limit: z.number().int().min(1).max(10).default(5) });
 const readInput = z.object({ url: z.string().url().max(2000), offset: z.number().int().min(0).default(0) });
@@ -13,6 +15,12 @@ type Citation = { type?: string; url?: string; title?: string; start_index?: num
 type Output = { type?: string; content?: { type?: string; text?: string; annotations?: Citation[] }[] }[];
 
 async function respond(input: string, signal?: AbortSignal, send: typeof fetch = fetch): Promise<{ text: string; citations: Citation[] }> {
+  // After repeated failures search is skipped for a while (self-healing), so a dead provider costs no call per question.
+  if (searchPaused()) throw new Error(NOT_CHECKED);
+  try { const result = await respondUnchecked(input, signal, send); noteSearch(true); return result; }
+  catch (error) { noteSearch(false); throw error; }
+}
+async function respondUnchecked(input: string, signal?: AbortSignal, send: typeof fetch = fetch): Promise<{ text: string; citations: Citation[] }> {
   const base = config.provider.baseUrl.replace(/\/+$/, '');
   let response: Response;
   try {
@@ -23,7 +31,7 @@ async function respond(input: string, signal?: AbortSignal, send: typeof fetch =
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(Math.max(config.webSearchTimeoutMs, 30000))]) : AbortSignal.timeout(Math.max(config.webSearchTimeoutMs, 30000)),
     });
   } catch (error) { logger.warn({ event: 'web_search_failed', provider: 'commandcode', err: errorType(error) }, 'Web search request failed'); throw new Error(NOT_CHECKED); }
-  if (!response.ok) { logger.warn({ event: 'web_search_failed', provider: 'commandcode', status: response.status }, 'Web search provider refused'); throw new Error(NOT_CHECKED); }
+  if (!response.ok) { const detail = await response.text().then(body => redactCredentials(body).replace(/\s+/g, ' ').slice(0, 300)).catch(() => ''); logger.warn({ event: 'web_search_failed', provider: 'commandcode', status: response.status, ...(detail ? { detail } : {}) }, 'Web search provider refused'); throw new Error(NOT_CHECKED); }
   const body = await response.json().catch(() => ({})) as { output?: Output };
   const parts = (body.output ?? []).filter(o => o.type === 'message').flatMap(o => o.content ?? []).filter(c => c.type === 'output_text');
   const searched = (body.output ?? []).some(o => o.type === 'web_search_call');

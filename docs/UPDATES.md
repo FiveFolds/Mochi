@@ -9,8 +9,9 @@ that short tag and must match the image's full revision label.
 The updater pulls only that trusted core image, then starts it by immutable image
 ID. It retains the exact previous container, image, environment, mounts, runtime
 configuration and networks. Only core is stopped/replaced. Sandbox/egress images
-are not published by this workflow and remain unchanged; existing owner boxes and
-Mongo are never recreated, restarted, downgraded, pruned or migrated.
+are not published by this workflow and remain unchanged; existing owner boxes are
+never recreated, restarted, downgraded, pruned or migrated. A core still on MongoDB
+storage is refused: MongoDB support was removed.
 
 First install/rebuild this updater-aware version manually. Both current and target
 images must declare storage contract 1, and target must declare readiness 1.

@@ -169,7 +169,11 @@ export const config = {
   timeoutMs: number('REQUEST_TIMEOUT_MS', 120000, 1000, 300000),
   logLevel: process.env.LOG_LEVEL || 'info',
   webSearch: flag('ENABLE_WEB_SEARCH', false),
+  // A guard against a spam loop in a WhatsApp or Discord group, not a budget: each guest turn costs a fraction of a cent.
+  whatsappGroupGuestTurnsPerHour: number('WHATSAPP_GROUP_GUEST_TURNS_PER_HOUR', 60, 1, 1000),
   searxngUrl: process.env.SEARXNG_URL || 'http://searxng:8080',
+  // Measured from the owner's host: brave is current and relevant, yahoo a working backup (deploy/searxng/settings.yml).
+  searxngEngines: (process.env.SEARXNG_ENGINES || 'brave,yahoo,wikipedia').split(',').map(e => e.trim()).filter(e => /^[a-z0-9_ -]{1,40}$/.test(e)).join(','),
   webSearchTimeoutMs: number('WEB_SEARCH_TIMEOUT_MS',15000,1000,60000),
   // Web tool backend. deepseek uses the hosted Search & Fetch APIs with their own key, never the chat key.
   webSearchProvider: webSearchProvider(process.env.WEB_SEARCH_PROVIDER || 'searxng'),

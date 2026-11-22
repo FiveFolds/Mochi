@@ -9,8 +9,8 @@ import { SelfLessonStore } from '../self-improve.js';
 import { ProfileStore } from '../owner-profile.js';
 import { ProceduresStore } from '../procedures.js';
 import { HabitsStore } from '../habits.js';
-import { storageBackend, sqlite, rows as sqliteRows } from '../sqlite.js';
-import { namespace, hash, collection } from '../mongo.js';
+import { sqlite, rows as sqliteRows } from '../sqlite.js';
+import { hash, namespace } from '../keys.js';
 import { redactCredentials } from '../credentials.js';
 
 interface HindsightConfig {
@@ -141,13 +141,8 @@ async function readOwnerFacts(dataDir: string, owner: string): Promise<Array<{ i
 
   let docs: FactsDoc[] = [];
   try {
-    if (storageBackend() === 'sqlite') {
-      sqlite();
-      docs = sqliteRows<FactsDoc>('facts', ns);
-    } else {
-      const coll = await collection<FactsDoc>('facts');
-      docs = await coll.find({ ns } as never).toArray();
-    }
+    sqlite();
+    docs = sqliteRows<FactsDoc>('facts', ns);
   } catch {
     docs = [];
   }
@@ -185,38 +180,24 @@ async function mutateOwnerFacts(
   const scope = hash(JSON.stringify([`owner:${owner}`, owner]));
   const _id = `${ns}:${scope}`;
 
-  if (storageBackend() === 'sqlite') {
-    const db = sqlite();
-    const existingRow = db.prepare('SELECT payload, revision FROM facts WHERE key=?').get(_id) as
-      | { payload: string; revision: number }
-      | undefined;
-    const doc: FactsDoc = existingRow
-      ? (JSON.parse(existingRow.payload) as FactsDoc)
-      : { _id, ns, scope, facts: [], revision: 0 };
-    const nextFacts = fn([...(doc.facts ?? [])]);
-    if (nextFacts.length > 100) throw new HttpError(400, 'Fact limit reached (max 100)');
-    const nextDoc: FactsDoc = {
-      ...doc,
-      facts: nextFacts,
-      revision: (doc.revision ?? 0) + 1,
-    };
-    db.prepare(
-      'INSERT INTO facts(key,ns,payload,revision) VALUES(?,?,?,?) ON CONFLICT(key) DO UPDATE SET payload=excluded.payload,revision=facts.revision+1',
-    ).run(_id, ns, JSON.stringify(nextDoc), nextDoc.revision);
-    return nextFacts;
-  } else {
-    const coll = await collection<FactsDoc>('facts');
-    const existing = await coll.findOne({ _id } as never);
-    const currentFacts = Array.isArray(existing?.facts) ? existing!.facts : [];
-    const nextFacts = fn([...currentFacts]);
-    if (nextFacts.length > 100) throw new HttpError(400, 'Fact limit reached (max 100)');
-    await coll.updateOne(
-      { _id } as never,
-      { $set: { ns, scope, facts: nextFacts }, $inc: { revision: 1 } } as never,
-      { upsert: true },
-    );
-    return nextFacts;
-  }
+  const db = sqlite();
+  const existingRow = db.prepare('SELECT payload, revision FROM facts WHERE key=?').get(_id) as
+    | { payload: string; revision: number }
+    | undefined;
+  const doc: FactsDoc = existingRow
+    ? (JSON.parse(existingRow.payload) as FactsDoc)
+    : { _id, ns, scope, facts: [], revision: 0 };
+  const nextFacts = fn([...(doc.facts ?? [])]);
+  if (nextFacts.length > 100) throw new HttpError(400, 'Fact limit reached (max 100)');
+  const nextDoc: FactsDoc = {
+    ...doc,
+    facts: nextFacts,
+    revision: (doc.revision ?? 0) + 1,
+  };
+  db.prepare(
+    'INSERT INTO facts(key,ns,payload,revision) VALUES(?,?,?,?) ON CONFLICT(key) DO UPDATE SET payload=excluded.payload,revision=facts.revision+1',
+  ).run(_id, ns, JSON.stringify(nextDoc), nextDoc.revision);
+  return nextFacts;
 }
 
 export const routes: RouteHandler = async (ctx: RouteContext) => {
@@ -284,7 +265,7 @@ export const routes: RouteHandler = async (ctx: RouteContext) => {
 
       reply(200, {
         owner,
-        storageBackend: storageBackend(),
+        storageBackend: 'sqlite',
         counts: {
           facts: facts.length,
           lessons: allLessons.length,
@@ -350,18 +331,14 @@ export const routes: RouteHandler = async (ctx: RouteContext) => {
       // Remove from all facts docs in namespace
       const dir = join(deps.dataDir, 'facts');
       const ns = namespace(dir);
-      if (storageBackend() === 'sqlite') {
-        const db = sqlite();
-        const docs = sqliteRows<FactsDoc>('facts', ns);
-        for (const doc of docs) {
-          if (Array.isArray(doc.facts) && doc.facts.includes(text)) {
-            const nextFacts = doc.facts.filter((f) => f !== text);
-            const nextDoc = { ...doc, facts: nextFacts, revision: (doc.revision ?? 0) + 1 };
-            db.prepare('UPDATE facts SET payload=?, revision=? WHERE key=?').run(JSON.stringify(nextDoc), nextDoc.revision, doc._id);
-          }
+      const db = sqlite();
+      const docs = sqliteRows<FactsDoc>('facts', ns);
+      for (const doc of docs) {
+        if (Array.isArray(doc.facts) && doc.facts.includes(text)) {
+          const nextFacts = doc.facts.filter((f) => f !== text);
+          const nextDoc = { ...doc, facts: nextFacts, revision: (doc.revision ?? 0) + 1 };
+          db.prepare('UPDATE facts SET payload=?, revision=? WHERE key=?').run(JSON.stringify(nextDoc), nextDoc.revision, doc._id);
         }
-      } else {
-        await mutateOwnerFacts(deps.dataDir, owner, (facts) => facts.filter((x) => x !== text));
       }
       reply(200, { ok: true, facts: await readOwnerFacts(deps.dataDir, owner) });
       return true;

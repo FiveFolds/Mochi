@@ -26,10 +26,26 @@ export interface ListedDevice { deviceId: string; name: string; connected: boole
  * With several connected and no id, refuse with the list: silently using a default sent "on the
  * Air" actions to the other Mac. Names are not matched (two Macs were both "...-MacBook-Air").
  */
-export function pickDevice(list: ListedDevice[], deviceId?: string): ListedDevice {
-  if (deviceId) { const d = list.find(x => x.deviceId === deviceId); if (!d) throw new Error('Unknown computer: pick a deviceId from list_local_devices'); if (!d.connected) throw new Error(`${d.name} is not connected (kama stopped or paused)`); return d; }
+/** A computer by what the model was given: its deviceId, or its name the way the owner says it ("Owners-MacBook-Air", "air"). */
+function byName(list: ListedDevice[], wanted: string): ListedDevice | undefined {
+  const norm = (text: string) => text.toLowerCase().replace(/\.local$/, '').replace(/[^a-z0-9]+/g, '');
+  const key = norm(wanted);
+  if (!key) return undefined;
+  const exact = list.filter(d => norm(d.name) === key);
+  if (exact.length === 1) return exact[0];
+  const partial = key.length >= 3 ? list.filter(d => norm(d.name).includes(key)) : [];
+  return partial.length === 1 ? partial[0] : undefined;
+}
+/**
+ * Which computer a call means. `last` is the one this task already used: with several connected, a later call that
+ * leaves the id out stays on it instead of failing (13 such failures in one form-filling job on Nov 9).
+ */
+export function pickDevice(list: ListedDevice[], deviceId?: string, last?: string): ListedDevice {
+  if (deviceId) { const d = list.find(x => x.deviceId === deviceId) ?? byName(list, deviceId); if (!d) throw new Error(`Unknown computer ${JSON.stringify(deviceId.slice(0, 60))}: pass one of ${list.map(x => `${x.name.replace(/\.local$/, '')} = ${x.deviceId}`).join('; ') || 'none paired'}`); if (!d.connected) throw new Error(`${d.name} is not connected (kama stopped or paused)`); return d; }
   const live = list.filter(d => d.connected);
   if (!live.length) throw new Error(list.length ? 'No paired computer is connected (kama stopped or paused)' : 'No computer is paired');
   if (live.length === 1) return live[0]!;
+  const same = last ? live.find(d => d.deviceId === last) : undefined;
+  if (same) return same;
   throw new Error(`Several computers are connected; pass deviceId for the one the owner means: ${live.map(d => `${d.name.replace(/\.local$/, '')} = ${d.deviceId}`).join('; ')}`);
 }

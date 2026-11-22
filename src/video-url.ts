@@ -1,6 +1,8 @@
 /** Community identity is routed before the eleven-character video parser. */
+/** A URL, or undefined for anything that is not one (an uploaded video's handle): these only classify links. */
+const parsed=(value:string)=>{try{return new URL(value);}catch{return undefined;}};
 export function youtubePostURI(value:string):string|undefined {
- const u=new URL(value);
+ const u=parsed(value);if(!u)return;
  if(!['youtube.com','www.youtube.com','m.youtube.com'].includes(u.hostname.toLowerCase()))return;
  const direct=u.pathname.startsWith('/post/');
  const tab=/^\/(?:channel\/[A-Za-z0-9_-]{1,80}|@[A-Za-z0-9_.-]{1,100}|(?:c|user)\/[A-Za-z0-9_.-]{1,100})\/community\/?$/.test(u.pathname);
@@ -15,7 +17,7 @@ export function youtubePostURI(value:string):string|undefined {
 /** Strict public YouTube identity. Canonical video only, never a playlist. */
 export function youtubeVideoURI(value:string):string|undefined {
  if(youtubePostURI(value))return;
- const u=new URL(value),h=u.hostname.toLowerCase();
+ const u=parsed(value);if(!u)return;const h=u.hostname.toLowerCase();
  if(!['youtube.com','www.youtube.com','m.youtube.com','music.youtube.com','youtu.be','www.youtu.be'].includes(h))return;
  // Reject URL parser normalization ambiguities before trusting the parsed path.
  const raw=value.match(/^https?:\/\/([^/?#]+)([^?#]*)/i);
@@ -30,7 +32,8 @@ export function youtubeVideoURI(value:string):string|undefined {
 }
 // Instagram share queries are not content identity. No redirect or credential acceptance.
 export function instagramPostURI(value:string):string|undefined {
- const u=new URL(value),h=u.hostname.toLowerCase();
+ // Uploaded videos reach the same helpers with an internal handle, not a link: "Invalid URL" failed every one (Nov 8).
+ const u=parsed(value);if(!u)return;const h=u.hostname.toLowerCase();
  if(!['instagram.com','www.instagram.com'].includes(h))return;
  const raw=value.match(/^https?:\/\/([^/?#]+)([^?#]*)/i);
  if(!raw||/[\\\s]/.test(value)||/%/.test(raw[1]!+raw[2]!)||raw[2]!==u.pathname||u.username||u.password||u.port||!['https:','http:'].includes(u.protocol)||!/^\/(p|reel)\/[A-Za-z0-9_-]{1,64}\/?$/.test(u.pathname))throw new Error('Invalid Instagram post URI');

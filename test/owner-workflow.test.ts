@@ -2,7 +2,7 @@ import {storedRows,storedCount} from './storage-inspection.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
-import { collection, namespace } from '../src/mongo.js';
+import {namespace} from '../src/keys.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { credentialValues, captureCredentials, redactCredentials } from '../src/credentials.js';

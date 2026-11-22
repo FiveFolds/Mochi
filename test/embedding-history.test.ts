@@ -1,5 +1,4 @@
 import {storedRows,storedCount,changeRecord} from './storage-inspection.js';
-import {storageBackend} from '../src/sqlite.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
@@ -7,9 +6,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {HistoryStore} from '../src/history.js';
 import {embeddingConfig,embedText,unitVector,cosine,EmbeddingUnavailable} from '../src/embeddings.js';
-import {collection,namespace} from '../src/mongo.js';
+import {namespace} from '../src/keys.js';
 import {embeddingFixture} from './embedding-fixture.js';
-import {Collection,MongoNetworkError} from 'mongodb';
 test('actual SDK save embeds full redacted text in every row atomically, concurrent duplicate IDs remain one row',async()=>{
  const fixture=await embeddingFixture(),old=process.env.EMBEDDING_BASE_URL,dir=mkdtempSync(join(tmpdir(),'vector-save-'));
  process.env.EMBEDDING_BASE_URL=fixture.url;
@@ -20,7 +18,7 @@ test('actual SDK save embeds full redacted text in every row atomically, concurr
   const rows=await storedRows('history',{ns:namespace(dir)});assert.equal(rows.length,21);
   for(const row of rows){assert.equal(row.embedding.model,'fixture');assert.equal(row.embedding.dimensions,64);assert.equal(row.embedding.vector.length,64);assert(!JSON.stringify(row).includes('uniquetestsecret99'));}
   assert(fixture.requests.every(r=>r.encoding_format==='float'));assert(fixture.requests.flatMap(r=>r.input).join('').includes(text));
-  assert(!JSON.stringify(fixture.requests).includes('uniquetestsecret99'));assert.deepEqual(JSON.parse(readFileSync(join(dir,process.env.STORAGE==='sqlite'?'history-pending-sqlite.json':'history-pending.json'),'utf8')),[]);
+  assert(!JSON.stringify(fixture.requests).includes('uniquetestsecret99'));assert.deepEqual(JSON.parse(readFileSync(join(dir,'history-pending-sqlite.json'),'utf8')),[]);
  }finally{process.env.EMBEDDING_BASE_URL=old;await fixture.close();rmSync(dir,{recursive:true,force:true});}
 });
 test('full-scope streamed cosine finds old semantic matches beyond 64, filters transport/chat/owner and stable tie ordering',async()=>{
@@ -37,14 +35,14 @@ test('full-scope streamed cosine finds old semantic matches beyond 64, filters t
   await changeRecord('history',row._id,r=>{r.embedding.dimensions=2;});const invalid=await store.lookup('telegram:42','42',{query:'recent'});assert.equal(invalid.retrieval,'unavailable');assert.deepEqual(invalid.messages,[]);
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
-test('save embedding failure leaves durable pending record and no unvectorized Mongo row; query fails closed; recovery retries full save',async()=>{
+test('save embedding failure leaves durable pending record and no unvectorized row; query fails closed; recovery retries full save',async()=>{
  const dir=mkdtempSync(join(tmpdir(),'vector-failure-')),base=process.env.EMBEDDING_BASE_URL;try{
   const store=new HistoryStore(dir,2);process.env.EMBEDDING_BASE_URL='http://127.0.0.1:1/v1';
   // Accepted into the durable journal: an embedding outage must not fail the reply that saved it.
   await store.add('telegram:42',{role:'user',senderId:'42',id:'retry',text:'not silently dropped',at:1});
   assert.deepEqual((await store.get('telegram:42')).map(m=>m.id),['retry'],'still in the chat context while it waits to be saved');
   assert.equal(await storedCount('history',{ns:namespace(dir)}),0);
-  assert.equal(JSON.parse(readFileSync(join(dir,process.env.STORAGE==='sqlite'?'history-pending-sqlite.json':'history-pending.json'),'utf8')).length,1);
+  assert.equal(JSON.parse(readFileSync(join(dir,'history-pending-sqlite.json'),'utf8')).length,1);
   const unavailable=await store.lookup('telegram:42','42',{query:'not silently dropped'});assert.equal(unavailable.retrieval,'unavailable');assert.deepEqual(unavailable.messages,[]);
   process.env.EMBEDDING_BASE_URL=base;await new HistoryStore(dir,2).recover();assert.equal(await storedCount('history',{ns:namespace(dir)}),1);
   assert.equal((await store.search('telegram:42','42','dropped silently')).length,1);
@@ -65,37 +63,4 @@ test('cosine normalization and metadata are strict, including zero and nonfinite
   globalThis.fetch=async()=>new Response(JSON.stringify({model:config.model,data:[{index:0,embedding:Array(64).fill(1)}],...change}),{headers:{'content-type':'application/json'}});
   await assert.rejects(embedText('query',config),EmbeddingUnavailable);
  }}finally{globalThis.fetch=fetch;}
-});
-test('ambiguous Mongo commit retries idempotently and query Mongo outage has no journal or keyword fallback',{skip:storageBackend()==='sqlite'?'Mongo-only migration/driver failure fixture, SQLite has separate native fault tests':false},async()=>{
- const dir=mkdtempSync(join(tmpdir(),'vector-ambiguous-')),ns=namespace(dir),store=new HistoryStore(dir,2);
- const originalUpdate=Collection.prototype.updateOne,originalFind=Collection.prototype.find;
- let injected=false;
- try{
-  Object.defineProperty(Collection.prototype,'updateOne',{configurable:true,writable:true,value:async function(this:Collection,...args:Parameters<typeof originalUpdate>){
-   const result=await Reflect.apply(originalUpdate,this,args);
-   const insert=(args[1] as {$setOnInsert?:{ns?:string}}).$setOnInsert;
-   if(this.collectionName==='history'&&insert?.ns===ns&&!injected){injected=true;throw new MongoNetworkError('synthetic lost reply after actual committed upsert');}
-   return result;
-  }});
-  await store.add('telegram:42',{role:'user',senderId:'42',id:'commit',text:'lunar wrench',at:1});
-  assert(injected);const coll=await collection('history');
-  const rows=await coll.find({ns}).toArray();assert.equal(rows.length,1);assert(rows[0]!.embedding?.vector.length);
-  assert.equal(JSON.parse(readFileSync(join(dir,process.env.STORAGE==='sqlite'?'history-pending-sqlite.json':'history-pending.json'),'utf8')).length,1);
-  Object.defineProperty(Collection.prototype,'updateOne',{configurable:true,writable:true,value:originalUpdate});
-  await Promise.all([store.recover(),store.recover(),store.add('telegram:42',{role:'user',senderId:'42',id:'commit',text:'lunar wrench',at:1})]);
-  assert.equal(await coll.countDocuments({ns}),1);assert.deepEqual(JSON.parse(readFileSync(join(dir,process.env.STORAGE==='sqlite'?'history-pending-sqlite.json':'history-pending.json'),'utf8')),[]);
-  Object.defineProperty(Collection.prototype,'find',{configurable:true,writable:true,value:function(this:Collection,...args:Parameters<typeof originalFind>){
-   if(this.collectionName==='history'&&(args[0] as {ns?:string})?.ns===ns)throw new MongoNetworkError('synthetic query outage');
-   return Reflect.apply(originalFind,this,args);
-  }});
-  const result=await store.lookup('telegram:42','42',{query:'lunar wrench'});
-  assert.equal(result.retrieval,'unavailable');assert.equal(result.degraded,true);assert.deepEqual(result.messages,[]);assert.deepEqual(result.context,[]);
-  assert.match(result.coverage,/no lexical, cached, journal or bounded-window fallback/);
-  Object.defineProperty(Collection.prototype,'find',{configurable:true,writable:true,value:originalFind});
-  assert.equal((await store.search('telegram:42','42','wrench lunar')).length,1);
- }finally{
-  Object.defineProperty(Collection.prototype,'updateOne',{configurable:true,writable:true,value:originalUpdate});
-  Object.defineProperty(Collection.prototype,'find',{configurable:true,writable:true,value:originalFind});
-  rmSync(dir,{recursive:true,force:true});
- }
 });

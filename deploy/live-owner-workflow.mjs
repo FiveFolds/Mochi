@@ -20,8 +20,8 @@ const { redactCredentials }=await import('./dist/credentials.js');
 const owners=[...config.sandbox.allowed];
 const make=(owner,text)=>({transport:'telegram',chatId:owner,senderId:owner,sender:'live owner',id:randomUUID(),text,isGroup:false,addressed:true,credentialEligible:true,learningEligible:false,timestamp:Date.now()});
 const history=new HistoryStore(dir,30);
-const { collection, namespace, closeMongo }=await import('./dist/mongo.js');
-const persisted=async()=>{const scopes=[namespace(dir),namespace(join(dir,'facts')),namespace(join(dir,'learned'))];const rows=await Promise.all(['history','facts','lessons','reminders'].map(async name=>(await collection(name)).find({ns:{$in:scopes}}).toArray()));return JSON.stringify(rows);};
+const { closeStorage } = await import('./dist/storage.js');const { namespace } = await import('./dist/keys.js');const { rows: storedRows, sqlite } = await import('./dist/sqlite.js');
+const persisted=async()=>{const scopes=[namespace(dir),namespace(join(dir,'facts')),namespace(join(dir,'learned'))];const rows=['history','facts','lessons','reminders'].map(name=>scopes.flatMap(ns=>storedRows(name,ns)));return JSON.stringify(rows);};
 try {
  for(const owner of owners){
   const key='tskey-auth-'+randomUUID().replaceAll('-','');
@@ -62,4 +62,4 @@ try {
  await transport.bot.api.deleteMessage(owner,message.message_id);
  console.log('PASS actual Telegram server accepted text_link entities, clean URL and clean text (test message deleted)');
  assert.ok(!(await persisted()).includes('tskey-auth-'));assert.equal([...config.telegramAllowed].length,2);
-} finally {stopLearning();await reminders.close();sandboxes.stop();await closeMongo();rmSync(dir,{recursive:true,force:true});}
+} finally {stopLearning();await reminders.close();sandboxes.stop();await closeStorage();rmSync(dir,{recursive:true,force:true});}

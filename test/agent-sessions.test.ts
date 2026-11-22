@@ -41,8 +41,27 @@ test('the watcher tells the owner once per change: a permission prompt, then don
   try {
     for (let k = 0; k < screens.length; k++) { await watch.tick(); now += 70000; }
     assert.equal(told.length, 3, JSON.stringify(told));
-    assert.match(told[0]!, /needs you:[\s\S]*Do you want to make this edit to main\.ts\?[\s\S]*tell me what to answer/);
-    assert.match(told[1]!, /is done: /);
-    assert.match(told[2]!, /exited/);
+    assert.match(told[0]!, /^claude in claude-t1 needs you:[\s\S]*Do you want to make this edit to main\.ts\?[\s\S]*what should i tell it$/);
+    assert.match(told[1]!, /^claude's done in claude-t1: /);
+    assert.match(told[2]!, /^claude in claude-t1 closed: /);
   } finally { watch.stop(); sessionStore().remove(owner, name); }
+});
+
+test('the watcher saves state before telling, never re-notifies on a failed notice, skips sessions quiet for 3 hours and backs off failures', async () => {
+  const owner = 'agent-owner-2', base: AgentSession = { name: 'mochi-claude-t2', agent: 'claude', owner, deviceId: 'd1', transport: 'discord', chat: 'dm:1', dir: '~', startedAt: 0, state: 'working', changedAt: 0, sentAt: 1 };
+  const stuck: AgentSession = { ...base, name: 'mochi-claude-stuck', state: 'starting', changedAt: 0, sentAt: 0 };
+  sessionStore().upsert(base); sessionStore().upsert(stuck);
+  let now = 1000, polls = 0, notices = 0, fail = false;
+  const screen = 'Edited main.ts; all 12 tests pass.\n> ';
+  const devices = { execute: async (_o: string, _d: string, _a: string, args: { command: string }) => { if (args.command.includes('stuck')) throw new Error('should not poll a stale session'); polls++; if (fail) throw new Error('device offline'); return { output: `node\n__VISIBLE__\n${screen}\n__SCREEN__\n${screen}\n`, exitCode: 0 }; } } as unknown as LocalDevices;
+  now = 4 * 3600000; sessionStore().upsert({ ...base, changedAt: now - 1000, sentAt: now - 1000 });
+  const watch = startAgentWatch(devices, { notify: async () => { notices++; throw new Error('Due time must be within the next year'); }, now: () => now }, 1e9);
+  try {
+    await watch.tick(); now += 70000; await watch.tick(); now += 70000; await watch.tick();
+    assert.equal(notices, 1, 'one attempt; the failed notice is not retried every poll');
+    assert.equal(sessionStore().all().find(s => s.name === base.name)?.told, 'idle');
+    fail = true; const before = polls;
+    for (let k = 0; k < 6; k++) { now += 130000; await watch.tick(); }
+    assert.ok(polls - before < 4, `failures back off (${polls - before} polls in 13 minutes)`);
+  } finally { watch.stop(); sessionStore().remove(owner, base.name); sessionStore().remove(owner, stuck.name); }
 });

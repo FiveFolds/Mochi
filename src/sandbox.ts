@@ -352,10 +352,15 @@ print(json.dumps(files))
   async stageVideoUpload(userId:string,data:Buffer) {
     if(!this.authorized(userId)||!data.length||data.length>Math.min(config.maxMediaBytes,32*1024*1024))throw new Error('Video upload unavailable or over limit');
     return this.serial(userId,async()=>{
-      const container=await this.container(userId),id=randomBytes(24).toString('hex');
-      const archive=pack(); const done=container.putArchive(archive as unknown as NodeJS.ReadableStream,{path:'/tmp'});
-      archive.entry({name:'kamakura-upload-'+id+'.bin',size:data.length,mode:0o400,type:'file'},data);archive.finalize();
+      const container=await this.container(userId),id=randomBytes(24).toString('hex'),name='kamakura-upload-'+id+'.bin';
+      // The box's /tmp is a tmpfs, and the archive API writes beneath a tmpfs mount, so a file put straight into /tmp was
+      // invisible inside the box and every uploaded video failed (Nov 8). Stage it in /work, then move it from inside.
+      const archive=pack(); const done=container.putArchive(archive as unknown as NodeJS.ReadableStream,{path:'/work'});
+      archive.entry({name:'.kamakura-staging/',type:'directory',mode:0o700});
+      archive.entry({name:'.kamakura-staging/'+name,size:data.length,mode:0o400,type:'file'},data);archive.finalize();
       await done;
+      const moved=await this.execute(container,'',4096,['/bin/mv','-f','/work/.kamakura-staging/'+name,'/tmp/'+name],30000);
+      if(moved.timedOut||moved.exitCode!==0){await this.execute(container,'',4096,['/bin/rm','-f','/work/.kamakura-staging/'+name],10000).catch(()=>{});throw new Error('Video upload staging failed');}
       return {id,sha256:createHash('sha256').update(data).digest('hex'),bytes:data.length};
     });
   }

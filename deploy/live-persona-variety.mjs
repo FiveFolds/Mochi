@@ -51,4 +51,4 @@ try {
     assert.ok((await lessons.list(learningScope(incoming))).some(lesson => /prefer concise replies/.test(lesson.text)));
     console.log('PASS actual reflection ignores greeting/emoji snippets but retains explicit teaching', owner);
   }));
-} finally { await reminders.close(); sandboxes.stop(); await (await import('./dist/mongo.js')).closeMongo(); rmSync(dir, { recursive: true, force: true }); }
+} finally { await reminders.close(); sandboxes.stop(); await (await import('./dist/storage.js')).closeStorage(); rmSync(dir, { recursive: true, force: true }); }

@@ -13,7 +13,7 @@ const { sandboxes } = await import('./dist/sandbox.js');
 const { startWorkers, stopWorkers } = await import('./dist/worker.js');
 const { desktopAccess } = await import('./dist/desktop-service.js');
 const { stopLearning } = await import('./dist/learning-runtime.js');
-const { closeMongo, collection, namespace } = await import('./dist/mongo.js');
+const { closeStorage } = await import('./dist/storage.js');const { namespace } = await import('./dist/keys.js');const { rows: storedRows, sqlite } = await import('./dist/sqlite.js');
 const history = new HistoryStore(dir, 30);
 startWorkers(async () => { throw new Error('Fixture must not start a worker'); });
 const previous = [
@@ -52,6 +52,6 @@ try {
   }
 } finally {
   stopWorkers(); desktopAccess?.close(); stopLearning(); await reminders.close(); sandboxes.stop();
-  for (const name of ['history', 'facts', 'context_summaries', 'learning']) await (await collection(name)).deleteMany({ ns: namespace(dir) });
-  await closeMongo(); rmSync(dir, { recursive: true, force: true });
+  for (const name of ['history', 'facts', 'context_summaries', 'learning']) if (name !== 'learning') sqlite().prepare(`DELETE FROM ${name} WHERE ns=?`).run(namespace(dir));
+  await closeStorage(); rmSync(dir, { recursive: true, force: true });
 }

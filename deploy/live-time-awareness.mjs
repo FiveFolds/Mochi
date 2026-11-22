@@ -11,7 +11,7 @@ const {runWorker}=await import('./dist/worker.js');
 const {HistoryStore}=await import('./dist/history.js');
 const {sandboxes}=await import('./dist/sandbox.js');
 const {stopLearning}=await import('./dist/learning-runtime.js');
-const {closeMongo,collection,namespace}=await import('./dist/mongo.js');
+const { closeStorage } = await import('./dist/storage.js');const { namespace } = await import('./dist/keys.js');const { rows: storedRows, sqlite } = await import('./dist/sqlite.js');
 const store=new HistoryStore(dir,40),originalNow=Date.now;
 const fixed=Date.parse('2026-10-07T00:30:00Z');
 Date.now=()=>fixed;
@@ -45,6 +45,6 @@ try{
  console.log('PASS actual-model seasonal mismatch, owner-local date rollover, worker clocks, history gap; roleplay reply captured for review');
 }finally{
  Date.now=originalNow;stopLearning();await reminders.close();sandboxes.stop();
- for(const name of ['history','facts','context_summaries','learning'])await(await collection(name)).deleteMany({ns:namespace(dir)});
- await closeMongo();rmSync(dir,{recursive:true,force:true});
+ for(const name of ['history','facts','context_summaries','learning'])if (name !== 'learning') sqlite().prepare(`DELETE FROM ${name} WHERE ns=?`).run(namespace(dir));
+ await closeStorage();rmSync(dir,{recursive:true,force:true});
 }

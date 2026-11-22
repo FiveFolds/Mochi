@@ -26,11 +26,11 @@ test('genuinely additive extra bubbles remain available, then final delivery sto
   assert.equal(f.state.canStop(false), true);
   assert.deepEqual(f.sent, ['first point', 'a distinct second point']);
 });
-test('progress, artifacts/results, legacy sends and pending work cannot be auto-completed', async () => {
-  for (const purpose of ['progress', 'answer', undefined]) {
+test('a final bubble ends the turn whatever its purpose, except a progress note; pending work still cannot be auto-completed', async () => {
+  for (const [purpose, stops] of [['progress', false], ['answer', true], [undefined, true]] as const) {
     const f = setup();
     await f.tools.send_message.execute!({ text: 'result', purpose, finish_turn: true }, options);
-    assert.equal(f.state.canStop(false), false);
+    assert.equal(f.state.canStop(false), stops, String(purpose));
   }
   const f = setup();
   await f.tools.send_message.execute!({ text: 'checking', purpose: 'chat', finish_turn: true }, options);

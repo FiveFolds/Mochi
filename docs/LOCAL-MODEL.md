@@ -1,8 +1,7 @@
 # Local LFM3 model
 
-> **Currently inactive.** Mochi runs on the hosted MiMo API
-> (`https://api.xiaomimimo.com/v1`, `mimo-v2.6-flash` for chat/quick/summary/review and
-> `mimo-v2.6-pro` for the deep worker, all with `..._API_STYLE=chat`). The launchd job below is
+> **Currently inactive.** Mochi runs on hosted models through commandcode (DeepSeek v4.1 flash for
+> chat, GLM 5.3 for workers; see [MODELS.md](MODELS.md)). The launchd job below is
 > stopped; `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ai.mochi.lfm3.plist` brings the
 > local model back as a zero-cost fallback, and the env keys in "How Mochi uses it" must be pointed
 > back at it.

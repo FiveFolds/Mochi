@@ -2,7 +2,7 @@ import { statfsSync, existsSync } from 'node:fs';
 import { arch, cpus, hostname, loadavg, platform, release, totalmem, freemem } from 'node:os';
 import { createRequire } from 'node:module';
 import type { RouteContext, RouteHandler } from './types.js';
-import { storageBackend, sqlite } from '../sqlite.js';
+import { sqlite } from '../sqlite.js';
 import { config } from '../config.js';
 
 const require_ = createRequire(import.meta.url);
@@ -18,18 +18,11 @@ function version(): string {
 }
 
 function storageHealth(ctx: RouteContext): { backend: string; healthy: boolean; dataDir: string; error?: string } {
-  let backend = 'unknown';
-  try {
-    backend = storageBackend();
-  } catch (e) {
-    return { backend, healthy: false, dataDir: ctx.deps.dataDir, error: (e as Error).message };
-  }
-  if (backend !== 'sqlite') return { backend, healthy: true, dataDir: ctx.deps.dataDir };
   try {
     sqlite().prepare('SELECT 1').get();
-    return { backend, healthy: true, dataDir: ctx.deps.dataDir };
+    return { backend: 'sqlite', healthy: true, dataDir: ctx.deps.dataDir };
   } catch (e) {
-    return { backend, healthy: false, dataDir: ctx.deps.dataDir, error: (e as Error).message };
+    return { backend: 'sqlite', healthy: false, dataDir: ctx.deps.dataDir, error: (e as Error).message };
   }
 }
 
@@ -53,7 +46,6 @@ async function sessionCount(ctx: RouteContext): Promise<number> {
 
 async function localDeviceCount(ctx: RouteContext): Promise<number> {
   try {
-    if (storageBackend() !== 'sqlite') return 0;
     const { SqliteLocalDeviceStore } = await import('../local-device-storage.js');
     return (await new SqliteLocalDeviceStore(ctx.deps.dataDir).list(ctx.deps.owner)).length;
   } catch {

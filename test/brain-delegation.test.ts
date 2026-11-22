@@ -5,7 +5,6 @@ import { think, reminders } from '../src/brain.js';
 import { startWorkers, stopWorkers } from '../src/worker.js';
 import { config } from '../src/config.js';
 import { sandboxes } from '../src/sandbox.js';
-import { closeMongo } from '../src/mongo.js';
 import type { HistoryStore } from '../src/history.js';
 
 const usage = { input_tokens: 10, output_tokens: 5 };
@@ -41,5 +40,5 @@ test('chat delegates a task to a worker, ends after a short handoff, and the wor
   for (let i = 0; i < 100 && !delivered.length; i++) await delay(20);
   assert.deepEqual(delivered, ['htop is installed']);
   assert.equal(workerModel, 'quick-fixture-model', 'start_worker defaults to the quick tier');
- } finally { config.workerQuickModel = priorQuick; stopWorkers(); globalThis.fetch = original; sandboxes.authorized = auth; if (key === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = key; await reminders.close(); sandboxes.stop(); await closeMongo(); }
+ } finally { config.workerQuickModel = priorQuick; stopWorkers(); globalThis.fetch = original; sandboxes.authorized = auth; if (key === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = key; await reminders.close(); sandboxes.stop(); }
 });

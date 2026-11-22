@@ -1,11 +1,9 @@
 import {dangerousLocal} from './action-safety.js';
-import {storageBackend} from './sqlite.js';
 import {SqliteLocalDeviceStore} from './local-device-storage.js';
 import { cuaOperationSchema } from './cua-tools.js';
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { createServer as httpServer, type Server } from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
-import { collection, namespace } from './mongo.js';
 import { redactCredentials, registerDesktopCapability } from './credentials.js';
 import { logger } from './logger.js';
 
@@ -18,18 +16,6 @@ export interface LocalDeviceStore {
  putDevice(row:DeviceRecord):Promise<void>; byToken(hash:string):Promise<DeviceRecord|null>;
  get(owner:string,id:string):Promise<DeviceRecord|null>; list(owner:string):Promise<DeviceRecord[]>;
  revoke(owner:string,id:string):Promise<boolean>; audit(row:ActionAudit):Promise<void>;
-}
-export class MongoLocalDeviceStore implements LocalDeviceStore {
- private ns:string;
- constructor(dataDir:string){this.ns=namespace(dataDir);}
- async putPair(row:PairRecord){const pairs=await collection('local_device_pairs');await pairs.createIndex({expiresDate:1},{expireAfterSeconds:0});await pairs.insertOne({...row,ns:this.ns,expiresDate:new Date(row.expiresAt)});}
- async consumePair(codeHash:string,now:number){return await (await collection('local_device_pairs')).findOneAndDelete({ns:this.ns,codeHash,expiresAt:{$gt:now}}) as PairRecord|null;}
- async putDevice(row:DeviceRecord){await (await collection('local_devices')).insertOne({...row,ns:this.ns});}
- async byToken(tokenHash:string){return await (await collection('local_devices')).findOne({ns:this.ns,tokenHash,revoked:false}) as DeviceRecord|null;}
- async get(ownerId:string,deviceId:string){return await (await collection('local_devices')).findOne({ns:this.ns,ownerId,deviceId,revoked:false}) as DeviceRecord|null;}
- async list(ownerId:string){return await (await collection('local_devices')).find({ns:this.ns,ownerId,revoked:false}).toArray() as unknown as DeviceRecord[];}
- async revoke(ownerId:string,deviceId:string){return (await (await collection('local_devices')).updateOne({ns:this.ns,ownerId,deviceId,revoked:false},{$set:{revoked:true}})).modifiedCount===1;}
- async audit(row:ActionAudit){await (await collection('local_device_audit')).insertOne({...row,ns:this.ns});}
 }
 const hash=(text:string)=>createHash('sha256').update(text).digest('hex');
 const secret=()=>randomBytes(32).toString('hex');
@@ -58,7 +44,7 @@ export class LocalDevices {
  }
  private notifier?: (owner:string,notice:ApprovalNotice)=>Promise<void>|void;
  private limits=new Map<string,{at:number;n:number}>();private servers=new Set<Server>();private closed=false;
- constructor(private options:LocalDevicesOptions){this.store=options.store??(storageBackend()==='sqlite'?new SqliteLocalDeviceStore(options.dataDir):new MongoLocalDeviceStore(options.dataDir));}
+ constructor(private options:LocalDevicesOptions){this.store=options.store??new SqliteLocalDeviceStore(options.dataDir);}
  setApprovalNotifier(callback:(owner:string,notice:ApprovalNotice)=>Promise<void>|void){this.notifier=callback;}
  private check(owner:string){if(this.closed||!this.options.authorized(owner))throw new Error('Local device owner unauthorized');}
  private rate(key:string,max:number){const now=Date.now();if(this.limits.size>10000)for(const [k,v] of this.limits)if(now-v.at>60000)this.limits.delete(k);if(this.limits.size>10000)throw new Error('Rate limit');let row=this.limits.get(key);if(!row||now-row.at>60000){row={at:now,n:0};this.limits.set(key,row);}if(++row.n>max)throw new Error('Rate limit');}
@@ -89,7 +75,7 @@ export class LocalDevices {
  const device=await this.store.get(owner,deviceId);this.check(owner);signal?.throwIfAborted();const conn=this.connections.get(deviceId);if(conn?.hello&&conn.version!==2)throw new Error('CLI protocol update required: run kamakura-cli update and reconnect; no actions supported on v1');if(!device||!conn?.hello||conn.owner!==owner||conn.paused)throw new Error('Device unavailable or paused');if([...this.pending.values()].filter(p=>p.deviceId===deviceId).length>=8)throw new Error('Device busy');
  const id=randomUUID(),approvalId=randomUUID(),digest=hash(JSON.stringify({owner,deviceId,action,args:frozen}));const deadline=Date.now()+Math.min(120000,Math.max(100,this.options.requestTtlMs??60000));
  await this.store.audit({ownerId:owner,deviceId,action,digest,state:'requested',at:Date.now()});this.check(owner);signal?.throwIfAborted();if(this.connections.get(deviceId)!==conn||conn.paused||!await this.store.get(owner,deviceId))throw new Error('Device changed');
- return new Promise((resolve,reject)=>{const abort=()=>this.finish(id,new Error('Request aborted'));const timer=setTimeout(()=>this.finish(id,new Error('Request expired')),Math.min(deadline-Date.now(),!needsConfirmation?120000:Math.min(60000,this.options.approvalTtlMs??60000)));
+ return new Promise((resolve,reject)=>{const abort=()=>this.finish(id,new Error('Request aborted'));const timer=setTimeout(()=>this.finish(id,new Error('Request expired: the computer did not answer in time. Run long commands in the background (nohup CMD > /tmp/NAME.log 2>&1 &) and check the log')),Math.min(deadline-Date.now(),!needsConfirmation?120000:Math.min(60000,this.options.approvalTtlMs??60000)));
  const p:Pending={confirmationDeadline:Date.now()+Math.min(60000,this.options.approvalTtlMs??60000),dm:approval?.dm?{...approval.dm}:undefined,needsConfirmation,approvalScope:approval?.scope,current:approval?.current,owner,deviceId,action,args:frozen,digest,approvalId,approved:!needsConfirmation,sent:false,deadline,connection:conn,resolve,reject,timer,cleanup:()=>signal?.removeEventListener('abort',abort)};this.pending.set(id,p);signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted){abort();return;}if(p.approved){void this.dispatch(id);return;}this.approvals.set(approvalId,id);
  const notify=approval?.notify??this.notifier;
  if(!notify){this.finish(id,new Error('Approval unavailable'));return;}Promise.resolve().then(()=>notify(owner,{approvalId,deviceId,action,preview:exactLocalActionPreview(action,frozen),digest})).catch(()=>this.finish(id,new Error('Approval delivery failed')));

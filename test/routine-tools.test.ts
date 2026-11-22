@@ -4,7 +4,6 @@ import { config } from '../src/config.js';
 import { sandboxes } from '../src/sandbox.js';
 import { reminders } from '../src/reminder-store.js';
 import { routineTools, fireFollowup, startWorkers, stopWorkers } from '../src/worker.js';
-import { closeMongo } from '../src/mongo.js';
 import { profileStore } from '../src/owner-profile.js';
 import type { IncomingMessage } from '../src/types.js';
 
@@ -43,5 +42,5 @@ test('a routine is created, fires, books its next run under the same id, and can
     const cancelled = await tools.cancel_routine!.execute!({ id: made.routine }, opts) as { cancelled: boolean };
     assert.equal(cancelled.cancelled, true);
     assert.equal((await reminders.list(owner, owner)).filter(r => r.routine?.key === made.routine).length, 0);
-  } finally { stopWorkers(); globalThis.fetch = original; sandboxes.authorized = auth; await reminders.close(); sandboxes.stop(); await closeMongo(); }
+  } finally { stopWorkers(); globalThis.fetch = original; sandboxes.authorized = auth; await reminders.close(); sandboxes.stop(); }
 });

@@ -10,7 +10,6 @@ const { think, reminders } = await import('../src/brain.js');
 const { startWorkers, stopWorkers } = await import('../src/worker.js');
 const { config } = await import('../src/config.js');
 const { sandboxes } = await import('../src/sandbox.js');
-const { closeMongo } = await import('../src/mongo.js');
 
 const usage = { input_tokens: 10, output_tokens: 5 };
 const json = (model: string, output: unknown[]) => new Response(JSON.stringify({ id: 'resp_test', created_at: 1, model, status: 'completed', output, usage }), { status: 200, headers: { 'content-type': 'application/json' } });
@@ -37,5 +36,5 @@ test('DeepSeek thinking chat delegates, then its plain handoff text is delivered
   assert.ok(chatCalls <= 3, `no forced extra work after the handoff (${chatCalls} chat calls)`);
   for (let i = 0; i < 100 && !delivered.length; i++) await delay(20);
   assert.deepEqual(delivered, ['tests pass: 42 of 42']);
- } finally { stopWorkers(); globalThis.fetch = original; sandboxes.authorized = auth; await reminders.close(); sandboxes.stop(); await closeMongo(); }
+ } finally { stopWorkers(); globalThis.fetch = original; sandboxes.authorized = auth; await reminders.close(); sandboxes.stop(); }
 });

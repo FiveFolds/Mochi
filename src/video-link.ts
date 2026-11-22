@@ -15,6 +15,12 @@ import {chatKey} from './types.js';
 import type {IncomingMessage} from './types.js';
 import {config} from './config.js';
 import {contextOwner} from './owner-context.js';
+import {uploadScope} from './local-dm-context.js';
+/**
+ * Whose video request this is: the owner in a private chat, or the owner's own typed message in a group they joined her
+ * to (a link sent there went to web_read and failed, Nov 8). Guests never: a video costs a model call per watch.
+ */
+const videoOwner=(incoming:IncomingMessage)=>contextOwner(incoming)??(incoming.isGroup?uploadScope(incoming)?.owner:undefined);
 import {sandboxes} from './sandbox.js';
 import OpenAI, {toFile} from 'openai';
 import {readProvider,validateProvider,providerFetch} from './provider-settings.js';
@@ -54,9 +60,10 @@ export function videoArtifacts(output:string,limit:VideoLimits):VideoArtifacts {
  if(value.start!==limit.start||typeof value.processedSeconds!=='number'||!Number.isFinite(value.processedSeconds)||value.processedSeconds<(limit.overview?0:limit.seconds)||value.processedSeconds>(limit.processedCap??120)||value.duration!==null&&(typeof value.duration!=='number'||!Number.isFinite(value.duration)||value.duration<(limit.overview?0:(limit.start??0)+(value.downloadMode==='local-upload'?0:limit.seconds))))throw new Error('Invalid partial coverage');
  const modes=['progressive-range-prefix','dash-selected-fragments','hls-selected-segments','whole-file-bandwidth-capped-fallback','local-upload','publisher-storyboard','bounded-ranged-seeks','bounded-scene-overview','instagram-bounded-whole-local-duration'];
  if(value.downloadMode!==undefined&&!modes.includes(value.downloadMode))throw new Error('Invalid video download mode');
- if(value.sourceFormat!==undefined&&(!value.sourceFormat||typeof value.sourceFormat!=='object'||Object.values(value.sourceFormat).some(v=>typeof v!=='string'||v.length>100||/[\x00-\x1f]/.test(v))))throw new Error('Invalid source format');
+ // An upload has no download source: the helper reports sourceFormat null.
+ if(value.sourceFormat!=null&&(typeof value.sourceFormat!=='object'||typeof value.sourceFormat!=='object'||Object.values(value.sourceFormat).some(v=>typeof v!=='string'||v.length>100||/[\x00-\x1f]/.test(v))))throw new Error('Invalid source format');
  if(value.overview!==undefined&&value.overview!==!!limit.overview)throw new Error('Invalid overview mode');
- if(value.metadata!==undefined&&(!value.metadata||typeof value.metadata!=='object'||Array.isArray(value.metadata)||Buffer.byteLength(JSON.stringify(value.metadata))>262144))throw new Error('Invalid metadata');
+ if(value.metadata!=null&&(typeof value.metadata!=='object'||Array.isArray(value.metadata)||Buffer.byteLength(JSON.stringify(value.metadata))>262144))throw new Error('Invalid metadata');
  if(value.frameTimes!==undefined&&(!Array.isArray(value.frameTimes)||value.frameTimes.length!==frames.length||value.frameTimes.some((t:unknown)=>typeof t!=='number'||!Number.isFinite(t)||t<0||t>3600)))throw new Error('Invalid frame times');
  if(value.coverageNotes!==undefined&&(!Array.isArray(value.coverageNotes)||value.coverageNotes.length>8||value.coverageNotes.some((s:unknown)=>typeof s!=='string'||s.length>1000)))throw new Error('Invalid coverage notes');
  if(value.sampledFrames!==undefined&&(!Number.isInteger(value.sampledFrames)||value.sampledFrames<frames.length||value.sampledFrames>limit.frames))throw new Error('Invalid sampled frames');
@@ -127,11 +134,11 @@ const postSlideHandles=new Map<string,{owner:string;scope:string;entry:Inspectio
 const postCache=new Map<string,{post:MediaPost;expires:number}>();
 const cleanup=setInterval(()=>{inspectionCache.sweep();sweepNativeSources();for(const [h,s] of postSlideHandles)if(Date.now()>=s.expires)postSlideHandles.delete(h);for(const [key,e] of postCache)if(Date.now()>=e.expires)postCache.delete(key);},30000);cleanup.unref();
 export function videoLinkTools(incoming:IncomingMessage,signal?:AbortSignal) {
- const owner=contextOwner(incoming);
+ const owner=videoOwner(incoming);
  if(process.env.VIDEO_LINK_ENABLED!=='true'||!owner||!sandboxes.authorized(owner))return {} as Record<string, never>;
  // The authenticated request/call capability, never a caller-supplied owner/session key.
  const session=incoming;
- const check=()=>{signal?.throwIfAborted();if(contextOwner(incoming)!==owner||!sandboxes.authorized(owner))throw new Error('Video owner is not authorized');};
+ const check=()=>{signal?.throwIfAborted();if(videoOwner(incoming)!==owner||!sandboxes.authorized(owner))throw new Error('Video owner is not authorized');};
  const settings=geminiVideoSettings();
  if(settings?.grounding&&!groundingPages)throw new Error('Gemini grounding result gateway unavailable');
  const nativeTools:ToolSet=settings?{watch_video:tool({
@@ -312,7 +319,7 @@ export function videoLinkTools(incoming:IncomingMessage,signal?:AbortSignal) {
 const preparedUploads=new WeakMap<IncomingMessage,Map<string,Promise<Inspection>>>();
 /** All transport uploads enter one authenticated, bounded adaptive path. */
 export async function prepareUploadedVideo(incoming:IncomingMessage,data:Buffer,current:()=>boolean) {
- const owner=contextOwner(incoming);
+ const owner=videoOwner(incoming);
  if(!current()||!owner||process.env.VIDEO_LINK_ENABLED!=='true'||!sandboxes.authorized(owner))throw new Error('Uploaded video inspection unavailable');
  const {createHash}=await import('node:crypto');const digest=createHash('sha256').update(data).digest('hex');
  let ledger=preparedUploads.get(incoming);if(!ledger){ledger=new Map();preparedUploads.set(incoming,ledger);}
@@ -322,7 +329,7 @@ export async function prepareUploadedVideo(incoming:IncomingMessage,data:Buffer,
   preparation=(async()=>{
    const upload=await sandboxes.stageVideoUpload(owner,data);
    try {
-    if(!current()||contextOwner(incoming)!==owner)throw new Error('Upload turn revoked');
+    if(!current()||videoOwner(incoming)!==owner)throw new Error('Upload turn revoked');
     return inspectionCache.createUpload(owner,incoming,upload);
    } catch(error){await sandboxes.removeVideoUpload(owner,upload.id).catch(()=>{});throw error;}
   })();ledger.set(digest,preparation);

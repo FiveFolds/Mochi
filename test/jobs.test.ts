@@ -45,7 +45,7 @@ test('failed runner hides error bodies; delivery failure releases slot', async (
   const errors: unknown[] = [];
   const jobs = new BackgroundJobs(async () => { throw new Error('secret'); }, async (_job, text) => { sent.push(text); throw new Error('delivery'); }, authorize, { concurrency: 1, timeoutMs: 100 }, error => errors.push(error));
   jobs.start(incoming(), 'task'); await jobs.drain();
-  assert.match(sent[0]!, /failed/); assert.ok(!sent[0]!.includes('secret'));
+  assert.match(sent[0]!, /broke/); assert.ok(!sent[0]!.includes('secret'));
   assert.equal(errors.length, 1);
   jobs.start(incoming(), 'task'); await jobs.drain();
 });
@@ -54,7 +54,7 @@ test('timeout aborts and notifies; shutdown rejects new work and does not send',
   const sent: string[] = [];
   const jobs = new BackgroundJobs(async (_job, signal) => new Promise<string>((_resolve, reject) => signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })), async (_job, text) => { sent.push(text); }, authorize, { concurrency: 1, timeoutMs: 10 });
   jobs.start(incoming(), 'task'); await jobs.drain();
-  assert.match(sent[0]!, /stopped/);
+  assert.match(sent[0]!, /ran out of time/);
   jobs.start(incoming(), 'task'); jobs.stop(); await jobs.drain();
   assert.equal(sent.length, 1);
   assert.throws(() => jobs.start(incoming(), 'task'), /shutting down/);
@@ -93,4 +93,21 @@ test('an owner can run several workers up to the per-owner cap, each with its ow
   for (const release of gates) release();
   await jobs.drain();
   assert.deepEqual(jobs.status(incoming()).workers, []);
+});
+
+test('a run that crashes partway is picked up again on its own, and the owner hears only the result', async () => {
+  const sent: string[] = [], tasks: string[] = [];
+  let runs = 0;
+  const jobs = new BackgroundJobs(async job => { tasks.push(job.task); if (runs++ === 0) { job.report?.({ tools: ['run_command'], note: 'downloaded the form' }); throw new Error('Authorization revoked'); } return 'done, the form is filled'; }, async (_job, text) => { sent.push(text); }, authorize, { concurrency: 1, timeoutMs: 1000, autoContinue: 2 });
+  jobs.start(incoming(), 'fill the form'); await jobs.drain();
+  for (let i = 0; i < 20 && sent.length === 0; i++) { await new Promise(resolve => setTimeout(resolve, 10)); await jobs.drain(); }
+  assert.deepEqual(sent, ['done, the form is filled']);
+  assert.match(tasks[1]!, /crashed after 1 step[\s\S]*check the current state first[\s\S]*fill the form[\s\S]*downloaded the form/);
+});
+
+test('a crash with no continuations configured still tells the owner', async () => {
+  const sent: string[] = [];
+  const jobs = new BackgroundJobs(async () => { throw new Error('boom'); }, async (_job, text) => { sent.push(text); }, authorize, { concurrency: 1, timeoutMs: 1000 });
+  jobs.start(incoming(), 'task'); await jobs.drain();
+  assert.equal(sent.length, 1);
 });

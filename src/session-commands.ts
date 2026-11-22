@@ -1,4 +1,5 @@
-import {consumeLocalCommand,localDMScope} from './local-dm-context.js';
+import {consumeLocalCommand,localDMScope,uploadScope} from './local-dm-context.js';
+import {ownedGroup} from './whatsapp-groups.js';
 import {contextOwner} from './owner-context.js';
 import {chatKey,type IncomingMessage} from './types.js';
 import {sessions,type SessionsStore} from './sessions.js';
@@ -7,6 +8,19 @@ const COMMAND=/^\/(new|resume)(?:\s+(.*))?$/i;
 
 /** A session is scoped like the history it partitions: the authenticated owner across channels, else this chat. */
 function scopeOf(message:IncomingMessage):string{const owner=contextOwner(message);return owner?'owner:'+owner:chatKey(message);}
+
+/**
+ * `/new` in a joined group: a clean slate for her context in that group only (each group keeps its own sessions; the
+ * owner's DM sessions are untouched). Only the owner's own typed message counts; a guest's `/new` is dropped quietly.
+ * Returns true when the message was this command, so it never becomes a turn.
+ */
+export async function handleGroupSessionCommand(message:IncomingMessage,send:(text:string)=>Promise<void>,store:SessionsStore=sessions):Promise<boolean>{
+ if(!ownedGroup(message)||!/^\/new\s*$/i.test(message.text.trim()))return false;
+ if(message.authenticatedOwner!==true||!uploadScope(message))return true;
+ try{await store.start(chatKey(message),Date.now());await send("ok, clean slate in here").catch(()=>{});}
+ catch{await send('Session command unavailable.').catch(()=>{});}
+ return true;
+}
 
 /** Owner-only `/new` and `/resume`. Returns true (consumed) for any matching command so it never reaches the model. */
 export async function handleSessionCommand(message:IncomingMessage,store:SessionsStore=sessions):Promise<boolean>{

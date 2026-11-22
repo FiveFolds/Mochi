@@ -12,7 +12,7 @@ const scrub = (value: unknown): unknown => {
   return value;
 };
 /** Events worth keeping across deploys (a new container starts a new stdout log). */
-const kept = /"level":(?:[4-6]\d)|"latency":|"event":"(?:worker_(?:started|finished|failed|tool_error)|owner_[a-z_]+|local_device_(?:connected|disconnected)|model_text_only|screenshot_sent|turn_queued_behind_hold|routine_[a-z_]+|supervisor_[a-z_]+|self_[a-z_]+|whatsapp_[a-z_]+|agent_session_[a-z_]+|web_search_failed)"/;
+const kept = /"level":(?:[4-6]\d)|"latency":|"event":"(?:worker_(?:started|finished|failed|tool_error)|owner_[a-z_]+|local_device_(?:connected|disconnected)|model_text_only|screenshot_sent|turn_queued_behind_hold|routine_[a-z_]+|supervisor_[a-z_]+|self_[a-z_]+|whatsapp_[a-z_]+|agent_session_[a-z_]+|web_search_failed|model_usage|reply_output_limit|prompt_shape)"/;
 /**
  * Copies warnings, errors, latency and key events (already scrubbed) to DATA_DIR/logs/events.log,
  * rotating at 5 MB and keeping three old files, so a deploy does not erase what went wrong.
@@ -43,4 +43,16 @@ export const logger = pino({ level: config.logLevel, redact: ['apiKey', 'authori
 // Log only their type, not the raw object or message.
 export function errorType(error: unknown): string {
   return error instanceof ProviderConfigError ? error.name+' '+error.message : error instanceof Error ? error.name : 'UnknownError';
+}
+/**
+ * Why it failed, not just what type: the provider's status and a short message from its response (or the error's
+ * own message), redacted and bounded, so a failing background loop can be diagnosed from the log.
+ */
+export function errorDetail(error: unknown): { err: string; status?: number; detail?: string } {
+  const e = error as { statusCode?: unknown; responseBody?: unknown; lastError?: unknown; message?: unknown };
+  const inner = (e?.lastError ?? e) as { statusCode?: unknown; responseBody?: unknown; message?: unknown };
+  const status = typeof inner?.statusCode === 'number' ? inner.statusCode : undefined;
+  const raw = typeof inner?.responseBody === 'string' ? inner.responseBody : typeof inner?.message === 'string' ? inner.message : typeof e?.message === 'string' ? e.message : '';
+  const detail = scrubText(raw).replace(/\s+/g, ' ').trim().slice(0, 300);
+  return { err: errorType(error), ...(status ? { status } : {}), ...(detail ? { detail } : {}) };
 }

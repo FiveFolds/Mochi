@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {budgetOptions,summaryScope,loadSummary,messageTokens,textTokens,markContextSource,isInternalSummary} from '../src/context-budget.js';
-import {closeMongo} from '../src/mongo.js';
 import type {ModelMessage,PrepareStepFunction,ToolSet} from 'ai';
 const pin:ModelMessage={role:'user',content:'Current owner request is immutable.'};
 const wrap=(messages:ModelMessage[])=>({instructions:'Policy is immutable.',messages,tools:{} as ToolSet,maxOutputTokens:100,prepareStep:((s)=>({messages:s.messages})) as PrepareStepFunction<ToolSet>});
@@ -16,8 +15,7 @@ test('last successful checkpoint survives repeated degradation and connection re
  for(const id of ['failed1','failed2']){
    await budgetOptions(wrap([old(id),pin]),4096,{scope,summarize:async()=>{throw Error('offline');}});
    const saved=(await loadSummary(scope))!;assert.equal(saved.degraded,true);assert.deepEqual(saved.lastGood,checkpoint);
- }
- await closeMongo();assert.deepEqual((await loadSummary(scope))!.lastGood,checkpoint);
+ }assert.deepEqual((await loadSummary(scope))!.lastGood,checkpoint);
 });
 
 test('covered source occurrences are not merged again across calls and restarted wrappers',async()=>{
@@ -25,8 +23,7 @@ test('covered source occurrences are not merged again across calls and restarted
  let calls=0;const summarize=async()=>{calls++;return 'Lucas Mongo decision, Yotsuba open task.';};
  const first=await budgetOptions(wrap([source,pin]),4096,{scope,summarize});assert.ok(calls>0);const prior=calls;
  const next=await first.prepareStep({messages:[...first.messages,source]} as Parameters<PrepareStepFunction<ToolSet>>[0]);
- assert.equal(calls,prior);assert.ok(!next!.messages!.includes(source));
- await closeMongo();const restarted=await budgetOptions(wrap([old('unique-source'),pin]),4096,{scope,summarize});
+ assert.equal(calls,prior);assert.ok(!next!.messages!.includes(source));const restarted=await budgetOptions(wrap([old('unique-source'),pin]),4096,{scope,summarize});
  assert.equal(calls,prior);assert.equal(restarted.messages.filter(isInternalSummary).length,1);
  // Identical text with a distinct source ID is genuine new evidence, not a duplicate.
  await budgetOptions(wrap([old('different-source'),pin]),4096,{scope,summarize});assert.ok(calls>prior);

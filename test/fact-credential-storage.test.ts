@@ -7,9 +7,9 @@ import {join} from 'node:path';
 import {HistoryStore} from '../src/history.js';
 import {FactsStore} from '../src/facts.js';
 import {Reminders} from '../src/reminders.js';
-import {collection,namespace,hash} from '../src/mongo.js';
+import {namespace,hash} from '../src/keys.js';
 
-test('JSON credentials do not survive history Mongo/journal and cannot enter facts or reminders',async()=>{
+test('JSON credentials do not survive history storage/journal and cannot enter facts or reminders',async()=>{
  const dir=mkdtempSync(join(tmpdir(),'credential-boundaries-'));
  try {
   const raw=JSON.stringify({password:'fake correct horse battery staple',token:'synthetic-token-'+'q'.repeat(64)});

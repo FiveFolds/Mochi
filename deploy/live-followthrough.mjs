@@ -10,7 +10,7 @@ const {think,reminders}=await import('./dist/brain.js');
 const {HistoryStore}=await import('./dist/history.js');
 const {sandboxes}=await import('./dist/sandbox.js');
 const {stopLearning}=await import('./dist/learning-runtime.js');
-const {closeMongo,collection,namespace}=await import('./dist/mongo.js');
+const { closeStorage } = await import('./dist/storage.js');const { namespace } = await import('./dist/keys.js');const { rows: storedRows, sqlite } = await import('./dist/sqlite.js');
 const {startWorkers,stopWorkers}=await import('./dist/worker.js');
 const {jpeg}=await import('./dist/media.js');
 const history=new HistoryStore(dir,40);
@@ -49,6 +49,6 @@ try{
  assert.ok(ack);let deadline;let output;try{output=await Promise.race([completion.promise,new Promise((_,reject)=>{deadline=setTimeout(()=>reject(new Error('No actual worker result')),180000);})]);}finally{clearTimeout(deadline);}assert.match(output,new RegExp(marker));console.log('PASS actual long worker handoff and completion',JSON.stringify({delivered,output}));
 }finally{
  sandboxes.run=run;sandboxes.execPython=exec;stopWorkers();stopLearning();await reminders.close();sandboxes.stop();
- for(const name of ['history','facts','context_summaries','learning'])await(await collection(name)).deleteMany({ns:namespace(dir)});
- await closeMongo();rmSync(dir,{recursive:true,force:true});
+ for(const name of ['history','facts','context_summaries','learning'])if (name !== 'learning') sqlite().prepare(`DELETE FROM ${name} WHERE ns=?`).run(namespace(dir));
+ await closeStorage();rmSync(dir,{recursive:true,force:true});
 }

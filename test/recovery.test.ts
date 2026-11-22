@@ -13,7 +13,7 @@ test('chat can recover from a tool failure across more than five real SDK steps'
   sandboxes.run = async () => { commands++; if (commands === 1) throw new Error('first approach failed'); return { output: 'verified', exitCode: 0, timedOut: false }; };
   globalThis.fetch = async (_url, init) => {
     const body = JSON.parse(String(init?.body)); calls++;
-    assert.match(JSON.stringify(body.input.at(-1)), /diagnose and try another/);
+    assert.match(JSON.stringify(body.instructions ?? body.input[0]), /diagnose and try another/);
     if (calls === 2) assert.match(JSON.stringify(body.input), /first approach failed/);
     const output = calls < 7
       ? [{ type: 'function_call', id: `fc_${calls}`, call_id: `call_${calls}`, name: 'run_command', arguments: JSON.stringify({command: `check-${calls}`,risk:'normal',purpose:'mock fixture',requires_confirmation:false}), status: 'completed' }]

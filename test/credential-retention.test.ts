@@ -1,5 +1,5 @@
 import {storedRows,storedCount} from './storage-inspection.js';
-import test from 'node:test';import assert from 'node:assert/strict';import {mkdtempSync,rmSync} from 'node:fs';import {join} from 'node:path';import {tmpdir} from 'node:os';import {HistoryStore} from '../src/history.js';import {captureCredentials} from '../src/credentials.js';import {unsafeLesson} from '../src/learning.js';import {collection,namespace} from '../src/mongo.js';
+import test from 'node:test';import assert from 'node:assert/strict';import {mkdtempSync,rmSync} from 'node:fs';import {join} from 'node:path';import {tmpdir} from 'node:os';import {HistoryStore} from '../src/history.js';import {captureCredentials} from '../src/credentials.js';import {unsafeLesson} from '../src/learning.js';import {namespace} from '../src/keys.js';
 test('captured custom credentials cannot become unlabeled lessons or reappear in retained history after eviction',async()=>{
  const dir=mkdtempSync(join(tmpdir(),'secret-retention-'));try{
  const history=new HistoryStore(dir,400);const secret='customsecret-retention-unique';captureCredentials(`password is ${secret}`);assert.equal(unsafeLesson(`Remember my favorite label is ${secret}`),true);

@@ -1,9 +1,9 @@
 import {scopeRepository} from './scope-storage.js';
-import {storageBackend,sqlite} from './sqlite.js';
+import {sqlite} from './sqlite.js';
 import {contextOwner} from './owner-context.js';
 import { hasCredentials } from './credentials.js';
 import { randomUUID } from 'node:crypto';
-import { collection, hash, namespace, legacyFiles, legacyJson, migrate } from './mongo.js';
+import { hash, namespace } from './keys.js';
 import { basename } from 'node:path';
 import { z } from 'zod';
 import type { IncomingMessage } from './types.js';
@@ -55,7 +55,7 @@ export class LessonsStore {
     return document;
   }
   private validateEnvelope(value:unknown):z.infer<typeof envelopeSchema>{const envelope=envelopeSchema.parse(value);this.validate(envelope.current);for(const version of envelope.history)this.validate(version);if(envelope.history.length>this.limits.revisions)throw new Error('History limit exceeded');return envelope;}
-  async ready():Promise<void>{if(storageBackend()==='sqlite'){sqlite();return;}await migrate(this.ns,'lessons',async()=>{const coll=await collection<LessonRow>('lessons');for(const path of legacyFiles(this.dir)){const envelope=this.validateEnvelope(legacyJson(path));const scope=basename(path,'.json');await coll.updateOne({_id:`${this.ns}:${scope}`},{$setOnInsert:{ns:this.ns,scope,envelope}},{upsert:true});}});}
+  async ready():Promise<void>{sqlite();}
   private async read(scope:string):Promise<z.infer<typeof envelopeSchema>> {
     await this.ready();const row=await this.repository.get(`${this.ns}:${hash(scope)}`);
     return row?this.validateEnvelope(row.envelope):{current:{revision:randomUUID(),at:Date.now(),lessons:[]},history:[]};

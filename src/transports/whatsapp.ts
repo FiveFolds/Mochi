@@ -1,9 +1,11 @@
 import {validateUpload} from '../file-upload.js';
-import {bindLocalDM} from '../local-dm-context.js';
+import {bindGroupControl,bindGroupUpload,bindLocalDM} from '../local-dm-context.js';
 import {sttConfig} from '../voice-note.js';
 import {whatsappMedia} from '../whatsapp-image.js';
+import {gifToMp4} from '../media.js';
 import {config} from '../config.js';
 import {outgoingText} from '../outgoing-text.js';
+import {FOLLOW_UP_MS,GROUP_JID,namesHer,replyLabel,whatsappGroups,type WhatsAppGroups} from '../whatsapp-groups.js';
 import makeWASocket, {
   DisconnectReason,
   jidNormalizedUser,
@@ -13,36 +15,35 @@ import makeWASocket, {
   type WAMessageKey,
 } from "baileys";
 import { pino } from "pino";
-import { collection, hash } from "../mongo.js";
+import { hash } from "../keys.js";
 import { redactCredentials } from "../credentials.js";
 import { privateAuth } from "../whatsapp-auth.js";
 import { whatsappConfig, type WhatsAppConfig } from "../whatsapp-config.js";
 import type { IncomingMessage, Transport, MediaInput } from "../types.js";
-import { atomic, insert, remove, rows, storageBackend } from "../sqlite.js";
+import { atomic, insert, remove, rows } from "../sqlite.js";
 import { logger } from "../logger.js";
+/**
+ * A sticker (static or animated WebP) is read as an image labelled "[sticker]": same keys, same bounded download and
+ * decoding, animated ones as three frames. Before this she never saw stickers at all.
+ */
+export function withSticker<T extends { stickerMessage?: unknown; imageMessage?: unknown } | null | undefined>(m: T): T {
+  if (!m?.stickerMessage || m.imageMessage) return m;
+  return { ...m, imageMessage: { ...(m.stickerMessage as object), caption: "[sticker]" } };
+}
 export interface ClaimStore {
   claim(id: string): Promise<boolean>;
 }
-export class MongoWhatsAppClaims implements ClaimStore {
+export class StoredWhatsAppClaims implements ClaimStore {
   constructor(private session: string) {}
   async claim(id: string) {
-    // SQLite installs: the strict schema has no WhatsApp table, so claims share the claims table
+    // The strict schema has no WhatsApp table, so claims share the claims table
     // under their own namespace (Discord prunes only its own namespace). Kept 30 days: long enough
     // to suppress restart echoes and duplicate PN/LID deliveries.
-    if (storageBackend() === "sqlite") return atomic(() => {
+    return atomic(() => {
       const ns = hash("whatsapp-claims:" + this.session), now = Date.now(), key = hash(this.session + ":" + id);
       for (const old of rows<{ _id: string; at: number }>("discord_claims", ns)) if (old.at + 30 * 86400000 <= now) remove("discord_claims", old._id);
       return insert("discord_claims", key, ns, { _id: key, at: now });
     });
-    try {
-      await (
-        await collection<{ _id: string; at: Date }>("whatsapp_claims")
-      ).insertOne({ _id: hash(this.session + ":" + id), at: new Date() });
-      return true;
-    } catch (e) {
-      if ((e as { code?: number }).code === 11000) return false;
-      throw e;
-    }
   }
 }
 /**
@@ -60,6 +61,20 @@ export function routineContextInfo(info: unknown): boolean {
   if (unknown.length) logger.info({ event: "whatsapp_context_untrusted", keys: unknown.slice(0, 8).map(k => k.slice(0, 40)) }, "WhatsApp message kept untrusted");
   return unknown.length === 0;
 }
+const DOC_TYPES: Record<string, string> = { pdf: "application/pdf", txt: "text/plain", csv: "text/csv", json: "application/json", zip: "application/zip", md: "text/markdown", html: "text/html", apk: "application/vnd.android.package-archive", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation" };
+/** A file as WhatsApp content: images, video and audio by their bytes, as inline media; the rest as a typed document. */
+export function mediaContent(file: { data: Buffer; filename: string }) {
+  const b = file.data, ext = file.filename.toLowerCase().split(".").at(-1) ?? "";
+  const ascii = (from: number, to: number) => b.subarray(from, to).toString("latin1");
+  const image = b[0] === 0x89 && ascii(1, 4) === "PNG" ? "image/png" : b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff ? "image/jpeg" : ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP" ? "image/webp" : undefined;
+  if (image) return { image: file.data, mimetype: image };
+  if (ascii(0, 4) === "GIF8") return { video: file.data, gifPlayback: true, mimetype: "image/gif" };
+  if (ascii(4, 8) === "ftyp" && !/^(m4a|m4b)$/.test(ext)) return { video: file.data, mimetype: "video/mp4" };
+  const audio = ascii(0, 4) === "OggS" ? "audio/ogg; codecs=opus" : ascii(0, 3) === "ID3" || (b[0] === 0xff && (b[1]! & 0xe0) === 0xe0) ? "audio/mpeg" : ascii(4, 8) === "ftyp" ? "audio/mp4" : undefined;
+  if (audio) return { audio: file.data, mimetype: audio };
+  return { document: file.data, mimetype: DOC_TYPES[ext] ?? "application/octet-stream", fileName: file.filename };
+}
+export { FOLLOW_UP_MS };
 export const reconnectDelay = (attempt: number) =>
   Math.min(30000, 1000 * 2 ** Math.min(attempt, 5));
 export class WhatsAppTransport implements Transport {
@@ -79,14 +94,21 @@ export class WhatsAppTransport implements Transport {
   private closing?: Promise<void>;
   private quotes = new Map<string, { message: WAMessage; expires: number }>();
   private onMessage?: (m: IncomingMessage) => void;
+  /** When she last said something in each group: people often answer her without replying or naming her. */
+  private lastSpoke = new Map<string, number>();
+  /** The chat each owner's private messages last arrived on: where group approvals and private output go. */
+  private ownerDM = new Map<string, string>();
+  /** Group members' labels by group and JID (both the LID and phone forms), to say whose message a reply quotes. */
+  private groupNames = new Map<string, string>();
   constructor(
     private cfg: WhatsAppConfig = whatsappConfig(),
-    private store: ClaimStore = new MongoWhatsAppClaims(cfg.authDir),
+    private store: ClaimStore = new StoredWhatsAppClaims(cfg.authDir),
     private factory: typeof makeWASocket = makeWASocket,
     private operatorEvent: (
       event: "auth-persistence-failed" | "receive-failed" | "queue-overflow" | "session-stopped",
     ) => void = () => {},
     private mediaDownload:typeof whatsappMedia=whatsappMedia,
+    private groups:Pick<WhatsAppGroups,'has'|'enable'|'disable'>=whatsappGroups(),
   ) {}
   private event(event: Parameters<typeof this.operatorEvent>[0]) { try { this.operatorEvent(event); } catch {} }
   async start(onMessage: (m: IncomingMessage) => void) {
@@ -147,7 +169,8 @@ export class WhatsAppTransport implements Transport {
       if (u.connection === "close") {
         if (this.timer) return;
         this.connected = false;
-        this.localGeneration++;
+        // A reconnect of the same linked account keeps the owner's standing: bumping the generation here killed every
+        // running worker with "Authorization revoked" whenever the socket blinked (Nov 9). stop() ends it for good.
         const code = (
           u.lastDisconnect?.error as { output?: { statusCode?: number } }
         )?.output?.statusCode;
@@ -205,7 +228,9 @@ export class WhatsAppTransport implements Transport {
   async receive(msg: WAMessage, socket: WASocket = this.socket!) {
     const current = () =>
       !this.stopped && (!this.socket || this.socket === socket);
-    if (!current() || !socket || msg.key.participant) return;
+    if (!current() || !socket) return;
+    if (msg.key.remoteJid && GROUP_JID.test(msg.key.remoteJid)) return this.receiveGroup(msg, socket, current);
+    if (msg.key.participant) return;
     const remote = msg.key.remoteJid;
     if (!remote || !msg.key.id || !msg.message) return;
     const pn = await this.phone(remote, socket);
@@ -225,7 +250,7 @@ export class WhatsAppTransport implements Transport {
       timestamp > Date.now() + 30000
     )
       return;
-    const m = msg.message; // No wrapper unwrapping: view-once, ephemeral and edits are deferred.
+    const m = withSticker(msg.message); // No wrapper unwrapping: view-once, ephemeral and edits are deferred.
     const context =
       m.extendedTextMessage?.contextInfo ??
       m.imageMessage?.contextInfo ??
@@ -265,6 +290,7 @@ export class WhatsAppTransport implements Transport {
     const direct = Boolean(text && !attachment && !context);
     const id = msg.key.id;
     this.destinations.set(remote, pn);
+    if (!GROUP_JID.test(remote)) this.ownerDM.set(owner, remote);
     this.accepted.set(remote + ":" + id, { ...msg.key });
     for (const [key, entry] of this.quotes)
       if (entry.expires <= Date.now()) this.quotes.delete(key);
@@ -308,11 +334,116 @@ export class WhatsAppTransport implements Transport {
         : {}),
     };
     const generation=this.localGeneration;
-    const active=()=>current()&&this.connected&&this.localGeneration===generation&&this.cfg.owners.get(pn)===owner&&config.sandbox.allowed.has(owner);
-    if(direct&&!/^\s*>/m.test(text)&&routineContextInfo(m.messageContextInfo)&&active())bindLocalDM(incoming,active,async text=>{if(!active())throw new Error("DM unavailable");await this.send(remote,text);},async file=>{if(!active())throw new Error("DM unavailable");return this.uploadFile(remote,file);});
+    const active=()=>!this.stopped&&this.localGeneration===generation&&this.cfg.owners.get(pn)===owner&&config.sandbox.allowed.has(owner);
+    // The owner's own typed message, also as a reply to one of HER messages or with a caption: it can carry file sends and
+    // computer work ("send me that file" as a reply used to get nothing). A quote of anything else, or forwarded content,
+    // never can, and credentials and learning still need a plain direct message (see direct).
+    const quotedHer=Boolean(context?.quotedMessage&&context.participant&&this.selfIds(socket).has(jidNormalizedUser(context.participant)));
+    // A photo or video the owner sends without a caption is theirs too: "[video]" then "cut the first 29 seconds" merged
+    // into a batch without their scope, so the box never got the video (Nov 9). Forwarded media still is not.
+    const ownTyped=(Boolean(text)||Boolean(attachment))&&!context?.isForwarded&&!context?.forwardingScore&&(!context?.quotedMessage||quotedHer);
+    if(ownTyped&&!/^\s*>/m.test(text)&&routineContextInfo(m.messageContextInfo)&&active())bindLocalDM(incoming,active,async text=>{if(!active())throw new Error("DM unavailable");await this.send(remote,text);},async file=>{if(!active())throw new Error("DM unavailable");return this.uploadFile(remote,file);});
+    this.onMessage?.(incoming);
+  }
+  /** The bot's own identities in a group: its phone JID and its LID, both normalised. */
+  private selfIds(socket: WASocket): Set<string> {
+    const ids = new Set<string>();
+    for (const id of [socket.user?.id, (socket.user as { lid?: string } | undefined)?.lid]) if (id) ids.add(jidNormalizedUser(id));
+    return ids;
+  }
+  /**
+   * A message in a WhatsApp group. Only groups an owner joined with /join reach her. The sender is resolved through the
+   * authenticated socket's own phone mapping, never the display name: an owner is recognised only that way, everyone
+   * else is a guest who can chat but never use tools. Messages that do not address her (an @mention, a reply to her, or
+   * her name) are passed on unaddressed so she can follow the conversation without answering it.
+   */
+  private async receiveGroup(msg: WAMessage, socket: WASocket, current: () => boolean) {
+    const remote = msg.key.remoteJid!, id = msg.key.id, participant = msg.key.participant ?? msg.participant ?? undefined;
+    if (!id || !msg.message || msg.key.fromMe || !participant) return;
+    const pn = await this.phone(participant, socket);
+    if (!current()) return;
+    const ownerId = pn ? this.cfg.owners.get(pn) : undefined;
+    const owner = ownerId && config.sandbox.allowed.has(ownerId) ? ownerId : undefined;
+    const m = withSticker(msg.message);
+    const context = m.extendedTextMessage?.contextInfo ?? m.imageMessage?.contextInfo ?? m.videoMessage?.contextInfo ?? m.audioMessage?.contextInfo;
+    const text = m.conversation ?? m.extendedTextMessage?.text ?? m.imageMessage?.caption ?? m.videoMessage?.caption ?? "";
+    const command = text.trim().toLowerCase();
+    if (owner && (command === "/join" || command === "/leave")) {
+      if (!(await this.store.claim(remote + ":" + participant + ":" + id)) || !current()) return;
+      if (command === "/join") { this.groups.enable(remote, owner); await this.send(remote, "ok i'm in. say my name or @ me when you want me").catch(() => {}); }
+      else if (this.groups.has(remote)) { await this.send(remote, "ok, i'm out").catch(() => {}); this.groups.disable(remote); }
+      return;
+    }
+    if (!this.groups.has(remote)) return;
+    const timestamp = Number(msg.messageTimestamp) * 1000;
+    if (!Number.isFinite(timestamp) || Date.now() - timestamp > this.cfg.maxAgeMs || timestamp > Date.now() + 30000) return;
+    const attachment = m.imageMessage ?? m.audioMessage ?? m.videoMessage;
+    if ((!text && !attachment) || text.length > 8000) return;
+    const self = this.selfIds(socket);
+    const quoted = context?.quotedMessage && context.participant ? jidNormalizedUser(context.participant) : undefined;
+    const quotedHer = Boolean(quoted && self.has(quoted));
+    const addressed = Boolean(context?.mentionedJid?.some(j => self.has(jidNormalizedUser(j))) || quotedHer || namesHer(text, config.botName));
+    // A reply to someone else, or an @mention of someone else, is their conversation, not an answer to her.
+    const toOthers = Boolean(quoted && !quotedHer) || Boolean(context?.mentionedJid?.some(j => !self.has(jidNormalizedUser(j))));
+    // Within a few minutes of her last message a plain message may be an answer to her; the turn decides, silence is fine.
+    const followUp = !addressed && !toOthers && Date.now() - (this.lastSpoke.get(remote) ?? 0) < FOLLOW_UP_MS;
+    if (!(await this.store.claim(remote + ":" + participant + ":" + id)) || !current()) return;
+    // Media only when she is asked, and a guest's voice note is never transcribed.
+    const media: MediaInput[] = []; let suffix = "";
+    const kind: MediaInput["kind"] | undefined = m.imageMessage ? "image" : m.audioMessage ? "audio" : m.videoMessage ? "video" : undefined;
+    if ((addressed || followUp) && (m.imageMessage || m.videoMessage || (m.audioMessage && owner && sttConfig().enabled))) {
+      try {
+        const item = m.imageMessage ?? m.videoMessage ?? m.audioMessage!, type = m.imageMessage ? "image" as const : m.videoMessage ? "video" as const : "audio" as const;
+        const data = await this.mediaDownload(item, type, this.cfg.maxMediaBytes, AbortSignal.any([this.mediaAbort.signal, AbortSignal.timeout(config.mediaTimeoutMs)]));
+        if (!current()) return;
+        media.push({ kind: type, mime: item.mimetype ?? "application/octet-stream", data });
+      } catch { suffix = " [Image/video unavailable, unsupported or over limit. Do not pretend to have seen it.]"; }
+    } else if (attachment) suffix = addressed ? " [Attachment not opened.]" : "";
+    if (!current()) return;
+    this.accepted.set(remote + ":" + id, { ...msg.key });
+    this.quotes.set(remote + ":" + id, { message: { key: { ...msg.key }, message: { conversation: redactCredentials(text).slice(0, 2000) }, messageTimestamp: msg.messageTimestamp }, expires: Date.now() + 300000 });
+    while (this.quotes.size > 256) this.quotes.delete(this.quotes.keys().next().value!);
+    while (this.accepted.size > 256) this.accepted.delete(this.accepted.keys().next().value!);
+    const display = (msg.pushName ?? "").replace(/[\u0000-\u001f\[\]]/g, "").trim().slice(0, 40) || "someone";
+    const label = owner ? "the owner" : `${display} (guest)`;
+    for (const jid of [jidNormalizedUser(participant), ...(pn ? [pn] : [])]) this.groupNames.set(remote + "|" + jid, label);
+    while (this.groupNames.size > 2048) this.groupNames.delete(this.groupNames.keys().next().value!);
+    const repliedTo = quoted ? (quotedHer ? "you" : this.groupNames.get(remote + "|" + quoted) ?? "someone else") : undefined;
+    const incoming: IncomingMessage = {
+      transport: "whatsapp", chatId: remote, id,
+      // A guest picks their own display name, so it is always marked as a guest: "owner" or a real name there proves nothing.
+      sender: owner ? "owner" : `${display} (guest)`,
+      senderId: owner ?? `wa-guest:${pn ?? jidNormalizedUser(participant)}`,
+      isGroup: true, addressed, ...(followUp ? { followUp: true } : {}), authenticatedOwner: Boolean(owner), timestamp,
+      text: (repliedTo ? replyLabel(repliedTo) : "") + (text || "[" + kind + " attachment]") + suffix, media,
+      credentialEligible: false, learningEligible: false,
+      ...(context?.stanzaId && context.quotedMessage ? { replyContext: { id: context.stanzaId.slice(0, 200), text: redactCredentials(context.quotedMessage.conversation ?? context.quotedMessage.extendedTextMessage?.text ?? "").slice(0, 2000), ...(repliedTo ? { author: repliedTo, toHer: quotedHer } : {}) } } : {}),
+    };
+    // The owner's own typed message (not forwarded; a quote only of hers) may have files sent into this group. Upload
+    // only: computer work and commands stay in the private chat.
+    if (owner && text && !context?.isForwarded && !context?.forwardingScore && (!context?.quotedMessage || quotedHer)) {
+      const generation = this.localGeneration;
+      const active = () => !this.stopped && this.localGeneration === generation && this.groups.has(remote) && this.cfg.owners.get(pn ?? "") === owner && config.sandbox.allowed.has(owner);
+      if (active()) {
+        bindGroupUpload(incoming, active, async file => { if (!active()) throw new Error("Group unavailable"); return this.uploadFile(remote, file); });
+        // Their computer from the group, with approvals and private output in their DM: where their DMs arrive, else
+        // their own chat as the authenticated socket resolved it for this message.
+        let dm = this.ownerDM.get(owner);
+        if (!dm && pn) { dm = jidNormalizedUser(participant); this.destinations.set(dm, pn); }
+        if (dm && this.ownerChat(dm, owner)) {
+          const chat = dm, live = () => this.connected && !this.stopped && this.ownerChat(chat, owner);
+          bindGroupControl(incoming, { chat, transport: "whatsapp", send: async t => { if (!live()) throw new Error("DM unavailable"); await this.send(chat, t); }, upload: async f => { if (!live()) throw new Error("DM unavailable"); return this.uploadFile(chat, f); } });
+        }
+      }
+    }
     this.onMessage?.(incoming);
   }
   private destination(chat: string) {
+    // A group only once an owner joined it; every other destination is a private owner chat.
+    if (GROUP_JID.test(chat)) {
+      if (this.stopped || !this.connected || !this.socket || !this.groups.has(chat)) throw new Error("WhatsApp group not joined");
+      return this.socket;
+    }
     if (!/^[0-9]+(?::[0-9]+)?@(s[.]whatsapp[.]net|lid)$/.test(chat))
       throw new Error("Private destination required");
     if (
@@ -332,7 +463,7 @@ export class WhatsAppTransport implements Transport {
    * authenticated socket's own mapping store; only an allowlisted owner phone is accepted.
    */
   async ensureDestination(chat: string): Promise<void> {
-    if (this.destinations.has(chat) || !this.socket || !this.connected) return;
+    if (GROUP_JID.test(chat) || this.destinations.has(chat) || !this.socket || !this.connected) return;
     const pn = await this.phone(chat, this.socket).catch(() => null);
     if (pn && this.cfg.owners.has(pn)) this.destinations.set(chat, pn);
   }
@@ -351,13 +482,14 @@ export class WhatsAppTransport implements Transport {
   scheduledOwnerMessage(chat: string, owner: string, text: string, id: string): IncomingMessage | undefined {
     if (this.stopped || !this.connected || !this.ownerChat(chat, owner)) return undefined;
     const generation = this.localGeneration;
-    const active = () => !this.stopped && this.connected && this.localGeneration === generation && this.ownerChat(chat, owner);
+    const active = () => !this.stopped && this.localGeneration === generation && this.ownerChat(chat, owner);
     const message: IncomingMessage = { transport: "whatsapp", chatId: chat, id, senderId: owner, sender: "owner", text, isGroup: false, addressed: true, authenticatedOwner: true, credentialEligible: false, learningEligible: false, timestamp: Date.now() };
     bindLocalDM(message, active, async t => { if (!active()) throw new Error("DM unavailable"); await this.send(chat, t); }, async file => { if (!active()) throw new Error("DM unavailable"); return this.uploadFile(chat, file); });
     return message;
   }
   async send(chat: string, text: string, options?: { replyTo?: string }) {
-    text = outgoingText(text);
+    // A group is not private: keys, tokens and passwords never go there, whoever's turn it was.
+    text = outgoingText(GROUP_JID.test(chat) ? redactCredentials(text) : text);
     if (!text) return;
     await this.ensureDestination(chat);
     this.preflight(chat,"send",options?.replyTo);
@@ -373,6 +505,7 @@ export class WhatsAppTransport implements Transport {
       if (socket !== this.destination(chat)) throw new Error("WhatsApp destination unavailable");
       await socket.sendMessage(chat, { text: chunk }, { ...(quoted ? { quoted } : {}), messageId });
     }
+    if (GROUP_JID.test(chat)) this.lastSpoke.set(chat, Date.now());
   }
   private quote(chat: string, id?: string) {
     if (!id) return;
@@ -386,7 +519,11 @@ export class WhatsAppTransport implements Transport {
     validateUpload(file);this.preflight(chat,'send');
     const socket=this.destination(chat),messageId=await this.outboundId(chat,socket);
     if(socket!==this.destination(chat))throw new Error('DM session changed');
-    const sent=await socket.sendMessage(chat,{document:file.data,mimetype:'application/octet-stream',fileName:file.filename},{messageId});
+    // Photos, videos and audio go as WhatsApp media (shown inline), everything else as a document with its real type.
+    // A GIF plays on WhatsApp only as a gifPlayback MP4.
+    const content=file.data.subarray(0,4).toString('latin1')==='GIF8'?{video:await gifToMp4(file.data),gifPlayback:true,mimetype:'video/mp4'}:mediaContent(file);
+    if(socket!==this.destination(chat))throw new Error('DM session changed');
+    const sent=await socket.sendMessage(chat,content,{messageId});
     if(!sent?.key?.id||sent.key.id!==messageId||sent.key.remoteJid!==chat)throw new Error('Document delivery unconfirmed, do not retry');
     return {receipt:sent.key.id};
   }
@@ -422,6 +559,7 @@ export class WhatsAppTransport implements Transport {
     if (this.closing) return this.closing;
     this.event("session-stopped");
     this.stopped = true;
+    this.localGeneration++;
     this.mediaAbort.abort();
     this.connected = false;
     clearTimeout(this.timer);

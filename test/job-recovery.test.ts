@@ -9,9 +9,11 @@ const settle = async (jobs: BackgroundJobs) => { for (let i = 0; i < 6; i++) { a
 test('reportsFailure picks up failed reports, not successes', () => {
   for (const text of ['No sources found for sub, so nothing was downloaded.', "I couldn't download it: HTTP 403.", 'The search failed twice.']) assert.equal(reportsFailure(text), true, text);
   for (const text of ['Done: 12 episodes downloaded.', "yep, I'm in: it's Homes-MacBook-Air."]) assert.equal(reportsFailure(text), false, text);
+  // A caveat on finished work or a failure word after the lead is not a failed approach (Nov 6: this retried a finished job).
+  for (const text of ["S3 dubs are in with old subs removed, but S1/S2 dubs are still downloading. I can't actually listen to confirm the audio sounds English.", "Done, both seasons swapped to dubs. ffprobe confirms aac but I can't verify they're actually English.", 'Got all 12 episodes. One mirror was not found, so I used another.']) assert.equal(reportsFailure(text), false, text);
 });
 
-test('a finished run that reports a failed approach is retried differently before the owner hears of it', async () => {
+test('a finished run that reports a failed approach is retried differently, silently, before the owner hears of it', async () => {
   const tasks: string[] = []; const sent: string[] = []; const failures: ReportedFailure[] = [];
   const jobs = new BackgroundJobs(async job => { tasks.push(job.task); return job.continuation ? 'Got it: the special is in Season 0 now.' : 'No sources found for sub, so nothing was downloaded.'; }, async (_job, text) => { sent.push(text); }, authorize, {
     concurrency: 2, timeoutMs: 60000, perOwner: 1, autoContinue: 1,
@@ -21,7 +23,7 @@ test('a finished run that reports a failed approach is retried differently befor
   assert.deepEqual(tasks, ['download the OVA', 'retry: search the alternate title']);
   assert.equal(failures.length, 1, 'the retry is at the cap and is not retried again');
   assert.match(failures[0]!.report, /No sources found/);
-  assert.deepEqual(sent, ["first try didn't work (no sources on that title), so I'm trying a different way.", 'Got it: the special is in Season 0 now.']);
+  assert.deepEqual(sent, ['Got it: the special is in Season 0 now.'], 'the retry is silent; the owner hears how it ended');
 });
 
 test('successes, a "no retry" decision and an exhausted budget deliver the report as written', async () => {

@@ -15,6 +15,8 @@ class TextDM:
         self.channels, self.accepted, self.requests = {}, {}, set()
         self.lock = asyncio.Lock()
         self.uploads = {}
+        # Group DMs and server channels the owner joined her to, pushed by core. Nothing else outside owner DMs is forwarded.
+        self.groups, self.group_channels = set(), {}
         self.enabled = os.environ.get("DISCORD_SELF_DM_ENABLED") == "true"
 
     async def write(self, obj):
@@ -71,9 +73,68 @@ class TextDM:
                 and self.owners.get(account) is not None
                 and self.client.user and str(self.client.user.id) == self.self_id)
 
+    @staticmethod
+    def embed_media(m):
+        """A GIF from the picker or a linked image is an embed, not an attachment: its still preview, from Discord's own
+        media proxy, so she sees what was sent."""
+        out = []
+        for e in (getattr(m, "embeds", None) or [])[:2]:
+            if getattr(e, "type", None) not in ("gifv", "image"):
+                continue
+            for part in (getattr(e, "thumbnail", None), getattr(e, "image", None)):
+                url = getattr(part, "proxy_url", None) if part is not None else None
+                if isinstance(url, str) and url.startswith("https://media.discordapp.net/external/") and len(url) < 2000:
+                    out.append({"url": url, "mime": "image/png", "size": 0, "filename": "gif-preview"})
+                    break
+        return out[:max(0, 4 - len(m.attachments))]
+
+    def group_channel(self, channel):
+        d = self.discord
+        kinds = tuple(k for k in (getattr(d, "GroupChannel", None), getattr(d, "TextChannel", None), getattr(d, "Thread", None)) if k)
+        return bool(kinds) and isinstance(channel, kinds)
+
+    async def group_message(self, m):
+        cid, account, text = str(m.channel.id), str(m.author.id), m.content or ""
+        joined = cid in self.groups
+        command = text.strip().lower() in ("/join", "/leave")
+        if (account == self.self_id or m.author.bot or getattr(m, "webhook_id", None) or m.is_system()
+                or len(text) > 8000 or not (joined or (command and account in self.owners))):
+            return
+        at = int(m.created_at.timestamp() * 1000)
+        if abs(time.time() * 1000 - at) > 120000:
+            return
+        mid = str(m.id)
+        now = time.monotonic()
+        self.accepted = {k: expiry for k, expiry in self.accepted.items() if expiry > now}
+        if (cid, mid) in self.accepted or len(self.accepted) >= 4096:
+            return
+        self.accepted[(cid, mid)] = now + 300
+        self.group_channels[cid] = m.channel
+        ref = getattr(m.reference, "resolved", None) if m.reference is not None else None
+        ref_author = str(getattr(getattr(ref, "author", None), "id", ""))
+        ref_name = re.sub(r"[\x00-\x1f\[\]]", "", str(getattr(getattr(ref, "author", None), "display_name", None) or getattr(getattr(ref, "author", None), "name", "") or "")).strip()[:40]
+        mentions = [str(getattr(u, "id", "")) for u in (m.mentions or [])]
+        name = re.sub(r"[\x00-\x1f\[\]]", "", str(getattr(m.author, "display_name", None) or getattr(m.author, "name", "") or "")).strip()[:40]
+        attachments = [{"url": a.url, "mime": a.content_type or "", "size": a.size,
+                        "filename": str(getattr(a, "filename", "") or "attachment")[:255]}
+                       for a in m.attachments[:4]] + self.embed_media(m) if joined else []
+        await self.write({"type": "group_message", "self": self.self_id, "channel": cid, "id": mid,
+                          "author": account, "owner": self.owners.get(account), "name": name or "someone",
+                          "text": text, "at": at,
+                          "mentioned": self.self_id in mentions,
+                          "mentionsOthers": any(u != self.self_id for u in mentions),
+                          "repliedToId": ref_author, "repliedToName": ref_name,
+                          "reference": m.reference is not None, "repliedToSelf": ref_author == self.self_id,
+                          "referenceId": str(getattr(m.reference, "message_id", "") or "") if m.reference is not None else "",
+                          "quoted": (getattr(ref, "content", "") or "")[:2000] if ref is not None else "",
+                          "embeds": bool(m.embeds), "snapshots": bool(getattr(m, "message_snapshots", None)),
+                          "attachments": attachments})
+
     async def message(self, m):
         if not self.enabled or not self.writer:
             return
+        if self.group_channel(m.channel):
+            return await self.group_message(m)
         account, channel, mid = str(m.author.id), m.channel, str(m.id)
         if (account == self.self_id or not self.valid(channel, account)
             or getattr(m, "guild", None) is not None or m.author.bot
@@ -95,7 +156,7 @@ class TextDM:
         self.accepted[(cid, mid)] = now + 300
         attachments = [{"url": a.url, "mime": a.content_type or "", "size": a.size,
                         "filename": str(getattr(a, "filename", "") or "attachment")[:255]}
-                       for a in m.attachments[:4]]
+                       for a in m.attachments[:4]] + self.embed_media(m)
         await self.write({"type": "message", "self": self.self_id, "account": account,
                           "owner": self.owners[account], "channel": cid, "id": mid,
                           "text": m.content, "at": at, "recipient": account,
@@ -113,10 +174,21 @@ class TextDM:
             raise ValueError("Duplicate request")
         self.requests.add(request)  # Claim before side effect, never retry ambiguous delivery.
         account, cid = m.get("account"), m.get("channel")
-        channel = self.channels.get(account)
-        if (m.get("self") != self.self_id or not channel or not self.valid(channel, account)
-            or self.owners.get(account) != m.get("owner") or str(channel.id) != cid):
-            raise ValueError("Destination denied")
+        if m.get("group") is True:
+            # A joined group: only a channel she saw a message in, still joined, and still a group or server channel.
+            channel = self.group_channels.get(cid)
+            if channel is None and cid in self.groups and isinstance(cid, str) and cid.isdigit():
+                channel = self.client.get_channel(int(cid))  # after a restart, before anyone spoke there
+            if (m.get("self") != self.self_id or cid not in self.groups or not channel
+                    or not self.group_channel(channel) or str(channel.id) != cid):
+                raise ValueError("Destination denied")
+            account = owner = None
+        else:
+            channel = self.channels.get(account)
+            if (m.get("self") != self.self_id or not channel or not self.valid(channel, account)
+                or self.owners.get(account) != m.get("owner") or str(channel.id) != cid):
+                raise ValueError("Destination denied")
+            owner = m["owner"]
         if m.get("type") == "send":
             text = m.get("text")
             if not isinstance(text, str) or not text or len(text) > 2000:
@@ -137,10 +209,10 @@ class TextDM:
                 size, filename = m.get("size"), m.get("filename")
                 if self.uploads or not isinstance(size,int) or not 0 < size <= 8*1024*1024 or not isinstance(filename,str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,239}",filename):
                     raise ValueError("Upload budget")
-                self.uploads[uid] = {"account":account,"channel":cid,"owner":m["owner"],"size":size,"filename":filename,"data":bytearray(),"expires":now+120}
+                self.uploads[uid] = {"account":account,"channel":cid,"owner":owner,"size":size,"filename":filename,"data":bytearray(),"expires":now+120}
             else:
                 entry = self.uploads.get(uid)
-                if not entry or (entry["account"],entry["channel"],entry["owner"]) != (account,cid,m["owner"]):
+                if not entry or (entry["account"],entry["channel"],entry["owner"]) != (account,cid,owner):
                     raise ValueError("Upload scope")
                 if m["type"] == "file_chunk":
                     raw = m.get("data")
@@ -176,6 +248,12 @@ class TextDM:
                 if not raw:
                     break
                 m = json.loads(raw)
+                if m.get("type") == "groups":
+                    channels = m.get("channels")
+                    if m.get("self") == self.self_id and isinstance(channels, list) and len(channels) <= 256 and all(isinstance(c, str) and re.fullmatch("[0-9]{17,20}", c) for c in channels):
+                        self.groups = set(channels)
+                        self.group_channels = {k: v for k, v in self.group_channels.items() if k in self.groups}
+                    continue
                 try:
                     await asyncio.wait_for(self.command(m), 12)
                     ok = True

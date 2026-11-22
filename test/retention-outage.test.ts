@@ -1,4 +1,3 @@
-import {storageBackend} from '../src/sqlite.js';
 import {storedRows,seedRecord,changeRecord,deleteRecord} from './storage-inspection.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -7,14 +6,14 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {HistoryStore} from '../src/history.js';
 import {Reminders} from '../src/reminders.js';
-import {collection,namespace,hash} from '../src/mongo.js';
+import {namespace,hash} from '../src/keys.js';
 import {boundedSummary,summaryCoverageLimit,summaryEnvelopeLimit,loadSummary} from '../src/context-budget.js';
 
 test('outage fails closed for semantic, chronological and anchored queries, never reading cached text',async()=>{
  const dir=mkdtempSync(join(tmpdir(),'outage-semantics-'));
  try{const store=new HistoryStore(dir,40);const internal=store as unknown as {recent:Map<string,unknown[]>;recover:()=>Promise<void>};
  internal.recent.set('telegram:123',[{role:'user',senderId:'123',id:'2',text:'hello again',at:2000},{role:'user',senderId:'123',id:'1',text:'hello',at:0},{role:'user',senderId:'other',id:'3',text:'hello',at:1000}]);
- internal.recover=async()=>{const error=new Error('fixture');error.name='MongoNetworkError';if(storageBackend()==='sqlite')Object.assign(error,{code:'SQLITE_IOERR'});throw error;};
+ internal.recover=async()=>{const error=Object.assign(new Error('fixture'),{code:'SQLITE_IOERR'});throw error;};
  await assert.rejects(store.lookup('telegram:123','123',{query:'hello',exact:true}),/Exact lexical search is unsupported/);
  await assert.rejects(store.lookup('telegram:123','123',{query:'hello',exact:true,afterId:'missing'}),/Exact lexical search is unsupported/);
  for(const options of [{order:'earliest' as const,limit:1},{query:'Hello'},{to:0},{afterId:'1'}]){const result=await store.lookup('telegram:123','123',options);assert.deepEqual(result.messages,[]);assert.deepEqual(result.context,[]);assert.equal(result.retrieval,'unavailable');assert.equal(result.degraded,true);assert.equal(result.matched,0);}

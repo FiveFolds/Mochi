@@ -9,13 +9,17 @@ export interface MediaInput {
 export interface IncomingMessage {
   transport: 'telegram' | 'whatsapp' | 'discord' | 'web';
   addressed?: boolean;
+  /** A group message right after hers in an active exchange: maybe for her, she decides (WhatsApp and Discord groups). */
+  followUp?: boolean;
+  /** Group chats: this guest's turns with her in the last few minutes, this one included. */
+  exchangeStreak?: number;
   /** Adapter-only verified canonical owner identity, not message-supplied. */
   authenticatedOwner?: boolean;
   /** Verified platform account ID supplied by the Discord adapter only. */
   authenticatedAccountId?: string;
   chatId: string;
   id: string;
-  replyContext?: { id: string; text: string; senderId?: string };
+  replyContext?: { id: string; text: string; senderId?: string; /** Group chats: who wrote the quoted message ("you" when it was hers). */ author?: string; toHer?: boolean };
   sender: string;
   senderId?: string;
   /** Set only by authenticated transport, false for forwards/quotes/media. */
@@ -37,6 +41,8 @@ export interface Transport {
   sendVoice?(chatId:string,audio:Buffer,options?:{replyTo?:string}):Promise<void>;
   react?(message: IncomingMessage, emoji: string): Promise<void>;
   startTyping?(chatId: string): () => void;
+  /** One file into this chat, as the platform's media where it is a picture, GIF or video. */
+  uploadFile?(chatId: string, file: { data: Buffer; filename: string }): Promise<{ receipt: string }>;
   /** Adapter-minted owner message for a scheduler-fired task, under the same owner checks as an inbound DM. Never from model input. */
   scheduledOwnerMessage?(chatId: string, owner: string, text: string, id: string): IncomingMessage | undefined;
   stop(): Promise<void>;

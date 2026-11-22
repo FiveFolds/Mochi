@@ -2,7 +2,7 @@ import {embeddingReuse} from './embedding-cache.js';
 import {cacheDigest} from './cost-cache.js';
 import OpenAI from 'openai';
 import {readProvider,validateProvider,providerFetch} from './provider-settings.js';
-import { hash } from './mongo.js';
+import {hash} from './keys.js';
 import { redactStoredCredentials } from './credentials.js';
 export class EmbeddingUnavailable extends Error {
  constructor(message='Embedding search unavailable'){super(message);this.name='EmbeddingUnavailable';}

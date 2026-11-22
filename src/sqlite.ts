@@ -3,11 +3,6 @@ import {mkdirSync,lstatSync,existsSync,openSync,closeSync,constants,chmodSync} f
 import {resolve,join} from 'node:path';
 import './env.js';
 
-export function storageBackend():'mongo'|'sqlite' {
- const value=process.env.STORAGE??'mongo';
- if(value!=='mongo'&&value!=='sqlite')throw new Error('STORAGE must be mongo or sqlite');
- return value;
-}
 let db:Database.Database|undefined,lock:Database.Database|undefined,root:string|undefined;
 const tables=['history','facts','lessons','reminders','counters','context_summaries','discord_claims','local_device_pairs','local_devices','local_device_audit'] as const;
 export type SqliteTable=typeof tables[number];
@@ -55,7 +50,7 @@ export function sqlite():Database.Database {
 }
 export function closeSqlite(){db?.close();db=undefined;root=undefined;lock?.close();lock=undefined;}
 export function json(value:unknown):string {const text=JSON.stringify(value);if(text===undefined||Buffer.byteLength(text)>16*1024*1024)throw new Error('Invalid or oversized storage record');return text;}
-/** Private parameter-bound primitives used only by domain repositories, not a Mongo query interpreter. */
+/** Private parameter-bound primitives used only by domain repositories. */
 export function row<T>(table:SqliteTable,key:string):T|null {
  const value=sqlite().prepare(`SELECT payload FROM ${table} WHERE key=?`).get(key) as {payload:string}|undefined;
  return value?JSON.parse(value.payload) as T:null;

@@ -56,10 +56,6 @@ async function main() {
     const gateway = network.IPAM.Config[0].Gateway;
     const core = await primary.getContainer(hostname()).inspect();
     const coreIPs = Object.values(core.NetworkSettings.Networks).map(n => n.IPAddress).filter(Boolean);
-    const mongoCandidates = await primary.listContainers({ filters: JSON.stringify({ label: ['com.docker.compose.service=mongo'] }) });
-    assert.equal(mongoCandidates.length, 1);
-    const mongo = await primary.getContainer(mongoCandidates[0].Id).inspect();
-    const mongoIPs = Object.values(mongo.NetworkSettings.Networks).map(n => n.IPAddress).filter(Boolean);
     const boxes = [];
     for (const owner of owners) {
       const result = await sandboxes.run(owner, `set -eu; sudo -n id -u; sudo -n python3 -c ${quote("import tempfile,os; fd,p=tempfile.mkstemp(prefix='kamakura-boundary-',dir='/etc'); os.write(fd,b'writable'); os.close(fd); os.unlink(p); print('root_write_cleanup_ok')")}; df -B1 / /work; test ! -S /var/run/docker.sock`);
@@ -75,7 +71,7 @@ async function main() {
     }
     for (let i = 0; i < owners.length; i++) {
       const siblingIP = boxes[1-i].NetworkSettings.Networks[network.Name].IPAddress;
-      const targets = [[gateway,47831], [gateway,6080], ['172.18.0.1',47831], ...coreIPs.map(ip => [ip,3000]), ...mongoIPs.map(ip => [ip,27017]), [siblingIP,6080], ['10.0.0.1',80], ['192.168.0.1',80], ['169.254.169.254',80], ['100.100.100.100',80], ['fd00::1',80], ['fe80::1',80]];
+      const targets = [[gateway,47831], [gateway,6080], ['172.18.0.1',47831], ...coreIPs.map(ip => [ip,3000]), [siblingIP,6080], ['10.0.0.1',80], ['192.168.0.1',80], ['169.254.169.254',80], ['100.100.100.100',80], ['fd00::1',80], ['fe80::1',80]];
       const result = await sandboxes.run(owners[i], networkCommand(targets));
       assert.equal(result.exitCode, 0, result.output);
       assert.equal(result.timedOut, false, result.output);

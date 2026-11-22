@@ -24,4 +24,4 @@ if (process.env.LIVE_TEST_OPENAI === 'true') {
 }
 await reminders.close();
 sandboxes.stop();
-await (await import('./dist/mongo.js')).closeMongo();
+await (await import('./dist/storage.js')).closeStorage();

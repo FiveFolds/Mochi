@@ -12,7 +12,7 @@ const { desktopAccess } = await import('./dist/desktop-service.js');
 const { HistoryStore } = await import('./dist/history.js');
 const { sandboxes } = await import('./dist/sandbox.js');
 const { stopLearning } = await import('./dist/learning-runtime.js');
-const { collection, namespace, closeMongo } = await import('./dist/mongo.js');
+const { closeStorage } = await import('./dist/storage.js');const { namespace } = await import('./dist/keys.js');const { rows: storedRows, sqlite } = await import('./dist/sqlite.js');
 const history = new HistoryStore(dir, 30);
 try {
   for (const owner of ['7000000032', '7000000031']) {
@@ -25,7 +25,7 @@ try {
     const url = new URL(candidate[0]);
     assert.equal(url.origin, new URL(config.desktopPublicBaseUrl).origin);
     const key = url.pathname.slice(1);
-    const rows = await (await collection('history')).find({ ns: namespace(dir) }).toArray();
+    const rows = storedRows('history', namespace(dir));
     assert.ok(!JSON.stringify(rows).includes(key), 'link key must not persist in history');
     assert.match(JSON.stringify(rows), /desktop access redacted/);
     await assert.rejects(() => workTools({ ...incoming, isGroup: true }).watch_desktop.execute({}, {}), /owner DM/);
@@ -33,5 +33,5 @@ try {
     console.log('PASS actual model owner desktop tool delivery, private-only and persisted key redaction', owner);
   }
 } finally {
-  desktopAccess?.close(); stopLearning(); await reminders.close(); sandboxes.stop(); await closeMongo(); rmSync(dir, { recursive: true, force: true });
+  desktopAccess?.close(); stopLearning(); await reminders.close(); sandboxes.stop(); await closeStorage(); rmSync(dir, { recursive: true, force: true });
 }

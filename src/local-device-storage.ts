@@ -1,5 +1,5 @@
 import type {LocalDeviceStore,PairRecord,DeviceRecord,ActionAudit} from './local-devices.js';
-import {namespace} from './mongo.js';
+import {namespace} from './keys.js';
 import {atomic,insert,row,rows,remove,put} from './sqlite.js';
 import {randomUUID} from 'node:crypto';
 export class SqliteLocalDeviceStore implements LocalDeviceStore {

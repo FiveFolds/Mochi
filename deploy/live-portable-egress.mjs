@@ -123,7 +123,7 @@ print(json.dumps({'euid':os.geteuid(),'CapBnd':status['CapBnd'].strip(),'NoNewPr
   assert.equal(box.HostConfig.CapAdd.includes('NET_RAW'),false);
   assert.equal(box.Mounts.some(m=>m.Destination.includes('docker.sock')),false);
   const host=await listener('kama-egress-disposable-host','host',gateways,[49124]);
-  const peer=await listener('kama-egress-disposable-mongo',network,['0.0.0.0','::'],[27017,49126]).catch(async error=>{
+  const peer=await listener('kama-egress-disposable-peer',network,['0.0.0.0','::'],[27017,49126]).catch(async error=>{
     // Dual listen overlap is avoided by binding individual assigned addresses below.
     throw error;
   });

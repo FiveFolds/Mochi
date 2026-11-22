@@ -1,6 +1,10 @@
 use_default_settings:
   engines:
-    keep_only: [bing, mojeek]
+    # Measured from this host on Nov 7 2026: brave gave current, relevant results; yahoo works but can be stale;
+    # bing via SearXNG returned unrelated pages; google, mojeek denied; duckduckgo, qwant answered with CAPTCHAs.
+    # Images for send_image (Nov 8): brave.images and bing images return relevant pictures, giphy real GIFs;
+    # duckduckgo images answered "access denied". qwant/yandex images need their stripped parent engines.
+    keep_only: [brave, yahoo, wikipedia, brave.images, bing images, giphy]
 server:
   bind_address: "0.0.0.0"
   port: 8080
@@ -10,8 +14,15 @@ search:
   formats: [json]
   autocomplete: ""
 engines:
-  - name: bing
+  - name: brave
     disabled: false
-  - name: mojeek
+  - name: yahoo
     disabled: false
-    inactive: false
+  - name: wikipedia
+    disabled: false
+  - name: brave.images
+    disabled: false
+  - name: bing images
+    disabled: false
+  - name: giphy
+    disabled: false

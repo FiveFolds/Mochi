@@ -170,6 +170,9 @@ test('with one connected computer the model can leave deviceId out, and operatio
   await assert.rejects(tools.local_snapshot!.execute({}, o), /Several computers are connected; pass deviceId/);
   await tools.local_snapshot!.execute({ deviceId: '22222222-2222-4222-8222-222222222222' }, o);
   assert.equal(calls.at(-1)!.deviceId.slice(0, 8), '22222222');
+  // Once the model named one, later calls in the same task stay on it.
+  await tools.local_snapshot!.execute({}, o);
+  assert.equal(calls.at(-1)!.deviceId.slice(0, 8), '22222222');
   devicesList = [];
   await assert.rejects(tools.local_snapshot!.execute({}, o), /No computer is paired/);
  } finally { config.sandbox.allowed.delete(owner); }

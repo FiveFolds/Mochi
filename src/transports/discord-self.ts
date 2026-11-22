@@ -1,5 +1,7 @@
 import {validateUpload} from '../file-upload.js';
-import {bindLocalDM} from '../local-dm-context.js';
+import {bindGroupControl,bindGroupUpload,bindLocalDM} from '../local-dm-context.js';
+import {DISCORD_GROUP,FOLLOW_UP_MS,discordGroups,namesHer,replyLabel,type GroupStore} from '../whatsapp-groups.js';
+import {redactCredentials} from '../credentials.js';
 import {sttConfig} from '../voice-note.js';
 import {createServer,type Server,type Socket} from 'node:net';
 import {mkdir,chmod,unlink,rmdir,lstat} from 'node:fs/promises';
@@ -10,7 +12,7 @@ import {snowflake,type DiscordConfig} from '../discord-config.js';
 import {downloadAttachment} from '../attachment-download.js';
 import {outgoingText} from '../outgoing-text.js';
 import {bindDiscordDM} from '../discord-dm-context.js';
-import {MongoDiscordClaims,type DiscordClaims} from '../discord-claims.js';
+import {StoredDiscordClaims,type DiscordClaims} from '../discord-claims.js';
 import {logger} from '../logger.js';
 import type {IncomingMessage,MediaInput,Transport} from '../types.js';
 export class DiscordSelfTransport implements Transport {
@@ -20,7 +22,8 @@ export class DiscordSelfTransport implements Transport {
  private self=process.env.DISCORD_VOICE_SELF_ID??'';private callback?:(message:IncomingMessage)=>void;
  private destinations=new Map<string,{account:string;owner:string;channel:string}>();
  private accepted=new Map<string,number>();private pending=new Map<string,{resolve:()=>void;reject:()=>void;timer:ReturnType<typeof setTimeout>}>();private queue=Promise.resolve();private queued=0;private abort=new AbortController();
- constructor(private cfg:DiscordConfig,private download=downloadAttachment,private claims:DiscordClaims=new MongoDiscordClaims()){}
+ private lastSpoke=new Map<string,number>();
+ constructor(private cfg:DiscordConfig,private download=downloadAttachment,private claims:DiscordClaims=new StoredDiscordClaims(),private groups:GroupStore=discordGroups()){}
  sidecarEnv():NodeJS.ProcessEnv{return {DISCORD_SELF_DM_ENABLED:'true',DISCORD_TEXT_IPC_PATH:join(this.directory,'text.sock'),DISCORD_TEXT_IPC_TOKEN:this.token};}
  async start(callback:(message:IncomingMessage)=>void){
   if(!this.cfg.enabled)return;if(!this.stopped||!this.cfg.self||!snowflake(this.self))throw new Error('Invalid DM startup');
@@ -35,12 +38,12 @@ export class DiscordSelfTransport implements Transport {
      buffer=Buffer.concat([buffer,chunk]);if(buffer.length>65536)throw new Error('IPC bound');
      let i:number;while((i=buffer.indexOf(10))>=0){const line=buffer.subarray(0,i);buffer=buffer.subarray(i+1);if(line.length>49152)throw new Error('IPC bound');
       const m=JSON.parse(line.toString());
-      if(!this.authenticated){if(m.type!=='hello'||m.self!==this.self||typeof m.token!=='string'||m.token.length!==64||!timingSafeEqual(Buffer.from(m.token),Buffer.from(this.token)))throw new Error('IPC auth');this.authenticated=true;clearTimeout(timer);this.write({type:'hello'});continue;}
+      if(!this.authenticated){if(m.type!=='hello'||m.self!==this.self||typeof m.token!=='string'||m.token.length!==64||!timingSafeEqual(Buffer.from(m.token),Buffer.from(this.token)))throw new Error('IPC auth');this.authenticated=true;clearTimeout(timer);this.write({type:'hello'});this.pushGroups();continue;}
       if(m.type==='ready'){if(m.self!==this.self)throw new Error('Identity');logger.info({event:'discord_text_ready'},'Discord self DM listener ready');continue;}
       if(m.type==='result'){const p=this.pending.get(m.request);if(p){clearTimeout(p.timer);this.pending.delete(m.request);if(m.ok===true)p.resolve();else p.reject();}continue;}
       if(m.type==='destination'){this.restore(m);continue;}
-      if(m.type!=='message'||this.queued>=32)throw new Error('IPC type/budget');
-      const generation=this.generation;this.queued++;this.queue=this.queue.then(()=>this.receive(m,generation)).catch(()=>logger.warn('Discord DM unavailable')).finally(()=>this.queued--);
+      if((m.type!=='message'&&m.type!=='group_message')||this.queued>=32)throw new Error('IPC type/budget');
+      const generation=this.generation;this.queued++;this.queue=this.queue.then(()=>m.type==='group_message'?this.receiveGroup(m,generation):this.receive(m,generation)).catch(()=>logger.warn('Discord DM unavailable')).finally(()=>this.queued--);
      }
     }catch{socket.destroy();}
    });
@@ -79,6 +82,67 @@ export class DiscordSelfTransport implements Transport {
   if(direct&&m.snapshots===false)bindLocalDM(message,active,async text=>{if(!active())throw new Error("DM unavailable");await this.send(chat,text);},async file=>{if(!active())throw new Error("DM unavailable");return this.uploadFile(chat,file);});
   this.callback?.(message);
  }
+ /** The joined channels, so the sidecar forwards only those (and an owner's /join) and sends nowhere else. */
+ private pushGroups(){try{this.write({type:'groups',self:this.self,channels:this.groups.list().filter(c=>DISCORD_GROUP.test(c)).map(c=>c.slice(8))});}catch{}}
+ /**
+  * A message in a group DM or server channel. Anyone there may chat with her once an owner sent /join; only the owner's
+  * own typed message may have files sent into the channel, and nothing here carries DM, computer or credential scope.
+  */
+ async receiveGroup(m:Record<string,unknown>,generation=this.generation){
+  const current=()=>!this.stopped&&this.authenticated&&this.generation===generation;
+  if(!current()||m.self!==this.self||!snowflake(m.channel)||!snowflake(m.id)||!snowflake(m.author)||m.author===this.self||typeof m.text!=='string'||m.text.length>8000||typeof m.at!=='number'||!Number.isFinite(m.at)||Date.now()-m.at>this.cfg.maxAgeMs||m.at>Date.now()+30000)return;
+  const author=m.author,channel=m.channel,id=m.id,text=m.text,chat='channel:'+channel;
+  const ownerId=this.cfg.owners.get(author),owner=ownerId&&m.owner===ownerId&&config.sandbox.allowed.has(ownerId)?ownerId:undefined;
+  const command=text.trim().toLowerCase();
+  if(owner&&(command==='/join'||command==='/leave')){
+   if(!await this.claims.claim(channel,id)||!current())return;
+   if(command==='/join'){this.groups.enable(chat,owner);this.pushGroups();await this.send(chat,"ok i'm in. say my name or @ me when you want me").catch(()=>{});}
+   else if(this.groups.has(chat)){await this.send(chat,"ok, i'm out").catch(()=>{});this.groups.disable(chat);this.pushGroups();}
+   return;
+  }
+  if(!this.groups.has(chat))return;
+  const attachments=Array.isArray(m.attachments)?m.attachments.slice(0,4):[];
+  if(!text&&!attachments.length)return;
+  const addressed=m.mentioned===true||m.repliedToSelf===true||namesHer(text,config.botName);
+  // A reply to someone else, or an @mention of someone else, is their conversation, not an answer to her.
+  const toOthers=(m.reference===true&&m.repliedToSelf!==true)||m.mentionsOthers===true;
+  // Within a few minutes of her last message a plain message may be an answer to her; the turn decides, silence is fine.
+  const followUp=!addressed&&!toOthers&&Date.now()-(this.lastSpoke.get(chat)??0)<FOLLOW_UP_MS;
+  if(!await this.claims.claim(channel,id)||!current())return;
+  // Media only when she is asked, and a guest's voice note is never transcribed.
+  const media:MediaInput[]=[];let suffix='';
+  for(const raw of attachments){
+   const a=raw as {url?:unknown;mime?:unknown;size?:unknown};
+   const kind=typeof a.mime!=='string'?undefined:a.mime.startsWith('image/')?'image':a.mime.startsWith('video/')?'video':a.mime.startsWith('audio/')&&owner&&sttConfig().enabled?'audio':undefined;
+   if(!(addressed||followUp)){suffix=' [Attachment not opened.]';continue;}
+   try{
+    if(!kind||typeof a.url!=='string'||typeof a.mime!=='string'||typeof a.size!=='number'||!Number.isSafeInteger(a.size)||a.size<0||a.size>config.maxMediaBytes)throw new Error('Attachment');
+    const data=await this.download(a.url,'discord',config.maxMediaBytes,AbortSignal.any([this.abort.signal,AbortSignal.timeout(config.mediaTimeoutMs)]));
+    if(!current())return;media.push({kind,mime:a.mime,data});
+   }catch{suffix=' [Attachment unavailable or unsupported. Do not pretend to have seen it.]';}
+  }
+  if(!current()||!this.groups.has(chat))return;
+  for(const [k,t]of this.accepted)if(t<=Date.now())this.accepted.delete(k);
+  if(this.accepted.size>=4096)return;this.accepted.set(chat+':'+id,Date.now()+300000);
+  const name=typeof m.name==='string'?m.name.replace(/[\u0000-\u001f\[\]]/g,'').trim().slice(0,40)||'someone':'someone';
+  const refName=typeof m.repliedToName==='string'?m.repliedToName.replace(/[\u0000-\u001f\[\]]/g,'').trim().slice(0,40):'';
+  const repliedTo=m.reference!==true?undefined:m.repliedToSelf===true?'you':snowflake(m.repliedToId)&&this.cfg.owners.has(m.repliedToId)?'the owner':refName?`${refName} (guest)`:'someone else';
+  const message:IncomingMessage={transport:'discord',chatId:chat,id,
+   // A guest picks their own display name, so it is always marked as a guest: "owner" or a real name there proves nothing.
+   sender:owner?'owner':`${name} (guest)`,senderId:owner??`discord-guest:${author}`,
+   isGroup:true,addressed,...(followUp?{followUp:true}:{}),authenticatedOwner:Boolean(owner),...(owner?{authenticatedAccountId:author}:{}),
+   text:(repliedTo?replyLabel(repliedTo):'')+(text||'[media attachment]')+suffix,media,timestamp:m.at,credentialEligible:false,learningEligible:false,
+   ...(m.reference===true&&snowflake(m.referenceId)&&typeof m.quoted==='string'&&m.quoted?{replyContext:{id:m.referenceId,text:redactCredentials(m.quoted).slice(0,2000),...(repliedTo?{author:repliedTo,toHer:m.repliedToSelf===true}:{})}}:{})};
+  // The owner's own typed message (not forwarded; a reply only to her) may have files sent into this channel. Upload only.
+  if(owner&&text&&m.snapshots===false&&(m.reference===false||m.repliedToSelf===true)&&!/^\s*>/m.test(text)){
+   const active=()=>current()&&this.groups.has(chat)&&this.cfg.owners.get(author)===owner&&config.sandbox.allowed.has(owner);
+   bindGroupUpload(message,active,async file=>{if(!active())throw new Error('Group unavailable');return this.uploadFile(chat,file);});
+   // Their computer from the group, with approvals and private output in their DM, once that DM channel is known.
+   const dm='dm:'+author;
+   if(this.destinations.get(dm)?.owner===owner)bindGroupControl(message,{chat:dm,transport:'discord',account:author,send:async t=>{if(!active())throw new Error('DM unavailable');await this.send(dm,t);},upload:async f=>{if(!active())throw new Error('DM unavailable');return this.uploadFile(dm,f);}});
+  }
+  this.callback?.(message);
+ }
  /** Sidecar-reported owner DM channel from Discord's login payload, under the same owner checks as an inbound DM. */
  private restore(m:Record<string,unknown>){
   if(m.self!==this.self||!snowflake(m.account)||m.account===this.self||!snowflake(m.channel))throw new Error('IPC destination');
@@ -105,12 +169,18 @@ export class DiscordSelfTransport implements Transport {
   return snowflake(account)&&this.cfg.owners.get(account)===owner&&config.sandbox.allowed.has(owner);
  }
  preflight(chat:string,kind:'send'|'react'|'voice',id?:string){
+  if(DISCORD_GROUP.test(chat)){
+   if(this.stopped||!this.authenticated||!this.groups.has(chat))throw new Error('Discord group not joined');
+   if(kind==='voice')throw new Error('Group voice notes unsupported');
+   if((kind==='react'||id)&&(!id||(this.accepted.get(chat+':'+id)??0)<=Date.now()))throw new Error('Group target unavailable');
+   return;
+  }
   const d=this.destinations.get(chat);if(this.stopped||!this.authenticated||!d||this.cfg.owners.get(d.account)!==d.owner||!config.sandbox.allowed.has(d.owner))throw new Error('DM destination unavailable');
   if(kind==='voice')throw new Error('DM voice notes unsupported');
   if((kind==='react'||id)&&(!id||(this.accepted.get(chat+':'+id)??0)<=Date.now()))throw new Error('DM target unavailable');
  }
  private async command(chat:string,type:string,data:Record<string,unknown>){
-  const d=this.destinations.get(chat)!;const request=randomBytes(16).toString('hex');
+  const d=DISCORD_GROUP.test(chat)?{group:true,channel:chat.slice(8)}:this.destinations.get(chat)!;const request=randomBytes(16).toString('hex');
   await new Promise<void>((resolve,reject)=>{
    const fail=()=>reject(new Error('Discord delivery unconfirmed, do not retry'));
    const timer=setTimeout(()=>{this.pending.delete(request);fail();},15000);this.pending.set(request,{resolve,reject:fail,timer});
@@ -118,7 +188,9 @@ export class DiscordSelfTransport implements Transport {
   });
  }
  async send(chat:string,text:string,options?:{replyTo?:string}){
-  text=outgoingText(text);if(!text)return;if(text.length>2000)throw new Error('Discord text exceeds 2000 characters');this.preflight(chat,'send',options?.replyTo);await this.command(chat,'send',{text,...(options?.replyTo?{replyTo:options.replyTo}:{})});
+  // A group is not private: keys, tokens and passwords never go there, whoever's turn it was.
+  text=outgoingText(DISCORD_GROUP.test(chat)?redactCredentials(text):text);if(!text)return;if(text.length>2000)throw new Error('Discord text exceeds 2000 characters');this.preflight(chat,'send',options?.replyTo);await this.command(chat,'send',{text,...(options?.replyTo?{replyTo:options.replyTo}:{})});
+  if(DISCORD_GROUP.test(chat))this.lastSpoke.set(chat,Date.now());
  }
  async uploadFile(chat:string,file:{data:Buffer;filename:string}){
   validateUpload(file);this.preflight(chat,'send');

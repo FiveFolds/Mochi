@@ -1,5 +1,5 @@
 import {storedRows,storedCount} from './storage-inspection.js';
-import test from 'node:test';import assert from 'node:assert/strict';import {mkdtempSync,rmSync,writeFileSync,readFileSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';import {HistoryStore} from '../src/history.js';import {asksAboutHistory} from '../src/brain.js';import {collection,namespace} from '../src/mongo.js';
+import test from 'node:test';import assert from 'node:assert/strict';import {mkdtempSync,rmSync,writeFileSync,readFileSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';import {HistoryStore} from '../src/history.js';import {asksAboutHistory} from '../src/brain.js';import {namespace} from '../src/keys.js';
 test('exact chronological history keeps full text beyond context and old cap, anchors and times are owner-scoped',async()=>{
  const dir=mkdtempSync(join(tmpdir(),'chronology-'));try{const key='telegram:-123',owner='7000000032';
  const long='untouched text '.repeat(250);

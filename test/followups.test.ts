@@ -5,12 +5,11 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {Reminders,DeferDelivery,type Reminder} from '../src/reminders.js';
-import {namespace,hash} from '../src/mongo.js';
+import {namespace,hash} from '../src/keys.js';
 import {config} from '../src/config.js';
 import {sandboxes} from '../src/sandbox.js';
 import {reminders} from '../src/reminder-store.js';
 import {followupTool,startFollowup,startWorkers,stopWorkers} from '../src/worker.js';
-import {closeMongo} from '../src/mongo.js';
 import type {IncomingMessage} from '../src/types.js';
 
 const owner='7000000032';
@@ -66,5 +65,5 @@ test('a due follow-up defers instead of dropping when workers are unavailable or
  try{
   for(let i=0;i<config.workerConcurrency;i++)startFollowup(incoming(),'check '+i,1);
   assert.throws(()=>startFollowup(incoming(),'one more',1),DeferDelivery);
- }finally{stopWorkers();globalThis.fetch=original;sandboxes.authorized=auth;await reminders.close();sandboxes.stop();await closeMongo();}
+ }finally{stopWorkers();globalThis.fetch=original;sandboxes.authorized=auth;await reminders.close();sandboxes.stop();}
 });

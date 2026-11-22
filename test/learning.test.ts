@@ -2,7 +2,7 @@ import {storedRows,changeRecord} from './storage-inspection.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
-import { collection, namespace, hash } from '../src/mongo.js';
+import {namespace,hash} from '../src/keys.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { LessonsStore, ownerEvidence, unsafeLesson, supportedExcerpt, toolObservation, executionLesson, learningScope } from '../src/learning.js';
@@ -34,7 +34,7 @@ test('lessons deduplicate, cap, persist and rollback with bounded private revisi
     assert.equal(rows[0]!.scope, hash('a'));
     assert.ok(Buffer.byteLength(JSON.stringify(rows[0]!.envelope)) < 8192);
     await assert.rejects(() => store.add('a', 'style', 'a'.repeat(601), 'teaching'));
-    // Direct Mongo tampering exercises validation on read and rollback, not legacy backups.
+    // Direct storage tampering exercises validation on read and rollback, not legacy backups.
     await changeRecord('lessons',_id,r=>{r.envelope.history[0].lessons[0].text='password=hunter-test';});
     await assert.rejects(() => store.rollback('a', first.revision!));
   } finally { rmSync(dir, { recursive: true, force: true }); }

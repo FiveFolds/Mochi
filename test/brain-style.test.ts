@@ -4,7 +4,7 @@ import { think, reminders } from '../src/brain.js';
 import { config } from '../src/config.js';
 import { parseReply } from '../src/reply.js';
 
-test('each real SDK request ends with style reminder and low text verbosity including after tools', async () => {
+test('each real SDK request ends with the per-turn reminder, keeps the fixed style in the system prompt, and low text verbosity including after tools', async () => {
   const original = globalThis.fetch; const key = process.env.OPENAI_API_KEY;
   process.env.OPENAI_API_KEY = 'test-key'; let calls = 0;
   globalThis.fetch = async (_url, init) => {
@@ -13,12 +13,11 @@ test('each real SDK request ends with style reminder and low text verbosity incl
     assert.equal(body.reasoning.effort, config.casualReasoningEffort, 'a plain "hey" skips thinking');
     const last = body.input.at(-1);
     assert.ok(['system','developer'].includes(last.role));
-    assert.match(JSON.stringify(last), /No em dashes/);
+    // The fixed style rules live in the cached system prompt; the trailing per-step message carries what changes.
+    const system = JSON.stringify(body.instructions ?? body.input[0]);
     assert.match(JSON.stringify(last), /Use no emoji or emoji reaction tag this turn/);
-    assert.match(JSON.stringify(last), /not an echo/);
-    assert.match(JSON.stringify(last), /Old assistant replies are context/);
-    assert.match(JSON.stringify(last), /prioritize banter over usefulness/);
-    assert.match(JSON.stringify(last), /Genuine distress is not a roast invitation/);
+    assert.match(JSON.stringify(last), /Follow the chat style, delivery rules and runtime capabilities in your instructions/);
+    for (const rule of [/No em dashes/, /not an echo/, /Old assistant replies are context/, /prioritize banter over usefulness/, /Genuine distress is not a roast invitation/]) { assert.match(system, rule); assert.doesNotMatch(JSON.stringify(last), rule); }
     calls++;
     const output = calls === 1
       ? [{ type:'function_call', id:'fc_1', call_id:'call_1', name:'list_reminders', arguments:'{}', status:'completed' }]

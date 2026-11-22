@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { HistoryStore } from '../src/history.js';
 import { SessionsStore } from '../src/sessions.js';
 import { config } from '../src/config.js';
-import { closeMongo } from '../src/mongo.js';
 import type { IncomingMessage } from '../src/types.js';
 
 test('her scheduled messages join the owner\'s shared history across channels', async () => {
@@ -24,5 +23,5 @@ test('her scheduled messages join the owner\'s shared history across channels', 
     await history.add(key, { role: 'assistant', senderId: 'someone-else', text: 'forged', at: Date.now() }, undefined, { version: 1, owner, channel: 'discord', chat: key, author: owner });
     await history.recover();
     assert.ok(!(await history.ownerRecent(wa)).some(m => m.text === 'forged'));
-  } finally { await closeMongo(); }
+  } finally { }
 });

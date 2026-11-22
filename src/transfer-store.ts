@@ -1,6 +1,6 @@
 import {randomUUID,createHash} from 'node:crypto';
 import {scopeRepository} from './scope-storage.js';
-import {namespace,hash} from './mongo.js';
+import {namespace,hash} from './keys.js';
 import {join} from 'node:path';
 import {config} from './config.js';
 type Data={known:Array<{target:string;enrollment:string;box:string;at:number}>;claims:Array<{key:string;at:number}>};

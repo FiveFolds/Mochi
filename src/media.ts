@@ -1,3 +1,4 @@
+import {logger} from './logger.js';
 import {prepareVoiceNote} from './voice-note.js';
 import {prepareUploadedVideo} from './video-link.js';
 import type {IncomingMessage} from './types.js';
@@ -45,13 +46,44 @@ export async function jpeg(input: MediaInput): Promise<Buffer> {
   return decoder.rotate().resize({ width: 1280, height: 1280, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 80 }).toBuffer();
 }
 
+/**
+ * An image as the model sees it: a still as one JPEG; an animated GIF, WebP or PNG (a reaction GIF, an animated sticker)
+ * as its first, middle and last frames, instead of declining it. Each frame is decoded on its own, under the same pixel
+ * and time bounds as a still.
+ */
+export async function imageFrames(input: MediaInput): Promise<{ images: Buffer[]; note: string }> {
+  const data = input.data;
+  if (data.length > config.maxMediaBytes) throw new Error('Attachment too large');
+  if (/hei[cf]|avif/i.test(input.mime) || data.subarray(4, 8).toString('ascii') === 'ftyp') return { images: [await jpeg(input)], note: '' };
+  const seconds = Math.max(1, Math.ceil(config.mediaTimeoutMs / 1000));
+  const metadata = await sharp(data, { limitInputPixels: 20000000, failOn: 'error' }).timeout({ seconds }).metadata();
+  const pages = metadata.pages ?? 1;
+  if (metadata.format !== 'gif' && pages === 1) return { images: [await jpeg(input)], note: '' };
+  if (!['gif', 'webp', 'png'].includes(metadata.format ?? '') || pages < 1 || pages > 2000) throw new Error('Unsupported image. Please send a static JPEG, PNG or WebP.');
+  const picks = [...new Set([0, Math.floor(pages / 2), pages - 1])];
+  const images: Buffer[] = [];
+  for (const page of picks) images.push(await sharp(data, { page, limitInputPixels: 20000000, failOn: 'error' }).timeout({ seconds }).resize({ width: 1280, height: 1280, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 80 }).toBuffer());
+  return { images, note: pages > 1 ? `\n[Animated image, ${pages} frames: the first, middle and last are shown, in order.]` : '' };
+}
+
+/** An animated GIF as a short silent MP4: WhatsApp plays GIFs only as gifPlayback video. */
+export async function gifToMp4(gif: Buffer): Promise<Buffer> {
+  const dir = await mkdtemp(join(tmpdir(), 'kamakura-gif-'));
+  try {
+    const source = join(dir, 'in.gif'), out = join(dir, 'out.mp4');
+    await writeFile(source, gif, { mode: 0o600 });
+    await ffmpeg(['-i', source, '-t', '15', '-an', '-movflags', '+faststart', '-pix_fmt', 'yuv420p', '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', '-c:v', 'libx264', out]);
+    return await readFile(out);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}
+
 export async function prepareMedia(inputs: MediaInput[]): Promise<PreparedMedia> {
   return mediaLimit(async () => {
     const result: PreparedMedia = { images: [], text: '' };
     for (const input of inputs.slice(0, 4)) {
       if (input.data.length > config.maxMediaBytes) throw new Error('Attachment too large');
       if(input.kind==='audio'){result.text+='\n[Voice notes require authenticated incoming-media transcription, no legacy provider fallback.]';continue;}
-      if (input.kind === 'image') { result.images.push(await jpeg(input)); continue; }
+      if (input.kind === 'image') { const frames = await imageFrames(input); result.images.push(...frames.images); result.text += frames.note; continue; }
       const dir = await mkdtemp(join(tmpdir(), 'kamakura-media-'));
       try {
         const source = join(dir, 'input');
@@ -91,11 +123,21 @@ export async function prepareIncomingMedia(inputs:MediaInput[],current:()=>boole
    catch{result.text+='\n[Document attachment could not be stored in the box. Do not pretend to have it.]';}
    continue;
   }
+  // The owner's videos and photos also go into their box, like documents, so a worker can trim, convert or send them on
+  // ("remove the first 29 seconds" had nothing to work on, Nov 8). Inspection below is separate and may still fail.
+  if((input.kind==='video'||input.kind==='image')&&incoming&&canWork(incoming)){
+   try{
+    const ext=input.kind==='image'?(input.mime.split('/')[1]?.replace('jpeg','jpg')||'jpg'):(input.mime.includes('quicktime')?'mov':input.mime.includes('webm')?'webm':'mp4');
+    const path=await sandboxes.saveInboxFile(incoming.senderId!,`${input.kind==='image'?'photo':'video'}.${ext.replace(/[^a-z0-9]/g,'')||'bin'}`,input.data);
+    if(!current())return {images:[],text:''};
+    result.text+=`\n[Owner ${input.kind==='image'?'photo':'video'} saved in the box at ${path} (${Math.max(1,Math.round(input.data.length/1024))} KB). To edit, trim, convert or send it on, start a worker with that path.]`;
+   }catch{result.text+=`\n[The ${input.kind} could not be saved in the box.]`;}
+  }
   try{
    const prepared=input.kind==='audio'?(incoming?await prepareVoiceNote(incoming,input.data,current):{images:[],text:'[Voice note requires authenticated private owner.]'}):input.kind==='video'?await (incoming?prepareUploadedVideo(incoming,input.data,current):Promise.reject(new Error('Video requires authenticated owner'))):await prepareMedia([input]);
    if(!current())return {images:[],text:''};
    result.images.push(...prepared.images);result.text+=prepared.text;
-  }catch(error){if(error instanceof ProviderConfigError)throw error;result.text+='\n[Attachment unavailable, malformed, unsupported or over the inspection limit. Do not pretend to have seen or heard it. Ask for a static JPEG, PNG or WebP for images.]';}
+  }catch(error){if(error instanceof ProviderConfigError)throw error;logger.warn({event:'media_inspection_failed',kind:input.kind,bytes:input.data.length,error:String((error as Error)?.message??error).slice(0,160)},'Attachment inspection failed');result.text+='\n[Attachment unavailable, malformed, unsupported or over the inspection limit. Do not pretend to have seen or heard it. Ask for a static JPEG, PNG or WebP for images.]';}
  }
  result.images=result.images.slice(0,20);
  if(inputs.length>4)result.text+='\n[Only the first four attachments were inspected.]';

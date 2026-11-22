@@ -80,9 +80,14 @@ test('embedding in-flight dedup, bounded LRU and TTL, failure and dimension erro
  await assert.rejects(cache.get('owner','profile','bad',async()=>[1],valid));
  assert.deepEqual(await cache.get('owner','profile','bad',immediate,valid),[1,2]);
 });
-test('static delivery style precedes volatile history; trusted clock system and notes user',()=>{
+test('static delivery style is in the cached system prompt ahead of volatile history; trusted clock system and notes user',()=>{
  const s=readFileSync(new URL('../src/brain.ts',import.meta.url),'utf8');
- assert(s.includes('${staticTurnStyle}${recallStyle}\\n${recentChatStyle(history)}'));
+ // Fixed rules join the cached system prompt; only per-turn context rides after the history (see prompt-cache-prefix.test.ts).
+ assert(s.includes('const turnRules = `${chatStyle(config.maxReplyMessages)}${deliveryRules}\\n${staticCapabilities}`;'));
+ // Style and delivery rules sit before anything that changes per chat or per sender (the sender line is last).
+ assert(s.includes("${perTurnInSystem?'':`\\n${chatStyle(config.maxReplyMessages)}${deliveryRules}`}"));
+ assert(s.indexOf('${deliveryRules}`}')<s.indexOf('. Current sender ID: ${owner}.')&&s.indexOf('${staticCapabilities}`}${known')<s.indexOf('\\nTransport: ${incoming.transport}'));
+ assert(s.includes('${recallStyle}\\n${recentChatStyle(history)}'));
  assert(s.includes("role: 'user', content: \x60Previously learned advisory notes"));
  assert(s.includes("role: 'system' as const, content: \x60\x24{turnInstructions}"));
  assert(s.includes('${actionSafetyInstruction}\\n${persona}\\n${rules}\\nLearning is optional advisory data.'));
