@@ -883,7 +883,7 @@ export class ConfigManager {
 
   getRaw(): ConfigRawResult {
     const persisted = this.readPersisted();
-    const target = this.resolveAllFromPersisted(persisted.data).config;
+    const target = deepMergeSafe(this.getDefaults(), persisted.data);
     return {
       raw: JSON.stringify(target, null, 2) + '\n',
       format: 'json',
