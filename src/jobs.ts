@@ -1,4 +1,5 @@
 import {copyDiscordDM} from './discord-dm-context.js';
+import {copyApprovalRoute} from './local-dm-context.js';
 import {ProviderConfigError} from './provider-settings.js';
 import { randomUUID } from 'node:crypto';
 import { logger, errorType } from './logger.js';
@@ -29,6 +30,8 @@ export interface WorkJob {
   deadline?: number;
   /** 0 for a fresh job, n for the nth automatic continuation of a cut-off one. */
   continuation?: number;
+  /** Started from a group without the owner's approval for his computers: it works only in her own box. */
+  boxOnly?: boolean;
   takeMessages?: () => string[];
   sendMessage?: (text: string) => Promise<{ sent: boolean; reason?: string }>;
   /** Content-free progress trail for status questions: tool names only. */
@@ -51,7 +54,7 @@ export type EarlyStop = { outcome: 'step-limited' | 'output-limited' | 'timed ou
 export type ReportedFailure = Omit<EarlyStop, 'outcome'>;
 export type SuperviseDecision = { continue: true; task: string; tier: 'quick' | 'deep'; note: string } | { continue: false; note: string };
 export interface JobSettings { concurrency: number; timeoutMs: number; perOwner?: number; /** How many times a cut-off run may be continued automatically. */ autoContinue?: number; /** Decides whether a cut-off run continues; undefined means "no decision", and the normal notice goes out. */ supervise?: (job: WorkJob, stop: EarlyStop) => Promise<SuperviseDecision | undefined>; /** Decides whether a finished run whose report says it failed is retried with a different approach (shares the autoContinue budget). */ recover?: (job: WorkJob, failure: ReportedFailure) => Promise<SuperviseDecision | undefined>; /** Hold worker progress messages this long and drop them if the result arrives first; 0 sends at once. */ progressHoldMs?: number; /** Progress notes only once the task has run this long (the owner was just told it is underway), and this far apart. */ progressAfterMs?: number; progressGapMs?: number; /** Progress notes per task, continuations included. */ progressLimit?: number; activity?: { record(entry: ActivityEntry): void }; ledger?: { add(entry: { id: string; transport: string; chat: string; owner: string; task: string; request?: string; startedAt: number }): void; remove(id: string): void } }
-export interface WorkerStatus { id: string; task: string; tier: 'quick' | 'deep'; status: 'running' | 'stopping' | 'finished, delivering its result'; elapsedSeconds: number; steps: number; recentTools: string[]; latestNote?: string; lastUpdate?: string; pendingMessages: number }
+export interface WorkerStatus { id: string; task: string; tier: 'quick' | 'deep'; status: 'running' | 'stopping' | 'finished, delivering its result'; elapsedSeconds: number; steps: number; recentTools: string[]; recentErrors?: string[]; latestNote?: string; lastUpdate?: string; pendingMessages: number }
 
 /** Where an unfinished worker got, in one clause: its newest unsent note or step note, texted, never tool names. */
 function lastWord(entry: ActiveJob): string {
@@ -98,7 +101,7 @@ export class BackgroundJobs {
 
   private ownerJobs(owner: string): ActiveJob[] { return [...this.active.values()].filter(entry => entry.owner === owner); }
 
-  start(incoming: IncomingMessage, task: string, options: { depth?: number; tier?: 'quick' | 'deep'; continuation?: number; quiet?: boolean; onReported?: () => unknown; onQuiet?: () => unknown; onUnavailable?: (reason: string) => unknown; capture?: (text: string) => unknown; worthTelling?: (text: string) => Promise<boolean>; chain?: ProgressChain } = {}): { id: string; status: 'started'; tier: 'quick' | 'deep' } {
+  start(incoming: IncomingMessage, task: string, options: { depth?: number; tier?: 'quick' | 'deep'; continuation?: number; boxOnly?: boolean; quiet?: boolean; onReported?: () => unknown; onQuiet?: () => unknown; onUnavailable?: (reason: string) => unknown; capture?: (text: string) => unknown; worthTelling?: (text: string) => Promise<boolean>; chain?: ProgressChain } = {}): { id: string; status: 'started'; tier: 'quick' | 'deep' } {
     if (this.stopped) throw new Error('Workers are shutting down');
     if (!this.authorize(incoming)) throw new Error('Background work requires an authenticated authorized owner and chat');
     if (!task.trim() || task.length > 8000) throw new Error('Worker task must be 1-8000 characters');
@@ -108,7 +111,10 @@ export class BackgroundJobs {
     if (running >= perOwner) throw new Error(perOwner === 1 ? 'You already have a worker running' : `You already have ${running} workers running; wait for one or cancel one first`);
     if (this.active.size >= this.settings.concurrency) throw new Error('Workers are busy, try again later');
     // Copy trusted routing fields. The model never chooses another owner/chat.
-    const job: WorkJob = { id: randomUUID(), task, incoming: copyDiscordDM(incoming,{ ...incoming, media: undefined }), depth: options.depth ?? 0, tier: options.tier ?? 'deep', continuation: options.continuation ?? 0, ...(options.quiet ? { quiet: true } : {}), ...(options.onReported ? { onReported: options.onReported } : {}), ...(options.onQuiet ? { onQuiet: options.onQuiet } : {}), ...(options.onUnavailable ? { onUnavailable: options.onUnavailable } : {}), ...(options.capture ? { capture: options.capture } : {}), ...(options.worthTelling ? { worthTelling: options.worthTelling } : {}) };
+    const job: WorkJob = { id: randomUUID(), task, incoming: copyDiscordDM(incoming,{ ...incoming, media: undefined }), depth: options.depth ?? 0, tier: options.tier ?? 'deep', continuation: options.continuation ?? 0, ...(options.boxOnly ? { boxOnly: true } : {}), ...(options.quiet ? { quiet: true } : {}), ...(options.onReported ? { onReported: options.onReported } : {}), ...(options.onQuiet ? { onQuiet: options.onQuiet } : {}), ...(options.onUnavailable ? { onUnavailable: options.onUnavailable } : {}), ...(options.capture ? { capture: options.capture } : {}), ...(options.worthTelling ? { worthTelling: options.worthTelling } : {}) };
+    // A worker started from a group keeps the owner's DM route, so an external action it declares can still ask them
+    // there instead of dying on "Dangerous actions require a direct owner DM" (Nov 22).
+    copyApprovalRoute(incoming, job.incoming, () => this.authorize(job.incoming));
     const controller = new AbortController();
     const entry: ActiveJob = { id: job.id, owner, task: task.trim(), tier: job.tier!, incoming: job.incoming, inbox: [], sent: 0, notes: [], held: [], chain: options.chain ?? { startedAt: Date.now(), sent: 0 }, background: Boolean(options.quiet || options.capture), toolsUsed: new Set(), errors: [], startedAt: Date.now(), steps: 0, recentTools: [], controller, done: Promise.resolve() };
     this.active.set(job.id, entry);
@@ -222,7 +228,9 @@ export class BackgroundJobs {
         // Every transport gets the result or failure; a finished worker is never silent unless it is a quiet routine.
         // A failing provider or connector can fail many runs in a row, so a failure speaks once until a run succeeds.
         const noticeKey = `${job.incoming.transport}:${job.incoming.chatId}`;
-        if (!silent && !next && !this.stopped && this.authorize(job.incoming) && (outcome === 'done' || failureNoticeAllowed(noticeKey))) {
+        // A cancel the owner asked for needs no notice: she already said she stopped it, and "say continue if you want it
+        // picked back up" contradicted them (Nov 13).
+        if (!silent && !next && !(entry.cancelled && outcome === 'cancelled') && !this.stopped && this.authorize(job.incoming) && (outcome === 'done' || failureNoticeAllowed(noticeKey))) {
           await this.deliver(job, text.slice(0, 12000));
           if (outcome === 'done') failureNoticeCleared(noticeKey);
           if (outcome === 'done' && !next) { try { await job.onReported?.(); } catch (error) { logger.warn({ event: 'routine_end_failed', err: errorType(error) }, 'Could not end a one-time routine'); } }
@@ -234,7 +242,7 @@ export class BackgroundJobs {
         this.settings.activity?.record({ id: job.id, owner, transport: job.incoming.transport, chat: job.incoming.chatId, task: entry.task, tier: entry.tier, startedAt: entry.startedAt, endedAt: Date.now(), outcome, steps: entry.steps, tools: [...entry.toolsUsed], summary: outcome === 'interrupted' ? 'interrupted by a restart before finishing' : job.capture ? (captured ?? `did not finish (${outcome})`) : captured ?? (handedOn ? `${notice}\n\n${handedOn}` : notice) });
         // Started only after this job left the active set, so it counts against no limits twice.
         if (next && !entry.cancelled && !this.stopped) {
-          try { this.start(job.incoming, next.task, { depth: job.depth, tier: next.tier, continuation: (job.continuation ?? 0) + 1, chain: entry.chain }); }
+          try { this.start(job.incoming, next.task, { depth: job.depth, tier: next.tier, continuation: (job.continuation ?? 0) + 1, chain: entry.chain, ...(job.boxOnly ? { boxOnly: true } : {}) }); }
           catch (error) { void this.deliver(job, `${notice}\n\ni couldn't keep it going on my own just now (${error instanceof Error ? error.message.toLowerCase().replace(/[.\s]+$/, '') : 'unavailable'}).`.slice(0, 12000)).catch(failure => this.reportDeliveryFailure(failure)); }
         }
       }
@@ -245,7 +253,7 @@ export class BackgroundJobs {
   /** Every worker of this owner, in any chat, for self_status: what she is doing right now. */
   ownerStatus(owner: string): (WorkerStatus & { transport: string; background: boolean })[] {
     const now = Date.now();
-    return this.ownerJobs(owner).map(entry => ({ id: entry.id, task: entry.task.slice(0, 200), tier: entry.tier, status: entry.finished ? 'finished, delivering its result' : entry.controller.signal.aborted ? 'stopping' : 'running', elapsedSeconds: Math.round((now - entry.startedAt) / 1000), steps: entry.steps, recentTools: entry.recentTools, ...(entry.latestNote ? { latestNote: entry.latestNote } : {}), ...(entry.lastUpdate ? { lastUpdate: entry.lastUpdate } : {}), pendingMessages: entry.inbox.length, transport: entry.incoming.transport, background: Boolean(entry.background) }));
+    return this.ownerJobs(owner).map(entry => ({ id: entry.id, task: entry.task.slice(0, 200), tier: entry.tier, status: entry.finished ? 'finished, delivering its result' : entry.controller.signal.aborted ? 'stopping' : 'running', elapsedSeconds: Math.round((now - entry.startedAt) / 1000), steps: entry.steps, recentTools: entry.recentTools, ...(entry.errors.length ? { recentErrors: entry.errors.slice(-2) } : {}), ...(entry.latestNote ? { latestNote: entry.latestNote } : {}), ...(entry.lastUpdate ? { lastUpdate: entry.lastUpdate } : {}), pendingMessages: entry.inbox.length, transport: entry.incoming.transport, background: Boolean(entry.background) }));
   }
 
   /** Whether the owner's own (not quiet or observation) work is still running in this chat. */
@@ -266,7 +274,7 @@ export class BackgroundJobs {
       // A finished job stays listed while its result is still being delivered; never report it as still working.
       id: entry.id, task: entry.task.slice(0, 200), tier: entry.tier, status: entry.finished ? 'finished, delivering its result' : entry.controller.signal.aborted ? 'stopping' : 'running',
       elapsedSeconds: Math.round((now - entry.startedAt) / 1000), steps: entry.steps, recentTools: entry.recentTools,
-      ...(entry.latestNote ? { latestNote: entry.latestNote } : {}), ...(entry.lastUpdate ? { lastUpdate: entry.lastUpdate } : {}), pendingMessages: entry.inbox.length,
+      ...(entry.errors.length ? { recentErrors: entry.errors.slice(-2) } : {}), ...(entry.latestNote ? { latestNote: entry.latestNote } : {}), ...(entry.lastUpdate ? { lastUpdate: entry.lastUpdate } : {}), pendingMessages: entry.inbox.length,
     })) };
   }
   message(incoming: IncomingMessage, id: string, text: string): { queued: boolean } {

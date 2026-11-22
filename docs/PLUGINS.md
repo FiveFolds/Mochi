@@ -72,3 +72,41 @@ existing confirmation path rather than performing it directly.
 2. Add it to the `registry` array in `src/plugins/index.ts`.
 3. Run `npm run check` and `npm test`.
 4. Enable it with `ENABLE_PLUGINS=true` and its name in `ENABLED_PLUGINS`.
+
+## The `services` plugin
+
+Answers "is my forgejo down?" for people who ask her, and restarts one that the operator has allowed.
+It is chat-visible (not `workerOnly`) so a question gets an answer at chat speed.
+
+Everything it can touch is declared in `data/services.json`, which is gitignored:
+
+```json
+{
+  "timeoutMs": 4000,
+  "cooldownMs": 600000,
+  "services": [
+    { "id": "forgejo", "label": "Forgejo", "url": "https://git.example.dev/", "container": "forgejo", "restart": true },
+    { "id": "jellyfin", "label": "Jellyfin", "url": "http://host.docker.internal:8096/health" }
+  ]
+}
+```
+
+The safety shape, which is the whole point of the design:
+
+- **The model only ever passes an `id`.** It cannot name a host, port, path, container or command,
+  so it cannot be steered into probing or restarting something the operator did not list.
+- **`parseServices` rejects anything else** at load: container names must be plain Docker names, URLs
+  must be plain `http(s)` with no credentials, ids must be slug-like and unique. A bad file disables
+  the plugin with a warning rather than failing boot.
+- **A restart needs all of:** `restart: true` in the file, a `container`, a *fresh probe that says it
+  is down*, and the cooldown to have expired. A healthy service is never bounced, and a service
+  without `restart: true` is never touched even when down.
+- **Owner gating.** Anyone in an authorized chat may check status (that is the point: guests ask).
+  Only the authenticated owner may restart, unless a per-service hook overrides it in
+  `serviceTools({allowRestart})`.
+- **Health is two signals.** A stopped/exited container is down even if a proxy answers; a running
+  container with a 5xx app is down too. A 4xx means up (it is just asking for a login).
+
+`container` uses the core's Docker socket (`CORE_DOCKER_SOCKET_PATH`), so container-backed services
+must be on the same daemon core can see. A host process (the Jellyfin Mac app, for example) is
+check-only: give it a `url` and no `container`.

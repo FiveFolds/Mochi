@@ -101,7 +101,8 @@ class TextDM:
                 or len(text) > 8000 or not (joined or (command and account in self.owners))):
             return
         at = int(m.created_at.timestamp() * 1000)
-        if abs(time.time() * 1000 - at) > 120000:
+        # Too old is a replay; "from the future" only means this machine's clock is behind (the VM after the Mac slept).
+        if time.time() * 1000 - at > 120000 or at - time.time() * 1000 > 6 * 3600 * 1000:
             return
         mid = str(m.id)
         now = time.monotonic()
@@ -118,7 +119,8 @@ class TextDM:
         attachments = [{"url": a.url, "mime": a.content_type or "", "size": a.size,
                         "filename": str(getattr(a, "filename", "") or "attachment")[:255]}
                        for a in m.attachments[:4]] + self.embed_media(m) if joined else []
-        await self.write({"type": "group_message", "self": self.self_id, "channel": cid, "id": mid,
+        title = re.sub(r"[\x00-\x1f\[\]]", "", str(getattr(m.channel, "name", None) or "")).strip()[:60]
+        await self.write({"type": "group_message", "self": self.self_id, "channel": cid, "id": mid, "title": title,
                           "author": account, "owner": self.owners.get(account), "name": name or "someone",
                           "text": text, "at": at,
                           "mentioned": self.self_id in mentions,
@@ -142,7 +144,8 @@ class TextDM:
             or len(m.content) > 8000):
             return
         at = int(m.created_at.timestamp() * 1000)
-        if abs(time.time() * 1000 - at) > 120000:
+        # Too old is a replay; "from the future" only means this machine's clock is behind (the VM after the Mac slept).
+        if time.time() * 1000 - at > 120000 or at - time.time() * 1000 > 6 * 3600 * 1000:
             return
         cid = str(channel.id)
         previous = self.channels.get(account)
@@ -196,9 +199,12 @@ class TextDM:
             reply = m.get("replyTo")
             if reply and self.accepted.get((cid, reply), 0) <= time.monotonic():
                 raise ValueError("Reply denied")
+            # A MessageReference works in every channel kind; GroupChannel has no get_partial_message in this library, so
+            # every reply in a group DM failed before it was sent (Nov 13). A deleted target sends as a plain message.
+            m["_sent"] = True
+            reference = self.discord.MessageReference(message_id=int(reply), channel_id=int(cid), fail_if_not_exists=False) if reply else None
             await channel.send(text, allowed_mentions=self.discord.AllowedMentions.none(),
-                               **({"reference": channel.get_partial_message(int(reply)),
-                                   "mention_author": False} if reply else {}))
+                               **({"reference": reference, "mention_author": False} if reference else {}))
         elif m.get("type") in ("file_begin", "file_chunk", "file_finish"):
             now = time.monotonic()
             self.uploads = {k:v for k,v in self.uploads.items() if v["expires"] > now}
@@ -227,6 +233,7 @@ class TextDM:
                     if len(entry["data"])!=entry["size"]:
                         raise ValueError("Incomplete upload")
                     f = self.discord.File(io.BytesIO(entry["data"]),filename=entry["filename"])
+                    m["_sent"] = True
                     try:
                         sent = await channel.send(file=f,allowed_mentions=self.discord.AllowedMentions.none())
                         if not sent or not getattr(sent,"id",None) or len(getattr(sent,"attachments",[]))!=1 or str(sent.channel.id)!=cid:
@@ -237,7 +244,37 @@ class TextDM:
             mid, emoji = m.get("id"), m.get("emoji")
             if self.accepted.get((cid, mid), 0) <= time.monotonic() or not isinstance(emoji, str) or not emoji or len(emoji) > 16:
                 raise ValueError("Reaction denied")
-            await channel.get_partial_message(int(mid)).add_reaction(emoji)
+            get = getattr(channel, "get_partial_message", None)
+            # Group DMs cannot build a partial message here: fetch the real one (it is a recent, accepted message).
+            target = get(int(mid)) if get else await channel.fetch_message(int(mid))
+            m["_sent"] = True
+            await target.add_reaction(emoji)
+        elif m.get("type") == "unsend":
+            # Her own recent messages in this chat only: found by author in the channel itself, so it survives a restart.
+            count, contains = m.get("count"), m.get("contains")
+            if not isinstance(count, int) or not 1 <= count <= 10 or (contains is not None and (not isinstance(contains, str) or len(contains) > 200)):
+                raise ValueError("Unsend budget")
+            needle = contains.strip().lower() if contains else None
+            removed = 0
+            async for message in channel.history(limit=60):
+                if removed >= count:
+                    break
+                if str(getattr(message.author, "id", "")) != str(self.self_id):
+                    continue
+                if needle and needle not in (message.content or "").lower():
+                    continue
+                m["_sent"] = True
+                await message.delete()
+                removed += 1
+            if not removed:
+                raise ValueError("Nothing to unsend")
+        elif m.get("type") == "typing":
+            trigger = getattr(channel, "trigger_typing", None)
+            if callable(trigger):
+                await trigger()
+            else:
+                async with channel.typing():
+                    pass
         else:
             raise ValueError("Command denied")
 
@@ -253,13 +290,27 @@ class TextDM:
                     if m.get("self") == self.self_id and isinstance(channels, list) and len(channels) <= 256 and all(isinstance(c, str) and re.fullmatch("[0-9]{17,20}", c) for c in channels):
                         self.groups = set(channels)
                         self.group_channels = {k: v for k, v in self.group_channels.items() if k in self.groups}
+                        titles = {}
+                        for cid in channels:
+                            channel = self.group_channels.get(cid)
+                            if channel is None:
+                                channel = self.client.get_channel(int(cid))
+                            if channel is not None and self.group_channel(channel):
+                                name = re.sub(r"[\x00-\x1f\[\]]", "", str(getattr(channel, "name", None) or "")).strip()[:60]
+                                if name:
+                                    titles[cid] = name
+                        await self.write({"type": "group_titles", "self": self.self_id, "titles": titles})
                     continue
                 try:
                     await asyncio.wait_for(self.command(m), 12)
-                    ok = True
-                except Exception:
+                    ok, refused = True, False
+                except Exception as error:
+                    # Certain that nothing was posted: it failed before any network call, or Discord answered with a
+                    # client error. A timeout or connection error after sending started stays unconfirmed.
+                    http = getattr(self.discord, "HTTPException", None)
                     ok = False
-                await self.write({"type": "result", "request": m.get("request"), "ok": ok})
+                    refused = not m.get("_sent") or bool(http and isinstance(error, http) and getattr(error, "status", 500) < 500)
+                await self.write({"type": "result", "request": m.get("request"), "ok": ok, **({"refused": True} if refused else {})})
         except Exception:
             pass  # Do not log text, tokens, signed URLs or raw HTTP errors.
         finally:

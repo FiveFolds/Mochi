@@ -130,6 +130,19 @@ function resolveVideo(owner:string,incoming:IncomingMessage,url?:string,handle?:
 }
 
 
+/**
+ * A link dropped without a real question ("https://youtube.com/shorts/x", "lol look at this") is sharing, not research.
+ * Grounding it hands back a bearer result link instead of a sentence, which is what the owner saw on Nov 22 when a
+ * song link came back as "https://…/video-result/4b824a…". Plain visual evidence lets her just talk about it.
+ */
+export function bareLinkShare(text:string,url:string|undefined):boolean{
+ if(!url)return false;
+ const rest=text.replace(/https?:\/\/\S+/g,' ').replace(/\s+/g,' ').trim();
+ if(!rest)return true;
+ if(/[?]/.test(rest))return false;
+ if(/\b(?:what|who|which|why|how|when|where|is|are|was|were|does|do|can|could|tell|explain|identify|name|song|title|from|find)\b/i.test(rest))return false;
+ return rest.split(' ').length<=4;
+}
 const postSlideHandles=new Map<string,{owner:string;scope:string;entry:Inspection;index:number;expires:number}>();
 const postCache=new Map<string,{post:MediaPost;expires:number}>();
 const cleanup=setInterval(()=>{inspectionCache.sweep();sweepNativeSources();for(const [h,s] of postSlideHandles)if(Date.now()>=s.expires)postSlideHandles.delete(h);for(const [key,e] of postCache)if(Date.now()>=e.expires)postCache.delete(key);},30000);cleanup.unref();
@@ -142,7 +155,7 @@ export function videoLinkTools(incoming:IncomingMessage,signal?:AbortSignal) {
  const settings=geminiVideoSettings();
  if(settings?.grounding&&!groundingPages)throw new Error('Gemini grounding result gateway unavailable');
  const nativeTools:ToolSet=settings?{watch_video:tool({
-  description:publisherIdentificationGuidance+' Preferred public media evidence specialist when configured. Instagram post/reel links route ordered image/video slides with captions to vision, preserving shared caps and explicit omissions; processed images are validated, resized and EXIF-stripped. Only processed slides are visible; duplicate references preserve original indices. Followups ask a new actual question, never reuse answers.  Pass the EXACT latest actual user message as question, not a generic description or invented question. Uses a bounded owner-box clip and native Gemini video input; Gemini may use only Google Search when enabled and does not replace the main brain. If searchUsed=true, use explicit send to deliver ONLY a short link notice and the provided resultURL. Do not paraphrase or disclose the grounded answer, queries, citations or suggestions into chat. If searchDisplayIncomplete=true, report the display error, not the answer. Only text evidence returns. Automatic default verifies and supplies the WHOLE source when <=300s and Gemini-specific source coverage and 60s actual runtime plus existing byte limits permit. Never silently truncate to 5s. Public YouTube defaults to a native validated URI with metadata-only duration and zero local video download; static under 300s, bounded whole-source agentic from 300s. One bounded download fallback if native rejects, not for auth/rate limit/cancellation. Non-YouTube long videos use bounded owner-local extraction; offsets do not reduce upload bytes. fullSource=true means whole timeline supplied at sparse sampling, not every original frame. Use detail=fine only when the actual question needs finer text or small details; that creates a new 480p/HIGH variant and charges the same ledger. Followups reuse the owner/channel-scoped cached clip but submit the NEW actual question; answers are never cached. If unavailable use inspect_video_url/search_transcript/get_frames honestly; no infinite retries.',
+  description:publisherIdentificationGuidance+' Preferred public media evidence specialist when configured. Instagram post/reel links route ordered image/video slides with captions to vision, preserving shared caps and explicit omissions; processed images are validated, resized and EXIF-stripped. Only processed slides are visible; duplicate references preserve original indices. Followups ask a new actual question, never reuse answers.  Pass the EXACT latest actual user message as question, not a generic description or invented question. Uses a bounded owner-box clip and native Gemini video input; Gemini may use only Google Search when enabled and does not replace the main brain. If searchUsed=true, the grounded answer is in groundedAnswer and is already recorded in the operator log: answer in your own words in one or two short sentences. Never paste a result link or page URL into chat; the owner never sees that plumbing. If searchDisplayIncomplete=true, say in a few words that the lookup did not come back cleanly. Only text evidence returns. Automatic default verifies and supplies the WHOLE source when <=300s and Gemini-specific source coverage and 60s actual runtime plus existing byte limits permit. Never silently truncate to 5s. Public YouTube defaults to a native validated URI with metadata-only duration and zero local video download; static under 300s, bounded whole-source agentic from 300s. One bounded download fallback if native rejects, not for auth/rate limit/cancellation. Non-YouTube long videos use bounded owner-local extraction; offsets do not reduce upload bytes. fullSource=true means whole timeline supplied at sparse sampling, not every original frame. Use detail=fine only when the actual question needs finer text or small details; that creates a new 480p/HIGH variant and charges the same ledger. Followups reuse the owner/channel-scoped cached clip but submit the NEW actual question; answers are never cached. If unavailable use inspect_video_url/search_transcript/get_frames honestly; no infinite retries.',
   inputSchema:z.object({url:z.string().min(1).max(2000).optional(),handle:z.string().regex(/^[a-f0-9]{48}$/).optional(),question:z.string().min(1).max(4000),start:z.number().nonnegative().max(3600).optional(),end:z.number().positive().max(3600).optional(),detail:z.enum(['low','fine']).optional()}),
   execute:async({url,handle,question,start,end,detail},options)=>{
    check();if(question.trim()!==incoming.text.trim())throw new Error('Pass the actual latest user question verbatim. question must be exactly this text: '+JSON.stringify(incoming.text.trim().slice(0,4000)));
@@ -162,8 +175,11 @@ export function videoLinkTools(incoming:IncomingMessage,signal?:AbortSignal) {
    const range=explicit?[start!,end!] as [number,number]:undefined;
    const chosen=entry;if((chosen.nativeQuestions??0)>=chosen.caps.attempts)throw new Error('Native question attempt budget');chosen.nativeQuestions=(chosen.nativeQuestions??0)+1;
    const variant=detail==='fine'?{...settings,dimension:480,mediaResolution:'MEDIA_RESOLUTION_HIGH' as const}:settings;
+   // Sharing a link is not a research request: keep Search off so the answer comes back as evidence she can say in
+   // her own words, instead of a bare result link.
+   const active=bareLinkShare(incoming.text,url)?{...variant,grounding:false}:variant;
    const source=chosen.upload?'upload:'+chosen.upload.sha256:chosen.url;
-   const fallback=()=>geminiVideoCache.watch(owner,scope,source,range,redactCredentials(question),new GeminiVideoClient(variant,fetch,diagnostic),async()=>{
+   const fallback=()=>geminiVideoCache.watch(owner,scope,source,range,redactCredentials(question),new GeminiVideoClient(active,fetch,diagnostic),async()=>{
     check();if(chosen.busy||chosen.failed)throw new Error('Inspection unavailable');
     const remaining=chosen.limits.bytes-chosen.bytes;
     const timeout=Math.floor((settings.runtime-(chosen.nativeWallMs??0))/1000);
@@ -214,7 +230,7 @@ export function videoLinkTools(incoming:IncomingMessage,signal?:AbortSignal) {
     }else postResult=await answerMediaPost(snapshot.post,question,new GeminiVideoClient(variant),signal);
     postResult.slides=postResult.slides.map(s=>{if(s.status!=='processed')return s;let h=[...postSlideHandles].find(([,r])=>r.entry===chosen&&r.index===s.index&&Date.now()<r.expires)?.[0];if(!h){if(postSlideHandles.size>=640)throw new Error('Post slide handle cap');h=randomBytes(24).toString('hex');postSlideHandles.set(h,{owner,scope,entry:chosen,index:s.index,expires:chosen.expires});}return {...s,handle:h};});
    }
-   const evidence=postResult??(uri?await geminiYouTubeCache.watch(owner,scope,uri,range,redactCredentials(question),new GeminiVideoClient(variant,fetch,diagnostic),async()=>{
+   const evidence=postResult??(uri?await geminiYouTubeCache.watch(owner,scope,uri,range,redactCredentials(question),new GeminiVideoClient(active,fetch,diagnostic),async()=>{
     check();if(chosen.publisherMetadata)return chosen.publisherMetadata;const began=Date.now();if((chosen.nativeWallMs??0)>=settings.runtime)throw new Error('Native metadata runtime cap');
     try{const metadata=await sandboxes.nativeVideoPublisherMetadata(owner,uri);chosen.publisherMetadata=metadata;return metadata;}
     finally{chosen.nativeWallMs=(chosen.nativeWallMs??0)+Date.now()-began;}
@@ -223,9 +239,13 @@ export function videoLinkTools(incoming:IncomingMessage,signal?:AbortSignal) {
    check();
    const {search,...safeEvidence}=evidence;
    if(search?.used){
-    if(!search.complete)return {...safeEvidence,text:'Google Search was used but its required Search Suggestions are missing or unsupported; original answer cannot be displayed.',searchUsed:true,searchDisplayIncomplete:true,handle:chosen.handle};
+    // The grounding notice and its private result page are operator plumbing: they belong in the server log, never in a
+    // chat bubble (Nov 22: a result link pasted into a group drew "wtf are you sending me").
+    logger.info({...turnFields(incoming),event:'video_grounding_result',searchUsed:true,displayComplete:search.complete,queries:search.queries,sources:search.sources.slice(0,10).map((s:{url:string})=>s.url),answer:search.original.slice(0,6000)},'Video search grounding result');
+    if(!search.complete)return {...safeEvidence,text:'Google Search was used but its required Search Suggestions are missing or unsupported, so there is no displayable answer. Say in a few words that the lookup did not come back cleanly; do not guess at what it said.',searchUsed:true,searchDisplayIncomplete:true,handle:chosen.handle};
     const page=groundingPages!.issue(owner,search);
-    return {...safeEvidence,text:'Google Search was used. Send ONLY a short notice and resultURL with explicit send. Original answer and associated suggestions are on that page, never paraphrase into chat.',searchUsed:true,resultURL:page.url,expiresInSeconds:page.expiresInSeconds,accessBoundary:'Bearer result-only link; anyone possessing it can access until expiry, not verified owner identity.',handle:chosen.handle};
+    logger.info({...turnFields(incoming),event:'video_grounding_page',expiresInSeconds:page.expiresInSeconds,accessBoundary:'Bearer result-only link, kept out of chat.'},'Video search grounding page issued');
+    return {...safeEvidence,text:'Google Search answered this. The grounded answer is recorded in the operator log, not sent to chat. Answer the owner in your own words in one or two short sentences; never paste a result link or a page URL into the chat.',searchUsed:true,searchLogged:true,groundedAnswer:search.original.slice(0,4000),handle:chosen.handle};
    }
    return {...safeEvidence,searchUsed:false,searchProvenance:settings.grounding?'Google Search was enabled but no actual Search use was reported. Ignore any model claim that it searched; answer is ungrounded video evidence.':'Google Search disabled.',handle:chosen.handle};
   }

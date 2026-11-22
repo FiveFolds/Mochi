@@ -105,6 +105,16 @@ export const config = {
     observe: flag('OWNER_OBSERVE', true),
     model: process.env.OWNER_PROFILE_MODEL ?? '',
   },
+  people: {
+    // Her read on the people in her group chats (details, a nickname, how they treat her), rebuilt in the background.
+    enabled: flag('PEOPLE_PROFILES', true),
+    model: process.env.PEOPLE_MODEL ?? process.env.OWNER_PROFILE_MODEL ?? '',
+  },
+  mood: {
+    // She carries a mood that drifts back to baseline over hours and tints her tone; advisory, never changes behaviour.
+    enabled: flag('ENABLE_MOOD', true),
+    halfLifeMs: number('MOOD_HALF_LIFE_MS', 4 * 3600000, 600000, 86400000),
+  },
   claimCheck: {
     // One cheap model call per bubble: blocks an unsupported "I can't / no status / unavailable" claim
     // and makes the model check its tools before delivering. Fails open.
@@ -160,9 +170,14 @@ export const config = {
   historyLimit: number('HISTORY_LIMIT', 40, 2, 200),
   historyContextMessages: number('HISTORY_CONTEXT_MESSAGES', 3, 0, 10),
   debounceMs: number('DEBOUNCE_MS', 1500, 100, 60000),
+  /** Slightly longer burst window for group guests so rapid 2-bubble bursts merge; owner messages stay at debounceMs. */
+  groupDebounceMs: number('GROUP_DEBOUNCE_MS', 1100, 100, 60000),
+  /** Realistic reading + typing pacing for casual group chat bubbles (never affects DMs or tasks). */
+  casualGroupDelay: flag('CASUAL_GROUP_DELAY', true),
   messageDelayMs: number('MESSAGE_DELAY_MS', 800, 0, 10000),
   maxReplyMessages: number('MAX_REPLY_MESSAGES', 3, 1, 10),
   maxReplyChars: number('MAX_REPLY_CHARS', 1200, 100, 4000),
+  chatOneThought: flag('CHAT_ONE_THOUGHT', true),
   maxInputChars: number('MAX_INPUT_CHARS', 8000, 100, 50000),
   maxOutputTokens: generationOutputConfig(generation.chat.provider,process.env.MAX_OUTPUT_TOKENS,2048,64,4096,'MAX_OUTPUT_TOKENS'),
   concurrency: number('MAX_CONCURRENT_REQUESTS', 2, 1, 10),

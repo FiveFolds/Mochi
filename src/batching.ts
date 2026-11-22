@@ -27,7 +27,12 @@ export class ReplyBatches {
     private readonly reply: (message: IncomingMessage, current: () => boolean, delivered?:()=>void, hold?:()=>void) => Promise<void>,
     private readonly record: (message: IncomingMessage) => void | Promise<void>,
     private readonly failed: (error: unknown) => void,
-    private readonly holdMs = HOLD_MS) {}
+    private readonly holdMs = HOLD_MS,
+    private readonly groupDebounceMs = debounceMs) {}
+
+  private delayFor(message: IncomingMessage): number {
+    return ownedGroup(message) && message.authenticatedOwner !== true ? this.groupDebounceMs : this.debounceMs;
+  }
 
   receive(message: IncomingMessage): void {
     const key = batchKey(message);
@@ -46,7 +51,7 @@ export class ReplyBatches {
     if (existing?.busy && existing.heldUntil && Date.now() < existing.heldUntil) { (existing.queued ??= []).push({ message, recording }); traceTurn(message,'turn_queued_behind_hold'); return; }
     if (existing) this.merge(key, existing, message, recording);
     else {
-      const batch: Batch = { last: message, revision: 1, due: Date.now() + this.debounceMs, busy: false, receivedAt:monotonicNow(), recording };
+      const batch: Batch = { last: message, revision: 1, due: Date.now() + this.delayFor(message), busy: false, receivedAt:monotonicNow(), recording };
       this.batches.set(key, batch);
       this.arm(key, batch);
     }
@@ -72,7 +77,7 @@ export class ReplyBatches {
       existing.last = message;
       existing.revision++;
       existing.receivedAt = monotonicNow();
-      existing.due = Date.now() + this.debounceMs;
+      existing.due = Date.now() + this.delayFor(message);
       this.arm(key, existing);
   }
   /** Queued messages join the batch at once: after the held turn, or when the hold runs out. */

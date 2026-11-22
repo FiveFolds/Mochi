@@ -1,3 +1,4 @@
+import {FUTURE_SKEW_MS} from '../clock-skew.js';
 import {validateUpload} from '../file-upload.js';
 import {bindLocalDM} from '../local-dm-context.js';
 import {sttConfig} from '../voice-note.js';
@@ -5,6 +6,7 @@ import { Client, GatewayIntentBits, Partials, Events, ChannelType, type Message,
 import { discordConfig, snowflake, type DiscordConfig } from '../discord-config.js';
 import { config } from '../config.js';
 import { outgoingText } from '../outgoing-text.js';
+import { cleanText } from '../incoming-text.js';
 import { downloadAttachment } from '../attachment-download.js';
 import { TypingActivity } from '../typing.js';
 import { logger } from '../logger.js';
@@ -44,7 +46,7 @@ export class DiscordTransport implements Transport {
   if(!current()||message.partial||message.guildId||message.channel.type!==ChannelType.DM||message.author.bot||message.webhookId||message.system||!snowflake(message.author.id)||!snowflake(message.id)||!snowflake(message.channelId))return;
   const owner=this.cfg.owners.get(message.author.id);
   if(!owner||!config.sandbox.allowed.has(owner)||message.channel.recipientId!==message.author.id)return;
-  if(!Number.isFinite(message.createdTimestamp)||Date.now()-message.createdTimestamp>this.cfg.maxAgeMs||message.createdTimestamp>Date.now()+30000||message.content.length>8000)return;
+  if(!Number.isFinite(message.createdTimestamp)||Date.now()-message.createdTimestamp>this.cfg.maxAgeMs||message.createdTimestamp>Date.now()+FUTURE_SKEW_MS||message.content.length>8000)return;
   for(const [id,expires]of this.seen)if(expires<=Date.now())this.seen.delete(id);
   if(this.seen.has(message.id))return;
   // Fail closed rather than evicting dedup claims inside the accepted age window.
@@ -53,7 +55,8 @@ export class DiscordTransport implements Transport {
   if(!await this.claims.claim(message.channelId,message.id)||!current()||this.cfg.owners.get(message.author.id)!==owner||!config.sandbox.allowed.has(owner))return;
   const media:MediaInput[]=[];let suffix='';
   const attachments=[...message.attachments.values()];
-  if(!message.content&&!attachments.length)return;
+  const content=cleanText(message.content);
+  if(!content&&!attachments.length)return;
   if(attachments.length>4)suffix=' [Only the first four images can be inspected.]';
   for(const attachment of attachments.slice(0,4)){
    try{
@@ -70,8 +73,8 @@ export class DiscordTransport implements Transport {
   for(const [key,entry]of this.accepted)if(entry.expires<=Date.now())this.accepted.delete(key);
   this.accepted.set(message.channelId+':'+message.id,{message,expires:Date.now()+300000});
   while(this.accepted.size>256)this.accepted.delete(this.accepted.keys().next().value!);
-  const direct=Boolean(message.content&&!attachments.length&&!message.reference&&!message.embeds.length&&!/^\s*>/m.test(message.content));
-  const incoming:IncomingMessage={transport:'discord',chatId:message.channelId,id:message.id,sender:owner,senderId:owner,authenticatedOwner:true,authenticatedAccountId:message.author.id,isGroup:false,addressed:true,text:(message.content||'[image attachment]')+suffix,media,timestamp:message.createdTimestamp,learningEligible:direct,credentialEligible:direct};
+  const direct=Boolean(content&&!attachments.length&&!message.reference&&!message.embeds.length&&!/^\s*>/m.test(content));
+  const incoming:IncomingMessage={transport:'discord',chatId:message.channelId,id:message.id,sender:owner,senderId:owner,authenticatedOwner:true,authenticatedAccountId:message.author.id,isGroup:false,addressed:true,text:(content||'[image attachment]')+suffix,media,timestamp:message.createdTimestamp,learningEligible:direct,credentialEligible:direct};
   const active=()=>current()&&this.cfg.owners.get(message.author.id)===owner&&config.sandbox.allowed.has(owner);
   if(direct&&message.messageSnapshots?.size===0&&active())bindLocalDM(incoming,active,async text=>{if(!active())throw new Error("DM unavailable");await this.send(message.channelId,text);},async file=>{if(!active())throw new Error("DM unavailable");return this.uploadFile(message.channelId,file);});
   onMessage(incoming);

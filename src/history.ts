@@ -3,7 +3,7 @@ import { DurableBuffer } from './storage-buffer.js';
 import { embedText, embeddingConfig, validatedVector, cosine, EmbeddingUnavailable, type StoredEmbedding } from './embeddings.js';
 import { config } from './config.js';
 import { randomUUID } from 'node:crypto';
-import {historyRepository,type HistorySelection,type HistoryRow} from './history-storage.js';
+import {historyRepository,type HistoryLine,type HistorySelection,type HistoryRow} from './history-storage.js';
 import type {SessionsStore} from './sessions.js';
 import {sqlite} from './sqlite.js';
 import { captureCredentials, redactStoredCredentials as redactCredentials } from './credentials.js';
@@ -125,5 +125,35 @@ export class HistoryStore {
   this.elsewhere.set(key,{at:Date.now(),rows});while(this.elsewhere.size>32)this.elsewhere.delete(this.elsewhere.keys().next().value!);
   return rows;
  }
+ /** The chats the owner and she have talked in lately, newest first, each with who else spoke there and its last line. */
+ async ownerChats(owner:string,from:number,limit=16):Promise<{chat:string;lastAt:number;people:string[];last:string}[]>{
+  try{
+   await this.ready();
+   const mine=await this.repository.select({ns:this.ns,owner,from},'newest',800);
+   const seen=new Map<string,number>();for(const r of mine)if(!seen.has(r.chat))seen.set(r.chat,r.at);
+   const out:{chat:string;lastAt:number;people:string[];last:string}[]=[];
+   for(const [chat,lastAt] of [...seen].slice(0,limit)){
+    const rows=await this.repository.select({ns:this.ns,chat,from},'newest',30);
+    const people=[...new Set(rows.filter(r=>r.role==='user'&&r.senderId!==owner&&r.sender).map(r=>String(r.sender).replace(/\s*\(guest\)$/,'')))].slice(0,6);
+    const lastRow=rows.find(r=>!r.text.startsWith('['));
+    out.push({chat,lastAt,people,last:lastRow?`${lastRow.role==='assistant'?'you':lastRow.senderId===owner?'the owner':String(lastRow.sender??'someone').replace(/\s*\(guest\)$/,'')}: ${redactCredentials(lastRow.text).replace(/\s+/g,' ').slice(0,90)}`:''});
+   }
+   return out;
+  }catch(error){if(!isStorageUnavailable(error))throw error;return [];}
+ }
+ /** GIF and picture links the owner posted in any of their chats lately, newest last: "send the one i sent in the other chat". */
+ async ownerPostedLinks(owner:string,from:number,pick:(text:string)=>string[],groupsOnly:boolean,limit=8):Promise<{link:string;at:number;said:string}[]>{
+  try{await this.ready();const rows=await this.repository.select({ns:this.ns,owner,role:'user',from},'newest',600);
+   const out:{link:string;at:number;said:string}[]=[],seen=new Set<string>();
+   // From a group, never a link he posted in a private chat ("no DM to group").
+   for(const r of rows){if(r.senderId!==owner||groupsOnly&&!isGroupChat(r.chat))continue;for(const link of pick(r.text)){if(seen.has(link))continue;seen.add(link);out.push({link,at:r.at,said:redactCredentials(r.text.replace(link,'').replace(/^\[replying[^\]]*\]\s*/,'').replace(/\s+/g,' ').trim()).slice(0,80)});if(out.length>=limit)return out.reverse();}}
+   return out.reverse();
+  }catch(error){if(!isStorageUnavailable(error))throw error;return [];}
+ }
+ /** One chat's newest lines since `from`, oldest first, without embeddings: her read on the people there is built from these. */
+ async chatLines(chat:string,from:number,limit=600):Promise<HistoryLine[]>{await this.ready();return this.repository.lines({ns:this.ns,chat,from},limit);}
+ /** Her own newest lines in every chat since `from`, oldest first: what she has said about herself is built from these. */
+ async herLines(from:number,limit=400):Promise<HistoryLine[]>{await this.ready();return this.repository.lines({ns:this.ns,role:'assistant',from},limit);}
+ async countSince(chat:string,from:number):Promise<number>{await this.ready();return this.repository.count({ns:this.ns,chat,from});}
  async search(key:string,owner:string,query:string,limit=8):Promise<StoredMessage[]>{return (await this.lookup(key,owner,{query,limit})).messages;}
 }

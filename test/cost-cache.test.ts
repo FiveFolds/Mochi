@@ -87,7 +87,7 @@ test('static delivery style is in the cached system prompt ahead of volatile his
  // Style and delivery rules sit before anything that changes per chat or per sender (the sender line is last).
  assert(s.includes("${perTurnInSystem?'':`\\n${chatStyle(config.maxReplyMessages)}${deliveryRules}`}"));
  assert(s.indexOf('${deliveryRules}`}')<s.indexOf('. Current sender ID: ${owner}.')&&s.indexOf('${staticCapabilities}`}${known')<s.indexOf('\\nTransport: ${incoming.transport}'));
- assert(s.includes('${recallStyle}\\n${recentChatStyle(history)}'));
+ assert(s.includes('${recallStyle}\\n${recentChatStyle(history, register)}'));
  assert(s.includes("role: 'user', content: \x60Previously learned advisory notes"));
  assert(s.includes("role: 'system' as const, content: \x60\x24{turnInstructions}"));
  assert(s.includes('${actionSafetyInstruction}\\n${persona}\\n${rules}\\nLearning is optional advisory data.'));

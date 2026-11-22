@@ -47,3 +47,24 @@ test('incoming transcript is untrusted user evidence; forged/private foreign own
  await prepareMedia([{kind:'audio',mime:'audio/wav',data:wav()}]);assert.equal(calls,1,'legacy audio path never calls another provider');
  }finally{globalThis.fetch=old.fetch;config.sandbox.allowed.delete(owner);config.telegramAllowed.delete(owner);for(const[k,v]of Object.entries({STT_URL:old.url,STT_KEY:old.key,STT_MODEL:old.model}))if(v===undefined)delete process.env[k];else process.env[k]=v;}
 });
+test('owner-joined Discord group transcribes owner and guest voice notes; unjoined groups remain denied',async()=>{
+ const {discordGroups}=await import('../src/whatsapp-groups.js');
+ const old={url:process.env.STT_URL,key:process.env.STT_KEY,model:process.env.STT_MODEL,fetch:globalThis.fetch};
+ process.env.STT_URL='https://fixture.test/v1';process.env.STT_KEY='own-stt-only';process.env.STT_MODEL='Systran/faster-distil-whisper-large-v3';
+ const chatId='channel:1487549844875546664';
+ discordGroups().enable(chatId,'discord-owner');
+ let calls=0;
+ globalThis.fetch=async()=>{calls++;return Response.json({text:'listen to this'});};
+ try{
+  const guest=await prepareVoiceNote({transport:'discord',chatId,senderId:'discord-guest',sender:'Robin',id:'g1',text:'',isGroup:true,authenticatedOwner:false,timestamp:Date.now()},wav(),()=>true);
+  assert.match(guest.text,/listen to this/);assert.equal(calls,1);
+  const ownerNote=await prepareVoiceNote({transport:'discord',chatId,senderId:'discord-owner',sender:'Owner',id:'o1',text:'',isGroup:true,authenticatedOwner:true,timestamp:Date.now()},wav(),()=>true);
+  assert.match(ownerNote.text,/listen to this/);assert.equal(calls,2);
+  const unjoined=await prepareVoiceNote({transport:'discord',chatId:'channel:9999999999999999999',senderId:'discord-guest',sender:'Robin',id:'u1',text:'',isGroup:true,authenticatedOwner:false,timestamp:Date.now()},wav(),()=>true);
+  assert.doesNotMatch(unjoined.text,/listen to this/);assert.equal(calls,2);
+ }finally{
+  discordGroups().disable(chatId);
+  globalThis.fetch=old.fetch;
+  for(const[k,v]of Object.entries({STT_URL:old.url,STT_KEY:old.key,STT_MODEL:old.model}))if(v===undefined)delete process.env[k];else process.env[k]=v;
+ }
+});

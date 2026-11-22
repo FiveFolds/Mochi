@@ -4,13 +4,13 @@ import {modelFor} from './model-provider.js';
 import {config} from './config.js';
 import {redactCredentials} from './credentials.js';
 
-/** Greetings, goodbyes, laughs and bare acknowledgments: phatic messages with nothing to answer. */
-const barePhatic=/^(?:(?:good\s+)?(?:morning|afternoon|evening|night)|g(?:m|n)|yo+|hi+|hey+|hello+|heya|hiya|sup|wass?up|wsg|oi+|oiya|hola|howdy|bye+|cya|see\s+ya|night night|lol+|lmao+|lmfao|haha+|hehe+|ok(?:ay)?|kk?|thanks|thank\s+you|thx|ty)[\s!.,~]*$/i;
+/** Greetings, goodbyes, laughs, bare acknowledgments and backchannel pings: nothing to answer. */
+const barePhatic=/^(?:(?:good\s+)?(?:morning|afternoon|evening|night)|g(?:m|n)|i'?m\s+back|im\s+back|i'?m\s+here|you\s+there|you\s+up|u\s+up|you\s+awake|yo+|hi+|hey+|hello+|heya|hiya|sup|wass?up|wsg|oi+|oiya|hola|howdy|bye+|cya|see\s+ya|night night|lol+|lmao+|lmfao|haha+|hehe+|ok(?:ay)?|kk?|thanks|thank\s+you|thx|ty|fr+|right|ikr|istg|ig|ngl|tbh|lowkey|deadass|word|facts|real|true|bet|aight|ight|alright|sure|cool|nice|damn|wow|oof|rip|mood|same|felt|preach|say\s+less|no\s+cap|on\s+god|ong|sheesh|bruh|bro|smh|idk|idc|huh|nah|yeah|yep|nope|yk|ik|imo|imho|mb|np|gg|ez)[\s!.,~?]*$/i;
 export function isBarePhatic(text:string):boolean{return barePhatic.test(text.trim());}
 export function replyLengthHint(text:string):string {
  const words=text.trim().split(/\s+/).length;
  if (/\b(?:explain|detail|compare|why|how|step|code|write|draft)\b/i.test(text)) return 'Answer the requested depth. Do not shorten away a real answer or requested artifact.';
- if (isBarePhatic(text)) return 'The latest message is a bare greeting, goodbye, laugh or acknowledgment. The bubble must stay one word, unpadded: no greeting-plus-comment, no question, no punctuation needed. Do not expand it.';
+ if (isBarePhatic(text)) return 'The latest message is a bare greeting, goodbye, laugh, acknowledgment or backchannel ping. The bubble must stay one word, unpadded: no greeting-plus-comment, no question, no punctuation needed. Do not expand it.';
  return words<16?'This is a small conversational move. Usually one short thought or one specific question is enough, not both plus a joke.':'Match the substance, not the character count. One or two short thoughts can be enough; no recap.';
 }
 // Conservative boundary: this editor is for ordinary text-only conversation, not artifacts.

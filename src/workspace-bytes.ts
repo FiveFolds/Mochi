@@ -31,6 +31,8 @@ try:
    fd=os.open(part,flags,dir_fd=fd);opened.append(fd)
    if os.fstat(fd).st_dev!=os.fstat(root).st_dev: raise ValueError()
   before=os.fstat(fd)
+  if stat.S_ISREG(before.st_mode) and before.st_nlink==1 and before.st_size>cap:
+   print(json.dumps({'error':'too_large','bytes':before.st_size}));sys.exit(1)
   if not stat.S_ISREG(before.st_mode) or before.st_nlink!=1 or not 0<before.st_size<=cap: raise ValueError()
   chunks=[];count=0
   while True:
@@ -48,6 +50,11 @@ try:
 except Exception:
  print(json.dumps({'error':'Workspace file read denied or unavailable'}));sys.exit(1)
 `;
+/** The reader's own reason for refusing, when it is one the caller can act on: a file over the send limit. */
+export function workspaceReadRefusal(output:string,cap:number):string|undefined{
+ try{const v=JSON.parse(output.trim().split('\n').pop()??'');if(v?.error==='too_large'&&Number.isSafeInteger(v.bytes)){const mb=(n:number)=>(n/1048576).toFixed(1);return `The file is ${mb(v.bytes)} MB and chat uploads are limited to ${mb(cap)} MB. Make a smaller copy under that (ffmpeg with a higher -crf or lower resolution for video, a lower bitrate for audio, zip -9 for documents) and send that instead.`;}}catch{}
+ return undefined;
+}
 export interface WorkspaceBytes {data:Buffer;sha256:string;bytes:number;path:string;box:string}
 export function decodeWorkspaceBytes(output:string,path:string,box:string,cap:number):WorkspaceBytes {
  const v=JSON.parse(output);if(v.error||typeof v.data!=='string'||v.data.length>Math.ceil(cap/3)*4+4)throw new Error('Workspace file read denied or unavailable');

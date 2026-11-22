@@ -19,7 +19,7 @@ export class LocalDMControl {
   * is approved first, in the owner's DM (Nov 12: a shell approval went unanswered and she started a worker for the same
   * thing instead). Resolves false when denied, unanswered after two minutes, or the DM cannot be reached.
   */
- async requestTask(message:IncomingMessage,task:string,ttlMs=120000):Promise<boolean>{
+ async requestTask(message:IncomingMessage,task:string,ttlMs=75000):Promise<boolean>{
   const group=groupControl(message);if(!group)return false;
   for(const [id,t] of this.tasks)if(t.expires<=Date.now())this.tasks.delete(id);
   if(this.tasks.size>=64)return false;
@@ -28,7 +28,7 @@ export class LocalDMControl {
    const timer=setTimeout(()=>done(false),ttlMs);timer.unref?.();
    const done=(allow:boolean)=>{if(!this.tasks.delete(id))return;clearTimeout(timer);resolve(allow);};
    this.tasks.set(id,{owner:group.owner,transport:group.dm.transport,expires:Date.now()+ttlMs,done});
-   group.dm.send(['Background work approval','Requested from a group chat by your message there','Task: '+preview,'Reply /approve to start it or /deny to stop (expires in two minutes).','Approving also lets ordinary commands from your own messages in that group run for the next 10 minutes; anything destructive still asks.'].join('\n')).catch(()=>done(false));
+   group.dm.send(['Background work approval','Requested from a group chat by your message there','Task: '+preview,'Reply /approve to start it or /deny to stop (expires in about a minute).','Approving also lets ordinary commands from your own messages in that group run for the next 10 minutes; anything destructive still asks.'].join('\n')).catch(()=>done(false));
   });
  }
  private waitingTasks(s:{owner:string;transport:string}){return [...this.tasks].filter(([,t])=>t.expires>Date.now()&&t.owner===s.owner&&t.transport===s.transport).map(([id])=>id);}

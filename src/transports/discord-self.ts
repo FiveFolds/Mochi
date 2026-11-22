@@ -1,10 +1,15 @@
+import {FUTURE_SKEW_MS} from '../clock-skew.js';
 import {validateUpload} from '../file-upload.js';
-import {bindGroupControl,bindGroupUpload,bindLocalDM} from '../local-dm-context.js';
-import {DISCORD_GROUP,FOLLOW_UP_MS,discordGroups,namesHer,replyLabel,type GroupStore} from '../whatsapp-groups.js';
+import {DeliveryRefusedError} from '../delivery-preflight.js';
+import {bindGroupControl,bindGroupUpload,bindLocalDM,type GroupUploadTarget} from '../local-dm-context.js';
+import {DISCORD_GROUP,Exchanges,FOLLOW_UP_MS,discordGroups,namesHer,replyLabel,talksAboutHer,type GroupStore} from '../whatsapp-groups.js';
+import {peopleStore} from '../people.js';
 import {redactCredentials} from '../credentials.js';
+import {cleanName,cleanText,guestText,noteHidden,plainTokens} from '../incoming-text.js';
 import {sttConfig} from '../voice-note.js';
 import {createServer,type Server,type Socket} from 'node:net';
 import {mkdir,chmod,unlink,rmdir,lstat} from 'node:fs/promises';
+import {readFileSync,writeFileSync} from 'node:fs';
 import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {join} from 'node:path';
 import {config} from '../config.js';
@@ -14,6 +19,7 @@ import {outgoingText} from '../outgoing-text.js';
 import {bindDiscordDM} from '../discord-dm-context.js';
 import {StoredDiscordClaims,type DiscordClaims} from '../discord-claims.js';
 import {logger} from '../logger.js';
+import {TypingActivity} from '../typing.js';
 import type {IncomingMessage,MediaInput,Transport} from '../types.js';
 export class DiscordSelfTransport implements Transport {
  readonly name='discord' as const;
@@ -21,9 +27,38 @@ export class DiscordSelfTransport implements Transport {
  private token=randomBytes(32).toString('hex');private directory=(process.env.DISCORD_VOICE_IPC_DIR??'/tmp/kamakura-discord-voice')+'-text';
  private self=process.env.DISCORD_VOICE_SELF_ID??'';private callback?:(message:IncomingMessage)=>void;
  private destinations=new Map<string,{account:string;owner:string;channel:string}>();
- private accepted=new Map<string,number>();private pending=new Map<string,{resolve:()=>void;reject:()=>void;timer:ReturnType<typeof setTimeout>}>();private queue=Promise.resolve();private queued=0;private abort=new AbortController();
- private lastSpoke=new Map<string,number>();
- constructor(private cfg:DiscordConfig,private download=downloadAttachment,private claims:DiscordClaims=new StoredDiscordClaims(),private groups:GroupStore=discordGroups()){}
+ /** Group names as Discord shows them ("CCP"), learned from messages there and persisted across restarts. */
+ private titles=new Map<string,string>();
+ private readonly titlesFile=join(config.dataDir,'discord-group-titles.json');
+ groupTitle(chat:string){return this.titles.get(chat);}
+ private loadTitles(){
+  try{
+   const raw=JSON.parse(readFileSync(this.titlesFile,'utf8')) as Record<string,unknown>;
+   if(!raw||typeof raw!=='object'||Array.isArray(raw))return;
+   for(const [key,name] of Object.entries(raw)){
+    const chat=DISCORD_GROUP.test(key)?key:/^[0-9]{17,20}$/.test(key)?'channel:'+key:'';
+    if(!chat||typeof name!=='string'||!name.trim())continue;
+    this.titles.set(chat,name.replace(/[\u0000-\u001f\[\]]/g,'').trim().slice(0,60));
+   }
+  }catch{}
+ }
+ private saveTitles(){
+  try{
+   const raw=Object.fromEntries([...this.titles].map(([chat,name])=>[chat.slice(8),name]));
+   writeFileSync(this.titlesFile,JSON.stringify(raw),{mode:0o600});
+  }catch{}
+ }
+ private accepted=new Map<string,number>();private pending=new Map<string,{resolve:()=>void;reject:(refused?:boolean)=>void;timer:ReturnType<typeof setTimeout>}>();private queue=Promise.resolve();private queued=0;private abort=new AbortController();
+ private lastSpoke=new Map<string,number>();private exchanges=new Exchanges();
+ private readonly typing:TypingActivity;
+ constructor(private cfg:DiscordConfig,private download=downloadAttachment,private claims:DiscordClaims=new StoredDiscordClaims(),private groups:GroupStore=discordGroups()){
+  this.loadTitles();
+  this.typing=new TypingActivity(async(chat,signal)=>{
+   signal.throwIfAborted();
+   this.preflight(chat,'send');
+   await this.command(chat,'typing',{});
+  },7000);
+ }
  sidecarEnv():NodeJS.ProcessEnv{return {DISCORD_SELF_DM_ENABLED:'true',DISCORD_TEXT_IPC_PATH:join(this.directory,'text.sock'),DISCORD_TEXT_IPC_TOKEN:this.token};}
  async start(callback:(message:IncomingMessage)=>void){
   if(!this.cfg.enabled)return;if(!this.stopped||!this.cfg.self||!snowflake(this.self))throw new Error('Invalid DM startup');
@@ -40,8 +75,20 @@ export class DiscordSelfTransport implements Transport {
       const m=JSON.parse(line.toString());
       if(!this.authenticated){if(m.type!=='hello'||m.self!==this.self||typeof m.token!=='string'||m.token.length!==64||!timingSafeEqual(Buffer.from(m.token),Buffer.from(this.token)))throw new Error('IPC auth');this.authenticated=true;clearTimeout(timer);this.write({type:'hello'});this.pushGroups();continue;}
       if(m.type==='ready'){if(m.self!==this.self)throw new Error('Identity');logger.info({event:'discord_text_ready'},'Discord self DM listener ready');continue;}
-      if(m.type==='result'){const p=this.pending.get(m.request);if(p){clearTimeout(p.timer);this.pending.delete(m.request);if(m.ok===true)p.resolve();else p.reject();}continue;}
+      if(m.type==='result'){const p=this.pending.get(m.request);if(p){clearTimeout(p.timer);this.pending.delete(m.request);if(m.ok===true)p.resolve();else p.reject(m.refused===true);}continue;}
       if(m.type==='destination'){this.restore(m);continue;}
+      if(m.type==='group_titles'){
+       if(m.self!==this.self||!m.titles||typeof m.titles!=='object'||Array.isArray(m.titles))throw new Error('Group titles');
+       let changed=false;
+       for(const [key,name] of Object.entries(m.titles as Record<string,unknown>)){
+        const chat=DISCORD_GROUP.test(key)?key:/^[0-9]{17,20}$/.test(key)?'channel:'+key:'';
+        if(!chat||!this.groups.has(chat)||typeof name!=='string'||!name.trim())continue;
+        const clean=name.replace(/[\u0000-\u001f\[\]]/g,'').trim().slice(0,60);
+        if(clean&&this.titles.get(chat)!==clean){this.titles.set(chat,clean);changed=true;}
+       }
+       if(changed)this.saveTitles();
+       continue;
+      }
       if((m.type!=='message'&&m.type!=='group_message')||this.queued>=32)throw new Error('IPC type/budget');
       const generation=this.generation;this.queued++;this.queue=this.queue.then(()=>m.type==='group_message'?this.receiveGroup(m,generation):this.receive(m,generation)).catch(()=>logger.warn('Discord DM unavailable')).finally(()=>this.queued--);
      }
@@ -53,12 +100,13 @@ export class DiscordSelfTransport implements Transport {
  private write(m:unknown){if(!this.authenticated||!this.peer||this.peer.destroyed||this.peer.writableLength>65536)throw new Error('Text IPC unavailable');this.peer.write(JSON.stringify(m)+'\n');}
  async receive(m:Record<string,unknown>,generation=this.generation){
   const current=()=>!this.stopped&&this.authenticated&&this.generation===generation;
-  if(!current()||!snowflake(m.account)||m.account===this.self||!snowflake(m.channel)||!snowflake(m.id)||m.self!==this.self||typeof m.text!=='string'||m.text.length>8000||typeof m.at!=='number'||!Number.isFinite(m.at)||Date.now()-m.at>this.cfg.maxAgeMs||m.at>Date.now()+30000||m.dm!==true||m.recipient!==m.account||m.guild!==false||m.group!==false||m.bot!==false||m.webhook!==false||m.system!==false)return;
+  if(!current()||!snowflake(m.account)||m.account===this.self||!snowflake(m.channel)||!snowflake(m.id)||m.self!==this.self||typeof m.text!=='string'||m.text.length>8000||typeof m.at!=='number'||!Number.isFinite(m.at)||Date.now()-m.at>this.cfg.maxAgeMs||m.at>Date.now()+FUTURE_SKEW_MS||m.dm!==true||m.recipient!==m.account||m.guild!==false||m.group!==false||m.bot!==false||m.webhook!==false||m.system!==false)return;
   const owner=this.cfg.owners.get(m.account);if(!owner||m.owner!==owner||!config.sandbox.allowed.has(owner))return;
+  const text=cleanText(m.text);
   const account=m.account,channel=m.channel,id=m.id;const active=()=>current()&&this.cfg.owners.get(account)===owner&&config.sandbox.allowed.has(owner);
   if(!await this.claims.claim(channel,id)||!active())return;
   const media:MediaInput[]=[];let suffix='';const attachments=Array.isArray(m.attachments)?m.attachments:[];
-  if(!m.text&&!attachments.length)return;
+  if(!text&&!attachments.length)return;
   if(attachments.length>4)suffix+=' [Only the first four attachments can be inspected.]';
   for(const raw of attachments.slice(0,4)){
    try{
@@ -76,22 +124,51 @@ export class DiscordSelfTransport implements Transport {
   this.destinations.set(chat,{account,owner,channel});
   for(const [k,t]of this.accepted)if(t<=Date.now())this.accepted.delete(k);
   if(this.accepted.size>=4096)return;this.accepted.set(chat+':'+id,Date.now()+300000);
-  const direct=!!m.text&&!attachments.length&&m.reference===false&&m.embeds===false&&!/^\s*>/m.test(m.text);
-  const message:IncomingMessage={transport:'discord',chatId:chat,id,sender:owner,senderId:owner,authenticatedOwner:true,authenticatedAccountId:account,isGroup:false,addressed:true,text:(m.text||'[media attachment]')+suffix,media,timestamp:m.at,learningEligible:direct,credentialEligible:direct};
+  const direct=!!text&&!attachments.length&&m.reference===false&&m.embeds===false&&!/^\s*>/m.test(text);
+  const message:IncomingMessage={transport:'discord',chatId:chat,id,sender:owner,senderId:owner,authenticatedOwner:true,authenticatedAccountId:account,isGroup:false,addressed:true,text:(text||'[media attachment]')+suffix,media,timestamp:m.at,learningEligible:direct,credentialEligible:direct};
   bindDiscordDM(message,account,owner,active);
-  if(direct&&m.snapshots===false)bindLocalDM(message,active,async text=>{if(!active())throw new Error("DM unavailable");await this.send(chat,text);},async file=>{if(!active())throw new Error("DM unavailable");return this.uploadFile(chat,file);});
+  if(direct&&m.snapshots===false)bindLocalDM(message,active,async text=>{if(!active())throw new Error("DM unavailable");await this.send(chat,text);},async file=>{if(!active())throw new Error("DM unavailable");return this.uploadFile(chat,file);},this.groupTargetsFor(active));
   this.callback?.(message);
  }
  /** The joined channels, so the sidecar forwards only those (and an owner's /join) and sends nowhere else. */
  private pushGroups(){try{this.write({type:'groups',self:this.self,channels:this.groups.list().filter(c=>DISCORD_GROUP.test(c)).map(c=>c.slice(8))});}catch{}}
+ /** A joined, owner-enabled group by exact title, channel id or numeric id; ambiguous names resolve to nothing. */
+ private resolveGroupChat(query:string):string|undefined{
+  const trimmed=query.trim().replace(/^discord:/,'');
+  const raw=trimmed.replace(/\s+gc$/i,'').replace(/\s+/g,' ').toLowerCase();
+  if(!raw)return undefined;
+  const chats=this.groups.list().filter(chat=>DISCORD_GROUP.test(chat));
+  const title=(chat:string)=>(this.titles.get(chat)??'').replace(/\s+/g,' ').trim().toLowerCase();
+  const exact=chats.filter(chat=>chat===trimmed||chat.slice(8)===trimmed||title(chat)===raw);
+  if(exact.length===1)return exact[0];
+  const partial=chats.filter(chat=>title(chat).includes(raw));
+  return partial.length===1?partial[0]:undefined;
+ }
+ private groupTargetsFor(active:()=>boolean):GroupUploadTarget{
+  return query=>{
+   if(!active())return undefined;
+   const chat=this.resolveGroupChat(query);
+   if(!chat||!this.groups.has(chat))return undefined;
+   const usable=()=>active()&&this.groups.has(chat);
+   return {chat,upload:async file=>{if(!usable())throw new Error('Group unavailable');return this.uploadFile(chat,file);}};
+  };
+ }
  /**
   * A message in a group DM or server channel. Anyone there may chat with her once an owner sent /join; only the owner's
   * own typed message may have files sent into the channel, and nothing here carries DM, computer or credential scope.
   */
  async receiveGroup(m:Record<string,unknown>,generation=this.generation){
   const current=()=>!this.stopped&&this.authenticated&&this.generation===generation;
-  if(!current()||m.self!==this.self||!snowflake(m.channel)||!snowflake(m.id)||!snowflake(m.author)||m.author===this.self||typeof m.text!=='string'||m.text.length>8000||typeof m.at!=='number'||!Number.isFinite(m.at)||Date.now()-m.at>this.cfg.maxAgeMs||m.at>Date.now()+30000)return;
-  const author=m.author,channel=m.channel,id=m.id,text=m.text,chat='channel:'+channel;
+  if(!current()||m.self!==this.self||!snowflake(m.channel)||!snowflake(m.id)||!snowflake(m.author)||m.author===this.self||typeof m.text!=='string'||m.text.length>8000||typeof m.at!=='number'||!Number.isFinite(m.at)||Date.now()-m.at>this.cfg.maxAgeMs||m.at>Date.now()+FUTURE_SKEW_MS)return;
+  const author=m.author,channel=m.channel,id=m.id,text=cleanText(m.text),chat='channel:'+channel;
+  if(typeof m.title==='string'&&m.title.trim()){
+   const title=m.title.replace(/[\u0000-\u001f\[\]]/g,'').trim().slice(0,60);
+   if(title&&this.titles.get(chat)!==title){
+    this.titles.delete(chat);this.titles.set(chat,title);
+    while(this.titles.size>256)this.titles.delete(this.titles.keys().next().value!);
+    this.saveTitles();
+   }
+  }
   const ownerId=this.cfg.owners.get(author),owner=ownerId&&m.owner===ownerId&&config.sandbox.allowed.has(ownerId)?ownerId:undefined;
   const command=text.trim().toLowerCase();
   if(owner&&(command==='/join'||command==='/leave')){
@@ -107,32 +184,38 @@ export class DiscordSelfTransport implements Transport {
   // A reply to someone else, or an @mention of someone else, is their conversation, not an answer to her.
   const toOthers=(m.reference===true&&m.repliedToSelf!==true)||m.mentionsOthers===true;
   // Within a few minutes of her last message a plain message may be an answer to her; the turn decides, silence is fine.
-  const followUp=!addressed&&!toOthers&&Date.now()-(this.lastSpoke.get(chat)??0)<FOLLOW_UP_MS;
+  // ...from someone in an exchange with her, or someone her last message named (or called by the nickname she uses).
+  const shown=typeof m.name==='string'?cleanName(m.name):'';
+  const followUp=!addressed&&!toOthers&&!talksAboutHer(text)&&Date.now()-(this.lastSpoke.get(chat)??0)<FOLLOW_UP_MS&&this.exchanges.continues(chat,author,[shown,peopleStore().get('discord:'+chat,`discord-guest:${author}`)?.nickname??''],text);
+  if(addressed||followUp)this.exchanges.joined(chat,author);
   if(!await this.claims.claim(channel,id)||!current())return;
-  // Media only when she is asked, and a guest's voice note is never transcribed.
+  // Media only when she is asked; in joined groups both owner and guest voice notes transcribe when STT is enabled.
   const media:MediaInput[]=[];let suffix='';
   for(const raw of attachments){
-   const a=raw as {url?:unknown;mime?:unknown;size?:unknown};
-   const kind=typeof a.mime!=='string'?undefined:a.mime.startsWith('image/')?'image':a.mime.startsWith('video/')?'video':a.mime.startsWith('audio/')&&owner&&sttConfig().enabled?'audio':undefined;
+   const a=raw as {url?:unknown;mime?:unknown;size?:unknown;filename?:unknown};
+   const isAudio=typeof a.mime==='string'&&a.mime.startsWith('audio/')||typeof a.filename==='string'&&/\.(?:ogg|opus|mp3|wav|m4a|flac)$/i.test(a.filename);
+   const kind=typeof a.mime==='string'&&a.mime.startsWith('image/')?'image':typeof a.mime==='string'&&a.mime.startsWith('video/')?'video':isAudio&&sttConfig().enabled?'audio':undefined;
    if(!(addressed||followUp)){suffix=' [Attachment not opened.]';continue;}
    try{
-    if(!kind||typeof a.url!=='string'||typeof a.mime!=='string'||typeof a.size!=='number'||!Number.isSafeInteger(a.size)||a.size<0||a.size>config.maxMediaBytes)throw new Error('Attachment');
+    if(!kind||typeof a.url!=='string'||typeof a.size!=='number'||!Number.isSafeInteger(a.size)||a.size<0||a.size>config.maxMediaBytes)throw new Error('Attachment');
     const data=await this.download(a.url,'discord',config.maxMediaBytes,AbortSignal.any([this.abort.signal,AbortSignal.timeout(config.mediaTimeoutMs)]));
-    if(!current())return;media.push({kind,mime:a.mime,data});
+    if(!current())return;media.push({kind,mime:typeof a.mime==='string'&&a.mime?a.mime:'audio/ogg',data});
    }catch{suffix=' [Attachment unavailable or unsupported. Do not pretend to have seen it.]';}
   }
   if(!current()||!this.groups.has(chat))return;
   for(const [k,t]of this.accepted)if(t<=Date.now())this.accepted.delete(k);
   if(this.accepted.size>=4096)return;this.accepted.set(chat+':'+id,Date.now()+300000);
-  const name=typeof m.name==='string'?m.name.replace(/[\u0000-\u001f\[\]]/g,'').trim().slice(0,40)||'someone':'someone';
-  const refName=typeof m.repliedToName==='string'?m.repliedToName.replace(/[\u0000-\u001f\[\]]/g,'').trim().slice(0,40):'';
+  const name=typeof m.name==='string'?cleanName(m.name).replace(/[\u0000-\u001f\[\]]/g,'').trim().slice(0,40)||'someone':'someone';
+  const refName=typeof m.repliedToName==='string'?cleanName(m.repliedToName).replace(/[\u0000-\u001f\[\]]/g,'').trim().slice(0,40):'';
   const repliedTo=m.reference!==true?undefined:m.repliedToSelf===true?'you':snowflake(m.repliedToId)&&this.cfg.owners.has(m.repliedToId)?'the owner':refName?`${refName} (guest)`:'someone else';
+  // What a guest typed can't carry hidden text or pass for her labels; the transport's own labels are added after.
+  const body=owner?text:guestText(text);noteHidden(m.text,body,owner??`discord-guest:${author}`,chat);
   const message:IncomingMessage={transport:'discord',chatId:chat,id,
    // A guest picks their own display name, so it is always marked as a guest: "owner" or a real name there proves nothing.
    sender:owner?'owner':`${name} (guest)`,senderId:owner??`discord-guest:${author}`,
    isGroup:true,addressed,...(followUp?{followUp:true}:{}),authenticatedOwner:Boolean(owner),...(owner?{authenticatedAccountId:author}:{}),
-   text:(repliedTo?replyLabel(repliedTo):'')+(text||'[media attachment]')+suffix,media,timestamp:m.at,credentialEligible:false,learningEligible:false,
-   ...(m.reference===true&&snowflake(m.referenceId)&&typeof m.quoted==='string'&&m.quoted?{replyContext:{id:m.referenceId,text:redactCredentials(m.quoted).slice(0,2000),...(repliedTo?{author:repliedTo,toHer:m.repliedToSelf===true}:{})}}:{})};
+   text:(repliedTo?replyLabel(repliedTo):'')+(body||'[media attachment]')+suffix,media,timestamp:m.at,credentialEligible:false,learningEligible:false,
+   ...(m.reference===true&&snowflake(m.referenceId)&&typeof m.quoted==='string'&&m.quoted?{replyContext:{id:m.referenceId,text:redactCredentials(plainTokens(cleanText(m.quoted))).slice(0,2000),...(repliedTo?{author:repliedTo,toHer:m.repliedToSelf===true}:{})}}:{})};
   // The owner's own typed message (not forwarded; a reply only to her) may have files sent into this channel. Upload only.
   if(owner&&text&&m.snapshots===false&&(m.reference===false||m.repliedToSelf===true)&&!/^\s*>/m.test(text)){
    const active=()=>current()&&this.groups.has(chat)&&this.cfg.owners.get(author)===owner&&config.sandbox.allowed.has(owner);
@@ -158,7 +241,7 @@ export class DiscordSelfTransport implements Transport {
   if(!active())return undefined;
   const message:IncomingMessage={transport:'discord',chatId:chat,id,sender:owner,senderId:owner,authenticatedOwner:true,authenticatedAccountId:account,isGroup:false,addressed:true,text,timestamp:Date.now(),learningEligible:false,credentialEligible:false};
   bindDiscordDM(message,account,owner,active);
-  bindLocalDM(message,active,async t=>{if(!active())throw new Error('DM unavailable');await this.send(chat,t);},async file=>{if(!active())throw new Error('DM unavailable');return this.uploadFile(chat,file);});
+  bindLocalDM(message,active,async t=>{if(!active())throw new Error('DM unavailable');await this.send(chat,t);},async file=>{if(!active())throw new Error('DM unavailable');return this.uploadFile(chat,file);},this.groupTargetsFor(active));
   return message;
  }
  /** Configured, authorized owner DM chats, for notices that are not replies (outages). */
@@ -182,7 +265,7 @@ export class DiscordSelfTransport implements Transport {
  private async command(chat:string,type:string,data:Record<string,unknown>){
   const d=DISCORD_GROUP.test(chat)?{group:true,channel:chat.slice(8)}:this.destinations.get(chat)!;const request=randomBytes(16).toString('hex');
   await new Promise<void>((resolve,reject)=>{
-   const fail=()=>reject(new Error('Discord delivery unconfirmed, do not retry'));
+   const fail=(refused?:boolean)=>reject(refused===true?new DeliveryRefusedError('Discord refused the message; nothing was sent'):new Error('Discord delivery unconfirmed, do not retry'));
    const timer=setTimeout(()=>{this.pending.delete(request);fail();},15000);this.pending.set(request,{resolve,reject:fail,timer});
    try{this.write({type,request,self:this.self,...d,...data});}catch{clearTimeout(timer);this.pending.delete(request);fail();}
   });
@@ -190,8 +273,9 @@ export class DiscordSelfTransport implements Transport {
  async send(chat:string,text:string,options?:{replyTo?:string}){
   // A group is not private: keys, tokens and passwords never go there, whoever's turn it was.
   text=outgoingText(DISCORD_GROUP.test(chat)?redactCredentials(text):text);if(!text)return;if(text.length>2000)throw new Error('Discord text exceeds 2000 characters');this.preflight(chat,'send',options?.replyTo);await this.command(chat,'send',{text,...(options?.replyTo?{replyTo:options.replyTo}:{})});
-  if(DISCORD_GROUP.test(chat))this.lastSpoke.set(chat,Date.now());
+  if(DISCORD_GROUP.test(chat)){this.lastSpoke.set(chat,Date.now());this.exchanges.spoke(chat,text);}
  }
+ async unsend(chat:string,options:{count:number;contains?:string}){this.preflight(chat,'send');await this.command(chat,'unsend',{count:Math.min(10,Math.max(1,Math.round(options.count))),...(options.contains?{contains:options.contains.slice(0,200)}:{})});}
  async uploadFile(chat:string,file:{data:Buffer;filename:string}){
   validateUpload(file);this.preflight(chat,'send');
   const generation=this.generation,upload=randomBytes(16).toString('hex');
@@ -204,8 +288,9 @@ export class DiscordSelfTransport implements Transport {
   return {receipt:upload}; // final ack only after SDK returned a single attachment message
  }
  async react(message:IncomingMessage,emoji:string){if(message.transport!=='discord'||emoji.length>16)throw new Error('Reaction unavailable');this.preflight(message.chatId,'react',message.id);await this.command(message.chatId,'react',{id:message.id,emoji});}
+ startTyping(chat:string):()=>void{return this.typing.start(chat);}
  async stop(){
-  this.stopped=true;this.generation++;this.abort.abort();this.peer?.destroy();await this.queue;this.destinations.clear();this.accepted.clear();
+  this.stopped=true;this.generation++;this.abort.abort();this.typing.stop();this.peer?.destroy();await this.queue;this.destinations.clear();this.accepted.clear();
   if(this.server){await new Promise<void>(resolve=>this.server!.close(()=>resolve()));await unlink(join(this.directory,'text.sock')).catch(()=>{});await rmdir(this.directory).catch(()=>{});}
  }
 }

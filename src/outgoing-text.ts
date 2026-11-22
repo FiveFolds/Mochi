@@ -1,7 +1,20 @@
 /** Remove provider citation artifacts, never ordinary URLs or quoted code. */
 // The context labels history rows carry (owner-history.ts historyLabel, brain.ts message/voice lines). A model that copies them
 // into a reply must not send them, so they are removed from the start of outgoing text, where models echo them.
-const historyLabelLine = /^\s*\[(?:CHANNEL [^\]\n]*|message sent [^\]\n]*|Voice call [^\]\n]*|replying to [^\]\n]*|sent an? (?:GIF|picture):[^\]\n]*)\][ \t]*\n?/;
+/**
+ * A context label the model copied into a reply. "message sent <ISO> | <long date> (<zone>)" is the installed
+ * clock and history stamp; it leaked into a chat bubble on Nov 22 ("[2026-11-22T13:11:41.103Z | Sunday November
+ * 22 2026 14:11:41 GMT+01:00 (Africa/Algiers)] unfortunately yea"), so every shape of it is stripped here.
+ */
+export const historyLabels = String.raw`CHANNEL [^\]\n]*|message sent [^\]\n]*|Voice call [^\]\n]*|replying to [^\]\n]*|sent an? (?:GIF|picture|file):[^\]\n]*|you deleted [^\]\n]*|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z[^\]\n]*|(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)[^\]\n]{0,80}(?:GMT|UTC)[^\]\n]*|TRUSTED CURRENT CLOCK[^\n]*`;
+const historyLabelLine = new RegExp(String.raw`^\s*\[(?:${historyLabels})\][ \t]*\n?`);
+/** A whole clock/history stamp, bracketed or bare: ISO stamp, optional " | <long date> (<zone>)", or a long date alone. */
+const bareStamp = new RegExp(
+  String.raw`(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),? (?:January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2},? \d{4} at \d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)?\s*(?:GMT|UTC)[+-]\d{2}:\d{2}(?:\s*\([A-Za-z_]+/[A-Za-z_+-]+\))?|(?:\s*\[\s*)?(?:\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)(?:\s*\|\s*[^\n]*?(?:\([A-Za-z_]+/[A-Za-z_+-]+\)))?|TRUSTED CURRENT CLOCK[^\n]*|(?:GMT|UTC)[+-]\d{2}:\d{2}(?:\s*\([A-Za-z_]+/[A-Za-z_+-]+\))?`,
+  'giu',
+);
+/** A half-copied label: "[message sent" with no closing bracket, or a bare "message sent <date>" run. */
+const partialLabel = /\[\s*(?:message sent|CHANNEL|Voice call|replying to|sent an? (?:GIF|picture|file)|you deleted)\b[^\n]*$|\bmessage sent\s+(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)[^\n]*/giu;
 export function stripHistoryLabels(text: string): string {
   let out = text;
   for (let i = 0; i < 6 && historyLabelLine.test(out); i++) out = out.replace(historyLabelLine, '');
@@ -12,6 +25,9 @@ export function outgoingText(text: string): string {
   return stripHistoryLabels(text.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '')).split(/(```[\s\S]*?```|`[^`\n]*`|https?:\/\/[^\s<>]+|\[[^\]\n]*\]\([^\s)]*\))/g).map((part, index) => index % 2 ? part : part
     .replace(/\uE200cite\uE202[^\uE201]*\uE201/g, '')
     .replace(/\bcite(?:turn\d+(?:search|news|fetch|view)\d+)+\b/g, '')
+    // The clock and history stamps the model can echo even when it does not copy the whole label.
+    .replace(bareStamp, '')
+    .replace(partialLabel, '')
     // Mochi labels history rows with "[message <id>, source chat <chat>, sender <sender>]". A model that
     // copies that plumbing into a reply must not send it, nor a bare transport/owner identifier.
     .replace(/\[\s*message\b[^\]]*\]/gi, '')
@@ -21,6 +37,8 @@ export function outgoingText(text: string): string {
     // A model that cannot call a tool may print the call as text instead.
     .replace(/<\s*tool_call\s*>[\s\S]*?<\s*\/\s*tool_call\s*>/gi, '')
     .replace(/<\s*\/?\s*(?:tool_call|function|parameter)\b[^>]*>/gi, '')
+    // DeepSeek's own tool markup, printed instead of called ("<｜DSML｜ invoke name=\"end_turn\" />" reached a group, Nov 12).
+    .replace(/<\s*\/?\s*[｜|]\s*DSML\s*[｜|][^>]*>/gi, '')
     // Internal routine sentinels are control words, never a reply.
     .replace(/\b(?:NOTHING_TO_REPORT|UNAVAILABLE)\b/g, '')
     .replace(/[ \t]{2,}/g, ' ')

@@ -13,6 +13,27 @@ import {builderModel} from './builder-model.js';
 import {validateBuilder,generationContext,generationOutputConfig,generationParts,type GenerationPart} from './generation-config.js';
 export type {GenerationPart} from './generation-config.js';
 export const usesBuilder=(part:GenerationPart)=>config.generation[part].provider==='builder';
+/**
+ * DeepSeek sometimes returns a call to a tool that takes no arguments (end_turn) without the "arguments" field. The SDK
+ * rejects the whole response for that, and the owner got "something broke on my end" (Nov 9 and Nov 12). The call is
+ * unambiguous, so the missing field is filled with an empty object before the SDK reads it.
+ */
+export function repairToolCalls(send:typeof fetch):typeof fetch {
+ return async(input,init)=>{
+  const response=await send(input,init);
+  const url=typeof input==='string'?input:input instanceof URL?input.href:input.url;
+  if(!response.ok||!/\/chat\/completions(?:\?|$)/.test(url)||!/json/i.test(response.headers.get('content-type')??''))return response;
+  let body:{choices?:{message?:{tool_calls?:{function?:{name?:unknown;arguments?:unknown}}[]}}[]};
+  try{body=await response.clone().json();}catch{return response;}
+  let repaired=false;
+  for(const choice of Array.isArray(body?.choices)?body.choices:[])for(const call of Array.isArray(choice?.message?.tool_calls)?choice.message!.tool_calls!:[]){
+   if(call?.function&&typeof call.function.name==='string'&&typeof call.function.arguments!=='string'){call.function.arguments=call.function.arguments&&typeof call.function.arguments==='object'?JSON.stringify(call.function.arguments):'{}';repaired=true;}
+  }
+  if(!repaired)return response;
+  const headers=new Headers(response.headers);headers.delete('content-length');headers.delete('content-encoding');
+  return new Response(JSON.stringify(body),{status:response.status,statusText:response.statusText,headers});
+ };
+}
 export function validateGeneration(part:GenerationPart){if(usesBuilder(part))return validateBuilder(part,config.generation[part]);return generationSettings(part);}
 export function validateBuilderFeatures(){for(const part of generationParts)if(usesBuilder(part)){validateGeneration(part);}}
 export function generationSettings(part:GenerationPart):ProviderSettings {
@@ -21,7 +42,7 @@ export function generationSettings(part:GenerationPart):ProviderSettings {
  return validateProvider(part,{...config[`${part}Provider`],model:config[`${part}Model`]});
 }
 export function isolatedProvider(settings:ProviderSettings,part?:GenerationPart){
- return createOpenAI({baseURL:settings.baseUrl,apiKey:settings.apiKey,fetch:cachedGenerationFetch(settings,part,providerFetch)});
+ return createOpenAI({baseURL:settings.baseUrl,apiKey:settings.apiKey,fetch:repairToolCalls(cachedGenerationFetch(settings,part,providerFetch))});
 }
 /** Chat-completions models get tool-result images as real images (see tool-images.ts); Responses carries them natively. */
 function chatOrResponses(settings:ProviderSettings,part:GenerationPart,visionModel?:string,role:string=part){

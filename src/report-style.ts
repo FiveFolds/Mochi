@@ -16,6 +16,17 @@ export const CONDENSE_CHARS = 220;
 const WANTS_OUTPUT = /\b(?:output|verbatim|raw|paste|word for word|full log|logs?|dump|print(?:out)?|contents? of|exact (?:text|output|error))\b/i;
 export function keepVerbatim(body: string, request: string): boolean { return /```/.test(body) || WANTS_OUTPUT.test(request); }
 
+/**
+ * Bookkeeping nobody texts: "(receipt dfa050d0…)", "with exit 0 and no errors", "(100.64.0.10)". Short reports skip
+ * the rewrite below, so these went out as written (Nov 18). Fenced code stays; callers skip asked-for output.
+ */
+export function plainReport(text: string): string {
+  if (/```/.test(text)) return text;
+  const out = text.replace(/\s*\((?:receipt\s+)?[0-9a-f]{6,}(?:…|\.{3})?\)/gi, '').replace(/,?\s*\breceipt\s+[0-9a-f]{6,}(?:…|\.{3})?/gi, '')
+    .replace(/\s+with exit (?:code )?0(?: and no errors)?\b/gi, '').replace(/\s*\((?:\d{1,3}\.){3}\d{1,3}\)/g, '');
+  return out === text ? text : out.replace(/[ \t]+([,.;:!?])/g, '$1').replace(/[ \t]{2,}/g, ' ').trim();
+}
+
 /** Long or formatted like a document rather than a chat message. */
 export function needsCondense(text: string): boolean {
   return text.length > CONDENSE_CHARS || STRUCTURED.test(text);
@@ -43,7 +54,7 @@ const unconfirmed = (body: string, problems: Unsupported) => `${body}\n\nnot con
 export async function condenseReport(text: string, request: string, options: { model: LanguageModel; signal?: AbortSignal; timeoutMs?: number; unsupported?: Unsupported }): Promise<string> {
   const { body, notes } = splitNotes(text);
   const problems = options.unsupported?.length ? options.unsupported : undefined;
-  if (!body || (!problems && !needsCondense(body))) return text;
+  if (!body || (!problems && !needsCondense(body))) return keepVerbatim(body, request) ? text : plainReport(text);
   if (keepVerbatim(body, request)) return problems ? unconfirmed(body, problems) : text;
   try {
     const timeout = AbortSignal.timeout(options.timeoutMs ?? 20000);

@@ -64,3 +64,19 @@ export const pluginTools = runtime.tools;
 export const pluginContext = runtime.context;
 /** Lifecycle hooks for active plugins; a throwing plugin cannot break a turn or boot. */
 export const pluginHooks = runtime.hooks;
+/**
+ * Plugin tools a guest turn may keep. Guest turns are trimmed to a fixed set, so without this a read-only
+ * lookup a guest is meant to get ("is the git up?") is silently unreachable and she says she cannot look it up.
+ */
+export const pluginGuestTools: ReadonlySet<string> = new Set(
+  activePlugins.flatMap(plugin => plugin.workerOnly ? [] : [...(plugin.guestTools ?? [])]),
+);
+/** The advisory context for a guest turn: only the plugins whose tools a guest can actually use. */
+export const pluginGuestContext = async (incoming: IncomingMessage): Promise<string> => {
+  const usable = activePlugins.filter(plugin => !plugin.workerOnly && plugin.context && (plugin.guestTools?.length ?? 0) > 0);
+  if (!usable.length) return '';
+  const parts = await Promise.all(usable.map(async plugin => {
+    try { return await plugin.context!(incoming); } catch { return ''; }
+  }));
+  return parts.filter(Boolean).join('\n');
+};

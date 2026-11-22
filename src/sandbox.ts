@@ -1,4 +1,4 @@
-import {transferPath,workspaceReadPython,decodeWorkspaceBytes,TRANSFER_MAX_BYTES} from './workspace-bytes.js';
+import {transferPath,workspaceReadPython,decodeWorkspaceBytes,workspaceReadRefusal,TRANSFER_MAX_BYTES} from './workspace-bytes.js';
 import {parseMediaPost,type PostCaps} from './media-post.js';
 import {songAudioPython,parseSongAudio,SONG_WINDOW_SECONDS,type SongAudio} from './song-audio.js';
 import {instagramPostURI,youtubeVideoURI,youtubePostURI} from './video-url.js';
@@ -15,6 +15,14 @@ import { checkWorkspace } from './workspace.js';
 import { config } from './config.js';
 import { EgressGuards, networkName, TAILSCALE_UDP_PORT, tailscaleUdpPort } from './egress.js';
 import { logger, errorType } from './logger.js';
+
+/**
+ * A box kept, stopped, after a security change, until someone looks. What she was told ("security change needs operator
+ * reconciliation") came back to the owner as "my box is erroring", "blocked until my box is reconciled", four times
+ * without a word on what to do (Nov 19). Plain, with where to look; the old wording still counts as the same lock.
+ */
+export const BOX_LOCKED_MESSAGE = 'Sandbox locked after a security change: no command runs until the owner looks at the server (the core log says which setting changed, event egress_guard_changed). Say that in one plain line, without guessing at anything else.';
+export const BOX_LOCKED = /Sandbox locked after a security change|operator reconciliation/i;
 
 export function instagramHelperError(output:string):void {
  let v:any;try{v=JSON.parse(output);}catch{throw new Error('Instagram helper returned invalid response');}
@@ -104,6 +112,8 @@ export class SandboxManager {
   private lastUsed = new Map<string, number>();
   /** Owner box id and time it last passed the full container() check. */
   private verifiedBox = new Map<string, { id: string; at: number }>();
+  /** Cached soft-quota /work byte usage so back-to-back commands don't re-walk 100k files over VirtioFS every step. */
+  private lastQuota = new Map<string, { bytes: number; at: number }>();
   private work = new Map<string, number>();
   private generation = new Map<string, number>();
   private lifecycleEpoch = 0;
@@ -174,7 +184,7 @@ export class SandboxManager {
           const info = await existing.inspect();
           if (info.Config.Labels?.['kamakura.sandbox'] !== this.settings.instance || info.Config.Labels?.['kamakura.owner'] !== userId) throw new Error('Sandbox name collision');
           if(info.State.Running) await existing.stop();
-          throw new Error('Existing owner box retained; security change needs operator reconciliation');
+          throw new Error(BOX_LOCKED_MESSAGE);
         } catch (error) { if ((error as { statusCode?: number }).statusCode !== 404) throw error; }
       };
       const tailscalePort = tailscaleUdpPort(userId, this.settings.allowed);
@@ -237,6 +247,27 @@ export class SandboxManager {
     void create.then(container => this.verifiedBox.set(userId, { id: container.id, at: this.clock() }), () => this.verifiedBox.delete(userId));
     return create;
   }
+  /**
+   * Fast path for consecutive commands inside a worker: within DESKTOP_VERIFIED_MS (30s) of a full container() check,
+   * confirm by inspect-only that the exact verified container and its egress guard are still running and unpaused,
+   * avoiding two extra python3 netns execs and ~10 Docker API round-trips per step. Any mismatch falls back to container().
+   */
+  private async fastContainer(userId: string): Promise<Docker.Container> {
+    const recent = this.verifiedBox.get(userId);
+    if (recent && this.clock() - recent.at < DESKTOP_VERIFIED_MS) {
+      try {
+        const box = this.docker.getContainer(recent.id);
+        const info = await box.inspect();
+        const mode = info.HostConfig.NetworkMode;
+        if (info.State.Running && !info.State.Paused && info.Config.Labels?.['kamakura.owner'] === userId && info.Config.Labels?.['kamakura.sandbox'] === this.settings.instance && mode?.startsWith('container:')) {
+          const guard = await this.docker.getContainer(mode.slice('container:'.length)).inspect();
+          if (guard.State.Running) return box;
+        }
+      } catch { /* fall back to the full container() check */ }
+      this.verifiedBox.delete(userId);
+    }
+    return this.container(userId);
+  }
   private async processNetworkNamespace(container: Docker.Container, ms = 3000): Promise<string | undefined> {
     const result = await this.execute(container, '', 128,
       ['python3', '-I', '-c', 'import os; print(os.readlink("/proc/self/ns/net"))'], ms);
@@ -280,15 +311,22 @@ export class SandboxManager {
     if (!command.trim() || command.length > 8000 || command.includes('\0')) throw new Error('Command must be 1-8000 characters without NUL');
     return this.serial(userId, async () => {
       this.lastUsed.set(userId, this.clock());
-      const container = await this.container(userId);
+      const container = await this.fastContainer(userId);
       try {
         if (this.settings.allowSoftQuota) {
-          const usage = await this.execute(container, 'du -s -B1 /work');
-          const bytes = Number(usage.output.match(/^\s*(\d+)/)?.[1]);
-          if (usage.exitCode !== 0 || !Number.isFinite(bytes)) throw new Error('Cannot check workspace usage');
-          if (bytes >= this.settings.disk) throw new Error('Workspace soft disk limit reached; operator must clean it up');
+          const cached = this.lastQuota.get(userId);
+          const fresh = cached && this.clock() - cached.at < DESKTOP_VERIFIED_MS && cached.bytes < this.settings.disk * 0.9;
+          if (!fresh) {
+            const usage = await this.execute(container, 'du -s -B1 /work');
+            // GNU `du` exits 1 if a transient temp/part file vanished mid-scan, while still printing the total for /work.
+            const bytes = Number(usage.output.match(/^\s*(\d+)\s+\/work\b/m)?.[1] ?? usage.output.match(/^\s*(\d+)/)?.[1]);
+            if ((usage.exitCode !== 0 && usage.exitCode !== 1) || !Number.isFinite(bytes)) throw new Error('Cannot check workspace usage');
+            this.lastQuota.set(userId, { bytes, at: this.clock() });
+            if (bytes >= this.settings.disk) throw new Error('Workspace soft disk limit reached; operator must clean it up');
+          }
         }
         const result = await this.execute(container, command);
+        if (result.timedOut) { this.verifiedBox.delete(userId); this.lastQuota.delete(userId); }
         return { ...result, workspace: '/work', diskLimit: this.settings.disk, quota: this.settings.allowSoftQuota ? 'soft fallback enabled; can exceed limit on unmounted directories' : 'hard, fixed-size ext4 filesystem' };
       } finally { this.lastUsed.set(userId, this.clock()); }
     });
@@ -296,7 +334,7 @@ export class SandboxManager {
   async changedWorkspaceFiles(userId:string,started:number):Promise<string[]>{
     if(!this.authorized(userId)||!Number.isSafeInteger(started)||this.clock()-started>120000)return [];
     return this.serial(userId,async()=>{
-      const container=await this.container(userId),info=await container.inspect();
+      const container=await this.fastContainer(userId),info=await container.inspect();
       if(info.Config.Labels?.['kamakura.owner']!==userId)throw new Error('Workspace owner mismatch');
       const code=String.raw`
 import os,sys,json,stat,time
@@ -328,10 +366,10 @@ print(json.dumps(files))
     const path=transferPath(input),cap=Math.min(TRANSFER_MAX_BYTES,config.maxMediaBytes,limit);
     if(!Number.isSafeInteger(cap)||cap<1)throw new Error('Transfer cap unavailable');
     return this.serial(userId,async()=>{
-      const container=await this.container(userId);const info=await container.inspect();
+      const container=await this.fastContainer(userId);const info=await container.inspect();
       if(info.Config.Labels?.['kamakura.owner']!==userId)throw new Error('Workspace owner mismatch');
       const result=await this.execute(container,'',Math.ceil(cap/3)*4+2048,['python3','-I','-c',workspaceReadPython,path,String(cap)],30000);
-      if(result.exitCode!==0||result.timedOut||result.truncated)throw new Error('Workspace file read failed');
+      if(result.exitCode!==0||result.timedOut||result.truncated)throw new Error((!result.timedOut&&workspaceReadRefusal(result.output,cap))||'Workspace file read failed');
       return decodeWorkspaceBytes(result.output,path,info.Id,cap);
     });
   }
@@ -341,7 +379,7 @@ print(json.dumps(files))
     if(!this.authorized(userId)||!data.length||data.length>config.maxMediaBytes)throw new Error('Inbox file unavailable or over limit');
     const name=new Date().toISOString().replace(/[:.]/g,'-')+'-'+inboxName(filename);
     return this.serial(userId,async()=>{
-      const container=await this.container(userId);
+      const container=await this.fastContainer(userId);
       const archive=pack(); const done=container.putArchive(archive as unknown as NodeJS.ReadableStream,{path:'/work'});
       archive.entry({name:'inbox/',type:'directory',mode:0o700});
       archive.entry({name:'inbox/'+name,size:data.length,mode:0o600,type:'file'},data);archive.finalize();
@@ -457,11 +495,11 @@ print(json.dumps(files))
     if (!code.trim() || code.length > 8000 || code.includes('\0')) throw new Error('Code must be 1-8000 characters without NUL');
     return this.serial(userId, async () => {
       this.lastUsed.set(userId, this.clock());
-      const container = await this.container(userId);
+      const container = await this.fastContainer(userId);
       try {
         const request = Buffer.from(JSON.stringify({ code })).toString('base64');
         const result = await this.execute(container, `/opt/desktop-venv/bin/python /opt/kamakura/desktop-client.py '${request}'`, 6 * 1024 * 1024);
-        if (result.timedOut) return { text: 'Desktop execution timed out; container killed, Python session reset on next call.', images: [] };
+        if (result.timedOut) { this.verifiedBox.delete(userId); this.lastQuota.delete(userId); return { text: 'Desktop execution timed out; container killed, Python session reset on next call.', images: [] }; }
         if (result.exitCode !== 0 || result.truncated) return { text: result.output.slice(0, this.settings.maxOutput), images: [] };
         const parsed: unknown = JSON.parse(result.output);
         if (!parsed || typeof parsed !== 'object') throw new Error('Invalid desktop output');
@@ -539,10 +577,12 @@ print(json.dumps(files))
         if(action==='stop'){
           if(!info.State.Running)return;
           // Docker can stop a paused container directly. Never unpause from a timer.
+          this.verifiedBox.delete(user);this.lastQuota.delete(user);
           await container.stop();
           info=await container.inspect();
           if(!owned()||info.State.Running||info.State.Paused)throw new Error('Idle stop did not leave the owned container stopped');
         }else if(info.State.Running&&!info.State.Paused){
+          this.verifiedBox.delete(user);this.lastQuota.delete(user);
           await container.pause();
         }
       },false);
