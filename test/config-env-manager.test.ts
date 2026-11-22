@@ -672,6 +672,15 @@ test('EnvManager validateProviderKey supports roles, probes safely, and scrubs s
 });
 
 test('ConfigManager schema, prototype-safe deep merge, secret rejection, validation, scoped reset, raw JSON & sync', async () => {
+  const touchedEnv = [
+    'MAX_REPLY_CHARS',
+    'LOG_LEVEL',
+    'OPENAI_MODEL',
+    'CHAT_CONTEXT_TOKENS',
+    'HISTORY_LIMIT',
+  ] as const;
+  const savedProcessEnv = Object.fromEntries(touchedEnv.map((k) => [k, process.env[k]]));
+  try {
   await withTempDir((dir) => {
     const envPath = join(dir, '.env');
     const advPath = join(dir, '.env.advanced');
@@ -719,7 +728,7 @@ test('ConfigManager schema, prototype-safe deep merge, secret rejection, validat
     assert.equal(defaults.dashboard?.customCss, '');
     assert.equal(defaults.dashboard?.publicUrl, '');
 
-    // 2. updateConfig deep-merges, preserves unknown keys, applies hot-reload & .env sync, writes 0o600
+    // 2. updateConfig deep-merges, preserves unknown keys, applies hot-reload & mirrors process.env without touching .env
     const update1 = cfgMgr.updateConfig({
       dashboard: { theme: 'midnight', showTokenAnalytics: false },
       chat: { maxReplyChars: 1800, maxOutputTokens: 4096 },
@@ -740,8 +749,11 @@ test('ConfigManager schema, prototype-safe deep merge, secret rejection, validat
     assert.equal(runtime.logLevel, 'debug');
     assert.equal(runtime.model, 'gpt-6-luna-fast');
     assert.deepEqual(loggerLevels, ['debug']);
-    assert.equal(env.MAX_REPLY_CHARS, '1800');
-    assert.equal(env.LOG_LEVEL, 'debug');
+    // A live update no longer mirrors into process.env; only a stored boot override does.
+    assert.equal(env.MAX_REPLY_CHARS, undefined);
+    assert.equal(env.LOG_LEVEL, undefined);
+    assert.equal(existsSync(envPath), false);
+    assert.equal(existsSync(advPath), false);
 
     // Reload in a fresh ConfigManager instance
     const reloaded = new ConfigManager({ dataDir, runtimeConfig: undefined }).getConfig() as Record<
@@ -758,11 +770,12 @@ test('ConfigManager schema, prototype-safe deep merge, secret rejection, validat
     const crossFamily = cfgMgr.updateConfig({ models: { chatModel: 'deepseek-chat' } });
     assert.ok(crossFamily.restartRequired.includes('models.chatModel'));
 
-    // Restart-required field is persisted, synced to env, and flagged in restartRequired
+    // Restart-required field is persisted in dashboard-config.json, flagged in restartRequired, and leaves .env untouched
     const restartUpdate = cfgMgr.updateConfig({ chat: { historyLimit: 80 } });
     assert.ok(restartUpdate.applied.includes('chat.historyLimit'));
     assert.ok(restartUpdate.restartRequired.includes('chat.historyLimit'));
-    assert.equal(env.HISTORY_LIMIT, '80');
+    assert.equal(env.HISTORY_LIMIT, undefined);
+    assert.equal(existsSync(envPath), false);
 
     // 3. Prototype pollution keys are ignored safely
     const protoPayload = JSON.parse(
@@ -879,6 +892,12 @@ test('ConfigManager schema, prototype-safe deep merge, secret rejection, validat
       (err: unknown) => err instanceof ConfigManagerError && err.statusCode === 413,
     );
   });
+  } finally {
+    for (const [k, v] of Object.entries(savedProcessEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
 });
 
 test('ConfigManager resolver precedence: default < env < override, runtime env reads, and reset fallback to env', async () => {
@@ -1129,4 +1148,113 @@ test('ConfigManager.getRaw() returns defaults merged with persisted overrides wi
       else process.env.OPENAI_MODEL = savedModel;
     }
   });
+});
+
+test('Wave F: updateConfig and updateRaw leave .env byte-identical, mirror process.env, handle multiline prompts, and reset restores baseline', async () => {
+  const touched = [
+    'OPENAI_MODEL',
+    'MAX_REPLY_CHARS',
+    'BOT_PERSONALITY',
+    'SYSTEM_PROMPT',
+  ] as const;
+  const saved = Object.fromEntries(touched.map((k) => [k, process.env[k]]));
+  try {
+    await withTempDir((dir) => {
+      const envPath = join(dir, '.env');
+      const advPath = join(dir, '.env.advanced');
+      const dataDir = join(dir, 'data');
+      const initialDotenv = '# Operator baseline\nOPENAI_MODEL=baseline-env-model\n';
+      writeFileSync(envPath, initialDotenv, 'utf8');
+      writeFileSync(advPath, '', 'utf8');
+
+      process.env.OPENAI_MODEL = 'baseline-env-model';
+      delete process.env.MAX_REPLY_CHARS;
+      delete process.env.BOT_PERSONALITY;
+      delete process.env.SYSTEM_PROMPT;
+
+      const runtime = cloneRuntimeConfig();
+      runtime.model = 'baseline-env-model';
+
+      const envShadow: Record<string, string | undefined> = {};
+      const envMgr = new EnvManager({ envPath, advancedPath: advPath, dataDir, env: envShadow });
+      const cfgMgr = new ConfigManager({ dataDir, envManager: envMgr, runtimeConfig: runtime });
+
+      // 1. A stored override applied at boot becomes the process baseline for this file.
+      mkdirSync(dataDir, { recursive: true });
+      writeFileSync(
+        join(dataDir, 'dashboard-config.json'),
+        JSON.stringify({ models: { chatModel: 'boot-override-model' } }),
+        'utf8',
+      );
+      const bootRes = cfgMgr.applyPersistedOverrides();
+      assert.deepEqual(bootRes.applied, ['models.chatModel']);
+      assert.equal(process.env.OPENAI_MODEL, 'boot-override-model');
+      assert.equal(runtime.model, 'boot-override-model');
+
+      // 2. A live update changes the runtime object, never .env and never process.env.
+      const up1 = cfgMgr.updateConfig({
+        models: { chatModel: 'ui-selected-model' },
+        chat: { maxReplyChars: 1650 },
+      });
+      assert.equal(readFileSync(envPath, 'utf8'), initialDotenv);
+      assert.equal(readFileSync(advPath, 'utf8'), '');
+      assert.equal(runtime.model, 'ui-selected-model');
+      assert.equal(runtime.maxReplyChars, 1650);
+      assert.equal(process.env.OPENAI_MODEL, 'boot-override-model');
+      assert.equal(process.env.MAX_REPLY_CHARS, undefined);
+      assert.equal(up1.restartRequired.includes('models.chatModel'), false);
+
+      // Multiline prompt fields are not process.env representable (the prompt is assembled
+      // once at import time), so a live edit must ask for a restart rather than pretend.
+      const upPrompt = cfgMgr.updateConfig({
+        general: {
+          personality: 'Line one\nLine two',
+          systemPrompt: 'Prompt A\nPrompt B',
+        },
+      });
+      assert.equal(upPrompt.restartRequired.includes('general.personality'), true);
+      assert.equal(upPrompt.restartRequired.includes('general.systemPrompt'), true);
+      assert.equal(runtime.personality, '');
+      assert.equal(runtime.systemPrompt, '');
+      assert.equal(process.env.BOT_PERSONALITY, undefined);
+      assert.equal(process.env.SYSTEM_PROMPT, undefined);
+      assert.equal(readFileSync(envPath, 'utf8'), initialDotenv);
+
+      // 3. updateRaw writes only dashboard-config.json, leaves .env byte-identical, and mirrors process.env
+      const rawBefore = cfgMgr.getRaw();
+      const rawObj = JSON.parse(rawBefore.raw) as Record<string, Record<string, unknown>>;
+      rawObj.models!.chatModel = 'raw-edited-model';
+      rawObj.chat!.maxReplyChars = 1900;
+      cfgMgr.updateRaw(JSON.stringify(rawObj, null, 2));
+      assert.equal(readFileSync(envPath, 'utf8'), initialDotenv);
+      assert.equal(readFileSync(advPath, 'utf8'), '');
+      assert.equal(runtime.model, 'raw-edited-model');
+      assert.equal(process.env.OPENAI_MODEL, 'boot-override-model');
+      assert.equal(process.env.MAX_REPLY_CHARS, undefined);
+      const persistedOnDisk = JSON.parse(readFileSync(cfgMgr.filePath, 'utf8')) as Record<string, Record<string, unknown>>;
+      assert.equal(persistedOnDisk.models?.chatModel, 'raw-edited-model');
+
+      // previewReset does not mutate process.env and previews the baseline env value
+      const preview = cfgMgr.previewReset({ keys: ['models.chatModel', 'chat.maxReplyChars'] });
+      assert.equal((preview.config.models as Record<string, unknown>).chatModel, 'baseline-env-model');
+      assert.equal((preview.config.chat as Record<string, unknown>).maxReplyChars, 1200);
+      assert.equal(process.env.OPENAI_MODEL, 'boot-override-model');
+      assert.equal(process.env.MAX_REPLY_CHARS, undefined);
+
+      // 4. resetConfig restores process.env baselines (including deleting previously unset vars) and leaves .env untouched
+      const resetRes = cfgMgr.resetConfig({ keys: ['models.chatModel', 'chat.maxReplyChars'] });
+      assert.equal(process.env.OPENAI_MODEL, 'baseline-env-model');
+      assert.equal(process.env.MAX_REPLY_CHARS, undefined);
+      assert.equal(Object.hasOwn(process.env, 'MAX_REPLY_CHARS'), false);
+      assert.equal(runtime.model, 'baseline-env-model');
+      assert.equal(runtime.maxReplyChars, 1200);
+      assert.equal((resetRes.config.models as Record<string, unknown>).chatModel, 'baseline-env-model');
+      assert.equal(readFileSync(envPath, 'utf8'), initialDotenv);
+    });
+  } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
 });

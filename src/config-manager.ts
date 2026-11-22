@@ -23,6 +23,14 @@ import { ownerId } from './owner-id.js';
 import { providerUrl } from './provider-settings.js';
 import { validateTimeZone } from './time-context.js';
 
+/**
+ * The process environment is process-wide, while a profile-scoped ConfigManager is a throwaway.
+ * Keep the pre-override values here so any manager that applied an override can restore the real
+ * baseline when the override is reset, regardless of which instance applied it first.
+ */
+const BOOT_ENV_BASELINE = new Map<string, string | undefined>();
+const baselineKey = (filePath: string, envVar: string): string => `${filePath}\0${envVar}`;
+
 export type ConfigHttpStatus = 400 | 404 | 413;
 
 export type ConfigErrorCode =
@@ -168,6 +176,7 @@ export interface ConfigResetResult extends ConfigUpdateResult {
 export interface ConfigBootLogger {
   info(obj: Record<string, unknown>, msg: string): void;
   warn(obj: Record<string, unknown>, msg: string): void;
+  debug?(obj: Record<string, unknown>, msg: string): void;
 }
 
 export interface ConfigBootApplyResult {
@@ -1388,9 +1397,115 @@ export class ConfigManager {
     return { exists: res.exists, data: res.data };
   }
 
+  private hasPersistedOverride(
+    persistedData: Record<string, unknown>,
+    dotPath: string,
+  ): boolean {
+    const persistedVal = getAtPath(persistedData, dotPath);
+    return (
+      persistedVal !== undefined &&
+      !(typeof persistedVal === 'string' && persistedVal === '')
+    );
+  }
+
+  private mirrorFieldToProcessEnv(
+    field: ConfigFieldDescriptor,
+    value: unknown,
+  ): boolean {
+    if (!field.envVar) return true;
+    const serialized = serializeForEnv(field, value);
+    if (/[\x00-\x1f\x7f]/.test(serialized)) {
+      this.bootLogger.debug?.(
+        { field: field.path, envVar: field.envVar },
+        'Skipped process.env mirror for control-character value; keeping runtime object value only',
+      );
+      return false;
+    }
+    if (!BOOT_ENV_BASELINE.has(baselineKey(this.filePath, field.envVar))) {
+      BOOT_ENV_BASELINE.set(baselineKey(this.filePath, field.envVar), process.env[field.envVar]);
+    }
+    process.env[field.envVar] = serialized;
+    return true;
+  }
+
+  private restoreUnsetEnvBaselines(
+    nextPersisted: Record<string, unknown>,
+    scopeFields?: readonly ConfigFieldDescriptor[],
+  ): Array<{
+    envVar: string;
+    hadEnv: boolean;
+    prevEnv: string | undefined;
+    prevBaseline: string | undefined;
+  }> {
+    const rollback: Array<{
+      envVar: string;
+      hadEnv: boolean;
+      prevEnv: string | undefined;
+      prevBaseline: string | undefined;
+    }> = [];
+    if (BOOT_ENV_BASELINE.size === 0) return rollback;
+
+    const targetEnvVars = scopeFields
+      ? new Set(
+          scopeFields
+            .map((field) => field.envVar)
+            .filter((v): v is string => Boolean(v)),
+        )
+      : undefined;
+
+    for (const [key, baselineVal] of [...BOOT_ENV_BASELINE.entries()]) {
+      const sep = key.indexOf('\0');
+      const keyFile = key.slice(0, sep);
+      const envVar = key.slice(sep + 1);
+      if (keyFile !== this.filePath) continue;
+      if (targetEnvVars && !targetEnvVars.has(envVar)) continue;
+      const stillOverridden = CONFIG_SCHEMA_FIELDS.some(
+        (field) =>
+          field.envVar === envVar &&
+          this.hasPersistedOverride(nextPersisted, field.path),
+      );
+      if (stillOverridden) continue;
+
+      rollback.push({
+        envVar,
+        hadEnv: Object.hasOwn(process.env, envVar),
+        prevEnv: process.env[envVar],
+        prevBaseline: baselineVal,
+      });
+
+      if (baselineVal === undefined) {
+        delete process.env[envVar];
+      } else {
+        process.env[envVar] = baselineVal;
+      }
+      BOOT_ENV_BASELINE.delete(key);
+    }
+
+    return rollback;
+  }
+
+  private rollbackRestoredEnvBaselines(
+    rollback: Array<{
+      envVar: string;
+      hadEnv: boolean;
+      prevEnv: string | undefined;
+      prevBaseline: string | undefined;
+    }>,
+  ): void {
+    for (const entry of rollback) {
+      if (entry.hadEnv) {
+        process.env[entry.envVar] = entry.prevEnv;
+      } else {
+        delete process.env[entry.envVar];
+      }
+      BOOT_ENV_BASELINE.set(baselineKey(this.filePath, entry.envVar), entry.prevBaseline);
+    }
+  }
+
   private resolveFieldFromPersisted(
     field: ConfigFieldDescriptor,
     persistedData: Record<string, unknown>,
+    envOverrides?: ReadonlyMap<string, string | undefined>,
   ): ResolvedConfigField {
     const persistedVal = getAtPath(persistedData, field.path);
     const hasPersisted =
@@ -1406,7 +1521,9 @@ export class ConfigManager {
     }
 
     if (field.envVar) {
-      const rawEnv = process.env[field.envVar];
+      const rawEnv = envOverrides?.has(field.envVar)
+        ? envOverrides.get(field.envVar)
+        : process.env[field.envVar];
       if (rawEnv !== undefined && rawEnv.trim() !== '') {
         const parsed = parseEnvFieldValue(field, rawEnv);
         if (parsed !== undefined) {
@@ -1428,6 +1545,7 @@ export class ConfigManager {
 
   private resolveAllFromPersisted(
     persistedData: Record<string, unknown>,
+    envOverrides?: ReadonlyMap<string, string | undefined>,
   ): ConfigWithSourcesResult {
     const configOut = cloneSafe(persistedData);
     const sourcesOut: Record<string, Record<string, ConfigValueSource>> = {};
@@ -1442,7 +1560,7 @@ export class ConfigManager {
     }
 
     for (const field of CONFIG_SCHEMA_FIELDS) {
-      const resolved = this.resolveFieldFromPersisted(field, persistedData);
+      const resolved = this.resolveFieldFromPersisted(field, persistedData, envOverrides);
       (configOut[field.category] as Record<string, unknown>)[field.key] = resolved.value;
       sourcesOut[field.category]![field.key] = resolved.source;
       if (resolved.envVar) {
@@ -1524,11 +1642,16 @@ export class ConfigManager {
     const previousEffective = this.getConfig();
     const persisted = this.readPersisted();
     const nextPersisted = deepMergeSafe(persisted.data, patch);
-    const nextEffective = this.resolveAllFromPersisted(nextPersisted).config;
-
-    this.validateAllPresentFields(nextEffective);
-
-    atomicWritePrivate(this.filePath, JSON.stringify(nextPersisted, null, 2) + '\n');
+    const rollback = this.restoreUnsetEnvBaselines(nextPersisted);
+    let nextEffective: Record<string, unknown>;
+    try {
+      nextEffective = this.resolveAllFromPersisted(nextPersisted).config;
+      this.validateAllPresentFields(nextEffective);
+      atomicWritePrivate(this.filePath, JSON.stringify(nextPersisted, null, 2) + '\n');
+    } catch (err) {
+      this.rollbackRestoredEnvBaselines(rollback);
+      throw err;
+    }
 
     const { applied, restartRequired } = this.applyChangesAndSync(
       previousEffective,
@@ -1580,10 +1703,16 @@ export class ConfigManager {
     this.rejectSecretsRecursive(sanitized, '');
 
     const previousEffective = this.getConfig();
-    const nextEffective = this.resolveAllFromPersisted(sanitized).config;
-    this.validateAllPresentFields(nextEffective);
-
-    atomicWritePrivate(this.filePath, JSON.stringify(sanitized, null, 2) + '\n');
+    const rollback = this.restoreUnsetEnvBaselines(sanitized);
+    let nextEffective: Record<string, unknown>;
+    try {
+      nextEffective = this.resolveAllFromPersisted(sanitized).config;
+      this.validateAllPresentFields(nextEffective);
+      atomicWritePrivate(this.filePath, JSON.stringify(sanitized, null, 2) + '\n');
+    } catch (err) {
+      this.rollbackRestoredEnvBaselines(rollback);
+      throw err;
+    }
 
     const { applied, restartRequired } = this.applyChangesAndSync(
       previousEffective,
@@ -1597,6 +1726,15 @@ export class ConfigManager {
     };
   }
 
+  private envBaselineForFile(): Map<string, string | undefined> {
+    const prefix = `${this.filePath}\0`;
+    const out = new Map<string, string | undefined>();
+    for (const [key, value] of BOOT_ENV_BASELINE) {
+      if (key.startsWith(prefix)) out.set(key.slice(prefix.length), value);
+    }
+    return out;
+  }
+
   previewReset(scope?: ConfigResetScope): ConfigResetPreviewResult {
     const resetFields = this.resolveResetFields(scope);
     const currentPersisted = this.readPersisted().data;
@@ -1606,7 +1744,10 @@ export class ConfigManager {
       deleteAtPath(candidatePersisted, field.path);
     }
 
-    const candidateConfig = this.resolveAllFromPersisted(candidatePersisted).config;
+    const candidateConfig = this.resolveAllFromPersisted(
+      candidatePersisted,
+      this.envBaselineForFile(),
+    ).config;
     return {
       config: candidateConfig,
       resetKeys: resetFields.map((field) => field.path),
@@ -1623,10 +1764,16 @@ export class ConfigManager {
       deleteAtPath(nextPersisted, field.path);
     }
 
-    const nextEffective = this.resolveAllFromPersisted(nextPersisted).config;
-    this.validateAllPresentFields(nextEffective);
-
-    atomicWritePrivate(this.filePath, JSON.stringify(nextPersisted, null, 2) + '\n');
+    const rollback = this.restoreUnsetEnvBaselines(nextPersisted, resetFields);
+    let nextEffective: Record<string, unknown>;
+    try {
+      nextEffective = this.resolveAllFromPersisted(nextPersisted).config;
+      this.validateAllPresentFields(nextEffective);
+      atomicWritePrivate(this.filePath, JSON.stringify(nextPersisted, null, 2) + '\n');
+    } catch (err) {
+      this.rollbackRestoredEnvBaselines(rollback);
+      throw err;
+    }
 
     const { applied, restartRequired } = this.applyChangesAndSync(
       previousEffective,
@@ -2073,16 +2220,6 @@ export class ConfigManager {
       if (this.runtimeConfig && !requiresRestart) {
         this.applyToRuntimeConfig(field.path, nextVal);
       }
-
-      if (this.envManager && field.envVar) {
-        const serialized = serializeForEnv(field, nextVal);
-        // EnvManager rejects multiline env values; multiline prompt fields persist in dashboard-config.json only.
-        if (!/[\x00-\x1f\x7f]/.test(serialized)) {
-          this.envManager.setEnv(field.envVar, serialized);
-        } else if (!requiresRestart) {
-          restartRequired.push(field.path);
-        }
-      }
     }
 
     return { applied, restartRequired };
@@ -2115,10 +2252,7 @@ export class ConfigManager {
       if (field.category === 'dashboard') continue;
 
       const persistedVal = getAtPath(persisted.data, field.path);
-      const hasPersisted =
-        persistedVal !== undefined &&
-        !(typeof persistedVal === 'string' && persistedVal === '');
-      if (!hasPersisted) continue;
+      if (!this.hasPersistedOverride(persisted.data, field.path)) continue;
 
       try {
         this.validateFieldValue(field, persistedVal);
@@ -2172,9 +2306,6 @@ export class ConfigManager {
         continue;
       }
 
-      this.applyToRuntimeConfig(field.path, persistedVal);
-      applied.push(field.path);
-
       const rawEnv = field.envVar ? process.env[field.envVar] : undefined;
       const hasEnv = rawEnv !== undefined && rawEnv.trim() !== '';
       const parsedEnv = hasEnv ? parseEnvFieldValue(field, rawEnv) : undefined;
@@ -2183,6 +2314,13 @@ export class ConfigManager {
       const msg = envDiffers
         ? `Applied config override ${field.path}: ${formatBootValue(persistedVal)} (overrode ${field.envVar}=${formatBootValue(envVal)})`
         : `Applied config override ${field.path}: ${formatBootValue(persistedVal)}`;
+
+      if (!this.applyToRuntimeConfig(field.path, persistedVal)) {
+        skipped.push(field.path);
+        continue;
+      }
+      applied.push(field.path);
+      this.mirrorFieldToProcessEnv(field, persistedVal);
 
       this.bootLogger.info(
         {
