@@ -3,6 +3,7 @@ import {validateUpload} from '../file-upload.js';
 import {bindGroupControl,bindGroupUpload,bindLocalDM} from '../local-dm-context.js';
 import {sttConfig} from '../voice-note.js';
 import {whatsappMedia} from '../whatsapp-image.js';
+import {stickerPack} from '../stickers.js';
 import {gifToMp4} from '../media.js';
 import {config} from '../config.js';
 import {outgoingText} from '../outgoing-text.js';
@@ -12,6 +13,7 @@ import makeWASocket, {
   DisconnectReason,
   jidNormalizedUser,
   generateMessageIDV2,
+  type proto,
   type WASocket,
   type WAMessage,
   type WAMessageKey,
@@ -258,6 +260,8 @@ export class WhatsAppTransport implements Transport {
     )
       return;
     const m = withSticker(msg.message); // No wrapper unwrapping: view-once, ephemeral and edits are deferred.
+    // A sticker in a DM she is in is a sticker she now owns, whether or not she was asked to look at it.
+    if (msg.message.stickerMessage) this.collectSticker(() => current(), msg.message.stickerMessage as proto.Message.IImageMessage);
     const context =
       m.extendedTextMessage?.contextInfo ??
       m.imageMessage?.contextInfo ??
@@ -381,6 +385,9 @@ export class WhatsAppTransport implements Transport {
     const ownerId = pn ? this.cfg.owners.get(pn) : undefined;
     const owner = ownerId && config.sandbox.allowed.has(ownerId) ? ownerId : undefined;
     const m = withSticker(msg.message);
+    // Collect stickers in a joined group even when they are not aimed at her: that is how a person ends up with the
+    // stickers their group actually uses, which is the whole point of sending them back.
+    if (msg.message.stickerMessage) this.collectSticker(() => current(), msg.message.stickerMessage as proto.Message.IImageMessage);
     const context = m.extendedTextMessage?.contextInfo ?? m.imageMessage?.contextInfo ?? m.videoMessage?.contextInfo ?? m.audioMessage?.contextInfo;
     const typed = m.conversation ?? m.extendedTextMessage?.text ?? m.imageMessage?.caption ?? m.videoMessage?.caption ?? "", text = cleanText(typed);
     const command = text.trim().toLowerCase();
@@ -535,6 +542,32 @@ export class WhatsAppTransport implements Transport {
       throw new Error("Reply target unavailable");
     return entry.message;
   }
+  /**
+   * A sticker someone sent her in a chat she is in joins her own pack, so she can send the same ones back the way a
+   * person does. Bounded and deduped; a failure here never affects the message itself.
+   */
+  private collectSticker(live: () => boolean, item: proto.Message.IImageMessage): void {
+    if (!live()) return;
+    void (async () => {
+      try {
+        const signal = AbortSignal.any([this.mediaAbort.signal, AbortSignal.timeout(config.mediaTimeoutMs)]);
+        const data = await this.mediaDownload(item, 'image', this.cfg.maxMediaBytes, signal);
+        if (!live()) return;
+        await stickerPack().add(data, {animated: /animated/i.test(String(item.mimetype ?? '')) || Number(item.height) === 0});
+      } catch { /* a sticker she cannot decode is not worth a word */ }
+    })();
+  }
+
+  /** Send one of her collected stickers into this chat, as a real WhatsApp sticker. */
+  async sendSticker(chat: string, file: { data: Buffer; filename: string }): Promise<{ receipt: string }> {
+    const socket = this.destination(chat);
+    const messageId = await this.outboundId(chat, socket);
+    const sent = await socket.sendMessage(chat, { sticker: file.data, mimetype: 'image/webp' }, { messageId });
+    if (!sent?.key?.id || sent.key.id !== messageId || sent.key.remoteJid !== chat) throw new Error('Sticker delivery unconfirmed, do not retry');
+    this.sentMine(chat, sent.key.id, '');
+    return { receipt: sent.key.id };
+  }
+
   async uploadFile(chat:string,file:{data:Buffer;filename:string}){
     await this.ensureDestination(chat);
     validateUpload(file);this.preflight(chat,'send');
