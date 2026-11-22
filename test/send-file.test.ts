@@ -6,7 +6,7 @@ import {receiptSource,type ReceiptClassifier} from '../src/receipt-model.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {config} from '../src/config.js';
-import {bindLocalDM} from '../src/local-dm-context.js';
+import {bindGroupUpload,bindLocalDM} from '../src/local-dm-context.js';
 import {sendFileTools,executionArtifacts} from '../src/send-file.js';
 import {sandboxes} from '../src/sandbox.js';
 import {transferPath,decodeWorkspaceBytes,workspaceReadPython} from '../src/workspace-bytes.js';
@@ -36,6 +36,26 @@ test('send_file immutable origin on all channels, successful actual upload recei
  bindLocalDM(m,()=>true,async()=>{},async()=>{attempts++;throw new Error('upload failed');});const tools=sendFileTools(m),opts={toolCallId:'failure',messages:[]};
  await assert.rejects(async()=>tools.send_file!.execute!({path:'result.txt'},opts));await assert.rejects(async()=>tools.send_file!.execute!({path:'result.txt'},opts));assert.equal(attempts,1);
  sandboxes.workspaceBytes=async()=>{throw new Error('read failure');};await assert.rejects(async()=>tools.send_file!.execute!({path:'missing.txt'},opts));assert.equal(attempts,1);
+ }finally{sandboxes.workspaceBytes=original;}
+});
+test('a DM can target a joined group with its own upload, and group targets are DM-only',async()=>{
+ config.sandbox.allowed.add(owner);
+ const original=sandboxes.workspaceBytes;sandboxes.workspaceBytes=async(o,p)=>{assert.equal(o,owner);return {data,sha256,bytes:data.length,path:p,box:'fixture-owner-box'};};
+ try{
+  let dm=0,group=0;
+  const groupTargets=(target:string)=>target==='Shooting Squad'?{chat:'channel:123456789012345678',upload:async file=>{group++;assert.equal(file.filename,'result.txt');return {receipt:'group'};}}:undefined;
+  const m:IncomingMessage={id:'group-target-dm',text:'send it to the group',transport:'discord',chatId:'dm-current',sender:owner,senderId:owner,isGroup:false,authenticatedOwner:true,timestamp:Date.now()};
+  bindLocalDM(m,()=>true,async()=>{},async()=>{dm++;return {receipt:'dm'};},groupTargets);
+  const tools=sendFileTools(m),opts={toolCallId:'group-target',messages:[]};
+  const out=await tools.send_file!.execute!({path:'result.txt',group:'Shooting Squad'},opts) as any;
+  assert.equal(out.sent,true);assert.equal(out.receipt,'group');assert.equal(group,1);assert.equal(dm,0);
+  await assert.rejects(async()=>tools.send_file!.execute!({path:'result.txt',group:'nope'},opts),/Unknown or unauthorized group/);
+  let groupOriginUploads=0;
+  const gm:IncomingMessage={id:'group-origin',text:'send it here',transport:'discord',chatId:'channel:123456789012345678',sender:owner,senderId:owner,isGroup:true,authenticatedOwner:true,timestamp:Date.now()};
+  bindGroupUpload(gm,()=>true,async()=>{groupOriginUploads++;return {receipt:'origin'};});
+  const gt=sendFileTools(gm);
+  await assert.rejects(async()=>gt.send_file!.execute!({path:'result.txt',group:'Shooting Squad'},{toolCallId:'group-origin',messages:[]}),/only available from a DM/);
+  assert.equal(groupOriginUploads,0);
  }finally{sandboxes.workspaceBytes=original;}
 });
 test('bounded canonical regular-file reads exclude traversal, symlinks, pipes, secrets and nested mounts',()=>{

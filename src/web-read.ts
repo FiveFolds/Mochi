@@ -4,6 +4,7 @@ import { lookup } from 'node:dns';
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
 import { parse } from 'parse5';
 import { publicAttachmentAddress } from './attachment-download.js';
+import { cleanText } from './incoming-text.js';
 
 // web_read for the SearXNG backend: the search engine gives titles and snippets only, so pages the answer lives on
 // (fixtures, prices, release notes, docs) are read here. The URL comes from a model, so the fetch never reaches a
@@ -27,6 +28,8 @@ export function readableUrl(raw: string): URL {
   return url;
 }
 
+// Text a visitor never sees, a common place for instructions aimed at whoever reads the page for them.
+const hidden = (node: Node) => node.attrs?.some(a => a.name === 'hidden' || (a.name === 'aria-hidden' && a.value === 'true') || (a.name === 'style' && /display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0(?![.\d])/i.test(a.value))) ?? false;
 type Node = { nodeName: string; tagName?: string; value?: string; childNodes?: Node[]; attrs?: { name: string; value: string }[] };
 /** Readable text of an HTML document: its title and the main content (article or main when present), without scripts, menus and footers. */
 export function htmlText(html: string): { title: string; text: string } {
@@ -40,7 +43,7 @@ export function htmlText(html: string): { title: string; text: string } {
   find(doc);
   const out: string[] = [];
   const walk = (node: Node) => {
-    if (node.tagName && SKIP.has(node.tagName)) return;
+    if (node.tagName && (SKIP.has(node.tagName) || hidden(node))) return;
     if (node.nodeName === '#text') { out.push(node.value ?? ''); return; }
     if (node.tagName && BLOCK.has(node.tagName)) out.push('\n');
     for (const child of node.childNodes ?? []) walk(child);
@@ -48,7 +51,7 @@ export function htmlText(html: string): { title: string; text: string } {
   };
   walk(main ?? doc);
   const text = out.join('').replace(/[ \t ]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim();
-  return { title: title.replace(/\s+/g, ' ').slice(0, 300), text };
+  return { title: cleanText(title).replace(/\s+/g, ' ').slice(0, 300), text: cleanText(text) };
 }
 
 function decoded(res: HttpResponse): NodeJS.ReadableStream {
@@ -106,7 +109,7 @@ export async function readPage(raw: string, offset = 0, signal?: AbortSignal, ti
       response = undefined;
     }
     if (!response) throw new WebReadError('Too many redirects');
-    page = /html|xml/i.test(response.type) ? htmlText(response.body) : { title: '', text: response.body.trim() };
+    page = /html|xml/i.test(response.type) ? htmlText(response.body) : { title: '', text: cleanText(response.body).trim() };
     // A JavaScript app serves a shell ("loading", a cookie notice): too little text to be the page.
     if (page.text.length < 200) throw new WebReadError('The page has no readable text (it needs JavaScript)');
     pages.set(key, page); while (pages.size > 32) pages.delete(pages.keys().next().value!);

@@ -7,12 +7,12 @@ from unittest.mock import AsyncMock
 from text_dm import TextDM
 
 class Group:
+    # Like discord.py-self's GroupChannel: no get_partial_message, only fetch_message.
     def __init__(self, cid=777777777777777777):
         self.id=cid
         self.send=AsyncMock()
         self.partial=SimpleNamespace(add_reaction=AsyncMock())
-    def get_partial_message(self, mid):
-        return self.partial
+        self.fetch_message=AsyncMock(return_value=self.partial)
 
 class DM:
     def __init__(self, account=11, cid=44):
@@ -25,7 +25,7 @@ class DM:
 
 class TextTests(unittest.IsolatedAsyncioTestCase):
     def make(self):
-        d=SimpleNamespace(DMChannel=DM,GroupChannel=Group,AllowedMentions=SimpleNamespace(none=lambda:'none'))
+        d=SimpleNamespace(DMChannel=DM,GroupChannel=Group,AllowedMentions=SimpleNamespace(none=lambda:'none'),MessageReference=lambda **kw:('ref',kw['message_id'],kw['channel_id'],kw['fail_if_not_exists']))
         adapter=TextDM(SimpleNamespace(user=SimpleNamespace(id=33)),d,{'11':'91','22':'92'},'33')
         adapter.enabled=True;adapter.writer=object();adapter.write=AsyncMock()
         return adapter
@@ -160,9 +160,48 @@ class GroupTests(unittest.IsolatedAsyncioTestCase):
         m={'request':'f'*32,'type':'send','group':True,'channel':'777777777777777777','self':'33','text':'hey','replyTo':'55'}
         await a.command(m)
         g.send.assert_awaited_once();self.assertEqual(g.send.call_args.kwargs['allowed_mentions'],'none')
+        self.assertEqual(g.send.call_args.kwargs['reference'],('ref',55,777777777777777777,False),'a reply in a group DM is a MessageReference')
+        await a.command({'request':'e'*32,'type':'react','group':True,'channel':'777777777777777777','self':'33','id':'55','emoji':'😭'})
+        g.fetch_message.assert_awaited_once_with(55);g.partial.add_reaction.assert_awaited_once_with('😭')
         a.groups=set()
         with self.assertRaises(ValueError):await a.command({**m,'request':'1'*32})
         with self.assertRaises(ValueError):await a.command({**m,'request':'2'*32,'group':False})
+
+    async def test_unsend_deletes_only_her_own_newest_messages(self):
+        a=self.make();g=Group();a.groups={'777777777777777777'}
+        await a.message(self.gmsg(99,'nino',g))
+        def row(author,content):return SimpleNamespace(author=SimpleNamespace(id=author),content=content,delete=AsyncMock())
+        rows=[row(33,'third'),row(99,'a guest line'),row(33,'second thing'),row(33,'first thing'),row(11,'the owner')]
+        async def history(limit=60):
+            for r in rows:yield r
+        g.history=history
+        m={'request':'a'*32,'type':'unsend','group':True,'channel':'777777777777777777','self':'33','count':2}
+        await a.command(m)
+        self.assertEqual([r.delete.await_count for r in rows],[1,0,1,0,0])
+        await a.command({**m,'request':'b'*32,'count':5,'contains':'FIRST'})
+        self.assertEqual([r.delete.await_count for r in rows],[1,0,1,1,0])
+        with self.assertRaises(ValueError):await a.command({**m,'request':'c'*32,'count':1,'contains':'nothing like this'})
+        with self.assertRaises(ValueError):await a.command({**m,'request':'d'*32,'count':50})
+
+    async def test_results_say_when_nothing_was_sent(self):
+        a=self.make();g=Group();a.groups={'777777777777777777'}
+        await a.message(self.gmsg(99,'nino',g))
+        lines=[{'request':'1'*32,'type':'send','group':True,'channel':'777777777777777777','self':'33','text':'hi','replyTo':'404'},
+               {'request':'2'*32,'type':'send','group':True,'channel':'777777777777777777','self':'33','text':'hi'}]
+        g.send=AsyncMock(side_effect=[asyncio.TimeoutError()])
+        reader=asyncio.StreamReader();[reader.feed_data((__import__('json').dumps(l)+'\n').encode()) for l in lines];reader.feed_eof()
+        a.reader=reader;a.writer=SimpleNamespace(close=lambda:None)
+        await a.commands()
+        results=[c.args[0] for c in a.write.call_args_list if c.args[0].get('type')=='result']
+        self.assertEqual([(r['ok'],r.get('refused',False)) for r in results],[(False,True),(False,False)],'an unknown reply target is refused before sending; a timeout after sending started is unconfirmed')
+
+    async def test_a_clock_running_behind_does_not_drop_live_messages(self):
+        from datetime import timedelta
+        a=self.make();a.groups={'777777777777777777'}
+        await a.message(self.gmsg(99,'nino',Group(),created_at=datetime.now(timezone.utc)+timedelta(minutes=16),id=901))
+        self.assertEqual(a.write.await_count,1,'16 minutes "in the future" is this clock being behind, not a replay')
+        await a.message(self.gmsg(99,'nino',Group(),created_at=datetime.now(timezone.utc)-timedelta(minutes=5),id=902))
+        self.assertEqual(a.write.await_count,1,'an old message is still a replay')
 
 class EmbedTests(unittest.TestCase):
     def test_gif_picker_embeds_become_preview_images_from_the_discord_proxy_only(self):

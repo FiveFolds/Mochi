@@ -47,7 +47,16 @@ test('a run stopped by a locked sandbox is not continued, and no model is asked'
     const job = { id: 'j', task: 'download the PDF', incoming: { transport: 'telegram', chatId: '1', senderId: '1', sender: 'o', id: '1', text: 'get it', isGroup: false, timestamp: 0 }, continuation: 0, tier: 'deep' } as never;
     const decision = await superviseEarlyStop(job, { outcome: 'step-limited', steps: 80, minutes: 20, notes: [], tools: ['exec_py'], errors: ['exec_py: Existing owner box retained; security change needs operator reconciliation'], report: 'blocked' });
     assert.deepEqual(decision && { continue: decision.continue }, { continue: false });
-    assert.match((decision as { note: string }).note, /sandbox is locked and needs operator reconciliation/);
+    assert.match((decision as { note: string }).note, /my sandbox got locked after a security change, the core log says what changed/);
     assert.equal(called, 0);
   } finally { globalThis.fetch = original; }
+});
+
+// Nov 19: "needs operator reconciliation" came back as "blocked until my box is reconciled". The lock is said plainly now,
+// and the old wording still counts as the same lock.
+test('the sandbox lock is said plainly, and both wordings stop a worker the same way', async () => {
+  const { BOX_LOCKED, BOX_LOCKED_MESSAGE } = await import('../src/sandbox.js');
+  assert.doesNotMatch(BOX_LOCKED_MESSAGE, /reconcil|operator/i);
+  assert.match(BOX_LOCKED_MESSAGE, /egress_guard_changed/);
+  for (const error of [BOX_LOCKED_MESSAGE, 'Existing owner box retained; security change needs operator reconciliation']) assert.match(error, BOX_LOCKED);
 });

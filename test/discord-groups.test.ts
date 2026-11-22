@@ -79,3 +79,74 @@ test('Discord groups: an owner /join opens a channel to everyone for chat; only 
     const before = f.received.length; await f.say(guest, 'kamakura?'); assert.equal(f.received.length, before);
   } finally { config.sandbox.allowed.delete(owner); f.done(); }
 });
+
+test('Discord groups: after she speaks, only her exchange or someone she named gets a follow-up turn', async () => {
+  config.sandbox.allowed.add(owner); const f = fixture();
+  try {
+    f.groups.enable(chat, owner);
+    await f.say(guest, 'kamakura you up');
+    await f.tr.send(chat, 'barely');
+    await f.say(guest, 'same');
+    await f.say('444444444444444444', 'dawg', { name: 'Null' });
+    await f.tr.send(chat, 'null has opinions');
+    await f.say('444444444444444444', 'i do', { name: 'Null' });
+    // 'kamakura you up' is addressed; then her exchange continues, a third person does not, and someone she named does.
+    assert.deepEqual(f.received.slice(-4).map(m => [m.addressed, m.followUp ?? false]), [[true, false], [false, true], [false, false], [false, true]]);
+  } finally { f.done(); }
+});
+
+test('Discord groups: a line about her in the third person is not a follow-up to her', async () => {
+  config.sandbox.allowed.add(owner); const f = fixture();
+  try {
+    f.groups.enable(chat, owner);
+    await f.say(a, 'hi kamakura');
+    await f.tr.send(chat, 'hey');
+    await f.say(a, 'she still retains memories and notes on everyone tho');
+    await f.say(a, 'you remember me right');
+    assert.deepEqual(f.received.slice(-3).map(m => [m.addressed, m.followUp ?? false]), [[true, false], [false, false], [false, true]]);
+  } finally { f.done(); }
+});
+
+test('Discord groups: substantive replies from other guests right after she speaks join the conversation; worker delivery refreshes partner window', async () => {
+  config.sandbox.allowed.add(owner); const f = fixture();
+  try {
+    f.groups.enable(chat, owner);
+    await f.say(a, 'kamakura what do you think of kde');
+    await f.tr.send(chat, 'kde is for people who like fixing kde');
+    // Another group member jumps in with a real take (not bare 1-word noise like "dawg").
+    await f.say('444444444444444444', 'it was okay for me', { name: 'Vampire' });
+    await f.say('555555555555555556', 'dawg', { name: 'Null' });
+    await f.say('444444444444444444', 'really?', { name: 'Vampire' });
+    // Even after >3 min waiting for a worker, when she posts her result, the owner's follow-up reaches her.
+    f.tr.exchanges.joined(chat, a, Date.now() - 6 * 60000);
+    await f.tr.send(chat, 'done, jellyfin is back up');
+    await f.say(a, 'what was the issue?');
+    assert.deepEqual(f.received.slice(-4).map(m => [m.addressed, m.followUp ?? false]), [[false, true], [false, false], [false, true], [false, true]]);
+  } finally { f.done(); }
+});
+
+test('Discord groups: owner with linked DM can schedule routines and follow-ups delivering to their DM; guests and forwards cannot', async () => {
+  const { routineTools, followupTool } = await import('../src/worker.js');
+  const { reminders } = await import('../src/brain.js');
+  config.sandbox.allowed.add(owner); const f = fixture();
+  try {
+    f.groups.enable(chat, owner);
+    f.tr.destinations.set('dm:' + a, { account: a, owner, channel: '999999999999999999' });
+    await f.say(a, 'kamakura check my drives every hour');
+    await f.say(guest, 'kamakura check my drives every hour');
+    await f.say(a, 'kamakura check my drives every hour', { snapshots: true });
+    const [mine, fromGuest, forwarded] = f.received.slice(-3);
+    const rTools = routineTools(mine!);
+    const fTools = followupTool(mine!, 1);
+    assert.ok(rTools.schedule_routine && rTools.list_routines && rTools.cancel_routine && fTools.schedule_followup, 'owner in joined group with DM link gets routine and followup tools');
+    assert.deepEqual(routineTools(fromGuest!), {}, 'guest never gets routine tools');
+    assert.deepEqual(followupTool(fromGuest!, 1), {}, 'guest never gets followup tools');
+    assert.deepEqual(routineTools(forwarded!), {}, 'forwarded owner message never gets routine tools');
+    const booked = await rTools.schedule_routine!.execute!({ task: 'Check mounted drives over ssh', label: 'drive watch', every: 'interval', minutes: 60, notify: 'only_when_needed', stop_after_first_report: false, tier: 'quick' }, { toolCallId: 'r1', messages: [] }) as { routine: string; deliversTo?: string };
+    assert.equal(booked.deliversTo, 'owner DM');
+    const listed = await rTools.list_routines!.execute!({}, { toolCallId: 'r2', messages: [] }) as { routines: { id: string; label: string }[] };
+    assert.ok(listed.routines.some(r => r.id === booked.routine && r.label === 'drive watch'), 'booked into owner DM reminders');
+    await rTools.cancel_routine!.execute!({ id: booked.routine }, { toolCallId: 'r3', messages: [] });
+    await reminders.close();
+  } finally { config.sandbox.allowed.delete(owner); f.done(); }
+});

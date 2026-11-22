@@ -36,6 +36,60 @@ export const joinedDiscordGroup = (chat: string) => DISCORD_GROUP.test(chat) && 
 export const ownedGroup = (m: { transport: string; isGroup: boolean }) => m.isGroup && (m.transport === 'whatsapp' || m.transport === 'discord');
 /** How long after her last group message a plain message may still be meant for her. */
 export const FOLLOW_UP_MS = 3 * 60000;
+
+/**
+ * A line about her rather than to her: "she" with no "you". The owner explaining her to someone else ("she still retains
+ * memories and notes on everyone tho") got her commentary on it (Nov 20). Naming or replying to her still reaches her.
+ */
+export const talksAboutHer = (text: string) => /\b(?:she|her|hers|she's|shes|herself)\b/i.test(text) && !/\b(?:you|u|ur|your|youre|you're)\b/i.test(text);
+
+/** Whether a text names someone: their display name, or its first word when that is a real name (four letters or more). */
+export function mentionsName(text: string, name: string): boolean {
+  const full = name.trim(), first = full.split(/[^\p{L}\p{N}]+/u)[0] ?? '';
+  return [full, first.length >= 4 ? first : ''].some(n => n.length >= 3 && new RegExp(`(^|[^\\p{L}\\p{N}])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^\\p{L}\\p{N}]|$)`, 'iu').test(text));
+}
+
+/** A plain group line with real substance (not a 1-2 word bystander filler like "dawg", "lol", "oh", "ok"). */
+const BYSTANDER_FILLER = /^(?:oh+|ok(?:ay|k+)?|k+|lol+|lmao+|lmfao+|bruh+|bro+|dawg|fr+|nah+|yeah+|yep|yup|bet|fine|same|nice|true|real|word|rip|oof|nvm|brb|gtg|well|eh+|hm+|uh+|alr|aight|ight|wtf|wth|mb|np|ty|thx|gg|wp|deadass|crazy|wild|insane|valid|fair|facts|fax|cap|mood|based|goat|mid|cooked|gg|yup|nope)[.!?…]*$/i;
+export function substantiveGroupFollowUp(text: string): boolean {
+  const clean = stripReplyLabel(text).trim();
+  if (!clean) return false;
+  const words = clean.split(/\s+/).filter(Boolean);
+  if (words.length >= 3) return true;
+  if (/\?$/.test(clean) && /[\p{L}\p{N}]/u.test(clean)) return true;
+  return words.length === 2 && !words.every(w => BYSTANDER_FILLER.test(w));
+}
+
+/** How long a past exchange partner is refreshed when she speaks again (e.g. a worker finishing 5-10 min later). */
+const PARTNER_REFRESH_MS = 15 * 60000;
+
+/**
+ * Who a plain message right after hers can be from: someone in an exchange with her, someone her last message named,
+ * or anyone in the group replying with a substantive line (not bare 1-2 word bystander noise like "dawg" / "oh" / "lol").
+ */
+export class Exchanges {
+  private said = new Map<string, string>();
+  private partners = new Map<string, Map<string, number>>();
+  spoke(chat: string, text: string, now = Date.now()): void {
+    this.said.delete(chat); this.said.set(chat, text); while (this.said.size > 256) this.said.delete(this.said.keys().next().value!);
+    const people = this.partners.get(chat);
+    if (people) {
+      for (const [who, at] of people) {
+        if (now - at < PARTNER_REFRESH_MS) people.set(who, now);
+        else people.delete(who);
+      }
+    }
+  }
+  joined(chat: string, author: string, now = Date.now()): void {
+    const people = this.partners.get(chat) ?? new Map<string, number>();
+    people.set(author, now); for (const [who, at] of people) if (now - at >= PARTNER_REFRESH_MS) people.delete(who);
+    this.partners.delete(chat); this.partners.set(chat, people); while (this.partners.size > 256) this.partners.delete(this.partners.keys().next().value!);
+  }
+  continues(chat: string, author: string, names: string[], text = '', now = Date.now()): boolean {
+    const at = this.partners.get(chat)?.get(author);
+    return (at !== undefined && now - at < FOLLOW_UP_MS) || names.some(n => n && mentionsName(this.said.get(chat) ?? '', n)) || substantiveGroupFollowUp(text);
+  }
+}
 /** Whether a message names her: her first name as a whole word, any case. */
 export function namesHer(text: string, botName: string): boolean {
   const name = botName.split(/\s+/)[0]?.toLowerCase();

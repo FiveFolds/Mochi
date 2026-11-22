@@ -9,7 +9,7 @@ const STARTERS = new Set(['ok', 'okay', 'k', 'yeah', 'yea', 'yes', 'yep', 'no', 
 // texting drop the comma after an opener ("nah im not doing that") and before a tag ("told you dumbass"), and a pause is
 // a new message rather than a comma (McCulloch, Because Internet). Contractions lose their apostrophe about half the time.
 const OPENER = /^(nah|yeah|yea|yep|nope|no|ok|okay|bet|god|bro|bruh|damn|fine|sure|wait|oh|lol|lmao|well|so|ngl|tbh|honestly|man|girl|babe|right|shit|fuck|hell|look|listen|please|still|also|anyway|actually)\s*,\s+(?=\S)/i;
-const TAG = /\s*,\s+(dumbass|idiot|dipshit|weirdo|clown|loser|nerd|bro|bruh|man|babe|bitch|dog|tho|though|lol|lmao|huh|too|ngl|tbh|fr|yeah|right|honestly|actually|genius|asshole|shithead)([!?]*)$/i;
+const TAG = /\s*,\s+(dumbass|idiot|dipshit|weirdo|clown|loser|nerd|bro|bruh|man|babe|bitch|dog|dawg|gng|fam|cuh|twin|mate|boss|chief|kid|pal|dude|buddy|pest|prick|twat|prat|moron|muppet|freak|bastard|cunt|tho|though|lol|lmao|huh|too|ngl|tbh|fr|yeah|right|honestly|actually|genius|asshole|shithead)([!?]*)$/i;
 const CONTRACTIONS: Record<string, string> = { "i'm": 'im', "don't": 'dont', "can't": 'cant', "that's": 'thats', "you're": 'youre', "didn't": 'didnt', "isn't": 'isnt', "what's": 'whats', "doesn't": 'doesnt', "won't": 'wont', "ain't": 'aint', "wasn't": 'wasnt', "haven't": 'havent', "couldn't": 'couldnt', "wouldn't": 'wouldnt', "shouldn't": 'shouldnt', "there's": 'theres', "i've": 'ive', "aren't": 'arent' };
 /** Commas and apostrophes the way a short text carries them. Only short single-clause bubbles: longer ones keep their punctuation to stay readable. */
 export function loosePunctuation(text: string, split = false): string {
@@ -38,11 +38,29 @@ export function loosePunctuation(text: string, split = false): string {
  */
 export function textLike(text: string, keep = false, split = false): string {
   if (keep || !text || text.includes('\n') || /```|`|https?:\/\//.test(text)) return text;
-  // Empty tails a model hangs on a line ("…eat a lot of shit, honestly", "…still are, funny that").
+  // Empty tails a model hangs on a line ("…eat a lot of shit, honestly", "…still are, funny that") and courtroom
+  // "how/what exactly" interrogation tics ("worse off how exactly", "with what exactly", "why exactly").
   let out = text.replace(/,\s*(?:honestly|funny that)[.!]?\s*$/i, '').replace(/(?<![.\s])\.(\s*)$/, '$1').trimEnd();
+  if (out.length <= 70 && /\b(?:what|how|who|where|when|why|which)\b/i.test(out) && out.split(/\s+/).length <= 7) {
+    out = out.replace(/\s+exactly([?!]*)$/i, '$1');
+  }
   const first = /^([A-Z][a-z']*)(?=[\s,!?.]|$)/.exec(out)?.[1];
   if (first && STARTERS.has(first.toLowerCase())) out = first.toLowerCase() + out.slice(first.length);
   return loosePunctuation(out, split);
+}
+
+/**
+ * In a group a pause can't be a second message (one bubble a turn), and the people there just run the words on: they put
+ * a comma in 5% of their messages and she put one in 33% (Nov 19), mostly a line and a tag ("then you cant come try
+ * one, tragic") or a setup and a punchline ("bro what is this, homework?"). Lists and longer messages keep theirs.
+ */
+export function groupCommas(text: string): string {
+  if (text.length > 120 || text.includes('\n') || /```|`|https?:\/\/|["“”]/.test(text)) return text;
+  const parts = text.split(/\s*,\s+/);
+  // A tiny line keeps it: "fine, tired" run together read "fine tired" (Nov 20).
+  if (text.split(/\s+/).length <= 4) return text;
+  if (parts.length >= 3 && parts.every(part => part.trim().split(/\s+/).length <= 3)) return text;
+  return text.replace(/(?<=[\p{L}\p{N}'’)])\s*,\s+(?=\S)/gu, ' ');
 }
 
 /**

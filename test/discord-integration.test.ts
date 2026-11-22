@@ -40,7 +40,7 @@ test('Discord flags fail closed, string snowflakes stay exact above safe integer
 });
 test('only authenticated one-to-one owner DMs accepted; bots/guild/group/webhook/replays/stale denied',async()=>{
  const f=await fixture();try{
- for(const extra of [{author:{id:user,bot:true}},{author:{id:'123456789012345679',bot:false}},{guildId:'1'},{channel:{...f.dm,type:ChannelType.GroupDM}},{channel:{...f.dm,recipientId:'other'}},{webhookId:'1'},{system:true},{partial:true},{createdTimestamp:Date.now()-120001},{createdTimestamp:Date.now()+31000}])await f.accept('323456789012345678',extra);
+ for(const extra of [{author:{id:user,bot:true}},{author:{id:'123456789012345679',bot:false}},{guildId:'1'},{channel:{...f.dm,type:ChannelType.GroupDM}},{channel:{...f.dm,recipientId:'other'}},{webhookId:'1'},{system:true},{partial:true},{createdTimestamp:Date.now()-120001},{createdTimestamp:Date.now()+7*3600000}])await f.accept('323456789012345678',extra);
  assert.equal(f.received.length,0);const m=await f.accept();await f.accept();assert.equal(f.received.length,1);
  assert.equal(m.senderId,owner);assert.equal(m.authenticatedOwner,true);assert.equal(m.authenticatedAccountId,user);assert.equal(m.learningEligible,true);
  f.cfg.owners.delete(user);await f.accept('323456789012345679');assert.equal(f.received.length,1);assert.throws(()=>f.tr.preflight(channel,'send'),/unavailable/);

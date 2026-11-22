@@ -111,3 +111,19 @@ test('a crash with no continuations configured still tells the owner', async () 
   jobs.start(incoming(), 'task'); await jobs.drain();
   assert.equal(sent.length, 1);
 });
+
+test('worker status surfaces the latest tool errors so chat can report blockers', async () => {
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  const jobs = new BackgroundJobs(async job => {
+    job.report?.({ tools: ['run_command'], errors: ['run_command: first error', 'run_command: timeout 1', 'run_command: timeout 2'] });
+    await wait;
+    return 'done';
+  }, async () => {}, authorize, { concurrency: 1, timeoutMs: 60000 });
+  jobs.start(incoming(), 'download video');
+  await new Promise(resolve => setImmediate(resolve));
+  const [worker] = jobs.status(incoming()).workers;
+  assert.deepEqual(worker?.recentErrors, ['run_command: timeout 1', 'run_command: timeout 2']);
+  release();
+  await jobs.drain();
+});

@@ -32,7 +32,7 @@ test('owner-scoped two-way messages have bounded inbox, progress and cancellatio
   assert.throws(() => jobs.message(incoming(), started.id, 'too late'));
   release(); await jobs.drain();
   assert.deepEqual(jobs.status(incoming()).workers, []);
-  assert.equal(sent.length, 5);
+  assert.equal(sent.length, 4, 'four progress notes and no cancel notice: the owner asked for the cancel and was already told');
 });
 
 test('a worker whose run ended is reported as delivering its result, not still running', async () => {

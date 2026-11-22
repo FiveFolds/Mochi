@@ -7,6 +7,7 @@ import pLimit from 'p-limit';
 import {logger} from './logger.js';
 import {config} from './config.js';
 import {contextOwner} from './owner-context.js';
+import {joinedDiscordGroup,joinedGroup,ownedGroup} from './whatsapp-groups.js';
 import {providerUrl,ProviderConfigError} from './provider-settings.js';
 import type {IncomingMessage} from './types.js';
 import {chatCompletionsUrl,chatTranscriptionBody,chatTranscriptionText,transcriptionApiStyle,ChatAudioTooLarge,type TranscriptionApiStyle} from './chat-transcription.js';
@@ -116,12 +117,16 @@ export function voiceNoteFailure(error:unknown):string {
 export async function prepareVoiceNote(incoming:IncomingMessage,data:Buffer,current:()=>boolean):Promise<{images:Buffer[];text:string}> {
  return serial(async()=>{
   const began=performance.now();let normalizeMs:number|undefined,code='success';
-  const owner=contextOwner(incoming),authorized=()=>current()&&!!owner&&contextOwner(incoming)===owner;
+  const owner=contextOwner(incoming);
+  const inJoinedGroup=()=>ownedGroup(incoming)&&(incoming.transport==='discord'?joinedDiscordGroup(incoming.chatId):joinedGroup(incoming.chatId));
+  const authorized=()=>current()&&(owner?contextOwner(incoming)===owner:inJoinedGroup());
+  // Guests in joined groups get a tighter duration cap (60s) so voice messages work without unbounded STT spend.
+  const maxSeconds=owner||incoming.authenticatedOwner===true?config.audioSeconds:Math.min(config.audioSeconds,60);
   let cfg:STTConfig;try{cfg=sttConfig();}catch{ return {images:[],text:voiceNoteFailure(new VoiceNoteError('stt_configuration_invalid'))};}
   if(!cfg.enabled)return {images:[],text:voiceNoteFailure(new VoiceNoteError('stt_disabled'))};
   if(!authorized())return {images:[],text:voiceNoteFailure(new VoiceNoteError('audio_owner_denied'))};
   const revoked=new AbortController(),signal=AbortSignal.any([revoked.signal,AbortSignal.timeout(config.mediaTimeoutMs)]);
   const guard=setInterval(()=>{if(!authorized())revoked.abort();},100);guard.unref();
-  try{const stage=performance.now();const audio=await normalizeVoiceNote(data,signal);normalizeMs=Math.round(performance.now()-stage);if(!authorized())throw new VoiceNoteError('audio_owner_denied');const result=await transcribeVoiceNote(audio,cfg,authorized,signal);return {images:[],text:voiceNoteText(result)};}catch(error){code=error instanceof VoiceNoteError?error.code:'audio_unavailable';return {images:[],text:voiceNoteFailure(error)};}finally{clearInterval(guard);logger.info({event:'stt_total_timing',stage:'total',code,totalMs:Math.round(performance.now()-began),normalizeMs,sourceBytes:data.length},'Voice-note preparation finished');}
+  try{const stage=performance.now();const audio=await normalizeVoiceNote(data,signal,config.maxMediaBytes,maxSeconds);normalizeMs=Math.round(performance.now()-stage);if(!authorized())throw new VoiceNoteError('audio_owner_denied');const result=await transcribeVoiceNote(audio,cfg,authorized,signal);return {images:[],text:voiceNoteText(result)};}catch(error){code=error instanceof VoiceNoteError?error.code:'audio_unavailable';return {images:[],text:voiceNoteFailure(error)};}finally{clearInterval(guard);logger.info({event:'stt_total_timing',stage:'total',code,totalMs:Math.round(performance.now()-began),normalizeMs,sourceBytes:data.length},'Voice-note preparation finished');}
  });
 }

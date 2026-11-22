@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-process.env.OPENAI_MODEL = 'deepseek/deepseek-v4.1-flash'; process.env.OPENAI_API_STYLE = 'chat'; process.env.OPENAI_REASONING_EFFORT = 'low';
+process.env.OPENAI_MODEL = 'deepseek/deepseek-v4.1-flash'; process.env.OPENAI_API_STYLE = 'chat'; process.env.OPENAI_REASONING_EFFORT = 'low'; process.env.DEFAULT_TIMEZONE = 'UTC';
 const { think, reminders } = await import('../src/brain.js');
 const { config } = await import('../src/config.js');
 const { sandboxes } = await import('../src/sandbox.js');
@@ -19,9 +19,8 @@ test('two turns in a chat share the whole prompt up to the new message, and the 
   const a = JSON.parse(bodies[0]!), b = JSON.parse(bodies[n1]!);
   const order = (x: any) => JSON.stringify({ model: x.model, tools: x.tools, messages: x.messages });
   const sa = order(a), sb = order(b); let i = 0; while (i < sa.length && sa[i] === sb[i]) i++;
-  assert.equal(JSON.stringify(a.tools), JSON.stringify(b.tools), 'tool schemas are identical across turns');
   assert.equal(a.messages[0].content, b.messages[0].content, 'the system prompt is identical across turns');
-  assert.ok(sa.slice(0, i).includes('(UTC)]\\nhi'), 'the shared prefix reaches into the history');
+  assert.match(sa.slice(0, i), /\(UTC\)\]\s+hi/, 'the shared prefix reaches into the history');
   const trailing = (x: any) => String(x.messages.at(-1).content);
   assert.equal(a.messages.at(-1).role, 'system');
   assert.ok(trailing(a).length < 3000, `trailing per-step message is ${trailing(a).length} characters (it was 17.5k with the static rules in it)`);

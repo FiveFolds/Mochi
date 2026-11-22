@@ -15,6 +15,7 @@ for(const prefix of ['OPENAI','OPENAI_WORKER','OPENAI_SUMMARY','OPENAI_LEARNING'
 for(const prefix of ['FAST','SPEECH_TTS'])for(const key of ['BASE_URL','API_KEY','MODEL'])process.env[prefix+'_'+key]='';
 process.env.STT_URL='';process.env.STT_KEY='';process.env.STT_MODEL='';
 process.env.SPEECH_TTS_VOICE='';process.env.DISCORD_VOICE_ENABLED='false';
+process.env.CASUAL_GROUP_DELAY='false';
 // Imported before tests and config. No global store points at production DATA_DIR.
 const dir=mkdtempSync(join(tmpdir(),'kamakura-suite-'));
 process.env.DATA_DIR=dir;

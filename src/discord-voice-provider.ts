@@ -1,4 +1,5 @@
 import {GrokVoiceLive} from './discord-voice-xai.js';
+import {GeminiVoiceLive} from './discord-voice-gemini.js';
 import type {ServerEvent,ClientEvent} from 'openai/resources/live/live';
 import OpenAI from 'openai';
 import {LiveWS} from 'openai/resources/live/ws';
@@ -15,6 +16,7 @@ export interface VoiceLive {
 export function createVoiceLive(cfg:VoiceConfig):VoiceLive {
  validateVoiceProviders(cfg);
  if(cfg.provider==='xai')return new GrokVoiceLive(cfg);
+ if(cfg.provider==='gemini')return new GeminiVoiceLive(cfg);
  // LiveWS normally appends /live/sessions to baseURL. Override only the outbound
  // socket target to support an exact operator endpoint without protocol translation.
  class ConfiguredLive extends LiveWS {

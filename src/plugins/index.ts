@@ -2,10 +2,11 @@ import { config } from '../config.js';
 import { logger } from '../logger.js';
 import { examplePlugin } from './example/index.js';
 import { animePlugin } from './anime/index.js';
+import { servicesPlugin } from './services/index.js';
 import type { MochiPlugin } from './types.js';
 
 /** Every plugin shipped in the build. Add new plugins here. */
-export const registry: readonly MochiPlugin[] = [examplePlugin, animePlugin];
+export const registry: readonly MochiPlugin[] = [examplePlugin, animePlugin, servicesPlugin];
 
 const namePattern = /^[a-z][a-z0-9-]{1,31}$/;
 

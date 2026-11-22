@@ -1,3 +1,4 @@
+import {FUTURE_SKEW_MS} from '../clock-skew.js';
 import {validateUpload} from '../file-upload.js';
 import {bindGroupControl,bindGroupUpload,bindLocalDM} from '../local-dm-context.js';
 import {sttConfig} from '../voice-note.js';
@@ -5,7 +6,8 @@ import {whatsappMedia} from '../whatsapp-image.js';
 import {gifToMp4} from '../media.js';
 import {config} from '../config.js';
 import {outgoingText} from '../outgoing-text.js';
-import {FOLLOW_UP_MS,GROUP_JID,namesHer,replyLabel,whatsappGroups,type WhatsAppGroups} from '../whatsapp-groups.js';
+import {Exchanges,FOLLOW_UP_MS,GROUP_JID,namesHer,replyLabel,talksAboutHer,whatsappGroups,type WhatsAppGroups} from '../whatsapp-groups.js';
+import {peopleStore} from '../people.js';
 import makeWASocket, {
   DisconnectReason,
   jidNormalizedUser,
@@ -22,6 +24,7 @@ import { whatsappConfig, type WhatsAppConfig } from "../whatsapp-config.js";
 import type { IncomingMessage, Transport, MediaInput } from "../types.js";
 import { atomic, insert, remove, rows } from "../sqlite.js";
 import { logger } from "../logger.js";
+import { cleanName, cleanText, guestText, noteHidden, plainTokens } from "../incoming-text.js";
 /**
  * A sticker (static or animated WebP) is read as an image labelled "[sticker]": same keys, same bounded download and
  * decoding, animated ones as three frames. Before this she never saw stickers at all.
@@ -96,6 +99,10 @@ export class WhatsAppTransport implements Transport {
   private onMessage?: (m: IncomingMessage) => void;
   /** When she last said something in each group: people often answer her without replying or naming her. */
   private lastSpoke = new Map<string, number>();
+  private exchanges = new Exchanges();
+  /** Her own recent messages per chat (newest last), so she can delete them. In memory: gone after a restart. */
+  private mine = new Map<string, { id: string; text: string }[]>();
+  private sentMine(chat: string, id: string, text: string) { const list = this.mine.get(chat) ?? []; list.push({ id, text }); while (list.length > 40) list.shift(); this.mine.delete(chat); this.mine.set(chat, list); while (this.mine.size > 200) this.mine.delete(this.mine.keys().next().value!); }
   /** The chat each owner's private messages last arrived on: where group approvals and private output go. */
   private ownerDM = new Map<string, string>();
   /** Group members' labels by group and JID (both the LID and phone forms), to say whose message a reply quotes. */
@@ -247,7 +254,7 @@ export class WhatsAppTransport implements Transport {
     if (
       !Number.isFinite(timestamp) ||
       Date.now() - timestamp > this.cfg.maxAgeMs ||
-      timestamp > Date.now() + 30000
+      timestamp > Date.now() + FUTURE_SKEW_MS
     )
       return;
     const m = withSticker(msg.message); // No wrapper unwrapping: view-once, ephemeral and edits are deferred.
@@ -256,12 +263,12 @@ export class WhatsAppTransport implements Transport {
       m.imageMessage?.contextInfo ??
       m.audioMessage?.contextInfo ??
       m.videoMessage?.contextInfo;
-    const text =
+    const text = cleanText(
       m.conversation ??
       m.extendedTextMessage?.text ??
       m.imageMessage?.caption ??
       m.videoMessage?.caption ??
-      "";
+      "");
     const attachment = m.imageMessage ?? m.audioMessage ?? m.videoMessage;
     const kind: MediaInput["kind"] | undefined = m.imageMessage
       ? "image"
@@ -357,7 +364,16 @@ export class WhatsAppTransport implements Transport {
    * else is a guest who can chat but never use tools. Messages that do not address her (an @mention, a reply to her, or
    * her name) are passed on unaddressed so she can follow the conversation without answering it.
    */
+  /** Group subjects ("the boys"), looked up once per group from WhatsApp itself. */
+  private titles = new Map<string, string>();
+  groupTitle(chat: string) { return this.titles.get(chat); }
+  private noteTitle(jid: string, socket: WASocket) {
+    if (this.titles.has(jid) || this.titles.size > 256) return;
+    this.titles.set(jid, '');
+    void Promise.resolve().then(() => socket.groupMetadata(jid)).then(meta => { const subject = String(meta?.subject ?? '').replace(/[\u0000-\u001f\[\]]/g, '').trim().slice(0, 60); if (subject) this.titles.set(jid, subject); else this.titles.delete(jid); }).catch(() => this.titles.delete(jid));
+  }
   private async receiveGroup(msg: WAMessage, socket: WASocket, current: () => boolean) {
+    if (msg.key.remoteJid && this.groups.has(msg.key.remoteJid)) this.noteTitle(msg.key.remoteJid, socket);
     const remote = msg.key.remoteJid!, id = msg.key.id, participant = msg.key.participant ?? msg.participant ?? undefined;
     if (!id || !msg.message || msg.key.fromMe || !participant) return;
     const pn = await this.phone(participant, socket);
@@ -366,7 +382,7 @@ export class WhatsAppTransport implements Transport {
     const owner = ownerId && config.sandbox.allowed.has(ownerId) ? ownerId : undefined;
     const m = withSticker(msg.message);
     const context = m.extendedTextMessage?.contextInfo ?? m.imageMessage?.contextInfo ?? m.videoMessage?.contextInfo ?? m.audioMessage?.contextInfo;
-    const text = m.conversation ?? m.extendedTextMessage?.text ?? m.imageMessage?.caption ?? m.videoMessage?.caption ?? "";
+    const typed = m.conversation ?? m.extendedTextMessage?.text ?? m.imageMessage?.caption ?? m.videoMessage?.caption ?? "", text = cleanText(typed);
     const command = text.trim().toLowerCase();
     if (owner && (command === "/join" || command === "/leave")) {
       if (!(await this.store.claim(remote + ":" + participant + ":" + id)) || !current()) return;
@@ -376,7 +392,7 @@ export class WhatsAppTransport implements Transport {
     }
     if (!this.groups.has(remote)) return;
     const timestamp = Number(msg.messageTimestamp) * 1000;
-    if (!Number.isFinite(timestamp) || Date.now() - timestamp > this.cfg.maxAgeMs || timestamp > Date.now() + 30000) return;
+    if (!Number.isFinite(timestamp) || Date.now() - timestamp > this.cfg.maxAgeMs || timestamp > Date.now() + FUTURE_SKEW_MS) return;
     const attachment = m.imageMessage ?? m.audioMessage ?? m.videoMessage;
     if ((!text && !attachment) || text.length > 8000) return;
     const self = this.selfIds(socket);
@@ -386,12 +402,14 @@ export class WhatsAppTransport implements Transport {
     // A reply to someone else, or an @mention of someone else, is their conversation, not an answer to her.
     const toOthers = Boolean(quoted && !quotedHer) || Boolean(context?.mentionedJid?.some(j => !self.has(jidNormalizedUser(j))));
     // Within a few minutes of her last message a plain message may be an answer to her; the turn decides, silence is fine.
-    const followUp = !addressed && !toOthers && Date.now() - (this.lastSpoke.get(remote) ?? 0) < FOLLOW_UP_MS;
+    // ...from someone in an exchange with her, or someone her last message named (or called by the nickname she uses).
+    const followUp = !addressed && !toOthers && !talksAboutHer(text) && Date.now() - (this.lastSpoke.get(remote) ?? 0) < FOLLOW_UP_MS && this.exchanges.continues(remote, participant, [cleanName(msg.pushName ?? ""), peopleStore().get("whatsapp:" + remote, `wa-guest:${pn ?? jidNormalizedUser(participant)}`)?.nickname ?? ""], text);
+    if (addressed || followUp) this.exchanges.joined(remote, participant);
     if (!(await this.store.claim(remote + ":" + participant + ":" + id)) || !current()) return;
-    // Media only when she is asked, and a guest's voice note is never transcribed.
+    // Media only when she is asked; in joined groups voice notes transcribe when STT is enabled.
     const media: MediaInput[] = []; let suffix = "";
     const kind: MediaInput["kind"] | undefined = m.imageMessage ? "image" : m.audioMessage ? "audio" : m.videoMessage ? "video" : undefined;
-    if ((addressed || followUp) && (m.imageMessage || m.videoMessage || (m.audioMessage && owner && sttConfig().enabled))) {
+    if ((addressed || followUp) && (m.imageMessage || m.videoMessage || (m.audioMessage && sttConfig().enabled))) {
       try {
         const item = m.imageMessage ?? m.videoMessage ?? m.audioMessage!, type = m.imageMessage ? "image" as const : m.videoMessage ? "video" as const : "audio" as const;
         const data = await this.mediaDownload(item, type, this.cfg.maxMediaBytes, AbortSignal.any([this.mediaAbort.signal, AbortSignal.timeout(config.mediaTimeoutMs)]));
@@ -404,20 +422,22 @@ export class WhatsAppTransport implements Transport {
     this.quotes.set(remote + ":" + id, { message: { key: { ...msg.key }, message: { conversation: redactCredentials(text).slice(0, 2000) }, messageTimestamp: msg.messageTimestamp }, expires: Date.now() + 300000 });
     while (this.quotes.size > 256) this.quotes.delete(this.quotes.keys().next().value!);
     while (this.accepted.size > 256) this.accepted.delete(this.accepted.keys().next().value!);
-    const display = (msg.pushName ?? "").replace(/[\u0000-\u001f\[\]]/g, "").trim().slice(0, 40) || "someone";
+    const display = cleanName(msg.pushName ?? "").replace(/[\u0000-\u001f\[\]]/g, "").trim().slice(0, 40) || "someone";
     const label = owner ? "the owner" : `${display} (guest)`;
     for (const jid of [jidNormalizedUser(participant), ...(pn ? [pn] : [])]) this.groupNames.set(remote + "|" + jid, label);
     while (this.groupNames.size > 2048) this.groupNames.delete(this.groupNames.keys().next().value!);
     const repliedTo = quoted ? (quotedHer ? "you" : this.groupNames.get(remote + "|" + quoted) ?? "someone else") : undefined;
+    // What a guest typed can't carry hidden text or pass for her labels; the transport's own labels are added after.
+    const body = owner ? text : guestText(text); noteHidden(typed, body, owner ?? `wa-guest:${pn ?? jidNormalizedUser(participant)}`, remote);
     const incoming: IncomingMessage = {
       transport: "whatsapp", chatId: remote, id,
       // A guest picks their own display name, so it is always marked as a guest: "owner" or a real name there proves nothing.
       sender: owner ? "owner" : `${display} (guest)`,
       senderId: owner ?? `wa-guest:${pn ?? jidNormalizedUser(participant)}`,
       isGroup: true, addressed, ...(followUp ? { followUp: true } : {}), authenticatedOwner: Boolean(owner), timestamp,
-      text: (repliedTo ? replyLabel(repliedTo) : "") + (text || "[" + kind + " attachment]") + suffix, media,
+      text: (repliedTo ? replyLabel(repliedTo) : "") + (body || "[" + kind + " attachment]") + suffix, media,
       credentialEligible: false, learningEligible: false,
-      ...(context?.stanzaId && context.quotedMessage ? { replyContext: { id: context.stanzaId.slice(0, 200), text: redactCredentials(context.quotedMessage.conversation ?? context.quotedMessage.extendedTextMessage?.text ?? "").slice(0, 2000), ...(repliedTo ? { author: repliedTo, toHer: quotedHer } : {}) } } : {}),
+      ...(context?.stanzaId && context.quotedMessage ? { replyContext: { id: context.stanzaId.slice(0, 200), text: redactCredentials(plainTokens(cleanText(context.quotedMessage.conversation ?? context.quotedMessage.extendedTextMessage?.text ?? ""))).slice(0, 2000), ...(repliedTo ? { author: repliedTo, toHer: quotedHer } : {}) } } : {}),
     };
     // The owner's own typed message (not forwarded; a quote only of hers) may have files sent into this group. Upload
     // only: computer work and commands stay in the private chat.
@@ -504,8 +524,9 @@ export class WhatsAppTransport implements Transport {
       const messageId = await this.outboundId(chat, socket);
       if (socket !== this.destination(chat)) throw new Error("WhatsApp destination unavailable");
       await socket.sendMessage(chat, { text: chunk }, { ...(quoted ? { quoted } : {}), messageId });
+      this.sentMine(chat, messageId, chunk);
     }
-    if (GROUP_JID.test(chat)) this.lastSpoke.set(chat, Date.now());
+    if (GROUP_JID.test(chat)) { this.lastSpoke.set(chat, Date.now()); this.exchanges.spoke(chat, text); }
   }
   private quote(chat: string, id?: string) {
     if (!id) return;
@@ -525,7 +546,20 @@ export class WhatsAppTransport implements Transport {
     if(socket!==this.destination(chat))throw new Error('DM session changed');
     const sent=await socket.sendMessage(chat,content,{messageId});
     if(!sent?.key?.id||sent.key.id!==messageId||sent.key.remoteJid!==chat)throw new Error('Document delivery unconfirmed, do not retry');
+    this.sentMine(chat,sent.key.id,'');
     return {receipt:sent.key.id};
+  }
+  /** Delete her own newest messages in this chat for everyone: only ones this process sent, never anyone else's. */
+  async unsend(chat: string, options: { count: number; contains?: string }) {
+    await this.ensureDestination(chat);
+    const list = this.mine.get(chat) ?? [], needle = options.contains?.trim().toLowerCase();
+    const picked = [...list].reverse().filter(m => !needle || m.text.toLowerCase().includes(needle)).slice(0, Math.min(10, Math.max(1, Math.round(options.count))));
+    if (!picked.length) throw new Error('Nothing to unsend');
+    for (const m of picked) {
+      const socket = this.destination(chat);
+      await socket.sendMessage(chat, { delete: { remoteJid: chat, fromMe: true, id: m.id } });
+      list.splice(list.indexOf(m), 1);
+    }
   }
   async sendVoice(_chat: string, _audio: Buffer, _options?: {replyTo?:string}): Promise<void> { throw new Error("WhatsApp outgoing voice disabled"); }
   preflight(chat:string,kind:"send"|"react"|"voice",id?:string) {
