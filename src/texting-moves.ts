@@ -29,6 +29,21 @@ export function closer(text: string): boolean {
 
 // Her own questions often drop the "?" ("which name are you joining as", "worse off how", "want me to grab it").
 const UNPUNCTUATED_QUESTION = /^(?:(?:with|for|about|on|to)\s+)?(?:why|what|whats|who|whos|how|hows|when|where|wheres|which|wdym|wym|want me to|should i|do you|did you|are you|u |you gonna|you want)\b|\b(?:how|what|who|where|when|why|which)\s*(?:now|then|rn|exactly)?$/i;
+/**
+ * A message that actually asks her something, so silence is not an option. Told to use end_turn freely, she left
+ * direct follow-ups on read: "do it for me then" → "no" → "now why" / "????" went unanswered (Nov 22), and a guest's
+ * "is the git up or down" got "cant look it up". A bare ???? or "now why" counts; "lol" and "fine" do not.
+ */
+export function owesAnswer(text: string): boolean {
+  const t = text.replace(LABELS, '').trim();
+  if (!t) return false;
+  if (/\?/.test(t)) return true;
+  // A bare question mark run ("????", "???", "!!??") is someone asking you to explain yourself.
+  if (/^[?!.…\s]{2,}$/.test(t)) return true;
+  // "is the git up or down" asks something without a question mark: an opening question word is enough.
+  if (/^(?:is|are|was|were|do|does|did|can|could|will|would|should|has|have|had)\s+\S/i.test(t)) return true;
+  return UNPUNCTUATED_QUESTION.test(t);
+}
 /** A closer to something she said, not an answer to her question ("want me to grab it?" "ok" is a yes). */
 export function closesExchange(text: string, history: {role: string; text: string}[]): boolean {
   const last = [...history].reverse().find(m => m.role === 'assistant');
