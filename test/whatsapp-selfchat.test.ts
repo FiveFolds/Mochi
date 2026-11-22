@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {WhatsAppTransport} from '../src/transports/whatsapp.js';
 import {whatsappConfig} from '../src/whatsapp-config.js';
 const self='15551234567@s.whatsapp.net',other='15557654321@s.whatsapp.net';
-const cfg=()=>whatsappConfig({WHATSAPP_ENABLED:'true',WHATSAPP_AUTH_DIR:'/run/private/wa',WHATSAPP_OWNER_NUMBERS:JSON.stringify({'+15551234567':'1000000001','+15557654321':'7000000031'}),WHATSAPP_ALLOWED_NUMBERS:'+15551234567,+15557654321',SANDBOX_ALLOWED_USERS:'1000000001,7000000031'});
+const cfg=()=>whatsappConfig({WHATSAPP_ENABLED:'true',WHATSAPP_AUTH_DIR:'/run/private/wa',WHATSAPP_OWNER_NUMBERS:JSON.stringify({'+15551234567':'1000000001','+15557654321':'1000000002'}),WHATSAPP_ALLOWED_NUMBERS:'+15551234567,+15557654321',SANDBOX_ALLOWED_USERS:'1000000001,1000000002'});
 function fixture(claims=new Set<string>()){
  const got:any[]=[],sent:any[]=[];
  const tr:any=new WhatsAppTransport(cfg(),{claim:async(id:string)=>{if(claims.has(id))return false;claims.add(id);return true}});
@@ -15,7 +15,7 @@ const msg=(chat:string,id:string,fromMe=false)=>({key:{remoteJid:chat,id,fromMe}
 test('trusted LID owners accepted, stranger/group/hinted PN denied, alias dedup',async()=>{
  const f=fixture();
  await f.tr.receive(msg('123@lid','one'),f.socket);
- assert.equal(f.got[0].senderId,'7000000031');
+ assert.equal(f.got[0].senderId,'1000000002');
  await f.tr.receive(msg(other,'one'),f.socket);assert.equal(f.got.length,1);
  for(const chat of ['789@lid','99999999999@s.whatsapp.net','123@g.us'])await f.tr.receive({...msg(chat,'deny'),key:{...msg(chat,'deny').key,remoteJidAlt:self}},f.socket);
  assert.equal(f.got.length,1);

@@ -23,8 +23,8 @@ Use Docker Engine on Linux, OrbStack on macOS, or Docker Desktop with WSL2 on Wi
 ## Quick start
 
 ```sh
-git clone https://github.com/koboshcom/kamakura.git
-cd kamakura
+git clone https://git.operator.dev/operator/Mochi.git
+cd Mochi
 cp .env.example .env
 # Add credentials and owner IDs; prepare storage using the setup guide.
 docker compose --profile build build sandbox-image egress-image
@@ -32,7 +32,7 @@ docker compose config --quiet
 docker compose up -d --build
 ```
 
-[Forgejo mirror](https://git.operator.dev/operator/Mochi).
+Canonical repository: <https://git.operator.dev/operator/Mochi>.
 
 ## Configuration
 
@@ -49,7 +49,28 @@ Storage is SQLite in `DATA_DIR/storage-sqlite`; there is nothing to choose or ru
 
 Server updates for standard Linux Compose installs use `./update.sh`. Update the stopped CLI connector with `kamakura-cli update`. Auto-updates stay off.
 
-Wait for the chosen commit's CI to publish its GHCR image and CLI release before updating; a pushed commit alone does not mean either artifact is available. See [update and rollback details](docs/UPDATES.md).
+Releases are cut from a tagged commit; a pushed commit alone is not a release. See [update and rollback details](docs/UPDATES.md).
+
+## Web UI (optional)
+
+The browser dashboard is the opt-in debug web transport. It is enabled with `DEBUG_WEBCHAT=1`, bound with
+`DEBUG_WEBCHAT_HOST`, and uses `DEBUG_WEBCHAT_TOKEN` as its bearer token. The default Compose file does not
+publish it. To expose it on the host loopback, add this override (or the equivalent `docker-compose.override.yml`):
+
+```yaml
+services:
+  core:
+    environment:
+      DEBUG_WEBCHAT: "1"
+      DEBUG_WEBCHAT_HOST: 0.0.0.0
+      DEBUG_WEBCHAT_TOKEN: ${DEBUG_WEBCHAT_TOKEN:?set a long random token in .env}
+      DEBUG_WEBCHAT_TUNNEL: "0"
+    ports:
+      - "127.0.0.1:47863:47863"
+```
+
+Then open `http://127.0.0.1:47863/?token=<the same token>`. Do not publish this port beyond loopback
+without a TLS reverse proxy and a long random token.
 
 ## Documentation
 
@@ -68,7 +89,7 @@ Optional private SearXNG search (web and images) works with every LLM provider. 
 
 ## Security
 
-The Docker Compose deployment publishes the web surfaces on loopback (`127.0.0.1`) by default; place a TLS-terminating reverse proxy in front of them if accessed over a network, and keep `DEBUG_WEBCHAT_TUNNEL=0` unless you intentionally need a public tunnel. When running outside Compose, set `LOCAL_DEVICES_HOST`, `NOVNC_HOST` and `DEBUG_WEBCHAT_HOST` to `127.0.0.1` explicitly, because those listeners otherwise bind all interfaces.
+The Docker Compose deployment publishes the web surfaces on loopback (`127.0.0.1`) by default, and the dashboard is not published at all unless you add the override above. Place a TLS-terminating reverse proxy in front of them if accessed over a network, and keep `DEBUG_WEBCHAT_TUNNEL=0` unless you intentionally need a public tunnel. When running outside Compose, set `LOCAL_DEVICES_HOST`, `NOVNC_HOST` and `DEBUG_WEBCHAT_HOST` to `127.0.0.1` explicitly, because those listeners otherwise bind all interfaces.
 
 Do not report security vulnerabilities in public issues. Use the private "Report a security issue" / advisory feature on <https://git.operator.dev/operator/Mochi> — see [SECURITY.md](SECURITY.md) for scope and details.
 

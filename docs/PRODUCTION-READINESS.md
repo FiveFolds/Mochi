@@ -18,11 +18,57 @@ Nothing in the tree is specific to this machine.
 
 ## What is already in place
 
+- AGPL-3.0-or-later `LICENSE`, generic "Kamakura/Mochi authors" copyright line (2026-11-22).
+- `CONTRIBUTING.md`, `SECURITY.md`, `SUPPORT.md`, `CODE_OF_CONDUCT.md` (CC 2.1), `CHANGELOG.md`.
+- `.github/workflows/ci.yml`: `npm ci`, `npm run check`, full `npm test` (sqlite/temp TMPDIR), Docker build,
+  gitleaks over full history with `.gitleaks.toml`; `.github/` issue and PR templates.
+- `THIRD-PARTY-NOTICES.md`: Lenis MIT text, SIL OFL 1.1 text and the three bundled font copyright lines.
 - Dockerfile and `compose.yaml` (core, sandbox, egress guard), `.env.example`, `.env.advanced.example`.
 - SQLite-only storage, `DATA_DIR` separation, storage contract labels.
 - First-run setup page, web auth manager, config schema + manager with hot reload, env manager with reveal.
 - Sandbox images, egress guard, portable egress; extensive `docs/`.
 - Test suite with its own bootstrap that forces a temporary `DATA_DIR`.
+
+## Status 2026-11-22 (after the first readiness pass)
+
+Landed on `web-ui`:
+
+- `c4ed6f3` effective configuration: `resolveField`/`getConfigWithSources`, precedence
+  override > env > default, provider route reports `providerSource`/`baseUrlSource`/`activeModelSource`,
+  no vendor model ids as schema defaults, config page renders source pills and `not set`.
+- `3ec1253` raw editor edits the override file only (env values are no longer frozen into
+  `dashboard-config.json` on save).
+- `10ddfcc` suite is green off `main`: removed branch/port/cherry-pick assertions from the web e2e suite,
+  aligned group fixtures with the `Kamakura` identity, made the owner-profile reflection clock-relative.
+- `3042b9a` GSAP removed, dashboard motion on the Web Animations API; Lenis (MIT) stays.
+- `30452fe` stored overrides applied at boot before transports; `dcf2307` bootstrap mirrors them and the
+  config UI no longer writes `.env`.
+- `6d49e5b` gitleaks config with exact fixture allowlist, CI wired to it, example owner ids replaced.
+
+Suite: 1247/1247. `npm run check`: clean. `gitleaks git --config .gitleaks.toml`: 0 findings over 675
+commits. Full-history gitleaks before the allowlist: 27 hits, all fixtures/test identifiers, no
+credential in any file now.
+
+Still open before a public announcement:
+
+- **Dashboard deployment.** The config UI is `DEBUG_WEBCHAT`, still a debug transport, loopback and
+  token-gated; `compose.yaml` does not publish it and a fresh user must add the README override. A
+  first-class authenticated web deployment (TLS guidance, session auth on port 47863, no debug name) is
+  not built.
+- **CI host.** `.github/workflows` assumes GitHub. The canonical remote is Forgejo at `git.operator.dev`;
+  mirror it or add `.forgejo/workflows/ci.yml` before the public repo can rely on the badge.
+- **Image/ops.** No `HEALTHCHECK`, container runs as root, no published image, no SBOM/provenance.
+- **History.** The tree is clean, but 675 commits of development history still contain the old example
+  ids (and announce the private iteration). Either publish a squashed `0.1.0` history or run
+  `git filter-repo` over the placeholders; do not assume "I replaced it in HEAD" is enough.
+- **Copyright holder.** `README.md` says "the Kamakura/Mochi authors"; decide whether the LICENSE
+  notice names Tray and the owner explicitly.
+- **Third-party licences.** GSAP is gone; Lenis and the OFL fonts are recorded. Icon set and any
+  remaining vendored files need the same line.
+- **Rate limits/CSRF.** Session cookies are added, but pairing/login rate limiting and CSRF on the
+  config mutations are not verified by a test yet.
+- **No external-user test.** Nobody has run the quickstart on a clean machine. That is the acceptance
+  gate for the quickstart, before it is described as production ready.
 
 These are not the problem. The gaps are truthfulness, packaging and the paper trail.
 

@@ -5,7 +5,7 @@ import { config } from './dist/config.js';
 import { DesktopAccess } from './dist/desktop-access.js';
 import { readFileSync } from 'node:fs';
 import { transcribeWav } from './dist/transcription.js';
-const owners = ['1000000001','7000000031'];
+const owners = ['1000000001','1000000002'];
 assert.deepEqual([...config.telegramAllowed].sort(), owners.toSorted());
 assert.deepEqual([...config.sandbox.allowed].sort(), owners.toSorted());
 const targets = new Map();

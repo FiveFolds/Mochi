@@ -14,7 +14,7 @@ const { closeStorage } = await import('./dist/storage.js');const { namespace } =
 const {startWorkers,stopWorkers}=await import('./dist/worker.js');
 const {jpeg}=await import('./dist/media.js');
 const history=new HistoryStore(dir,40);
-const owners=['1000000001','7000000031'];
+const owners=['1000000001','1000000002'];
 const profile='https://git.operator.dev/operator';
 const page=await(await fetch(profile)).text();
 const avatar=page.match(/<img[^>]+src="([^"]*\/avatars\/[^"?]+)[^"]*"[^>]*>/)?.[1];

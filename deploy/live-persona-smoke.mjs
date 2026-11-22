@@ -4,7 +4,7 @@ import { config } from './dist/config.js';
 import { think, reminders } from './dist/brain.js';
 import { sandboxes } from './dist/sandbox.js';
 import { workTools } from './dist/work-tools.js';
-const owners = ['1000000001', '7000000031'];
+const owners = ['1000000001', '1000000002'];
 assert.deepEqual([...config.telegramAllowed].sort(), [...owners].sort());
 assert.deepEqual([...config.sandbox.allowed].sort(), [...owners].sort());
 assert.equal(config.reasoningEffort, 'medium');
