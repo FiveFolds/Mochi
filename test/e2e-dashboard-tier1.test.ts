@@ -1599,7 +1599,7 @@ describe('Tier 1 — F12: Web UI Auth, Security & Existing Preservation', () => 
       }
       const css = await (await fetch(`${h.base}/static/style.css`)).text();
       assert(checkCssBalancedBraces(css), 'style.css must have balanced braces');
-      assert.match(css, /:root\.dark\s*\{[^}]*--bg:\s*#0[fF]1117[^}]*--text:/s);
+      assert.match(css, /:root\.dark\s*\{[^}]*--bg:\s*#000000[^}]*--text:/s);
       assert.match(css, /\.tool-card/);
       assert.match(css, /@media\s*\(max-width:\s*900px\)/);
       assert.match(css, /@media\s*\(max-width:\s*640px\)/);
