@@ -1,36 +1,56 @@
 import {randomUUID,createHash} from 'node:crypto';
-import {localDMScope,consumeLocalCommand} from './local-dm-context.js';
+import {localDMScope,consumeLocalCommand,groupControl,approvalRoute} from './local-dm-context.js';
 import {outgoingText} from './outgoing-text.js';
 import {exactLocalActionPreview} from './local-devices.js';
 import type {IncomingMessage} from './types.js';
-type Pending={expires:number;owner:string;chat:string;transport:string;account?:string;current:()=>boolean;done:(error?:Error)=>void};
+/** Where a pending external-action approval goes, and what may answer it. */
+type Route={owner:string;chat:string;transport:string;account?:string;send:(text:string)=>Promise<void>;current:()=>boolean;fromGroup:boolean};
+type Pending={expires:number;owner:string;chat:string;transport:string;account?:string;fromGroup:boolean;current:()=>boolean;done:(error?:Error)=>void};
 export class DangerousConfirmations {
  private pending=new Map<string,Pending>();
  constructor(private ttlMs=60000){}
+ /**
+  * A request made from a group still asks the owner, but in their DM. The group grant approved the task, not this
+  * exact external action, and guests share that conversation. Before, a group-started worker's first external command
+  * threw "Dangerous actions require a direct owner DM" and the work died on the spot (Nov 22, twice in one turn).
+  */
+ private routeOf(message:IncomingMessage):Route|undefined{
+  const dm=localDMScope(message);
+  if(dm)return {owner:dm.owner,chat:dm.chat,transport:dm.transport,account:dm.account,send:dm.send,fromGroup:false,current:()=>!!localDMScope(message)};
+  const group=groupControl(message);
+  if(group)return {owner:group.owner,chat:group.dm.chat,transport:group.dm.transport,account:group.dm.account,send:group.dm.send,fromGroup:true,current:()=>!!groupControl(message)};
+  // A worker started from a group has the DM route but no device control; it can still ask the owner about this action.
+  const dmRoute=approvalRoute(message);
+  return dmRoute?{owner:message.senderId!,chat:dmRoute.chat,transport:dmRoute.transport,account:dmRoute.account,send:dmRoute.send,fromGroup:true,current:()=>!!approvalRoute(message)}:undefined;
+ }
+ /** Answered from the owner's DM: their own chat, or any of their DMs on that app for a group request. */
+ private matches(p:Pending,s:{owner:string;chat:string;transport:string;account?:string}){
+  return p.owner===s.owner&&p.transport===s.transport&&(p.fromGroup||p.chat===s.chat&&p.account===s.account);
+ }
  async require(message:IncomingMessage,action:string,args:unknown,signal?:AbortSignal):Promise<void>{
-  signal?.throwIfAborted();const s=localDMScope(message);if(!s)throw new Error('Dangerous actions require a direct owner DM');
+  signal?.throwIfAborted();const route=this.routeOf(message);if(!route)throw new Error('Dangerous actions require a direct owner DM');
   if(this.pending.size>=128)throw new Error('Too many confirmations');
   const serialized=JSON.stringify(args);
   const preview=exactLocalActionPreview('shell',args),id=randomUUID();
-  const digest=createHash('sha256').update(JSON.stringify({owner:s.owner,transport:s.transport,chat:s.chat,action,args})).digest('hex');
+  const digest=createHash('sha256').update(JSON.stringify({owner:route.owner,transport:route.transport,chat:route.chat,action,args})).digest('hex');
   // A bare /confirm or /cancel settles the only pending request; the ID is needed only when several wait.
-  const text=['External action confirmation',action,preview,'Reply /confirm to allow, or /cancel to stop.','If more than one is waiting: /confirm '+id+' or /cancel '+id,'Request '+digest].join('\n');
+  const text=['External action confirmation',...(route.fromGroup?['Requested from a group chat by your message there']:[]),action,preview,'Reply /confirm to allow, or /cancel to stop.','If more than one is waiting: /confirm '+id+' or /cancel '+id,'Request '+digest].join('\n');
   if(outgoingText(text)!==text||Buffer.byteLength(text)>1900)throw new Error('Exact confirmation cannot fit one message');
   await new Promise<void>((resolve,reject)=>{
    let timer:ReturnType<typeof setTimeout>;
    const abort=()=>done(new Error('Confirmation aborted'));
    const done=(error?:Error)=>{if(!this.pending.delete(id))return;clearTimeout(timer);signal?.removeEventListener('abort',abort);error?reject(error):resolve();};
-   this.pending.set(id,{expires:Date.now()+this.ttlMs,owner:s.owner,chat:s.chat,transport:s.transport,account:s.account,current:()=>!!localDMScope(message),done});
+   this.pending.set(id,{expires:Date.now()+this.ttlMs,owner:route.owner,chat:route.chat,transport:route.transport,account:route.account,fromGroup:route.fromGroup,current:route.current,done});
    timer=setTimeout(()=>done(new Error('Confirmation expired')),this.ttlMs);signal?.addEventListener('abort',abort,{once:true});
    if(signal?.aborted){abort();return;}
-   Promise.resolve().then(()=>s.send(text)).catch(()=>done(new Error('Confirmation delivery failed')));
+   Promise.resolve().then(()=>route.send(text)).catch(()=>done(new Error('Confirmation delivery failed')));
   });
   if(JSON.stringify(args)!==serialized)throw new Error('Action changed during confirmation');
-  signal?.throwIfAborted();if(!localDMScope(message))throw new Error('Owner DM session changed');
+  signal?.throwIfAborted();if(!route.current())throw new Error('Owner DM session changed');
  }
  eligible(message:IncomingMessage){
   const s=localDMScope(message);if(!s)return [];
-  return [...this.pending].filter(([,p])=>p.expires>Date.now()&&p.owner===s.owner&&p.chat===s.chat&&p.transport===s.transport&&p.account===s.account&&p.current()).map(([id])=>({id,description:'external action'}));
+  return [...this.pending].filter(([,p])=>p.expires>Date.now()&&this.matches(p,s)&&p.current()).map(([id])=>({id,description:'external action'}));
  }
  settle(message:IncomingMessage,id:string,allow:boolean):boolean{
   if(!this.eligible(message).some(p=>p.id===id))return false;
@@ -40,8 +60,8 @@ export class DangerousConfirmations {
  async handle(message:IncomingMessage):Promise<boolean>{
   const match=/^\/(confirm|cancel)\s+([a-f0-9-]{36})$/i.exec(message.text.trim());if(!match)return false;
   const s=consumeLocalCommand(message);if(!s)return true;const p=this.pending.get(match[2]!);
-  const valid=p&&p.expires>Date.now()&&p.owner===s.owner&&p.chat===s.chat&&p.transport===s.transport&&p.account===s.account&&p.current();
-  if(valid)p.done(match[1]!.toLowerCase()==='confirm'?undefined:new Error('Owner denied'));
+  const valid=!!p&&p.expires>Date.now()&&this.matches(p,s)&&p.current();
+  if(valid)p!.done(match[1]!.toLowerCase()==='confirm'?undefined:new Error('Owner denied'));
   await s.send(valid?'Recorded for this exact action only.':'Unavailable, expired or unauthorized.');return true;
  }
 }

@@ -48,6 +48,17 @@ export function copyGroupControl(source:IncomingMessage,copy:IncomingMessage,pre
  if(c&&groupControl(source)&&groupControl(previous))groupControls.set(copy,c);
  if(!groupControl(copy))groupControls.delete(copy);
 }
+/**
+ * A worker started from a group keeps only the owner's DM route, so an external action it declares can still ask the
+ * owner there. It is not device control: the worker gets no shell or computer on the owner's machines from this.
+ * Without it the first external command threw "Dangerous actions require a direct owner DM" and the task died (Nov 22).
+ */
+const approvalRoutes=new WeakMap<IncomingMessage,OwnerDMRoute>();
+export function approvalRoute(message:IncomingMessage){return approvalRoutes.get(message);}
+export function copyApprovalRoute(source:IncomingMessage,copy:IncomingMessage,current:()=>boolean){
+ const dm=approvalRoutes.get(source)??groupControl(source)?.dm;
+ if(dm)approvalRoutes.set(copy,{...dm,send:async text=>{if(!current())throw new Error('DM unavailable');await dm.send(text);}});
+}
 /** Where this message may upload files: the owner's DM scope, or the owner's own message in a joined group. */
 export function uploadScope(message:IncomingMessage){const dm=localDMScope(message);return dm?.upload?dm:groupUploadScope(message);}
 export function localDMScope(message:IncomingMessage){

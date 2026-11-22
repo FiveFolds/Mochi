@@ -1,4 +1,5 @@
 import {copyDiscordDM} from './discord-dm-context.js';
+import {copyApprovalRoute} from './local-dm-context.js';
 import {ProviderConfigError} from './provider-settings.js';
 import { randomUUID } from 'node:crypto';
 import { logger, errorType } from './logger.js';
@@ -111,6 +112,9 @@ export class BackgroundJobs {
     if (this.active.size >= this.settings.concurrency) throw new Error('Workers are busy, try again later');
     // Copy trusted routing fields. The model never chooses another owner/chat.
     const job: WorkJob = { id: randomUUID(), task, incoming: copyDiscordDM(incoming,{ ...incoming, media: undefined }), depth: options.depth ?? 0, tier: options.tier ?? 'deep', continuation: options.continuation ?? 0, ...(options.boxOnly ? { boxOnly: true } : {}), ...(options.quiet ? { quiet: true } : {}), ...(options.onReported ? { onReported: options.onReported } : {}), ...(options.onQuiet ? { onQuiet: options.onQuiet } : {}), ...(options.onUnavailable ? { onUnavailable: options.onUnavailable } : {}), ...(options.capture ? { capture: options.capture } : {}), ...(options.worthTelling ? { worthTelling: options.worthTelling } : {}) };
+    // A worker started from a group keeps the owner's DM route, so an external action it declares can still ask them
+    // there instead of dying on "Dangerous actions require a direct owner DM" (Nov 22).
+    copyApprovalRoute(incoming, job.incoming, () => this.authorize(job.incoming));
     const controller = new AbortController();
     const entry: ActiveJob = { id: job.id, owner, task: task.trim(), tier: job.tier!, incoming: job.incoming, inbox: [], sent: 0, notes: [], held: [], chain: options.chain ?? { startedAt: Date.now(), sent: 0 }, background: Boolean(options.quiet || options.capture), toolsUsed: new Set(), errors: [], startedAt: Date.now(), steps: 0, recentTools: [], controller, done: Promise.resolve() };
     this.active.set(job.id, entry);

@@ -568,7 +568,7 @@ export function sameJob(a: string, b: string): boolean {
 // Words every task on the owner's machines shares ("on the owner's Mac, ssh alias mac in /work/.ssh/config") say nothing about the job.
 const JOB_FILLER = new Set('owner owners that this with from into then them they their there when what where which while will should would could have been being already still also only just make sure report back tell using used need needs task work worker done doing does each every other another about after before over under chat send sent file alias aliase config paired local computer device'.split(' '));
 const STATUS_CHECKS_PER_REPLY = 2;
-export function workerTool(incoming: IncomingMessage) {
+export function workerTool(incoming: IncomingMessage, onStatus?: () => void) {
   if (isDiscordVoiceDM(incoming) || internalVoiceOwner(incoming) || !jobs || !canWork(incoming)) return {} as Record<string, never>;
   let statusChecks = 0;
   return { ...followupTool(incoming, 1), ...routineTools(incoming), ...profileTools(incoming), ...lessonTools(incoming), self_status: tool({
@@ -576,6 +576,7 @@ export function workerTool(incoming: IncomingMessage) {
     inputSchema: z.object({}),
     execute: async () => {
       if (!canWork(incoming)) throw new Error('Background work requires an authenticated authorized owner and chat');
+      onStatus?.();
       const owner = incoming.senderId!, now = Date.now(), tz = ownerTimeZone(owner, config.time);
       const history = activityLog.forOwner(owner);
       const chats = new Map<string, { transport: string; chat: string }>([[`${incoming.transport}:${incoming.chatId}`, { transport: incoming.transport, chat: incoming.chatId }]]);
@@ -618,6 +619,7 @@ export function workerTool(incoming: IncomingMessage) {
     inputSchema: z.object({}), execute: async () => {
       // One reply polling in a loop ran into the reply deadline and the owner got nothing.
       if (++statusChecks > STATUS_CHECKS_PER_REPLY) throw new Error('Status was already checked in this reply. Workers report to the owner on their own when they finish; do not poll. Reply to the owner now with what you know, or end the turn.');
+      onStatus?.();
       return jobs!.status(incoming);
     },
   }),
@@ -631,6 +633,7 @@ export function workerTool(incoming: IncomingMessage) {
     inputSchema: z.object({ limit: z.number().int().min(1).max(20).default(10) }),
     execute: async ({ limit }) => {
       if (!canWork(incoming)) throw new Error('Background work requires an authenticated authorized owner and chat');
+      onStatus?.();
       const now = Date.now();
       return { tasks: activityLog.recent(incoming.senderId!, incoming.transport, incoming.chatId, limit).map(e => ({ task: e.task, tier: e.tier, ranOn: ranOn(e.tools), outcome: e.outcome, endedMinutesAgo: Math.round((now - e.endedAt) / 60000), durationMinutes: Math.round((e.endedAt - e.startedAt) / 60000), steps: e.steps, result: e.summary })) };
     },
