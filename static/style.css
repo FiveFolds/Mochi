@@ -4034,22 +4034,34 @@ textarea.dp-input { resize: vertical; }
 
 /* ── Dashboard Font Presets (dashboard.font) ── */
 :root[data-dashboard-font="inter"] {
-  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-ui: 'Inter', 'Instrument Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-display: 'Inter', 'Instrument Sans', -apple-system, sans-serif;
+  --font-sans: var(--font-ui);
 }
 :root[data-dashboard-font="jetbrains-mono"] {
-  --font-sans: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  --font-ui: 'JetBrains Mono', 'Spline Sans Mono', ui-monospace, SFMono-Regular, monospace;
+  --font-display: 'JetBrains Mono', 'Spline Sans Mono', ui-monospace, monospace;
+  --font-sans: var(--font-ui);
 }
 :root[data-dashboard-font="fira-code"] {
-  --font-sans: 'Fira Code', 'JetBrains Mono', ui-monospace, monospace;
+  --font-ui: 'Fira Code', 'Spline Sans Mono', ui-monospace, monospace;
+  --font-display: 'Fira Code', 'Spline Sans Mono', ui-monospace, monospace;
+  --font-sans: var(--font-ui);
 }
 :root[data-dashboard-font="ibm-plex"] {
-  --font-sans: 'IBM Plex Sans', 'Inter', -apple-system, sans-serif;
+  --font-ui: 'IBM Plex Sans', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-display: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-ui);
 }
 :root[data-dashboard-font="source-sans"] {
-  --font-sans: 'Source Sans 3', 'Inter', -apple-system, sans-serif;
+  --font-ui: 'Source Sans 3', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  --font-display: 'Source Sans 3', 'Segoe UI', Roboto, sans-serif;
+  --font-sans: var(--font-ui);
 }
 :root[data-dashboard-font="space-grotesk"] {
-  --font-sans: 'Space Grotesk', 'Inter', -apple-system, sans-serif;
+  --font-ui: 'Space Grotesk', 'Alata', 'Instrument Sans', sans-serif;
+  --font-display: 'Space Grotesk', 'Alata', sans-serif;
+  --font-sans: var(--font-ui);
 }
 
 /* ── Dashboard Layout Presets (dashboard.layout) & Collapsed Sidebar ── */
@@ -4070,39 +4082,67 @@ textarea.dp-input { resize: vertical; }
   border-color: var(--outline);
 }
 
+.desktop-sidebar-toggle {
+  display: none;
+}
+
 @media (min-width: 1024px) {
+  .desktop-sidebar-toggle {
+    display: inline-flex;
+  }
   .app-shell.sidebar-collapsed .sidebar,
   :root[data-sidebar-collapsed="true"] .sidebar {
     width: 68px;
     min-width: 68px;
-    overflow: hidden;
+    overflow-x: hidden;
   }
-  .app-shell.sidebar-collapsed .sidebar .brand-text,
-  .app-shell.sidebar-collapsed .sidebar .brand-version,
-  .app-shell.sidebar-collapsed .sidebar .sidebar-section-label,
+  .app-shell.sidebar-collapsed .sidebar .sidebar-brand,
+  .app-shell.sidebar-collapsed .sidebar .sidebar-version-badge,
+  .app-shell.sidebar-collapsed .sidebar .sidebar-group-label,
+  .app-shell.sidebar-collapsed .sidebar .sidebar-sessions-header,
   .app-shell.sidebar-collapsed .sidebar .sidebar-search,
   .app-shell.sidebar-collapsed .sidebar .session-list,
-  .app-shell.sidebar-collapsed .sidebar .nav-item span,
-  .app-shell.sidebar-collapsed .sidebar .btn-new-chat span,
+  .app-shell.sidebar-collapsed .sidebar .dash-nav-link span,
+  .app-shell.sidebar-collapsed .sidebar .new-chat-btn span,
   .app-shell.sidebar-collapsed .sidebar .sidebar-profile-btn,
-  :root[data-sidebar-collapsed="true"] .sidebar .brand-text,
-  :root[data-sidebar-collapsed="true"] .sidebar .brand-version,
-  :root[data-sidebar-collapsed="true"] .sidebar .sidebar-section-label,
+  :root[data-sidebar-collapsed="true"] .sidebar .sidebar-brand,
+  :root[data-sidebar-collapsed="true"] .sidebar .sidebar-version-badge,
+  :root[data-sidebar-collapsed="true"] .sidebar .sidebar-group-label,
+  :root[data-sidebar-collapsed="true"] .sidebar .sidebar-sessions-header,
   :root[data-sidebar-collapsed="true"] .sidebar .sidebar-search,
   :root[data-sidebar-collapsed="true"] .sidebar .session-list,
-  :root[data-sidebar-collapsed="true"] .sidebar .nav-item span,
-  :root[data-sidebar-collapsed="true"] .sidebar .btn-new-chat span,
+  :root[data-sidebar-collapsed="true"] .sidebar .dash-nav-link span,
+  :root[data-sidebar-collapsed="true"] .sidebar .new-chat-btn span,
   :root[data-sidebar-collapsed="true"] .sidebar .sidebar-profile-btn {
     display: none;
   }
-  .app-shell.sidebar-collapsed .sidebar .nav-item,
-  :root[data-sidebar-collapsed="true"] .sidebar .nav-item {
+  .app-shell.sidebar-collapsed .sidebar .sidebar-header,
+  :root[data-sidebar-collapsed="true"] .sidebar .sidebar-header {
+    justify-content: center;
+    padding: 12px 8px;
+  }
+  .app-shell.sidebar-collapsed .sidebar .sidebar-header-right,
+  :root[data-sidebar-collapsed="true"] .sidebar .sidebar-header-right {
+    margin: 0;
+  }
+  .app-shell.sidebar-collapsed .sidebar .new-chat-btn,
+  :root[data-sidebar-collapsed="true"] .sidebar .new-chat-btn {
+    justify-content: center;
+    padding: 9px;
+  }
+  .app-shell.sidebar-collapsed .sidebar .dash-nav-link,
+  :root[data-sidebar-collapsed="true"] .sidebar .dash-nav-link {
     justify-content: center;
     padding: 9px;
   }
   .app-shell.sidebar-collapsed .sidebar .sidebar-footer,
   :root[data-sidebar-collapsed="true"] .sidebar .sidebar-footer {
     justify-content: center;
+  }
+  .app-shell.sidebar-collapsed .sidebar .sidebar-footer-actions,
+  :root[data-sidebar-collapsed="true"] .sidebar .sidebar-footer-actions {
+    flex-direction: column;
+    gap: 6px;
   }
 }
 

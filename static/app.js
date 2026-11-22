@@ -645,7 +645,7 @@ export function triggerYotsubaMode() {
 function initYotsubaEasterEgg() {
   if (typeof document === 'undefined') return;
   if (typeof window !== 'undefined') window.triggerYotsubaMode = triggerYotsubaMode;
-  const ver = document.querySelector('.brand-version');
+  const ver = document.getElementById('appVersionBadge') || document.querySelector('.sidebar-version-badge');
   if (!ver || ver.__yotsubaBound) return;
   ver.__yotsubaBound = true;
   let clicks = 0;
@@ -660,6 +660,33 @@ function initYotsubaEasterEgg() {
       triggerYotsubaMode();
     }
   });
+}
+
+function toggleDesktopSidebarCollapsed() {
+  if (typeof document === 'undefined') return;
+  const shell = document.getElementById('appShell');
+  const collapsed = document.documentElement.getAttribute('data-sidebar-collapsed') === 'true';
+  const next = !collapsed;
+  if (next) {
+    document.documentElement.setAttribute('data-sidebar-collapsed', 'true');
+    if (shell) shell.classList.add('sidebar-collapsed');
+  } else {
+    document.documentElement.removeAttribute('data-sidebar-collapsed');
+    if (shell) shell.classList.remove('sidebar-collapsed');
+  }
+  const btn = document.getElementById('btnSidebarToggle');
+  if (btn) btn.setAttribute('aria-expanded', String(!next));
+  writeStorage(localStorage, 'mochi-sidebar-collapsed', String(next));
+}
+
+function initDesktopSidebarToggle() {
+  if (typeof document === 'undefined') return;
+  const btn = document.getElementById('btnSidebarToggle');
+  if (!btn || btn.__mochiBound) return;
+  btn.__mochiBound = true;
+  const collapsed = document.documentElement.getAttribute('data-sidebar-collapsed') === 'true';
+  btn.setAttribute('aria-expanded', String(!collapsed));
+  btn.addEventListener('click', toggleDesktopSidebarCollapsed);
 }
 
 // ── Theme Switcher & Dashboard Preferences ───────────────────────────────────
@@ -1878,17 +1905,7 @@ export function initModalsAndShortcuts() {
     } else if (mod && key === 'b') {
       if (!isShellReady()) return;
       if (e.preventDefault) e.preventDefault();
-      const shell = document.getElementById('appShell');
-      const collapsed = document.documentElement.getAttribute('data-sidebar-collapsed') === 'true';
-      const next = !collapsed;
-      if (next) {
-        document.documentElement.setAttribute('data-sidebar-collapsed', 'true');
-        if (shell) shell.classList.add('sidebar-collapsed');
-      } else {
-        document.documentElement.removeAttribute('data-sidebar-collapsed');
-        if (shell) shell.classList.remove('sidebar-collapsed');
-      }
-      writeStorage(localStorage, 'mochi-sidebar-collapsed', String(next));
+      toggleDesktopSidebarCollapsed();
     } else if (mod && e.key === '\\') {
       if (!isShellReady()) return;
       if (e.preventDefault) e.preventDefault();
@@ -1963,6 +1980,7 @@ async function bootAuthenticatedApp({ skipVerify = false, cookieSession = false 
 async function bootstrap() {
   initAuth();
   initWorkspacePanelToggle();
+  initDesktopSidebarToggle();
   initMobileDrawers();
   initThemeToggle();
   initYotsubaEasterEgg();

@@ -307,7 +307,12 @@ export async function render(root, ctx) {
       const sidebarCb = h('input', {
         type: 'checkbox',
         checked: state.sidebarCollapsed,
-        onchange: (e) => { state.sidebarCollapsed = e.target.checked; },
+        onchange: (e) => {
+          state.sidebarCollapsed = e.target.checked;
+          if (typeof window.applyDashboardPrefs === 'function') {
+            window.applyDashboardPrefs({ sidebarCollapsed: state.sidebarCollapsed }, { persistLocal: true });
+          }
+        },
       });
       const analyticsCb = h('input', {
         type: 'checkbox',
