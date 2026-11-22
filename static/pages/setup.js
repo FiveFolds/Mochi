@@ -42,6 +42,15 @@ export function markSetupCompletedLocally() {
   }
 }
 
+// Invariant (setup diff-only): only emit model/baseUrl when the trimmed value is
+// non-empty and differs from the effective /api/config baseline loaded for this run,
+// so pre-existing env values are never re-sent unchanged or replaced by setup defaults.
+function diffFromInitial(current, initial) {
+  const trimmed = String(current ?? '').trim();
+  if (!trimmed || trimmed === String(initial ?? '').trim()) return undefined;
+  return trimmed;
+}
+
 export async function render(root, ctx) {
   const wrap = h('div', { class: 'dp-body dp-body-narrow setup-page-shell' });
   const container = h('div', { class: 'setup-page-card' });
@@ -64,6 +73,9 @@ export async function render(root, ctx) {
       return 'UTC';
     }
   })();
+
+  const initialModel = String(cfg?.models?.chatModel ?? '').trim();
+  const initialBaseUrl = String(cfg?.providers?.chatBaseUrl ?? '').trim();
 
   const state = {
     step: 0,
@@ -88,11 +100,13 @@ export async function render(root, ctx) {
     sidebarCollapsed: Boolean(cfg?.dashboard?.sidebarCollapsed),
     showTokenAnalytics: cfg?.dashboard?.showTokenAnalytics !== false,
     providerPreset: 'openai',
-    baseUrl: cfg?.providers?.chatBaseUrl || envMap.get('OPENAI_BASE_URL')?.value || 'https://api.openai.com/v1',
+    initialBaseUrl,
+    baseUrl: initialBaseUrl || envMap.get('OPENAI_BASE_URL')?.value || '',
     apiStyle: cfg?.providers?.chatApiStyle || '',
     apiKey: '',
     hasExistingKey: Boolean(envMap.get('OPENAI_API_KEY')?.isSet),
-    model: cfg?.models?.chatModel || envMap.get('OPENAI_MODEL')?.value || 'gpt-5',
+    initialModel,
+    model: initialModel || envMap.get('OPENAI_MODEL')?.value || '',
     reasoningEffort: cfg?.models?.reasoningEffort || 'low',
     embeddingBaseUrl: envMap.get('EMBEDDING_BASE_URL')?.value || '',
     embeddingApiKey: '',
@@ -395,6 +409,7 @@ export async function render(root, ctx) {
       const modelInput = h('input', {
         type: 'text',
         class: 'dp-input dp-mono',
+        placeholder: 'Leave blank for provider default',
         value: state.model,
         oninput: (e) => { state.model = e.target.value; },
       });
@@ -416,9 +431,11 @@ export async function render(root, ctx) {
             await ctx.api('/api/env', { method: 'PUT', body: { key: 'OPENAI_API_KEY', value: state.apiKey.trim() } });
             state.hasExistingKey = true;
           }
-          if (state.baseUrl.trim()) {
-            await ctx.api('/api/env', { method: 'PUT', body: { key: 'OPENAI_BASE_URL', value: state.baseUrl.trim() } });
-            await ctx.api('/api/config', { method: 'PUT', body: { providers: { chatBaseUrl: state.baseUrl.trim() } } });
+          const nextProbeBaseUrl = diffFromInitial(state.baseUrl, state.initialBaseUrl);
+          if (nextProbeBaseUrl) {
+            await ctx.api('/api/env', { method: 'PUT', body: { key: 'OPENAI_BASE_URL', value: nextProbeBaseUrl } });
+            await ctx.api('/api/config', { method: 'PUT', body: { providers: { chatBaseUrl: nextProbeBaseUrl } } });
+            state.initialBaseUrl = nextProbeBaseUrl;
           }
           const res = await ctx.api('/api/providers/models');
           if (res.ok && res.data && Array.isArray(res.data.models)) {
@@ -603,7 +620,7 @@ export async function render(root, ctx) {
         ['Operator / Assistant', `${state.operatorName || 'Operator'} -> ${state.botName || 'Mochi'}`],
         ['Timezone', state.timezone || 'UTC'],
         ['Theme & Font', `${state.theme} · ${state.font} (${state.layout})`],
-        ['Provider & Model', `${state.baseUrl} · ${state.model}`],
+        ['Provider & Model', `${state.baseUrl || 'not set'} · ${state.model || 'not set'}`],
         ['Web UI Password', state.operatorPassword.trim() ? 'Will be configured' : 'Keep current'],
         ['Sandbox Quotas', `${state.sandboxCpus} CPUs · ${state.sandboxMemory} RAM`],
       ];
@@ -649,10 +666,13 @@ export async function render(root, ctx) {
           /* ignore */
         }
 
+        const nextModel = diffFromInitial(state.model, state.initialModel);
+        const nextBaseUrl = diffFromInitial(state.baseUrl, state.initialBaseUrl);
+
         const envUpdates = [];
         if (state.apiKey.trim()) envUpdates.push(['OPENAI_API_KEY', state.apiKey.trim()]);
-        if (state.baseUrl.trim()) envUpdates.push(['OPENAI_BASE_URL', state.baseUrl.trim()]);
-        if (state.model.trim()) envUpdates.push(['OPENAI_MODEL', state.model.trim()]);
+        if (nextBaseUrl) envUpdates.push(['OPENAI_BASE_URL', nextBaseUrl]);
+        if (nextModel) envUpdates.push(['OPENAI_MODEL', nextModel]);
         if (state.botName.trim()) envUpdates.push(['BOT_NAME', state.botName.trim()]);
         if (state.timezone.trim()) envUpdates.push(['DEFAULT_TIMEZONE', state.timezone.trim()]);
         if (state.embeddingBaseUrl.trim()) envUpdates.push(['EMBEDDING_BASE_URL', state.embeddingBaseUrl.trim()]);
@@ -685,11 +705,11 @@ export async function render(root, ctx) {
             defaultTimeZone: state.timezone.trim() || 'UTC',
           },
           models: {
-            ...(state.model.trim() ? { chatModel: state.model.trim() } : {}),
+            ...(nextModel ? { chatModel: nextModel } : {}),
             reasoningEffort: state.reasoningEffort,
           },
           providers: {
-            ...(state.baseUrl.trim() ? { chatBaseUrl: state.baseUrl.trim() } : {}),
+            ...(nextBaseUrl ? { chatBaseUrl: nextBaseUrl } : {}),
             chatApiStyle: state.apiStyle,
           },
           dashboard: {

@@ -72,15 +72,19 @@ function createCaptureLogger(): {
   logger: ConfigBootLogger;
   infos: Array<{ obj: Record<string, unknown>; msg: string }>;
   warns: Array<{ obj: Record<string, unknown>; msg: string }>;
+  debugs: Array<{ obj: Record<string, unknown>; msg: string }>;
 } {
   const infos: Array<{ obj: Record<string, unknown>; msg: string }> = [];
   const warns: Array<{ obj: Record<string, unknown>; msg: string }> = [];
+  const debugs: Array<{ obj: Record<string, unknown>; msg: string }> = [];
   return {
     infos,
     warns,
+    debugs,
     logger: {
       info: (obj, msg) => infos.push({ obj, msg }),
       warn: (obj, msg) => warns.push({ obj, msg }),
+      debug: (obj, msg) => debugs.push({ obj, msg }),
     },
   };
 }
@@ -182,35 +186,42 @@ test('3. malformed JSON leaves runtime untouched, reports parseError once, and d
 
 test('4. invalid typed field is skipped and logged while valid overrides continue to apply', async () => {
   await withTempDir((dir) => {
-    const runtime = cloneRuntimeConfig();
-    runtime.chatMaxSteps = 12;
-    runtime.model = 'env-model';
+    const savedModel = process.env.OPENAI_MODEL;
+    try {
+      const runtime = cloneRuntimeConfig();
+      runtime.chatMaxSteps = 12;
+      runtime.model = 'env-model';
 
-    writeFileSync(
-      join(dir, 'dashboard-config.json'),
-      JSON.stringify({
-        chat: { maxSteps: -1, maxReplyChars: 'not-a-number' },
-        models: { chatModel: 'valid-model' },
-      }),
-      'utf8',
-    );
+      writeFileSync(
+        join(dir, 'dashboard-config.json'),
+        JSON.stringify({
+          chat: { maxSteps: -1, maxReplyChars: 'not-a-number' },
+          models: { chatModel: 'valid-model' },
+        }),
+        'utf8',
+      );
 
-    const cap = createCaptureLogger();
-    const mgr = new ConfigManager({
-      dataDir: dir,
-      runtimeConfig: runtime,
-      bootLogger: cap.logger,
-    });
+      const cap = createCaptureLogger();
+      const mgr = new ConfigManager({
+        dataDir: dir,
+        runtimeConfig: runtime,
+        bootLogger: cap.logger,
+      });
 
-    const result = mgr.applyPersistedOverrides();
-    assert.equal(runtime.chatMaxSteps, 12);
-    assert.equal(runtime.model, 'valid-model');
-    assert.deepEqual(result.applied, ['models.chatModel']);
-    assert.deepEqual(result.skipped, ['chat.maxReplyChars', 'chat.maxSteps']);
-    assert.equal(cap.warns.length, 2);
-    assert.ok(cap.warns.some((w) => w.obj.field === 'chat.maxSteps'));
-    assert.ok(cap.warns.some((w) => w.obj.field === 'chat.maxReplyChars'));
-    assert.deepEqual(cap.infos.at(-1)?.obj, { applied: 1, skipped: 2 });
+      const result = mgr.applyPersistedOverrides();
+      assert.equal(runtime.chatMaxSteps, 12);
+      assert.equal(runtime.model, 'valid-model');
+      assert.equal(process.env.OPENAI_MODEL, 'valid-model');
+      assert.deepEqual(result.applied, ['models.chatModel']);
+      assert.deepEqual(result.skipped, ['chat.maxReplyChars', 'chat.maxSteps']);
+      assert.equal(cap.warns.length, 2);
+      assert.ok(cap.warns.some((w) => w.obj.field === 'chat.maxSteps'));
+      assert.ok(cap.warns.some((w) => w.obj.field === 'chat.maxReplyChars'));
+      assert.deepEqual(cap.infos.at(-1)?.obj, { applied: 1, skipped: 2 });
+    } finally {
+      if (savedModel === undefined) delete process.env.OPENAI_MODEL;
+      else process.env.OPENAI_MODEL = savedModel;
+    }
   });
 });
 
@@ -244,71 +255,157 @@ test('5. dashboard category and unknown fields are not applied to runtime', asyn
 
 test('6. applying persisted overrides twice is idempotent and reports no duplicate work', async () => {
   await withTempDir((dir) => {
-    const runtime = cloneRuntimeConfig();
-    runtime.model = 'env-model';
-    runtime.sandbox.memory = 3 * 1024 ** 3;
-    writeFileSync(
-      join(dir, 'dashboard-config.json'),
-      JSON.stringify({
-        models: { chatModel: 'stored-model' },
-        sandbox: { memory: '4g' },
-      }),
-      'utf8',
-    );
+    const savedModel = process.env.OPENAI_MODEL;
+    const savedMem = process.env.SANDBOX_MEMORY;
+    try {
+      const runtime = cloneRuntimeConfig();
+      runtime.model = 'env-model';
+      runtime.sandbox.memory = 3 * 1024 ** 3;
+      writeFileSync(
+        join(dir, 'dashboard-config.json'),
+        JSON.stringify({
+          models: { chatModel: 'stored-model' },
+          sandbox: { memory: '4g' },
+        }),
+        'utf8',
+      );
 
-    const cap = createCaptureLogger();
-    const mgr = new ConfigManager({
-      dataDir: dir,
-      runtimeConfig: runtime,
-      bootLogger: cap.logger,
-    });
+      const cap = createCaptureLogger();
+      const mgr = new ConfigManager({
+        dataDir: dir,
+        runtimeConfig: runtime,
+        bootLogger: cap.logger,
+      });
 
-    const first = mgr.applyPersistedOverrides();
-    assert.equal(runtime.model, 'stored-model');
-    assert.equal(runtime.sandbox.memory, 4 * 1024 ** 3);
-    assert.deepEqual(first.applied, ['models.chatModel', 'sandbox.memory']);
+      const first = mgr.applyPersistedOverrides();
+      assert.equal(runtime.model, 'stored-model');
+      assert.equal(runtime.sandbox.memory, 4 * 1024 ** 3);
+      assert.deepEqual(first.applied, ['models.chatModel', 'sandbox.memory']);
 
-    const second = mgr.applyPersistedOverrides();
-    assert.equal(runtime.model, 'stored-model');
-    assert.equal(runtime.sandbox.memory, 4 * 1024 ** 3);
-    assert.deepEqual(second.applied, []);
-    assert.deepEqual(second.skipped, []);
+      const second = mgr.applyPersistedOverrides();
+      assert.equal(runtime.model, 'stored-model');
+      assert.equal(runtime.sandbox.memory, 4 * 1024 ** 3);
+      assert.deepEqual(second.applied, []);
+      assert.deepEqual(second.skipped, []);
+    } finally {
+      if (savedModel === undefined) delete process.env.OPENAI_MODEL;
+      else process.env.OPENAI_MODEL = savedModel;
+      if (savedMem === undefined) delete process.env.SANDBOX_MEMORY;
+      else process.env.SANDBOX_MEMORY = savedMem;
+    }
   });
 });
 
 test('7. general category (general.botName) and non-hot-reloadable fields apply via bootstrapStoredConfig', async () => {
   await withTempDir((dir) => {
-    const runtime = cloneRuntimeConfig();
-    runtime.botName = 'Kamakura';
-    runtime.historyLimit = 40;
-    runtime.model = 'env-model';
+    const savedEnv = {
+      BOT_NAME: process.env.BOT_NAME,
+      ENABLE_PLUGINS: process.env.ENABLE_PLUGINS,
+      HISTORY_LIMIT: process.env.HISTORY_LIMIT,
+      OPENAI_BASE_URL: process.env.OPENAI_BASE_URL,
+    };
+    try {
+      const runtime = cloneRuntimeConfig();
+      runtime.botName = 'Kamakura';
+      runtime.historyLimit = 40;
+      runtime.model = 'env-model';
 
-    writeFileSync(
-      join(dir, 'dashboard-config.json'),
-      JSON.stringify({
-        general: { botName: 'MochiBoot', pluginsEnabled: true },
-        chat: { historyLimit: 80 },
-        models: { chatModel: '' }, // empty string must not clobber env-backed runtime.model
-        providers: { chatBaseUrl: 'https://api.openai.com/v1' },
-      }),
-      'utf8',
-    );
+      writeFileSync(
+        join(dir, 'dashboard-config.json'),
+        JSON.stringify({
+          general: { botName: 'MochiBoot', pluginsEnabled: true },
+          chat: { historyLimit: 80 },
+          models: { chatModel: '' }, // empty string must not clobber env-backed runtime.model
+          providers: { chatBaseUrl: 'https://api.openai.com/v1' },
+        }),
+        'utf8',
+      );
 
-    const cap = createCaptureLogger();
-    const result = bootstrapStoredConfig({
-      dataDir: dir,
-      runtimeConfig: runtime,
-      bootLogger: cap.logger,
-    });
+      const cap = createCaptureLogger();
+      const result = bootstrapStoredConfig({
+        dataDir: dir,
+        runtimeConfig: runtime,
+        bootLogger: cap.logger,
+      });
 
-    assert.equal(runtime.botName, 'MochiBoot');
-    assert.equal(runtime.plugins.enabled, true);
-    assert.equal(runtime.historyLimit, 80);
-    assert.equal(runtime.model, 'env-model');
-    assert.equal(runtime.provider.baseUrl, 'https://api.openai.com/v1');
-    assert.ok(result.applied.includes('general.botName'));
-    assert.ok(result.applied.includes('general.pluginsEnabled'));
-    assert.ok(result.applied.includes('chat.historyLimit'));
-    assert.equal(result.applied.includes('models.chatModel'), false);
+      assert.equal(runtime.botName, 'MochiBoot');
+      assert.equal(runtime.plugins.enabled, true);
+      assert.equal(runtime.historyLimit, 80);
+      assert.equal(runtime.model, 'env-model');
+      assert.equal(runtime.provider.baseUrl, 'https://api.openai.com/v1');
+      assert.ok(result.applied.includes('general.botName'));
+      assert.ok(result.applied.includes('general.pluginsEnabled'));
+      assert.ok(result.applied.includes('chat.historyLimit'));
+      assert.equal(result.applied.includes('models.chatModel'), false);
+    } finally {
+      for (const [k, v] of Object.entries(savedEnv)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  });
+});
+
+test('8. Wave F: boot mirrors applied overrides to process.env, resetConfig restores baseline, unbound fields are skipped without env mutation, and multiline prompts log debug', async () => {
+  await withTempDir((dir) => {
+    const saved = {
+      OPENAI_MODEL: process.env.OPENAI_MODEL,
+      EMBEDDING_BASE_URL: process.env.EMBEDDING_BASE_URL,
+      BOT_PERSONALITY: process.env.BOT_PERSONALITY,
+    };
+    try {
+      process.env.OPENAI_MODEL = 'env-model';
+      delete process.env.EMBEDDING_BASE_URL;
+      delete process.env.BOT_PERSONALITY;
+
+      const runtime = cloneRuntimeConfig();
+      runtime.model = 'env-model';
+      runtime.personality = '';
+
+      writeFileSync(
+        join(dir, 'dashboard-config.json'),
+        JSON.stringify({
+          models: { chatModel: 'stored-model' },
+          providers: { embeddingBaseUrl: 'http://127.0.0.1:11434' },
+          general: { personality: 'First line\nSecond line' },
+        }),
+        'utf8',
+      );
+
+      const cap = createCaptureLogger();
+      const mgr = new ConfigManager({
+        dataDir: dir,
+        runtimeConfig: runtime,
+        bootLogger: cap.logger,
+      });
+
+      const bootRes = mgr.applyPersistedOverrides();
+      // Bound field applied & mirrored to process.env
+      assert.equal(runtime.model, 'stored-model');
+      assert.equal(process.env.OPENAI_MODEL, 'stored-model');
+      assert.ok(bootRes.applied.includes('models.chatModel'));
+
+      // Unbound field skipped & does not mutate process.env
+      assert.ok(bootRes.skipped.includes('providers.embeddingBaseUrl'));
+      assert.equal(process.env.EMBEDDING_BASE_URL, undefined);
+
+      // Multiline prompt applied to runtime object, skipped from env mirror, logged at debug (not warn)
+      assert.equal(runtime.personality, 'First line\nSecond line');
+      assert.equal(process.env.BOT_PERSONALITY, undefined);
+      assert.ok(bootRes.applied.includes('general.personality'));
+      assert.equal(cap.warns.length, 0);
+      assert.ok(cap.debugs.some((d) => d.obj.field === 'general.personality'));
+
+      // resetConfig restores OPENAI_MODEL to env-model and runtime.model follows
+      const resetRes = mgr.resetConfig({ keys: ['models.chatModel'] });
+      assert.equal(process.env.OPENAI_MODEL, 'env-model');
+      assert.equal(runtime.model, 'env-model');
+      assert.equal((resetRes.config.models as Record<string, unknown>).chatModel, 'env-model');
+    } finally {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
   });
 });
