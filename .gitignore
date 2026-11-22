@@ -18,6 +18,9 @@ sandboxes/
 
 # Operator-only persona, never publish.
 persona.local.md
+# Every persona version/backup holds the same private text. Untracked was not enough: a stray `git add -A` would
+# have committed it.
+persona-backups/
 
 # Generated/runtime state and test artifacts.
 token
@@ -35,3 +38,4 @@ venv/
 playwright-report/
 test-results/
 .env.advanced
+
