@@ -33,27 +33,27 @@ function fixture() {
 test('a group is hers only after the owner sends /join, and /leave ends it; guests cannot join her', async () => {
   const f = fixture();
   await f.say(guestPhone, { conversation: '/join' });
-  await f.say(guestPhone, { conversation: 'hey nino' });
+  await f.say(guestPhone, { conversation: 'hey kamakura' });
   assert.equal(f.joined.size, 0); assert.equal(f.received.length, 0, 'nothing from a group she was not joined to');
   await f.say('555@lid', { conversation: '/join' });
   assert.ok(f.joined.has(group)); assert.match(String((f.sent[0]![1] as { text: string }).text), /i'm in/);
   await f.say('555@lid', { conversation: '/leave' });
   assert.equal(f.joined.size, 0);
-  await f.say(guestPhone, { conversation: 'nino you there' });
+  await f.say(guestPhone, { conversation: 'kamakura you there' });
   assert.equal(f.received.length, 0, 'gone after /leave');
 });
 
 test('senders are resolved through the socket, never their display name; only mentions, replies and her name address her', async () => {
   const f = fixture(); f.joined.add(group);
   await f.say('777@lid', { conversation: 'lol whatever' }, { pushName: 'owner' });
-  await f.say('777@lid', { conversation: 'Nino what do you think' }, { pushName: 'the owner' });
+  await f.say('777@lid', { conversation: 'Kamakura what do you think' }, { pushName: 'the owner' });
   await f.say('555@lid', { extendedTextMessage: { text: 'check this', contextInfo: { mentionedJid: ['424242@lid'] } } });
   await f.say(guestPhone, { extendedTextMessage: { text: 'fr?', contextInfo: { participant: '15550001111@s.whatsapp.net', stanzaId: 'B1', quotedMessage: { conversation: 'her earlier line' } } } });
-  await f.say('ninoshka@lid', { conversation: 'ninoshka is my name' });
-  await f.tr.receive({ key: { remoteJid: group, id: 'MINE', participant: bot.id, fromMe: true }, messageTimestamp: Math.floor(Date.now() / 1000), message: { conversation: 'nino echo' } }, f.tr.socket);
+  await f.say('kamakuran@lid', { conversation: 'kamakuran is my name' });
+  await f.tr.receive({ key: { remoteJid: group, id: 'MINE', participant: bot.id, fromMe: true }, messageTimestamp: Math.floor(Date.now() / 1000), message: { conversation: 'kamakura echo' } }, f.tr.socket);
   const [plain, named, mention, reply, unknown] = f.received;
   assert.equal(f.received.length, 5, 'her own echo is dropped');
-  assert.equal(unknown!.addressed, false, '"ninoshka" is not her name'); assert.equal(unknown!.authenticatedOwner, false, 'an unresolvable sender is a guest'); assert.match(unknown!.senderId!, /^wa-guest:/);
+  assert.equal(unknown!.addressed, false, '"kamakuran" is not her name'); assert.equal(unknown!.authenticatedOwner, false, 'an unresolvable sender is a guest'); assert.match(unknown!.senderId!, /^wa-guest:/);
   assert.deepEqual([plain!.addressed, named!.addressed, mention!.addressed, reply!.addressed], [false, true, true, true]);
   for (const m of [plain!, named!, reply!]) { assert.equal(m.authenticatedOwner, false); assert.equal(m.senderId, 'wa-guest:' + guestPhone); assert.match(m.sender, /\(guest\)$/); assert.equal(m.isGroup, true); }
   assert.equal(named!.sender, 'the owner (guest)', 'a guest called the owner is still a guest');
