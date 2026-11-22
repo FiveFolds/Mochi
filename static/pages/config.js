@@ -1,4 +1,19 @@
-import { h, clear, pageHeader, loadInto, errMsg, emptyState, button, badge, field, card, table, act } from './_ui.js';
+import {
+  h,
+  clear,
+  pageHeader,
+  loadInto,
+  errMsg,
+  emptyBox,
+  button,
+  badge,
+  pillBadge,
+  segmentedTabs,
+  icon,
+  table,
+  card,
+  act,
+} from './_ui.js';
 
 function getPath(obj, path) {
   return String(path).split('.').reduce((o, k) => (o && typeof o === 'object' ? o[k] : undefined), obj);
@@ -24,7 +39,7 @@ function buildInput(f, value) {
     }
     case 'enum':
     case 'select': {
-      const el = h('select', { class: 'dp-input' }, (f.options || []).map((o) => h('option', { value: o, text: o || '(default)' })));
+      const el = h('select', { class: 'dp-input dp-mono' }, (f.options || []).map((o) => h('option', { value: o, text: o || '(default)' })));
       el.value = String(v ?? '');
       return { el, read: () => el.value };
     }
@@ -32,7 +47,7 @@ function buildInput(f, value) {
     case 'number': {
       const el = h('input', {
         type: 'number',
-        class: 'dp-input',
+        class: 'dp-input dp-mono',
         min: f.min,
         max: f.max,
         step: f.valueType === 'integer' || f.type === 'integer' ? '1' : 'any',
@@ -65,7 +80,7 @@ function buildInput(f, value) {
           },
         };
       }
-      const el = h('textarea', { class: 'dp-input', rows: '2', placeholder: 'one per line' });
+      const el = h('textarea', { class: 'dp-input dp-mono', rows: '2', placeholder: 'one per line' });
       el.value = Array.isArray(v) ? v.join('\n') : '';
       return { el, read: () => el.value.split('\n').map((s) => s.trim()).filter(Boolean) };
     }
@@ -88,8 +103,8 @@ function buildInput(f, value) {
     default: {
       const long = (f.maxBytes || 0) > 1024;
       const el = long
-        ? h('textarea', { class: 'dp-input', rows: '3' })
-        : h('input', { type: 'text', class: 'dp-input', autocomplete: 'off' });
+        ? h('textarea', { class: 'dp-input', rows: '2' })
+        : h('input', { type: 'text', class: 'dp-input dp-mono', autocomplete: 'off' });
       el.value = v === undefined || v === null ? '' : String(v);
       return { el, read: () => el.value };
     }
@@ -97,18 +112,41 @@ function buildInput(f, value) {
 }
 
 export async function render(root, ctx) {
-  const body = h('div', { class: 'dp-body' });
+  const wrap = h('div', { class: 'dp-body dp-body-narrow' });
+  const body = h('div', { class: 'dp-section' });
   const notice = h('div', { class: 'dp-notice', hidden: true, role: 'status' });
   const search = h('input', {
     type: 'search',
-    class: 'dp-input',
-    placeholder: 'Filter settings…',
+    class: 'dp-search-input',
+    placeholder: 'Filter settings...',
     'aria-label': 'Filter settings',
     autocomplete: 'off',
   });
-  let viewMode = 'form'; // 'form' | 'raw' | 'diff'
+  const mobileSearch = h('input', {
+    type: 'search',
+    class: 'dp-search-input',
+    placeholder: 'Filter settings...',
+    'aria-label': 'Filter settings mobile',
+    autocomplete: 'off',
+  });
+  let viewMode = 'form';
+  let activeCategory = 'general';
+  let resetHandler = () => {};
 
-  root.append(pageHeader('Config', 'Schema-driven runtime configuration (Form, Raw JSON & Diff viewer)', search, button('Reload', () => load())), notice, body);
+  const searchBox = h('label', { class: 'dp-search-box' }, icon('search', 16, 'dp-search-icon'), search);
+  const mobileSearchBox = h('label', { class: 'dp-search-box dp-mobile-only', style: 'width:100%' }, icon('search', 16, 'dp-search-icon'), mobileSearch);
+
+  wrap.append(notice, mobileSearchBox, body);
+  root.append(
+    pageHeader(
+      'Config',
+      'Schema-driven runtime configuration (Form, Raw JSON, and Diff viewer)',
+      searchBox,
+      button('Reload', () => load()),
+      button('Reset category to defaults', () => resetHandler()),
+    ),
+    wrap,
+  );
 
   async function load() {
     await loadInto(
@@ -132,20 +170,32 @@ export async function render(root, ctx) {
         const categories = Array.isArray(schema.categoryMeta)
           ? schema.categoryMeta
           : Array.isArray(schema.categories)
-          ? schema.categories
-          : [];
+            ? schema.categories
+            : [];
         if (!fields.length) {
-          el.append(emptyState('No configurable fields'));
+          el.append(emptyBox('No configurable fields'));
           return;
         }
         const catList = categories.map((c) => (typeof c === 'string' ? { id: c, label: c } : c));
         for (const f of fields) if (!catList.some((c) => c.id === f.category)) catList.push({ id: f.category, label: f.category });
 
-        let active = catList[0].id;
+        let active = catList.some((c) => c.id === activeCategory) ? activeCategory : catList[0].id;
+        activeCategory = active;
+        resetHandler = async () => {
+          if (!ctx.confirm(`Reset all "${active}" settings to their default values?`)) return;
+          const r = await act(ctx, ctx.api('/api/config/reset', { method: 'POST', body: { category: active } }), `Reset ${active} to defaults`);
+          if (r.ok) {
+            if (typeof window !== 'undefined' && typeof window.refreshDashboardConfig === 'function') {
+              window.refreshDashboardConfig();
+            }
+            load();
+          }
+        };
+
         const inputs = new Map();
-        const modeBar = h('div', { class: 'dp-row dp-between', style: 'margin-bottom:10px;' });
-        const tabs = h('div', { class: 'dp-tabs', role: 'tablist' });
-        const form = h('form', { class: 'dp-form', novalidate: true });
+        const modeBar = h('div');
+        const tabs = h('div', { class: 'dp-cat-pills', role: 'tablist', 'aria-label': 'Config categories' });
+        const form = h('form', { class: 'dp-form', style: 'gap:16px', novalidate: true });
         const rawPane = h('div', { hidden: true });
         const diffPane = h('div', { hidden: true });
 
@@ -156,32 +206,38 @@ export async function render(root, ctx) {
           const defJson = JSON.stringify(f.type === 'boolean' ? Boolean(f.defaultValue) : f.defaultValue);
           const initJson = JSON.stringify(f.type === 'boolean' ? Boolean(current ?? f.defaultValue) : current ?? f.defaultValue);
           inputs.set(path, { f, read: inp.read, el: inp.el, initial: initJson, defaultJson: defJson });
+          if (f.category === 'dashboard' && typeof window !== 'undefined') {
+            const previewDashboard = () => {
+              if (typeof window.applyDashboardPrefs !== 'function') return;
+              try {
+                const val = inp.read();
+                window.applyDashboardPrefs({ [f.key]: val }, { persistLocal: false });
+              } catch {
+                /* ignore invalid intermediate input */
+              }
+            };
+            const target = inp.el.querySelector?.('input[type="checkbox"]') || inp.el;
+            target.addEventListener('change', previewDashboard);
+            if (f.key === 'customCss') target.addEventListener('input', previewDashboard);
+          }
         }
 
         function drawModeBar() {
           clear(modeBar);
-          const modeBtns = h(
-            'div',
-            { class: 'dp-tabs', style: 'border-bottom:none;margin:0;' },
-            ['form', 'raw', 'diff'].map((m) =>
-              h('button', {
-                type: 'button',
-                class: `dp-tab${viewMode === m ? ' active' : ''}`,
-                onclick: () => {
-                  viewMode = m;
-                  drawModeBar();
-                  updatePanes();
-                },
-                text: m === 'form' ? 'Form Editor' : m === 'raw' ? 'Raw JSON Editor' : 'Diff vs Defaults',
-              }),
+          modeBar.append(
+            segmentedTabs(
+              [
+                { id: 'form', label: 'Form Editor' },
+                { id: 'raw', label: 'Raw JSON Editor' },
+                { id: 'diff', label: 'Diff vs Defaults' },
+              ],
+              viewMode,
+              (m) => {
+                viewMode = m;
+                updatePanes();
+              },
             ),
           );
-          const resetCatBtn = button('Reset category to defaults', async () => {
-            if (!ctx.confirm(`Reset all "${active}" settings to their default values?`)) return;
-            const r = await act(ctx, ctx.api('/api/config/reset', { method: 'POST', body: { category: active } }), `Reset ${active} to defaults`);
-            if (r.ok) load();
-          });
-          modeBar.append(modeBtns, resetCatBtn);
         }
 
         function drawTabs() {
@@ -191,10 +247,11 @@ export async function render(root, ctx) {
               h('button', {
                 type: 'button',
                 role: 'tab',
-                class: `dp-tab${c.id === active ? ' active' : ''}`,
+                class: `dp-cat-pill${c.id === active ? ' active' : ''}`,
                 'aria-selected': c.id === active ? 'true' : 'false',
                 onclick: () => {
                   active = c.id;
+                  activeCategory = active;
                   drawTabs();
                   drawFields();
                 },
@@ -207,8 +264,6 @@ export async function render(root, ctx) {
         function drawFields() {
           clear(form);
           const q = search.value.trim().toLowerCase();
-          const meta = catList.find((c) => c.id === active);
-          if (!q && meta && meta.description) form.append(h('p', { class: 'dp-muted', text: meta.description }));
           const list = fields.filter((f) => {
             if (q) {
               return `${f.path || ''} ${f.key || ''} ${f.label || ''} ${f.description || ''} ${f.envVar || ''}`.toLowerCase().includes(q);
@@ -216,43 +271,62 @@ export async function render(root, ctx) {
             return f.category === active;
           });
           if (!list.length) {
-            form.append(emptyState(q ? 'No settings match your search filter' : 'No fields in this category'));
+            form.append(emptyBox(q ? 'No settings match your search filter' : 'No fields in this category'));
             return;
           }
+
+          const container = h('section', { class: 'dp-divided-list', 'aria-label': `${active} settings` });
           for (const f of list) {
             const path = f.path || `${f.category}.${f.key}`;
             const entry = inputs.get(path);
             const isBool = f.type === 'boolean';
-            const labelRow = h(
-              'span',
-              { class: 'dp-field-label' },
-              f.label || f.key,
-              ' ',
-              f.envVar ? h('code', { class: 'dp-mono dp-muted', style: 'font-size:11px;', text: f.envVar }) : null,
-              ' ',
-              f.restartRequired ? badge('restart required', 'warn') : badge('hot-reload', 'ok'),
-            );
-            const reset = h('button', {
-              type: 'button',
-              class: 'dp-link',
-              text: 'Reset to default',
-              title: 'Restore default value',
-              onclick: () => {
-                const fresh = buildInput(f, f.defaultValue);
-                if (isBool) entry.el.checked = Boolean(f.defaultValue);
-                else entry.el.value = fresh.el.value;
-              },
-            });
-            form.append(
-              h(
-                'div',
-                { class: `dp-field${isBool ? ' dp-field-inline' : ''}` },
-                labelRow,
-                entry.el,
-                h('span', { class: 'dp-field-hint' }, f.description || '', ' ', reset),
-              ),
-            );
+
+            if (isBool) {
+              container.append(
+                h('div', { class: 'dp-divided-item', style: 'align-items:center' },
+                  h('div', { class: 'dp-kv-list', style: 'gap:4px' },
+                    h('div', { class: 'dp-row', style: 'margin:0;align-items:center;gap:8px' },
+                      h('span', { class: 'dp-field-label', style: 'font-size:15px;font-weight:600', text: f.label || f.key }),
+                      f.envVar ? h('code', { class: 'dp-mono dp-muted', text: f.envVar }) : null,
+                      f.restartRequired ? pillBadge('Restart required', 'warn') : null),
+                    f.description ? h('span', { class: 'dp-field-hint', text: f.description }) : null),
+                  h('label', { class: 'dp-inline', style: 'cursor:pointer;color:var(--on-surface);font-weight:500;flex-shrink:0' },
+                    entry.el,
+                    h('span', { text: 'Enabled' }))),
+              );
+            } else {
+              const resetBtn = h('button', {
+                type: 'button',
+                class: 'dp-action-link',
+                style: 'font-size:11px',
+                text: 'Reset to default',
+                title: 'Restore default value',
+                onclick: () => {
+                  const cb = entry.el.querySelector?.('input[type="checkbox"]');
+                  if (cb) {
+                    cb.checked = Boolean(f.defaultValue);
+                    cb.dispatchEvent(new Event('change', { bubbles: true }));
+                  } else {
+                    const fresh = buildInput(f, f.defaultValue);
+                    entry.el.value = fresh.el.value;
+                    entry.el.dispatchEvent(new Event('change', { bubbles: true }));
+                  }
+                },
+              });
+              container.append(
+                h('div', { class: 'dp-divided-item', style: 'flex-direction:column;align-items:stretch;gap:8px' },
+                  h('div', { class: 'dp-row dp-between', style: 'margin:0' },
+                    h('div', { class: 'dp-row', style: 'margin:0;align-items:center;gap:8px' },
+                      h('span', { class: 'dp-field-label', style: 'font-size:15px;font-weight:600', text: f.label || f.key }),
+                      f.envVar ? h('code', { class: 'dp-mono dp-muted', text: f.envVar }) : null,
+                      f.restartRequired ? pillBadge('Restart required', 'warn') : pillBadge('Hot-reload', 'ok')),
+                    resetBtn),
+                  entry.el,
+                  f.description ? h('span', { class: 'dp-field-hint', text: f.description }) : null),
+              );
+            }
           }
+          form.append(container);
         }
 
         function drawRawPane() {
@@ -260,19 +334,24 @@ export async function render(root, ctx) {
           const editor = h('textarea', {
             class: 'dp-input dp-mono',
             rows: '18',
-            style: 'width:100%;font-size:12.5px;line-height:1.5;',
+            style: 'width:100%;font-size:12.5px;line-height:1.5',
           });
           editor.value = rawText || JSON.stringify(config, null, 2);
           const saveRaw = async () => {
             const r = await act(ctx, ctx.api('/api/config/raw', { method: 'PUT', body: { content: editor.value } }), 'Raw configuration saved');
-            if (r.ok) load();
+            if (r.ok) {
+              if (typeof window !== 'undefined' && typeof window.refreshDashboardConfig === 'function') {
+                window.refreshDashboardConfig();
+              }
+              load();
+            }
           };
           rawPane.append(
             card(
               'Raw Configuration JSON',
-              h('p', { class: 'dp-muted', text: 'Edit full dashboard-config.json directly. Schema and secret guards run before saving.' }),
+              h('p', { class: 'dp-muted', style: 'margin-bottom:10px', text: 'Edit full dashboard-config.json directly. Schema and secret guards run before saving.' }),
               editor,
-              h('div', { class: 'dp-row', style: 'margin-top:10px;' }, button('Save raw JSON', saveRaw, { primary: true })),
+              h('div', { class: 'dp-row', style: 'margin-top:12px' }, button('Save raw JSON', saveRaw, { primary: true })),
             ),
           );
         }
@@ -302,17 +381,14 @@ export async function render(root, ctx) {
             card(
               `Modified & Overridden Settings (${diffs.length})`,
               diffs.length
-                ? table(
-                    [
-                      { label: 'Setting', render: (d) => h('div', null, h('strong', { text: d.label }), ' ', h('code', { class: 'dp-mono dp-muted', text: d.path })) },
-                      { label: 'Default', render: (d) => h('code', { class: 'dp-mono', text: d.defaultVal }) },
-                      { label: 'Saved', render: (d) => h('code', { class: 'dp-mono', text: d.savedVal }) },
-                      { label: 'Pending Form Value', render: (d) => h('code', { class: 'dp-mono', text: d.currentVal }) },
-                      { label: 'State', render: (d) => (d.unsaved ? badge('unsaved change', 'warn') : badge('overridden', 'ok')) },
-                    ],
-                    diffs,
-                  )
-                : emptyState('All settings currently match built-in defaults.'),
+                ? table([
+                    { label: 'Setting', render: (d) => h('div', null, h('strong', { text: d.label }), ' ', h('code', { class: 'dp-mono dp-muted', text: d.path })) },
+                    { label: 'Default', render: (d) => h('code', { class: 'dp-mono', text: d.defaultVal }) },
+                    { label: 'Saved', render: (d) => h('code', { class: 'dp-mono', text: d.savedVal }) },
+                    { label: 'Pending Form Value', render: (d) => h('code', { class: 'dp-mono', text: d.currentVal }) },
+                    { label: 'State', render: (d) => (d.unsaved ? badge('unsaved change', 'warn') : badge('overridden', 'ok')) },
+                  ], diffs)
+                : emptyBox('All settings currently match built-in defaults.'),
             ),
           );
         }
@@ -353,10 +429,21 @@ export async function render(root, ctx) {
             const rr = res.data && Array.isArray(res.data.restartRequired) ? res.data.restartRequired : [];
             notice.hidden = !rr.length;
             notice.textContent = rr.length ? `Restart required for: ${rr.join(', ')}` : '';
+            if (typeof window !== 'undefined') {
+              if (patch.dashboard && typeof window.applyDashboardPrefs === 'function') {
+                window.applyDashboardPrefs({ ...(config.dashboard || {}), ...patch.dashboard }, { persistLocal: true });
+                Object.assign(config.dashboard || (config.dashboard = {}), patch.dashboard);
+              }
+              if (patch.models && typeof patch.models.chatModel === 'string' && typeof window.setActiveModelPill === 'function') {
+                window.setActiveModelPill(patch.models.chatModel);
+              }
+            }
           }
         }
 
-        search.oninput = () => {
+        const handleSearch = (val) => {
+          search.value = val;
+          mobileSearch.value = val;
           if (viewMode !== 'form') {
             viewMode = 'form';
             drawModeBar();
@@ -364,11 +451,14 @@ export async function render(root, ctx) {
           }
           drawFields();
         };
+        search.oninput = () => handleSearch(search.value);
+        mobileSearch.oninput = () => handleSearch(mobileSearch.value);
 
         form.addEventListener('submit', (e) => {
           e.preventDefault();
           save();
         });
+
         const actions = h(
           'div',
           { class: 'dp-row' },
@@ -379,12 +469,15 @@ export async function render(root, ctx) {
             updatePanes();
           }),
         );
+
         el.append(modeBar, tabs, form, actions, rawPane, diffPane);
         drawModeBar();
         drawTabs();
         drawFields();
+        updatePanes();
       },
     );
   }
+
   await load();
 }
