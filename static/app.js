@@ -681,12 +681,17 @@ function toggleDesktopSidebarCollapsed() {
 
 function initDesktopSidebarToggle() {
   if (typeof document === 'undefined') return;
-  const btn = document.getElementById('btnSidebarToggle');
-  if (!btn || btn.__mochiBound) return;
-  btn.__mochiBound = true;
+  const btns = [
+    document.getElementById('btnSidebarToggle'),
+    document.getElementById('btnDesktopMenuToggle'),
+  ].filter(Boolean);
   const collapsed = document.documentElement.getAttribute('data-sidebar-collapsed') === 'true';
-  btn.setAttribute('aria-expanded', String(!collapsed));
-  btn.addEventListener('click', toggleDesktopSidebarCollapsed);
+  for (const btn of btns) {
+    if (btn.__mochiBound) continue;
+    btn.__mochiBound = true;
+    btn.setAttribute('aria-expanded', String(!collapsed));
+    btn.addEventListener('click', toggleDesktopSidebarCollapsed);
+  }
 }
 
 // ── Theme Switcher & Dashboard Preferences ───────────────────────────────────

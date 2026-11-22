@@ -1134,10 +1134,9 @@ body.has-dash .layout {
 :root.dark .icon-moon { display: none; }
 
 :root[data-sidebar-collapsed="true"] .sidebar {
-  width: 0 !important;
-  min-width: 0 !important;
-  border-right: 0 !important;
-  overflow: hidden !important;
+  width: 68px;
+  min-width: 68px;
+  overflow-x: hidden;
 }
 
 /* ── 8. Center Panel: Main Chat Workspace ── */
@@ -4049,13 +4048,13 @@ textarea.dp-input { resize: vertical; }
   --font-sans: var(--font-ui);
 }
 :root[data-dashboard-font="ibm-plex"] {
-  --font-ui: 'IBM Plex Sans', ui-sans-serif, system-ui, -apple-system, sans-serif;
-  --font-display: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
+  --font-ui: 'IBM Plex Sans', 'Cantarell', 'Liberation Sans', ui-sans-serif, sans-serif;
+  --font-display: 'IBM Plex Sans', 'Cantarell', 'Liberation Sans', sans-serif;
   --font-sans: var(--font-ui);
 }
 :root[data-dashboard-font="source-sans"] {
-  --font-ui: 'Source Sans 3', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-  --font-display: 'Source Sans 3', 'Segoe UI', Roboto, sans-serif;
+  --font-ui: 'Source Sans 3', 'Noto Serif', Georgia, serif;
+  --font-display: 'Source Sans 3', 'Noto Serif', Georgia, serif;
   --font-sans: var(--font-ui);
 }
 :root[data-dashboard-font="space-grotesk"] {
@@ -4082,12 +4081,14 @@ textarea.dp-input { resize: vertical; }
   border-color: var(--outline);
 }
 
-.desktop-sidebar-toggle {
+.desktop-sidebar-toggle,
+.desktop-menu-toggle {
   display: none;
 }
 
 @media (min-width: 1024px) {
-  .desktop-sidebar-toggle {
+  .desktop-sidebar-toggle,
+  .desktop-menu-toggle {
     display: inline-flex;
   }
   .app-shell.sidebar-collapsed .sidebar,
