@@ -609,36 +609,53 @@ export function triggerYotsubaMode() {
       : '🎀 Yotsuba Mode off — back to Mochi palette.',
     active ? 'success' : 'info',
   );
-  if (active && window.gsap) {
+  const prefersReduced =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    (() => {
+      try {
+        return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      } catch {
+        return false;
+      }
+    })();
+  if (active && !prefersReduced && typeof document.body?.appendChild === 'function') {
     const layer = document.createElement('div');
-    layer.className = 'yotsuba-confetti-layer';
-    document.body?.appendChild(layer);
-    const items = [];
-    for (let i = 0; i < 18; i++) {
-      const el = document.createElement('span');
-      el.className = 'yotsuba-confetti';
-      el.textContent = i % 3 === 0 ? '🎀' : '🍀';
-      el.style.left = `${Math.random() * 96 + 2}%`;
-      layer.appendChild(el);
-      items.push(el);
+    if (typeof layer.animate === 'function') {
+      layer.className = 'yotsuba-confetti-layer';
+      document.body.appendChild(layer);
+      const animations = [];
+      const easeOutQuad = 'cubic-bezier(0.25, 0.46, 0.45, 0.94)';
+      const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+      for (let i = 0; i < 18; i++) {
+        const el = document.createElement('span');
+        el.className = 'yotsuba-confetti';
+        el.textContent = i % 3 === 0 ? '🎀' : '🍀';
+        el.style.left = `${Math.random() * 96 + 2}%`;
+        layer.appendChild(el);
+        if (typeof el.animate === 'function') {
+          const targetY = vh * (0.45 + Math.random() * 0.4);
+          const targetX = (Math.random() - 0.5) * 140;
+          const targetRot = (Math.random() - 0.5) * 360;
+          const anim = el.animate(
+            [
+              { opacity: 0, transform: 'translate3d(0, -30px, 0) scale(0.6) rotate(-30deg)' },
+              { opacity: 1, transform: `translate3d(${targetX}px, ${targetY}px, 0) scale(1.15) rotate(${targetRot}deg)` },
+            ],
+            { duration: 1800, delay: i * 40, easing: easeOutQuad, fill: 'forwards' },
+          );
+          if (anim?.finished) animations.push(anim.finished.catch(() => {}));
+        }
+      }
+      Promise.all(animations).then(() => {
+        const fade = layer.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 400, fill: 'forwards' });
+        if (fade?.finished) {
+          fade.finished.then(() => layer.remove(), () => layer.remove());
+        } else {
+          layer.remove();
+        }
+      });
     }
-    window.gsap.fromTo(
-      items,
-      { y: -30, opacity: 0, scale: 0.6, rotation: -30 },
-      {
-        y: () => window.innerHeight * (0.45 + Math.random() * 0.4),
-        x: () => (Math.random() - 0.5) * 140,
-        opacity: 1,
-        scale: 1.15,
-        rotation: () => (Math.random() - 0.5) * 360,
-        duration: 1.8,
-        stagger: 0.04,
-        ease: 'power2.out',
-        onComplete: () => {
-          window.gsap.to(layer, { opacity: 0, duration: 0.4, onComplete: () => layer.remove() });
-        },
-      },
-    );
   }
 }
 
