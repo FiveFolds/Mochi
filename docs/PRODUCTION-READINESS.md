@@ -101,7 +101,7 @@ override; they change. Delete the override; they return to the env values.
 
 ### P0.7 Third-party licences
 
-Vendored GSAP and Lenis, self-hosted fonts and icon sets are redistributed in `static/`. Record their
+Vendored Lenis, self-hosted fonts and icon sets are redistributed in `static/`. Record their
 licences and required notices in `THIRD-PARTY-NOTICES.md`. A repo that ships fonts without their licence
 is not open source ready.
 
