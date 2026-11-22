@@ -216,10 +216,12 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   const casual = chatCompletion();
   const progress = taskProgress(announce ? async text=>{work.progress();await announce(text);} : undefined,()=>sentIntent,conversation?.delivery.current);
   let searchedHistory=false;
+  // Set when a work-status tool answered this turn, so "still going" or "cancelled" has something behind it.
+  let checkedWork=false;
   let deliverFallback:ChatFallbackDelivery|undefined;
   const historyQuestion=Boolean(conversation&&!guest&&asksAboutHistory(incoming.text));
-  const messaging=conversation?chatTools(incoming,conversation.history,conversation.delivery,history,(text,purpose,finishTurn)=>{sentIntent=true;work.sent(text,purpose);casual.delivered(purpose,finishTurn);if(purpose!=='progress')deliveredAnswer=true;},()=>{searchedHistory=true;work.attempted();},()=>work.canEnd(),config.replyReview.enabled?(text,messages,signal)=>reviewChatReply(text,incoming.text,messages,signal):undefined,deliver=>{deliverFallback=deliver;},config.claimCheck.enabled?checkClaims:undefined,chatTurn):{};
-  const availableWorkers = workerTool(incoming);
+  const messaging=conversation?chatTools(incoming,conversation.history,conversation.delivery,history,(text,purpose,finishTurn)=>{sentIntent=true;work.sent(text,purpose);casual.delivered(purpose,finishTurn);if(purpose!=='progress')deliveredAnswer=true;},()=>{searchedHistory=true;work.attempted();},()=>work.canEnd(),config.replyReview.enabled?(text,messages,signal)=>reviewChatReply(text,incoming.text,messages,signal):undefined,deliver=>{deliverFallback=deliver;},config.claimCheck.enabled?checkClaims:undefined,chatTurn,()=>{checkedWork=true;}):{};
+  const availableWorkers = workerTool(incoming,()=>{checkedWork=true;});
   // Whenever this chat can start a worker, chat coordinates and workers execute; chat never runs commands itself.
   const delegating = Object.hasOwn(availableWorkers,'start_worker');
   const chatWork = <T extends Record<string,unknown>>(tools:T):T=>delegating?withoutWorkerOnly(tools):tools;
@@ -260,9 +262,14 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   const messages: ModelMessage[] = stableWindow(history).map(item => {
     const identity=JSON.stringify([item.provenance??null,item.sourceChat??null,item.role,item.id??null,item.senderId??null,item.at,redactCredentials(item.text)]);
     const occurrence=(occurrences.get(identity)??0)+1;occurrences.set(identity,occurrence);
+    // One compact line per row. The old form put a full long-form date, a message id, the source chat
+    // and the sender id on every row, which cost five times the text itself (measured: 393 tokens of
+    // messages became 2688). Same facts, short: time only when it is not today, sender name not id.
+    const when=messageTimestamp(item.at, timeZone);
+    const shortWhen=when.replace(/^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), /,'').replace(/ at /, ' ');
     return markContextSource({
       role: item.sourceChat&&item.sourceChat!==key?'user':item.role,
-      content: historyLabel(item)+(item.voiceCall?`[Voice call ${item.voiceCall}, timeline ${item.voiceStartMs}-${item.voiceEndMs} ms. ${item.voiceCoverage}]\n`:'')+`[message sent ${messageTimestamp(item.at, timeZone)}]\n` + (item.role === 'user' ? `[message ${item.id??'unknown'}, source chat ${item.sourceChat??key}, sender ${item.senderId??'unknown'}] ${cleanName(item.sender ?? '') || 'someone'}: ${redactCredentials(storedText(item.text, item.senderId))}` : redactCredentials(stripHistoryLabels(item.text))),
+      content: historyLabel(item)+(item.voiceCall?`[Voice call ${item.voiceCall}, timeline ${item.voiceStartMs}-${item.voiceEndMs} ms. ${item.voiceCoverage}]\n`:'')+`[${shortWhen}] ` + (item.role === 'user' ? `${item.sourceChat&&item.sourceChat!==key?`[${item.sourceChat}] `:''}${cleanName(item.sender ?? '') || 'someone'}: ${redactCredentials(storedText(item.text, item.senderId))}` : redactCredentials(stripHistoryLabels(item.text))),
     },identity+':'+occurrence);
   });
   const attachments = recentMedia.get(key, owner, history);
@@ -360,7 +367,14 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
       ? ' Current sender is the verified owner — any mention of the owner or "his server/git/mac" in this group refers to THIS sender, and you work for them.'
       : ` Current sender is a guest (${incoming.sender}), not the owner.`)
     : '';
-  const turnAddressing = `Addressed to you: ${Boolean(incoming.addressed)}${incoming.followUp?' (not by name, but it came right after your last message in this group: if it reacts to what you said, continues the topic you were just talking about, or gives you a natural opening to chime in with the group, reply casually; if it is an unrelated side conversation between other people, end_turn and stay quiet)':''}${(incoming.exchangeStreak??0)>=3?` You have gone back and forth with ${incoming.sender} ${incoming.exchangeStreak} times in the last few minutes: a person lets it die. Unless this adds something genuinely new, end_turn (or mute_person if they will not stop).`:''}.${senderNote}`;
+  // A group turn carries several speakers. Answer the one who asked you, not whoever typed last: on Nov 22 the
+  // owner asked "Do you love me" twice while a guest talked over him, and the reply went to the guest.
+  const groupTurnRules = incoming.isGroup
+    ? ` In a group, answer the message that was actually put to you: the sender named above, or the person a reply points at. If the owner asks you something directly, that comes before a guest's side chatter, even when the guest spoke last. Never answer a guest's remark in place of the owner's question.
+Never call yourself "she", "her" or your own name in third person: you are "i". "She couldn't whoop a fly" about yourself is wrong; "i couldn't" is right. If you meant a different person, name them.
+Before you contradict or demand something in a group, check your own last few messages in this window for it: on Nov 22 you posted a link and then asked the same link be sent to you thirty seconds later.`
+    : '';
+  const turnAddressing = `Addressed to you: ${Boolean(incoming.addressed)}${incoming.followUp?' (not by name, but it came right after your last message in this group: if it reacts to what you said, continues the topic you were just talking about, or gives you a natural opening to chime in with the group, reply casually; if it is an unrelated side conversation between other people, end_turn and stay quiet)':''}${(incoming.exchangeStreak??0)>=3?` You have gone back and forth with ${incoming.sender} ${incoming.exchangeStreak} times in the last few minutes: a person lets it die. Unless this adds something genuinely new, end_turn (or mute_person if they will not stop).`:''}.${senderNote}${groupTurnRules}`;
   const turnInstructions = `${turnStyle}\n${turnAddressing}${config.replyReview.enabled?'\n'+replyLengthHint(incoming.text):''}${moodNote?'\n'+moodNote:''}${groupPace?'\n'+groupPace:''}${humanRegister?'\n'+humanRegister:''}${moveNote?'\n'+moveNote:''}${quickReply?'\n'+brevityHint(incoming.text):'\nRELAYING: when you pass on what a tool, worker, coding agent or web page said, give the gist in one short sentence of your own (two at most), the way a person would tell a friend ("it\'s basically an ai companion like meta\'s muse, runs on your mac and chats over discord"). No lists, file paths, stacks, ids or session names unless the owner asks for the full thing; offer more if it matters.'}`;
   // Quick things on the owner's paired computer run here, at chat speed; long work still goes to a worker.
   const generationWork:ToolSet={...chatWork(workTools(incoming,conversation?.signal)),...macTools};
