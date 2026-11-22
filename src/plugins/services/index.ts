@@ -31,7 +31,12 @@ export function serviceTools(incoming: IncomingMessage, options: ServiceToolsOpt
   const cooldowns = options.cooldowns ?? new Map<string, number>();
   const owner = incoming.senderId;
   const isOwner = () => Boolean(owner) && incoming.authenticatedOwner === true;
-  const mayRestart = (id: string) => options.allowRestart?.(incoming, id) ?? isOwner();
+  // A service may name specific people who can restart it too. Their stored sender id, never a display name.
+  const isTrusted = (id: string) => {
+    if (!owner) return false;
+    return Boolean(config.services.find(service => service.id === id)?.trustedGuests?.includes(owner));
+  };
+  const mayRestart = (id: string) => options.allowRestart?.(incoming, id) ?? (isOwner() || isTrusted(id));
 
   const names = config.services.map(service => service.id);
   return {
@@ -70,10 +75,10 @@ export function serviceTools(incoming: IncomingMessage, options: ServiceToolsOpt
 }
 
 /** Small advisory line so she knows what she can honestly answer without first reaching for a tool. */
-export function servicesContext(config: ServicesConfig, owner: boolean): string {
+export function servicesContext(config: ServicesConfig, owner: boolean, trusted = false): string {
   const list = config.services.map(service => `${service.label}${service.about ? ` (${service.about})` : ''}`).join('; ');
   const restartable = config.services.filter(service => service.restart).map(service => service.label);
-  return `You look after the owner's self-hosted services for real: ${list}. When someone asks whether one is up or down, call services_status and tell them what it actually says, the way an associate would. ${restartable.length ? `You can restart ${restartable.join(', ')} if it is genuinely down.` : 'You can check them but the owner restarts them.'} ${owner ? '' : 'You are talking to a guest, not the owner: check freely, but leave the fixing to the owner unless they ask you directly.'}`.trim();
+  return `You look after the owner's self-hosted services for real: ${list}. When someone asks whether one is up or down, call services_status and tell them what it actually says, the way an associate would. ${restartable.length ? `You can restart ${restartable.join(', ')} if it is genuinely down.` : 'You can check them but the owner restarts them.'} ${owner || trusted ? '' : 'You are talking to a guest, not the owner: check freely, but leave the fixing to the owner unless they ask you directly.'}`.trim();
 }
 
 /**
@@ -109,6 +114,9 @@ export const servicesPlugin = definePlugin({
   },
   context: incoming => {
     const active = services();
-    return active?.services.length ? servicesContext(active, incoming.authenticatedOwner === true) : '';
+    if (!active?.services.length) return '';
+    const owner = incoming.authenticatedOwner === true;
+    const trusted = !owner && Boolean(incoming.senderId) && active.services.some(service => service.trustedGuests?.includes(incoming.senderId!));
+    return servicesContext(active, owner, trusted);
   },
 });

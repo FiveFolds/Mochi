@@ -13,6 +13,12 @@ export interface ServiceEntry {
   container?: string;
   /** Allow anyone who talks to her to restart it when it is actually down. Default false: owner only. */
   restart?: boolean;
+  /**
+   * Specific people, besides the owner, allowed to restart this service when it is down. Matched against the
+   * transport-qualified sender id she stores ("discord-guest:900000000000000002"). Named people only, never a
+   * role or a display name, which proves nothing.
+   */
+  trustedGuests?: string[];
   /** What it does, so she can explain it to somebody who asked. */
   about?: string;
 }
@@ -73,7 +79,21 @@ export function parseServices(raw: unknown): ServicesConfig {
     if (!container && !url) throw new ServicesConfigError(`${where} needs a container, a url, or both`);
     const about = typeof entry.about === 'string' ? entry.about.trim().slice(0, 240) : undefined;
     if (entry.restart !== undefined && typeof entry.restart !== 'boolean') throw new ServicesConfigError(`${where}.restart must be true or false`);
-    return {id, label, ...(url ? {url} : {}), ...(container ? {container} : {}), ...(about ? {about} : {}), ...(entry.restart === true ? {restart: true} : {})};
+    let trustedGuests: string[] | undefined;
+    if (entry.trustedGuests !== undefined) {
+      if (!Array.isArray(entry.trustedGuests) || entry.trustedGuests.length > 20) throw new ServicesConfigError(`${where}.trustedGuests must be an array of at most 20 ids`);
+      trustedGuests = entry.trustedGuests.map((person, at) => {
+        const raw = typeof person === 'string' ? person.trim() : '';
+        // A bare Discord id is the friendly form; store the transport-qualified id she actually has.
+        const id = /^\d{15,25}$/.test(raw) ? `discord-guest:${raw}` : raw;
+        if (!/^(?:discord-guest:\d{15,25}|telegram:\d{5,}|whatsapp:\d{8,}(?:@[a-z.]+)?)$/i.test(id))
+          throw new ServicesConfigError(`${where}.trustedGuests[${at}] must be a Discord id, telegram id or whatsapp jid`);
+        return id;
+      });
+      if (new Set(trustedGuests).size !== trustedGuests.length) throw new ServicesConfigError(`${where}.trustedGuests has a duplicate`);
+      if (!entry.restart) throw new ServicesConfigError(`${where}.trustedGuests only matters with restart: true`);
+    }
+    return {id, label, ...(url ? {url} : {}), ...(container ? {container} : {}), ...(about ? {about} : {}), ...(entry.restart === true ? {restart: true} : {}), ...(trustedGuests ? {trustedGuests} : {})};
   });
   return {
     services,
