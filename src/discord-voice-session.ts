@@ -7,6 +7,16 @@ export interface VoiceWire {send(event:ClientEvent):void;close():void;buffered()
 export interface VoiceFragment {id:string;role:'user'|'assistant';text:string;start:number;end:number;coverage?:string}
 export interface VoiceSessionHooks {context?:()=>Promise<string>;delegate?:(fragments:VoiceFragment[],id:string,offset:number,signal:AbortSignal)=>Promise<string>;capture?:(fragment:VoiceFragment)=>void;diagnostic?:(reason:string)=>void}
 export type Backend=(prompt:string,signal:AbortSignal)=>Promise<string>;
+/**
+ * The sidecar pushes a frame every 20ms, so input should never be silent for long. These separate "the pipe is gone"
+ * from "this process was busy", which one 200ms number could not.
+ */
+/** No frame at all for this long: the sidecar or the socket really is gone, whatever we were doing. */
+export const inputDeadMs=3000;
+/** Silent this long **and** our own tick on time is a genuine stall in input. */
+export const inputHeartbeatMs=600;
+/** A tick later than this means we were blocked, and the silence is our fault, not the sidecar's. */
+export const inputStallMs=250;
 export class VoiceSession {
  stopReason='';
  readonly latency:Record<string,number>={};
@@ -23,7 +33,7 @@ export class VoiceSession {
  private backendTimeout?:ReturnType<typeof setTimeout>;
  private output=Buffer.alloc(0);private outputTimes:Array<{bytes:number;at:number}>=[];private outputSeen=false;private lastSpeech=-Infinity;private resumeAt=0;
  private deadline:ReturnType<typeof setTimeout>;private startup:ReturnType<typeof setTimeout>;private closing?:ReturnType<typeof setTimeout>;
- private tick:ReturnType<typeof setInterval>;private healthAt=0;private lastInput=Date.now();private sequence=0;private generation=0;private controller?:AbortController;
+ private tick:ReturnType<typeof setInterval>;private healthAt=0;private lastInput=Date.now();private lastTick=Date.now();private sequence=0;private generation=0;private controller?:AbortController;
  private transcript:VoiceFragment[]=[];private ids=new Set<string>();private delegations=new Set<string>();private requests=0;private busy=false;
  constructor(private cfg:VoiceConfig,private wire:VoiceWire,private emit:(event:Record<string,unknown>)=>void,private authorized:()=>boolean,private backend:Backend,private instructions:string,private ended:()=>void,private hooks:VoiceSessionHooks={}){
   this.deadline=setTimeout(()=>this.stop('duration_limit'),cfg.durationMs);this.startup=setTimeout(()=>this.stop('startup_timeout'),10000);
@@ -105,7 +115,13 @@ export class VoiceSession {
  private pace(){
   if(this.state==='ended'||this.state==='closing')return;
   if(!this.authorized())return this.stop('authorization_revoked');
-  if(this.state==='active'&&Date.now()-this.lastInput>200)return this.stop('input_heartbeat_stale');
+  const now=Date.now(),late=now-this.lastTick,silent=now-this.lastInput;this.lastTick=now;
+  // The sidecar sends a frame every 20ms, so silence means either it died or this process was too busy to read the
+  // socket. Only the first is a reason to hang up. A 200ms test could not tell them apart: any stall (a delegation
+  // tokenizing a prompt, a worker settling) made the next tick see stale input and hang up mid-answer, which is
+  // exactly what "she talks, then leaves when I ask for something" looked like on Nov 22.
+  if(this.state==='active'&&silent>inputDeadMs)return this.stop('input_heartbeat_stale');
+  if(this.state==='active'&&silent>inputHeartbeatMs&&late<=inputStallMs)return this.stop('input_heartbeat_stale');
   if(this.output.length&&Date.now()-this.outputTimes[0]!.at>250){
    // Never replay expired bytes; local playback flush is best-effort, not a provider fence.
    this.output=Buffer.alloc(0);this.outputTimes=[];this.outputMetricTimes=[];this.outputSeen=false;
