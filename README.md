@@ -32,6 +32,15 @@ docker compose config --quiet
 docker compose up -d --build
 ```
 
+### First run: file ownership
+
+```sh
+mkdir -p data sandboxes
+sudo chown -R 1000:1000 data sandboxes
+```
+
+The `core` container runs as `node` (UID/GID `1000`). If your host user differs, set `KAMAKURA_UID` and `KAMAKURA_GID` in `.env` and rechown `data` and `sandboxes` to match.
+
 Canonical repository: <https://git.operator.dev/operator/Mochi>.
 
 ## Configuration
@@ -53,24 +62,14 @@ Releases are cut from a tagged commit; a pushed commit alone is not a release. S
 
 ## Web UI (optional)
 
-The browser dashboard is the opt-in debug web transport. It is enabled with `DEBUG_WEBCHAT=1`, bound with
-`DEBUG_WEBCHAT_HOST`, and uses `DEBUG_WEBCHAT_TOKEN` as its bearer token. The default Compose file does not
-publish it. To expose it on the host loopback, add this override (or the equivalent `docker-compose.override.yml`):
+The browser dashboard is the opt-in debug web transport (`DEBUG_WEBCHAT=1` / `DebugWebTransport`). The default Compose stack does not publish it. To enable it with the opt-in overlay [`compose.webui.yaml`](compose.webui.yaml), set `DEBUG_WEBCHAT_OWNER_ID` to your numeric owner ID in `.env`, generate a token, and start the stack:
 
-```yaml
-services:
-  core:
-    environment:
-      DEBUG_WEBCHAT: "1"
-      DEBUG_WEBCHAT_HOST: 0.0.0.0
-      DEBUG_WEBCHAT_TOKEN: ${DEBUG_WEBCHAT_TOKEN:?set a long random token in .env}
-      DEBUG_WEBCHAT_TUNNEL: "0"
-    ports:
-      - "127.0.0.1:47863:47863"
+```sh
+printf 'DEBUG_WEBCHAT_TOKEN=%s\n' "$(openssl rand -hex 32)" >> .env
+docker compose -f compose.yaml -f compose.webui.yaml up -d --build
 ```
 
-Then open `http://127.0.0.1:47863/?token=<the same token>`. Do not publish this port beyond loopback
-without a TLS reverse proxy and a long random token.
+Then open `http://127.0.0.1:47863/?token=<token>`. The dashboard port is published on loopback (`127.0.0.1`) only; put a TLS reverse proxy in front of it if it must be reached from another machine. `DEBUG_WEBCHAT_TOKEN` is a bearer secret and must not be committed.
 
 ## Documentation
 
@@ -89,7 +88,7 @@ Optional private SearXNG search (web and images) works with every LLM provider. 
 
 ## Security
 
-The Docker Compose deployment publishes the web surfaces on loopback (`127.0.0.1`) by default, and the dashboard is not published at all unless you add the override above. Place a TLS-terminating reverse proxy in front of them if accessed over a network, and keep `DEBUG_WEBCHAT_TUNNEL=0` unless you intentionally need a public tunnel. When running outside Compose, set `LOCAL_DEVICES_HOST`, `NOVNC_HOST` and `DEBUG_WEBCHAT_HOST` to `127.0.0.1` explicitly, because those listeners otherwise bind all interfaces.
+The Docker Compose deployment publishes the web surfaces on loopback (`127.0.0.1`) by default, and the dashboard is not published at all unless you pass `-f compose.webui.yaml`. Place a TLS-terminating reverse proxy in front of them if accessed over a network, and keep `DEBUG_WEBCHAT_TUNNEL=0` unless you intentionally need a public tunnel. When running outside Compose, set `LOCAL_DEVICES_HOST`, `NOVNC_HOST` and `DEBUG_WEBCHAT_HOST` to `127.0.0.1` explicitly, because those listeners otherwise bind all interfaces.
 
 Do not report security vulnerabilities in public issues. Use the private "Report a security issue" / advisory feature on <https://git.operator.dev/operator/Mochi> — see [SECURITY.md](SECURITY.md) for scope and details.
 
