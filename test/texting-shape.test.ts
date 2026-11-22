@@ -210,9 +210,17 @@ test('a tiny line keeps its comma, a line is not run twice, and the plain-text f
   const sent: string[] = []; let fallback: ((text: string, messages: never[], signal?: AbortSignal) => Promise<boolean>) | undefined;
   const m = {transport: 'whatsapp', chatId: '120363000000000016@g.us', id: 'fb1', sender: 'owner', senderId: '6612253950', text: 'why not', isGroup: true, addressed: true, authenticatedOwner: true, timestamp: Date.now(), credentialEligible: false, learningEligible: false};
   chatTools(m as never, {} as never, {current: () => true, send: async (t: string) => {sent.push(t);}, react: async () => {}}, [], () => {}, () => {}, () => true, undefined, (deliver: never) => {fallback = deliver;}, undefined, true);
-  assert.equal(await fallback!('cause you said a thing and then had nothing behind it at all', []), false);
-  assert.equal(await fallback!('cause', []), true);
-  assert.deepEqual(sent, ['cause']);
+  // Nov 22 reverses the second half of this: a casual group turn used to drop any reply that failed the style check,
+  // which left direct asks unanswered (80 tokens generated, nothing sent). A message owed an answer now keeps the
+  // first sentence instead of vanishing; an ordinary statement still gets the old drop.
+  assert.equal(await fallback!('cause you said a thing and then had nothing behind it at all', []), true);
+  const afterAsk = sent.slice();
+  assert.deepEqual(afterAsk, ['cause you said a thing and then had nothing behind it at all']);
+  // A message that owes no answer is still dropped when its reply fails the checks.
+  const quiet = {transport: 'whatsapp', chatId: '120363000000000016@g.us', id: 'fb2', sender: 'owner', senderId: '6612253950', text: 'lol', isGroup: true, addressed: true, authenticatedOwner: true, timestamp: Date.now(), credentialEligible: false, learningEligible: false};
+  let dropped: ((text: string, messages: never[], signal?: AbortSignal) => Promise<boolean>) | undefined;
+  chatTools(quiet as never, {} as never, {current: () => true, send: async (t: string) => {sent.push(t);}, react: async () => {}}, [], () => {}, () => {}, () => true, undefined, (deliver: never) => {dropped = deliver;}, undefined, true);
+  assert.equal(await dropped!('cause you said a thing and then had nothing behind it at all', []), false);
 });
 
 // Nov 20: "not a chance, prick" and "cant open that so its useless as an argument" on a bare Klipy GIF link.

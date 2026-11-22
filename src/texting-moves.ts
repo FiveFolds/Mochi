@@ -33,17 +33,43 @@ const UNPUNCTUATED_QUESTION = /^(?:(?:with|for|about|on|to)\s+)?(?:why|what|what
  * A message that actually asks her something, so silence is not an option. Told to use end_turn freely, she left
  * direct follow-ups on read: "do it for me then" → "no" → "now why" / "????" went unanswered (Nov 22), and a guest's
  * "is the git up or down" got "cant look it up". A bare ???? or "now why" counts; "lol" and "fine" do not.
+ *
+ * A request counts too, because it is still someone waiting on her. "Bro check my commits" was ignored outright: she
+ * answered the owner's "so you are willingly ignoring him?" with "yep" and "he can wait". A guest asking for work she
+ * will not do still gets a sentence back ("not my job, ask the owner"), never nothing.
  */
 export function owesAnswer(text: string): boolean {
   const t = text.replace(LABELS, '').trim();
   if (!t) return false;
+  // An explicit request for silence outranks everything: honouring it is the answer.
+  if (SILENCE_REQUEST.test(t)) return false;
   if (/\?/.test(t)) return true;
   // A bare question mark run ("????", "???", "!!??") is someone asking you to explain yourself.
   if (/^[?!.…\s]{2,}$/.test(t)) return true;
-  // "is the git up or down" asks something without a question mark: an opening question word is enough.
-  if (/^(?:is|are|was|were|do|does|did|can|could|will|would|should|has|have|had)\s+\S/i.test(t)) return true;
-  return UNPUNCTUATED_QUESTION.test(t);
+  // "is the git up or down" asks something without a question mark. The inverted form needs a second-person subject
+  // or a determiner, so a plain statement ("a personal update", "it works now") does not read as a question.
+  if (/^(?:is|are|was|were|do|does|did|can|could|will|would|should|has|have|had)\s+(?:you|your|u|it|that|this|the|there|any|my|we|they)\b/i.test(t)) return true;
+  if (UNPUNCTUATED_QUESTION.test(t)) return true;
+  // Only a request in a short message is an order aimed at her. "a personal update" ends on "update" and must not
+  // read as one, so a verb after the imperative (or a long message) settles it as a statement.
+  const words = t.split(/\s+/).filter(Boolean).length;
+  return words <= 8 && !ABOUT_THEM.test(t) && REQUEST.test(t) && !VERB_AFTER_REQUEST.test(t) && !NOUN_USE.test(t);
 }
+/** "a personal update", "the update is here": the verb word is the subject here, not an order. */
+const NOUN_USE = /^(?:a|an|the|some|any|another|this|that|my|your|its)\s+(?:\w+\s+){0,2}(?:update|change|check|look|search|send|make|show|run|fix|post|read|see|try)\b/i;
+/** A request verb followed by a modal is narration, not an order ("i will check later", "he is gonna send it"). */
+const VERB_AFTER_REQUEST = /\b(?:will|would|should|could|may|might|shall|gonna|going to|is going|are going)\s+(?:check|look|send|find|fix|open|run|make|give|tell|see|read|try)\b/i;
+/** "please do not reply", "dont answer", "silence": an explicit ask to stay quiet. */
+const SILENCE_REQUEST = /\b(?:do not|don'?t|dont|no need to|stop)\s+(?:reply|respond|answer|talk)\b|\b(?:stay|be)\s+(?:quiet|silent)\b|\bshut up\b/i;
+/**
+ * A bare imperative aimed at her: "check my commits", "send the crack download", "alright just look it up". Up to
+ * three short lead-in words are allowed ("alright just"), and the verb must be the word that carries the sentence, so
+ * a noun use ("a personal update", "the update is here") is not an order.
+ */
+const REQUEST = /^(?:(?:[a-z']{1,10}\s+){0,3})?(?:check|look|send|show|find|search|get|grab|fetch|fix|try|download|install|open|run|make|give|tell|explain|confirm|verify|see|read|pull|post|upload|convert|summari[sz]e|restart|update|change|remove|delete)\b/i;
+/** Lead-in words that make the next verb an order only when nothing substantive follows ("a personal update"). */
+const LEAD_IN = /^(?:(?:bro|bruh|yo|oi|ayy?|alright|right|ok(?:ay)?|so|and|now|please|pls|just|hey)\s+)*$/i;
+const ABOUT_THEM = /^(?:i|im|i'm|we|he|she|it|they|my|our|his|her|their)\b/i;
 /** A closer to something she said, not an answer to her question ("want me to grab it?" "ok" is a yes). */
 export function closesExchange(text: string, history: {role: string; text: string}[]): boolean {
   const last = [...history].reverse().find(m => m.role === 'assistant');
