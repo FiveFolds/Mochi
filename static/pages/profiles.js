@@ -1,9 +1,12 @@
-import { h, clear, pageHeader, loadInto, getOrThrow, errMsg, emptyState, button, badge, act, table, field, card, listOf } from './_ui.js';
+import { h, clear, pageHeader, loadInto, getOrThrow, errMsg, emptyState, button, pillBadge, icon, act, field, card, listOf } from './_ui.js';
 
 export async function render(root, ctx) {
-  const body = h('div', { class: 'dp-body' });
+  const wrap = h('div', { class: 'dp-body' });
+  const createSlot = h('div');
+  const body = h('div', { class: 'dp-section' });
   const detail = h('div');
-  root.append(pageHeader('Profiles', 'Persona, model and tool presets', button('Refresh', () => load())), body, detail);
+  wrap.append(createSlot, body, detail);
+  root.append(pageHeader('Personas & Profiles', 'Agent identities, system prompts, and isolated runtime profiles', button('Create Profile', () => { createSlot.firstChild ? clear(createSlot) : createSlot.append(createForm()); }, { primary: true, icon: 'add' })), wrap);
 
   function createForm() {
     const id = h('input', { type: 'text', class: 'dp-input', placeholder: 'profile-id', autocomplete: 'off' });
@@ -50,32 +53,59 @@ export async function render(root, ctx) {
       }
       return { profiles: listOf(list, 'profiles'), activeId };
     }, (el, { profiles, activeId }) => {
-      el.append(createForm());
       if (!profiles.length) { el.append(emptyState('No profiles')); return; }
-      el.append(table([
-        { label: 'Profile', render: (p) => h('span', null, p.displayName || p.id, ' ', p.id === activeId ? badge('active', 'ok') : null, p.isDefault ? badge('default') : null) },
-        { label: 'Model', render: (p) => p.model },
-        { label: 'Description', render: (p) => p.description },
-        {
-          label: 'Actions',
-          render: (p) => h('div', { class: 'dp-row-actions' },
-            p.id === activeId ? null : button('Activate', async () => {
-              const r = await act(ctx, ctx.api('/api/profiles/active', { method: 'POST', body: { id: p.id } }), `${p.id} activated`);
-              if (r.ok) load();
-            }),
-            button('Edit', () => edit(p)),
-            button('Export', async () => {
-              const r = await ctx.api(`/api/profiles/${encodeURIComponent(p.id)}/export`);
-              if (!r.ok) { ctx.toast(errMsg(r), 'error'); return; }
-              ctx.download(`profile-${p.id}.json`, JSON.stringify(r.data, null, 2));
-            }),
-            p.isDefault ? null : button('Delete', async () => {
-              if (!ctx.confirm(`Delete profile "${p.id}"?`)) return;
-              const r = await act(ctx, ctx.api(`/api/profiles/${encodeURIComponent(p.id)}`, { method: 'DELETE' }), 'Profile deleted');
-              if (r.ok) load();
-            }, { danger: true })),
-        },
-      ], profiles));
+      const grid = h('section', { class: 'dp-grid-3', 'aria-label': 'Runtime profiles' });
+      for (const p of profiles) {
+        const active = p.id === activeId;
+        grid.append(h('article', { class: `dp-card dp-card-flex${active ? ' dp-card-active' : ''}` },
+          h('div', { class: 'dp-kv-list' },
+            h('header', { class: 'dp-card-header' }, h('h2', { class: 'dp-card-title', text: p.displayName || p.id }),
+              active ? pillBadge('Active', 'ok') : pillBadge('Standby', 'neutral', { dot: false })),
+            h('p', { class: 'dp-muted', text: p.description || 'General-purpose operator profile' }),
+            h('code', { class: 'dp-mono', text: `Model: ${p.model || 'default'}` })),
+          h('footer', { class: 'dp-card-footer' },
+            h('span', { class: 'dp-mono dp-muted', text: p.soulBytes ? `${(p.soulBytes / 1024).toFixed(1)} KB persona` : p.id }),
+            h('div', { class: 'dp-row-actions' },
+              active ? h('button', { type: 'button', class: 'dp-action-link', onclick: () => edit(p), text: 'Edit Persona' })
+                : h('button', { type: 'button', class: 'dp-action-link', text: 'Switch Profile', onclick: async () => {
+                    const r = await act(ctx, ctx.api('/api/profiles/active', { method: 'POST', body: { id: p.id } }), `${p.id} activated`);
+                    if (r.ok) load();
+                  } }),
+              h('button', { type: 'button', class: 'dp-action-link', style: 'color:var(--on-surface-variant)', text: 'Edit', onclick: () => edit(p) }),
+              h('button', { type: 'button', class: 'dp-action-link', style: 'color:var(--on-surface-variant)', text: 'Export', onclick: async () => {
+                const r = await ctx.api(`/api/profiles/${encodeURIComponent(p.id)}/export`);
+                if (!r.ok) { ctx.toast(errMsg(r), 'error'); return; }
+                ctx.download(`profile-${p.id}.json`, JSON.stringify(r.data, null, 2));
+              } }),
+              p.isDefault ? null : h('button', { type: 'button', class: 'dp-action-link', style: 'color:var(--on-error-container)', text: 'Delete', onclick: async () => {
+                if (!ctx.confirm(`Delete profile "${p.id}"?`)) return;
+                const r = await act(ctx, ctx.api(`/api/profiles/${encodeURIComponent(p.id)}`, { method: 'DELETE' }), 'Profile deleted');
+                if (r.ok) load();
+              } })))));
+      }
+      el.append(grid);
+      const activeProfile = profiles.find((p) => p.id === activeId) || profiles[0];
+      if (activeProfile) {
+        const sizeLabel = h('span', { class: 'dp-mono dp-muted', text: activeProfile.displayName || activeProfile.id });
+        const soul = h('textarea', { class: 'dp-input dp-mono', rows: '8', 'aria-label': 'Persona markdown editor' });
+        ctx.api(`/api/profiles/${encodeURIComponent(activeProfile.id)}`).then((r) => {
+          if (r.ok && r.data) {
+            const txt = r.data.soul || '';
+            soul.value = txt;
+            const kb = (new TextEncoder().encode(txt).length / 1024).toFixed(1);
+            sizeLabel.textContent = txt ? `${kb} KB` : (activeProfile.displayName || activeProfile.id);
+          }
+        });
+        const save = async () => {
+          const r = await act(ctx, ctx.api(`/api/profiles/${encodeURIComponent(activeProfile.id)}`, { method: 'PATCH', body: { soul: soul.value || null } }), 'Persona saved');
+          if (r.ok) load();
+        };
+        el.append(h('section', { class: 'dp-card', 'aria-label': 'Active persona markdown' },
+          h('div', { class: 'dp-card-header', style: 'margin-bottom:14px' },
+            h('div', { class: 'dp-row', style: 'margin:0;align-items:center' }, icon('article', 18, 'dp-text-warn'), h('h2', { class: 'dp-card-title', style: 'margin:0', text: 'persona.md' }), sizeLabel),
+            button('Save Persona', save)),
+          soul));
+      }
     });
   }
   await load();

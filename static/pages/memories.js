@@ -1,18 +1,44 @@
-import { h, clear, pageHeader, loadInto, getOrThrow, errMsg, emptyState, button, badge, act, table, field, card, kvGrid, listOf, fmtNum, fmtTime } from './_ui.js';
+import {
+  h,
+  clear,
+  pageHeader,
+  loadInto,
+  getOrThrow,
+  errMsg,
+  emptyState,
+  emptyBox,
+  button,
+  badge,
+  pillBadge,
+  metricTile,
+  segmentedTabs,
+  icon,
+  act,
+  table,
+  field,
+  card,
+  kvGrid,
+  listOf,
+  fmtNum,
+  fmtTime,
+} from './_ui.js';
 
 export async function render(root, ctx) {
-  const stats = h('div', { class: 'dp-stats' });
   const body = h('div', { class: 'dp-body' });
+  const addSlot = h('div');
+  const editSlot = h('div');
   const detail = h('div');
   const search = h('input', {
     type: 'search',
-    class: 'dp-input',
-    placeholder: 'Search facts, lessons, procedures, habits…',
+    class: 'dp-search-input',
+    placeholder: 'Search memories...',
     'aria-label': 'Search memories',
     autocomplete: 'off',
   });
-  let activeTab = 'facts';
+  let activeTab = 'all';
+  let addOpen = false;
   let timer = null;
+
   search.addEventListener('input', () => {
     clearTimeout(timer);
     timer = setTimeout(load, 200);
@@ -28,143 +54,113 @@ export async function render(root, ctx) {
     ctx.toast('Memories exported', 'success');
   });
 
-  root.append(
-    pageHeader(
-      'Memories',
-      'Owner facts, learned lessons, self-corrections, procedures, habits, rhythm profile & Hindsight bank',
-      search,
-      exportBtn,
-      button('Refresh', () => load()),
-    ),
-    stats,
-    body,
-    detail,
-  );
-
-  function addFactForm() {
-    const input = h('input', {
+  function renderAddPanel() {
+    clear(addSlot);
+    if (!addOpen) return;
+    let kind = 'fact';
+    const lessonKind = h('select', { class: 'dp-input' }, ['preference', 'style', 'correction', 'procedure'].map((k) => h('option', { value: k, text: k })));
+    const selfKind = h('select', { class: 'dp-input' }, ['behavior', 'fact'].map((k) => h('option', { value: k, text: k })));
+    const kindSelectWrap = h('div');
+    const textInput = h('input', {
       type: 'text',
       class: 'dp-input',
-      placeholder: 'Add a durable fact or preference (e.g. "My primary dev workstation alias is mac-studio")…',
-      maxlength: '500',
-      autocomplete: 'off',
-    });
-    const submit = async () => {
-      const text = input.value.trim();
-      if (!text) {
-        ctx.toast('Enter a fact to save', 'error');
-        return;
-      }
-      const r = await act(ctx, ctx.api('/api/memories/facts', { method: 'POST', body: { text } }), 'Fact saved');
-      if (r.ok) {
-        input.value = '';
-        load();
-      }
-    };
-    return h(
-      'form',
-      {
-        class: 'dp-card dp-form',
-        onsubmit: (e) => {
-          e.preventDefault();
-          submit();
-        },
-      },
-      h('h3', { class: 'dp-card-title', text: 'Remember new fact' }),
-      h('div', { class: 'dp-row dp-wrap' }, h('div', { style: 'flex:1;min-width:260px;' }, input), button('Save fact', submit, { primary: true })),
-    );
-  }
-
-  function addLessonForm() {
-    const kind = h(
-      'select',
-      { class: 'dp-input' },
-      ['preference', 'style', 'correction', 'procedure'].map((k) => h('option', { value: k, text: k })),
-    );
-    const input = h('input', {
-      type: 'text',
-      class: 'dp-input',
-      placeholder: 'Teach a lesson or behavioral rule (e.g. "Always check search before claiming a release date")…',
+      placeholder: 'Enter a durable owner fact, learned lesson, or self-correction rule...',
       maxlength: '600',
       autocomplete: 'off',
     });
+
+    const syncKindWrap = () => {
+      clear(kindSelectWrap);
+      if (kind === 'lesson') kindSelectWrap.append(field('Lesson kind', lessonKind));
+      else if (kind === 'self') kindSelectWrap.append(field('Rule kind', selfKind));
+    };
+    syncKindWrap();
+
+    const typeTabs = segmentedTabs(
+      [
+        { id: 'fact', label: 'Owner fact' },
+        { id: 'lesson', label: 'Learned lesson' },
+        { id: 'self', label: 'Self-correction' },
+      ],
+      kind,
+      (next) => {
+        kind = next;
+        syncKindWrap();
+      },
+    );
+
     const submit = async () => {
-      const text = input.value.trim();
+      const text = textInput.value.trim();
       if (!text) {
-        ctx.toast('Enter lesson text', 'error');
+        ctx.toast('Enter memory text first', 'error');
         return;
       }
-      const r = await act(
-        ctx,
-        ctx.api('/api/memories/lessons', { method: 'POST', body: { kind: kind.value, text } }),
-        'Lesson learned',
-      );
-      if (r.ok) {
-        input.value = '';
+      let res;
+      if (kind === 'fact') {
+        res = await act(ctx, ctx.api('/api/memories/facts', { method: 'POST', body: { text } }), 'Fact saved');
+      } else if (kind === 'lesson') {
+        res = await act(ctx, ctx.api('/api/memories/lessons', { method: 'POST', body: { kind: lessonKind.value, text } }), 'Lesson saved');
+      } else {
+        res = await act(ctx, ctx.api('/api/memories/self-lessons', { method: 'POST', body: { kind: selfKind.value, text } }), 'Self-correction saved');
+      }
+      if (res && res.ok) {
+        addOpen = false;
+        clear(addSlot);
         load();
       }
     };
-    return h(
-      'form',
-      {
-        class: 'dp-card dp-form',
-        onsubmit: (e) => {
-          e.preventDefault();
-          submit();
-        },
-      },
-      h('h3', { class: 'dp-card-title', text: 'Teach new lesson' }),
+
+    addSlot.append(
       h(
-        'div',
-        { class: 'dp-row dp-wrap' },
-        field('Kind', kind),
-        h('div', { style: 'flex:1;min-width:260px;' }, field('Lesson rule', input)),
-        button('Save lesson', submit, { primary: true }),
+        'form',
+        {
+          class: 'dp-card dp-form',
+          onsubmit: (e) => {
+            e.preventDefault();
+            submit();
+          },
+        },
+        h('div', { class: 'dp-card-header', style: 'margin-bottom:14px' },
+          h('h3', { class: 'dp-card-title', style: 'margin:0', text: 'Add Memory' }),
+          button('Close', () => { addOpen = false; clear(addSlot); }, { size: 'sm' })),
+        h('div', { class: 'dp-row', style: 'margin-bottom:12px' }, typeTabs),
+        kindSelectWrap,
+        field('Memory content', textInput),
+        h('div', { class: 'dp-row' }, button('Save memory', submit, { primary: true })),
       ),
     );
   }
 
-  function addSelfLessonForm() {
-    const kind = h('select', { class: 'dp-input' }, ['behavior', 'fact'].map((k) => h('option', { value: k, text: k })));
-    const input = h('input', {
-      type: 'text',
-      class: 'dp-input',
-      placeholder: 'Imperative rule learned from a correction (max 240 chars)…',
-      maxlength: '240',
-      autocomplete: 'off',
-    });
-    const submit = async () => {
-      const text = input.value.trim();
-      if (!text) {
-        ctx.toast('Enter self-lesson rule', 'error');
+  function openFactEditor(fact) {
+    clear(editSlot);
+    const input = h('input', { type: 'text', class: 'dp-input', value: fact.text || '', maxlength: '500', autocomplete: 'off' });
+    const save = async () => {
+      const next = input.value.trim();
+      if (!next || next === fact.text) {
+        clear(editSlot);
         return;
       }
-      const r = await act(
-        ctx,
-        ctx.api('/api/memories/self-lessons', { method: 'POST', body: { kind: kind.value, text } }),
-        'Self-lesson saved',
-      );
+      const r = await act(ctx, ctx.api('/api/memories/facts', { method: 'PUT', body: { oldText: fact.text, newText: next } }), 'Fact updated');
       if (r.ok) {
-        input.value = '';
+        clear(editSlot);
         load();
       }
     };
-    return h(
-      'form',
-      {
-        class: 'dp-card dp-form',
-        onsubmit: (e) => {
-          e.preventDefault();
-          submit();
-        },
-      },
-      h('h3', { class: 'dp-card-title', text: 'Add self-improvement rule' }),
+    editSlot.append(
       h(
-        'div',
-        { class: 'dp-row dp-wrap' },
-        field('Kind', kind),
-        h('div', { style: 'flex:1;min-width:260px;' }, field('Imperative rule', input)),
-        button('Save rule', submit, { primary: true }),
+        'form',
+        {
+          class: 'dp-card dp-form',
+          onsubmit: (e) => {
+            e.preventDefault();
+            save();
+          },
+        },
+        h('div', { class: 'dp-card-header', style: 'margin-bottom:12px' },
+          h('h3', { class: 'dp-card-title', style: 'margin:0', text: 'Edit Owner Fact' }),
+          button('Cancel', () => clear(editSlot), { size: 'sm' })),
+        field('Fact text', input),
+        h('div', { class: 'dp-row' }, button('Save changes', save, { primary: true })),
       ),
     );
   }
@@ -181,248 +177,179 @@ export async function render(root, ctx) {
     detail.append(
       card(
         `Hindsight Knowledge Page: ${d.name || page.name}`,
-        h('p', { class: 'dp-muted', text: `ID: ${d.id || page.id} · Updated: ${fmtTime(d.timestamp || page.updatedAt)}` }),
+        h('p', { class: 'dp-muted', style: 'margin-bottom:10px', text: `ID: ${d.id || page.id} · Updated: ${fmtTime(d.timestamp || page.updatedAt)}` }),
         h('pre', { class: 'dp-pre', text: d.body || d.markdown || d.description || 'No synthesized content yet.' }),
-        h('div', { class: 'dp-row' }, button('Close', () => clear(detail))),
+        h('div', { class: 'dp-row', style: 'margin-top:12px' }, button('Close', () => clear(detail))),
       ),
     );
   }
 
+  function memoryItemRow(item) {
+    const pillClass = item.kind === 'fact' ? 'dp-pill dp-pill-solid-primary' : item.kind === 'lesson' ? 'dp-pill dp-pill-ok' : 'dp-pill dp-pill-warn';
+    const labelText = item.kind === 'fact' ? 'Owner fact' : item.kind === 'lesson' ? 'Learned lesson' : 'Self-correction';
+    const actions = [];
+    if (item.kind === 'fact') {
+      actions.push(
+        h('button', {
+          type: 'button',
+          class: 'dp-icon-btn',
+          'aria-label': 'Edit memory',
+          title: 'Edit fact',
+          onclick: () => openFactEditor(item.raw),
+        }, icon('edit', 16)),
+      );
+    }
+    actions.push(
+      h('button', {
+        type: 'button',
+        class: 'dp-icon-btn dp-icon-btn-danger',
+        'aria-label': 'Delete memory',
+        title: 'Delete memory',
+        onclick: async () => {
+          if (item.kind === 'fact') {
+            if (!ctx.confirm(`Forget fact "${item.text.slice(0, 60)}"?`)) return;
+            const r = await act(ctx, ctx.api('/api/memories/facts', { method: 'DELETE', body: { text: item.text } }), 'Fact forgotten');
+            if (r.ok) load();
+          } else if (item.kind === 'lesson') {
+            const r = await act(ctx, ctx.api(`/api/memories/lessons/${encodeURIComponent(item.raw.id)}`, { method: 'DELETE' }), 'Lesson removed');
+            if (r.ok) load();
+          } else {
+            const r = await act(ctx, ctx.api(`/api/memories/self-lessons/${encodeURIComponent(item.raw.id)}`, { method: 'DELETE' }), 'Rule removed');
+            if (r.ok) load();
+          }
+        },
+      }, icon('delete', 16)),
+    );
+
+    return h(
+      'article',
+      { class: 'dp-divided-item' },
+      h(
+        'div',
+        { class: 'dp-kv-list', style: 'max-width:65ch;gap:6px' },
+        h(
+          'div',
+          { class: 'dp-row', style: 'margin:0;align-items:center;gap:10px' },
+          h('span', { class: pillClass, text: labelText }),
+          h('span', { class: 'dp-mono dp-muted', text: `source: ${item.source}` }),
+          item.at ? h('span', { class: 'dp-muted tabular-nums', style: 'font-size:11px', text: fmtTime(item.at) }) : null,
+        ),
+        h('p', { style: 'font-size:15px;line-height:22px;color:var(--on-surface)', text: item.text }),
+      ),
+      h('div', { class: 'dp-row-actions', style: 'flex-shrink:0' }, actions),
+    );
+  }
+
+  root.append(
+    pageHeader(
+      'Memories',
+      'Semantic facts, learned lessons, and self-corrections indexed in sqlite',
+      exportBtn,
+      button('Add Memory', () => {
+        addOpen = !addOpen;
+        renderAddPanel();
+      }, { primary: true, icon: 'add' }),
+    ),
+    body,
+  );
+
   async function load() {
     clear(detail);
+    clear(editSlot);
     const q = search.value.trim();
     const url = q ? `/api/memories?q=${encodeURIComponent(q)}` : '/api/memories';
+
     await loadInto(body, () => getOrThrow(ctx, url), (el, data) => {
       const counts = data.counts || {};
       const hs = data.hindsight || {};
-      stats.replaceChildren(
-        h(
-          'div',
-          { class: 'dp-grid' },
-          card(
-            'Memory Store Overview',
-            kvGrid([
-              ['Owner ID', data.owner || '—'],
-              ['Storage backend', badge(data.storageBackend || 'sqlite', 'ok')],
-              ['Total local memories', fmtNum(counts.total || 0)],
-              ['Facts / Lessons / Rules', `${fmtNum(counts.facts || 0)} / ${fmtNum(counts.lessons || 0)} / ${fmtNum(counts.selfLessons || 0)}`],
-            ]),
-          ),
-          card(
-            'Procedural & Rhythm State',
-            kvGrid([
-              ['Typed procedures', fmtNum(counts.procedures || 0)],
-              ['Execution habits', fmtNum(counts.habits || 0)],
-              ['Owner profile', data.ownerProfile && data.ownerProfile.summary ? badge('active', 'ok') : badge('awaiting activity', 'warn')],
-              ['Hindsight bank', hs.connected ? badge(`${hs.bankId} (${fmtNum((hs.pages || []).length)} pages)`, 'ok') : badge('offline / local only', '')],
-            ]),
-          ),
-        ),
+      const facts = listOf(data, 'facts');
+      const lessons = listOf(data, 'lessons');
+      const selfLessons = listOf(data, 'selfLessons');
+      const procedures = listOf(data, 'procedures');
+      const habits = listOf(data, 'habits');
+
+      const totalStored = counts.total ?? (facts.length + lessons.length + selfLessons.length + procedures.length + habits.length);
+      const coreCount = facts.length + lessons.length + selfLessons.length;
+
+      el.append(
+        h('section', { class: 'dp-grid-4', 'aria-label': 'Memory store metrics' },
+          metricTile('Total stored', fmtNum(totalStored), `${data.storageBackend || 'sqlite'} indexed`),
+          metricTile('Owner facts', fmtNum(counts.facts ?? facts.length), 'Preferences & context'),
+          metricTile('Learned lessons', fmtNum(counts.lessons ?? lessons.length), 'Workflow heuristics'),
+          metricTile('Self-corrections', fmtNum(counts.selfLessons ?? selfLessons.length), 'Error guardrails')),
       );
 
-      if ((counts.total || 0) === 0 && !q) {
-        el.append(
-          card(
-            'Why Your Memory Store Starts Empty',
-            h('p', {
-              class: 'dp-muted',
-              text:
-                (data.diagnostics && data.diagnostics.webTransportNote) ||
-                'Mochi separates conversational chat history from durable owner memories. Facts and lessons are only stored when explicitly taught by an authenticated owner or added below.',
-            }),
-          ),
-        );
-      }
+      el.append(addSlot, editSlot);
 
-      const tabDefs = [
-        { id: 'facts', label: `Facts (${fmtNum((data.facts || []).length)})` },
-        { id: 'lessons', label: `Learned Lessons (${fmtNum((data.lessons || []).length)})` },
-        { id: 'self', label: `Self-Corrections (${fmtNum((data.selfLessons || []).length)})` },
-        { id: 'procedures', label: `Procedures & Habits (${fmtNum((data.procedures || []).length + (data.habits || []).length)})` },
-        { id: 'profile', label: 'Owner Profile' },
-        { id: 'hindsight', label: `Hindsight (${fmtNum((hs.pages || []).length)})` },
-      ];
+      const pane = h('div', { class: 'dp-section' });
+      const searchBox = h('label', { class: 'dp-search-box' }, icon('search', 16, 'dp-search-icon'), search);
+      const tabBar = segmentedTabs(
+        [
+          { id: 'all', label: `All (${fmtNum(coreCount)})` },
+          { id: 'facts', label: 'Owner Facts' },
+          { id: 'lessons', label: 'Learned Lessons' },
+          { id: 'self', label: 'Self-Corrections' },
+          { id: 'procedures', label: 'Procedures' },
+          { id: 'profile', label: 'Profile' },
+          { id: 'hindsight', label: 'Hindsight' },
+        ],
+        activeTab,
+        (next) => {
+          activeTab = next;
+          drawPane();
+        },
+      );
 
-      const tabs = h('div', { class: 'dp-tabs', role: 'tablist' });
-      const pane = h('div', { class: 'dp-tab-pane' });
+      el.append(h('div', { class: 'dp-row dp-between' }, tabBar, searchBox), pane, detail);
 
-      function drawTab() {
-        clear(tabs);
-        for (const t of tabDefs) {
-          tabs.append(
-            h('button', {
-              type: 'button',
-              role: 'tab',
-              class: `dp-tab${t.id === activeTab ? ' active' : ''}`,
-              'aria-selected': t.id === activeTab ? 'true' : 'false',
-              onclick: () => {
-                activeTab = t.id;
-                drawTab();
-              },
-              text: t.label,
-            }),
-          );
-        }
+      function drawPane() {
         clear(pane);
-
-        if (activeTab === 'facts') {
-          pane.append(addFactForm());
-          const facts = listOf(data, 'facts');
-          if (!facts.length) {
-            pane.append(emptyState(q ? 'No facts match your search. Try a broader filter.' : 'No facts stored yet. Add your first durable fact above.'));
+        if (activeTab === 'all' || activeTab === 'facts' || activeTab === 'lessons' || activeTab === 'self') {
+          const items = [];
+          if (activeTab === 'all' || activeTab === 'facts') {
+            for (const f of facts) items.push({ kind: 'fact', text: f.text, source: f.scope || 'owner', at: f.at || f.createdAt, raw: f });
+          }
+          if (activeTab === 'all' || activeTab === 'lessons') {
+            for (const l of lessons) items.push({ kind: 'lesson', text: l.text, source: l.source || l.kind || 'teaching', at: l.at, raw: l });
+          }
+          if (activeTab === 'all' || activeTab === 'self') {
+            for (const s of selfLessons) items.push({ kind: 'self', text: s.text, source: s.evidence || s.kind || 'audit', at: s.at, raw: s });
+          }
+          if (!items.length) {
+            pane.append(emptyBox(q ? 'No memories match your search filter.' : 'No stored memories in this category yet. Click Add Memory to store one.'));
             return;
           }
-          pane.append(
-            table(
-              [
-                { label: '#', render: (_f, idx) => h('code', { class: 'dp-mono', text: `F${(idx ?? 0) + 1}` }) },
-                { label: 'Fact', render: (f) => f.text },
-                { label: 'Scope', render: (f) => badge(f.scope || 'owner') },
-                {
-                  label: 'Actions',
-                  render: (f) =>
-                    h(
-                      'div',
-                      { class: 'dp-row-actions' },
-                      button('Edit', async () => {
-                        const next = window.prompt('Edit fact:', f.text);
-                        if (!next || !next.trim() || next.trim() === f.text) return;
-                        const r = await act(
-                          ctx,
-                          ctx.api('/api/memories/facts', { method: 'PUT', body: { oldText: f.text, newText: next.trim() } }),
-                          'Fact updated',
-                        );
-                        if (r.ok) load();
-                      }),
-                      button(
-                        'Forget',
-                        async () => {
-                          if (!ctx.confirm(`Forget fact "${f.text.slice(0, 60)}"?`)) return;
-                          const r = await act(
-                            ctx,
-                            ctx.api('/api/memories/facts', { method: 'DELETE', body: { text: f.text } }),
-                            'Fact forgotten',
-                          );
-                          if (r.ok) load();
-                        },
-                        { danger: true },
-                      ),
-                    ),
-                },
-              ],
-              facts.map((f, i) => ({ ...f, _idx: i })),
-            ),
-          );
-        } else if (activeTab === 'lessons') {
-          pane.append(addLessonForm());
-          const lessons = listOf(data, 'lessons');
-          if (!lessons.length) {
-            pane.append(emptyState('No learned lessons yet. Teach a style, preference, or correction above.'));
-            return;
-          }
-          pane.append(
-            table(
-              [
-                { label: 'Kind', render: (l) => badge(l.kind, 'ok') },
-                { label: 'Lesson', render: (l) => l.text },
-                { label: 'Source', render: (l) => l.source || 'teaching' },
-                { label: 'Learned', render: (l) => fmtTime(l.at) },
-                {
-                  label: 'Actions',
-                  render: (l) =>
-                    button(
-                      'Remove',
-                      async () => {
-                        const r = await act(
-                          ctx,
-                          ctx.api(`/api/memories/lessons/${encodeURIComponent(l.id)}`, { method: 'DELETE' }),
-                          'Lesson removed',
-                        );
-                        if (r.ok) load();
-                      },
-                      { danger: true },
-                    ),
-                },
-              ],
-              lessons,
-            ),
-          );
-        } else if (activeTab === 'self') {
-          pane.append(addSelfLessonForm());
-          const selfLessons = listOf(data, 'selfLessons');
-          if (!selfLessons.length) {
-            pane.append(emptyState('No self-correction rules stored yet. Add an imperative behavioral rule above.'));
-            return;
-          }
-          pane.append(
-            table(
-              [
-                { label: 'Kind', render: (l) => badge(l.kind, l.kind === 'behavior' ? 'ok' : '') },
-                { label: 'Rule', render: (l) => l.text },
-                { label: 'Evidence', render: (l) => h('span', { class: 'dp-muted', text: l.evidence || '—' }) },
-                { label: 'At', render: (l) => fmtTime(l.at) },
-                {
-                  label: 'Actions',
-                  render: (l) =>
-                    button(
-                      'Forget',
-                      async () => {
-                        const r = await act(
-                          ctx,
-                          ctx.api(`/api/memories/self-lessons/${encodeURIComponent(l.id)}`, { method: 'DELETE' }),
-                          'Rule removed',
-                        );
-                        if (r.ok) load();
-                      },
-                      { danger: true },
-                    ),
-                },
-              ],
-              selfLessons,
-            ),
-          );
+          pane.append(h('section', { class: 'dp-divided-list', 'aria-label': 'Stored memories' }, items.map(memoryItemRow)));
         } else if (activeTab === 'procedures') {
-          const procedures = listOf(data, 'procedures');
-          const habits = listOf(data, 'habits');
           pane.append(
             card(
               'Typed Owner Procedures (Vector-Indexed)',
               procedures.length
-                ? table(
-                    [
-                      { label: 'ID', render: (p) => h('code', { class: 'dp-mono', text: p.id }) },
-                      { label: 'Type', render: (p) => badge(p.type) },
-                      { label: 'Title', render: (p) => p.title },
-                      { label: 'Steps', render: (p) => (p.steps || []).map((s) => `${s.tool}: ${s.note}`).join(' → ') },
-                      { label: 'State', render: (p) => badge(p.state, p.state === 'active' ? 'ok' : 'warn') },
-                    ],
-                    procedures,
-                  )
-                : emptyState('No vector-indexed procedures extracted yet. Procedures crystallize after 3 verified tool executions.'),
+                ? table([
+                    { label: 'ID', render: (p) => h('code', { class: 'dp-mono', text: p.id }) },
+                    { label: 'Type', render: (p) => badge(p.type) },
+                    { label: 'Title', render: (p) => p.title },
+                    { label: 'Steps', render: (p) => (p.steps || []).map((s) => `${s.tool}: ${s.note}`).join(' → ') },
+                    { label: 'State', render: (p) => pillBadge(p.state || 'active', p.state === 'active' ? 'ok' : 'warn') },
+                  ], procedures)
+                : emptyBox('No vector-indexed procedures extracted yet.'),
             ),
             card(
               'Learned Execution Habits',
               habits.length
-                ? table(
-                    [
-                      { label: 'ID', render: (hb) => h('code', { class: 'dp-mono', text: hb.id }) },
-                      { label: 'Kind', render: (hb) => badge(hb.kind) },
-                      { label: 'Trigger (X)', render: (hb) => `${hb.x?.tool}: ${hb.x?.intent}` },
-                      { label: 'Follow-up (Y) / Time', render: (hb) => (hb.y ? `${hb.y.tool}: ${hb.y.intent}` : `${hb.zone || ''} ${hb.bucket || ''}`) },
-                      { label: 'State', render: (hb) => badge(hb.state, hb.state === 'active' ? 'ok' : 'warn') },
-                    ],
-                    habits,
-                  )
-                : emptyState('No recurring execution habits recorded yet.'),
+                ? table([
+                    { label: 'ID', render: (hb) => h('code', { class: 'dp-mono', text: hb.id }) },
+                    { label: 'Kind', render: (hb) => badge(hb.kind) },
+                    { label: 'Trigger (X)', render: (hb) => `${hb.x?.tool}: ${hb.x?.intent}` },
+                    { label: 'Follow-up (Y) / Time', render: (hb) => (hb.y ? `${hb.y.tool}: ${hb.y.intent}` : `${hb.zone || ''} ${hb.bucket || ''}`) },
+                    { label: 'State', render: (hb) => pillBadge(hb.state || 'active', hb.state === 'active' ? 'ok' : 'warn') },
+                  ], habits)
+                : emptyBox('No recurring execution habits recorded yet.'),
             ),
           );
         } else if (activeTab === 'profile') {
           const p = data.ownerProfile || {};
-          const summaryInput = h('textarea', {
-            class: 'dp-input',
-            rows: '3',
-            placeholder: 'Summary of how the owner works and what they use Mochi for…',
-          });
+          const summaryInput = h('textarea', { class: 'dp-input', rows: '3', placeholder: 'Summary of how the owner works and what they use Mochi for…' });
           summaryInput.value = p.summary || '';
           const tzInput = h('input', { type: 'text', class: 'dp-input', placeholder: 'UTC' });
           tzInput.value = p.timezone || (p.rhythm && p.rhythm.tz) || 'UTC';
@@ -432,43 +359,30 @@ export async function render(root, ctx) {
           projectsInput.value = (p.projects || []).map((i) => i.text).join('\n');
           const prefsInput = h('textarea', { class: 'dp-input', rows: '2', placeholder: 'One preference per line' });
           prefsInput.value = (p.preferences || []).map((i) => i.text).join('\n');
-
           const saveProfile = async () => {
-            const split = (v) =>
-              v
-                .split('\n')
-                .map((s) => s.trim())
-                .filter(Boolean);
-            const r = await act(
-              ctx,
-              ctx.api('/api/memories/profile', {
-                method: 'PUT',
-                body: {
-                  summary: summaryInput.value.trim(),
-                  timezone: tzInput.value.trim() || 'UTC',
-                  interests: split(interestsInput.value),
-                  projects: split(projectsInput.value),
-                  preferences: split(prefsInput.value),
-                },
-              }),
-              'Owner profile saved',
-            );
+            const split = (v) => v.split('\n').map((s) => s.trim()).filter(Boolean);
+            const r = await act(ctx, ctx.api('/api/memories/profile', {
+              method: 'PUT',
+              body: {
+                summary: summaryInput.value.trim(),
+                timezone: tzInput.value.trim() || 'UTC',
+                interests: split(interestsInput.value),
+                projects: split(projectsInput.value),
+                preferences: split(prefsInput.value),
+              },
+            }), 'Owner profile saved');
             if (r.ok) load();
           };
-
           pane.append(
             card(
               'Owner Rhythm & Profile Modeling',
               field('Summary', summaryInput),
               field('Timezone', tzInput),
-              h(
-                'div',
-                { class: 'dp-grid' },
+              h('div', { class: 'dp-grid-3' },
                 field('Active Projects (one per line)', projectsInput),
                 field('Interests (one per line)', interestsInput),
-                field('Preferences (one per line)', prefsInput),
-              ),
-              h('div', { class: 'dp-row' }, button('Save owner profile', saveProfile, { primary: true })),
+                field('Preferences (one per line)', prefsInput)),
+              h('div', { class: 'dp-row', style: 'margin-top:8px' }, button('Save owner profile', saveProfile, { primary: true })),
             ),
           );
         } else if (activeTab === 'hindsight') {
@@ -477,8 +391,8 @@ export async function render(root, ctx) {
             card(
               'Hindsight Coding-Agent Memory Bank',
               kvGrid([
-                ['Configured', badge(hs.configured ? 'yes' : 'no', hs.configured ? 'ok' : '')],
-                ['Connection', badge(hs.connected ? 'connected' : 'offline', hs.connected ? 'ok' : 'warn')],
+                ['Configured', pillBadge(hs.configured ? 'Yes' : 'No', hs.configured ? 'ok' : 'neutral')],
+                ['Connection', pillBadge(hs.connected ? 'Connected' : 'Offline', hs.connected ? 'ok' : 'warn')],
                 ['Bank ID', h('code', { class: 'dp-mono', text: hs.bankId || 'coding-agent::Mochi' })],
                 ['API URL', hs.apiUrl || '—'],
                 ['Ingested Documents', fmtNum(hs.documentCount || 0)],
@@ -487,27 +401,20 @@ export async function render(root, ctx) {
             card(
               'Knowledge Base Pages',
               pages.length
-                ? table(
-                    [
-                      { label: 'Page', render: (pg) => h('strong', { text: pg.name }) },
-                      { label: 'Folder', render: (pg) => (pg.folder ? badge(pg.folder) : 'root') },
-                      { label: 'ID', render: (pg) => h('code', { class: 'dp-mono', text: pg.id }) },
-                      { label: 'Updated', render: (pg) => fmtTime(pg.updatedAt) },
-                      {
-                        label: 'Actions',
-                        render: (pg) => button('Read page', () => viewHindsightPage(pg)),
-                      },
-                    ],
-                    pages,
-                  )
-                : emptyState('No Hindsight knowledge pages returned.'),
+                ? table([
+                    { label: 'Page', render: (pg) => h('strong', { text: pg.name }) },
+                    { label: 'Folder', render: (pg) => (pg.folder ? badge(pg.folder) : 'root') },
+                    { label: 'ID', render: (pg) => h('code', { class: 'dp-mono', text: pg.id }) },
+                    { label: 'Updated', render: (pg) => fmtTime(pg.updatedAt) },
+                    { label: 'Actions', render: (pg) => button('Read page', () => viewHindsightPage(pg), { size: 'sm' }) },
+                  ], pages)
+                : emptyBox('No Hindsight knowledge pages returned.'),
             ),
           );
         }
       }
 
-      el.append(tabs, pane);
-      drawTab();
+      drawPane();
     });
   }
 
