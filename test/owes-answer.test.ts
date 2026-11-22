@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {owesAnswer} from '../src/texting-moves.js';
+import {owesAnswer, owesReply} from '../src/texting-moves.js';
 
 /**
  * Nov 22: "do it for me then" → "no", then "now why" and "????" got nothing. Then a guest asked "Bro check my commits"

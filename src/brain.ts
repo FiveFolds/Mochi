@@ -33,7 +33,7 @@ import { turnWork } from './turn-work.js';
 import { currentTimeContext, messageTimestamp, ownerTimeZone } from './time-context.js';
 import { runtimeCapabilities } from './runtime-capabilities.js';
 import { chatTools, shortChat, type ChatDelivery, type ChatFallbackDelivery } from './chat-tools.js';
-import { closesExchange, pickMove, moveLine, owesAnswer } from './texting-moves.js';
+import { closesExchange, pickMove, moveLine, owesReply } from './texting-moves.js';
 import type { HistoryStore } from './history.js';
 import { recentMedia } from './recent-media.js';
 import { taskProgress } from './task-progress.js';
@@ -201,7 +201,7 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   const chatTurn=quickReply||gifChat||(shortChat(incoming.text)&&!hasMedia)||(guest&&!hasMedia&&!/https?:\/\//i.test(incoming.text));
   // "fine" -> "fine" gave her away (Nov 19): a person lets an exchange end there. A closer to something she said mostly
   // gets nothing; the rest go to the model, which may not send one back (chat-tools). A question is never a closer.
-  if (chatTurn && closesExchange(incoming.text, history) && !owesAnswer(incoming.text) && Math.random() < 0.85) { logger.info({ event: 'closer_left_alone' }, 'Left a closing message without a reply'); return ''; }
+  if (chatTurn && closesExchange(incoming.text, history) && !owesReply(incoming.text, incoming.addressed === true) && Math.random() < 0.85) { logger.info({ event: 'closer_left_alone' }, 'Left a closing message without a reply'); return ''; }
   let ignoresForcedToolChoice = ignoresForcedToolChoiceAlways || (deepseekModel && !(skipThinking && config.casualReasoningEffort === 'none'));
   const useFast=Boolean(!newVideoURLs(incoming.text).length&&conversation&&fastRoute(history,incoming,hasMedia));
   const part=useFast?'fast':'chat';

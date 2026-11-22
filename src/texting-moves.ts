@@ -59,6 +59,24 @@ export function owesAnswer(text: string): boolean {
 const NOUN_USE = /^(?:a|an|the|some|any|another|this|that|my|your|its)\s+(?:\w+\s+){0,2}(?:update|change|check|look|search|send|make|show|run|fix|post|read|see|try)\b/i;
 /** A request verb followed by a modal is narration, not an order ("i will check later", "he is gonna send it"). */
 const VERB_AFTER_REQUEST = /\b(?:will|would|should|could|may|might|shall|gonna|going to|is going|are going)\s+(?:check|look|send|find|fix|open|run|make|give|tell|see|read|try)\b/i;
+/**
+ * Whether a turn owes a reply. Two ways in: the text asks something (owesAnswer), or it was addressed straight at her
+ * and is not just a laugh or a sign-off.
+ *
+ * The second half is what actually kept failing. The owner sent "let's hop in bed", "wanna fuck" and "hop in" as
+ * replies to her and got nothing, then asked "wow ignored me completely nino" and got nothing again. Those carry no
+ * question mark and no imperative, so owesAnswer alone never saw them. Declining a request is a reply; silence is not.
+ */
+export function owesReply(text: string, addressed: boolean): boolean {
+  // An explicit "do not reply" outranks both halves: honouring it is the answer.
+  if (SILENCE_REQUEST.test(text)) return false;
+  if (owesAnswer(text)) return true;
+  if (!addressed) return false;
+  const t = text.replace(LABELS, '').trim();
+  if (!t || nothingToSay(t)) return false;
+  // A bare laugh, "ok", "fine" or a lone emoji is them closing, not a bid she has to pick up.
+  return !closer(t);
+}
 /** "please do not reply", "dont answer", "silence": an explicit ask to stay quiet. */
 const SILENCE_REQUEST = /\b(?:do not|don'?t|dont|no need to|stop)\s+(?:reply|respond|answer|talk)\b|\b(?:stay|be)\s+(?:quiet|silent)\b|\bshut up\b/i;
 /**
