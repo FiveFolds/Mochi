@@ -24,7 +24,8 @@ test('Node optional advanced config precedence preserves shell, normal and advan
   r=run({SPLIT_VALUE:'shell'});assert.deepEqual(JSON.parse(r.stdout),['shell','present']);
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
-test('standard Compose optional advanced defaults, normal overrides, shell overrides and ports',()=>{
+test('standard Compose optional advanced defaults, normal overrides, shell overrides and ports',(t)=>{
+ if(spawnSync('docker',['compose','version'],{encoding:'utf8'}).status!==0){t.skip('docker compose is not available');return;}
  const dir=mkdtempSync(join(tmpdir(),'compose-split-'));
  try{
   copyFileSync('compose.yaml',join(dir,'compose.yaml'));

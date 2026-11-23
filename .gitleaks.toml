@@ -18,6 +18,7 @@ regexes = [
   "sk-unreachable-9999",
   "secret-mcp-123456",
   "900000000000000001",
+  "900000000000000003",
   "123456789012345678",
   "dGhlIHNhbXBsZSBub25jZQ==",
 ]
