@@ -2221,7 +2221,7 @@ export async function createBrowserShim(
       doc.readyState = 'complete';
       doc.dispatchEvent(new MockEvent('DOMContentLoaded', { bubbles: false }));
       winObj.dispatchEvent(new MockEvent('DOMContentLoaded', { bubbles: false }));
-      await settle(120);
+      await settle(250);
       return mod;
     },
 

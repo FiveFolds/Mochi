@@ -16,7 +16,8 @@ test('sandbox distro targets use fixed bases, unchanged entrypoint and root iden
  assert.equal((d.match(/CMD \["bash", "\/opt\/kamakura\/start-desktop.sh"\]/g)||[]).length,3);
  assert(d.trim().endsWith('CMD ["bash", "/opt/kamakura/start-desktop.sh"]'));
 });
-test('Compose sandbox target and build arg load advanced explicitly with normal and shell precedence',()=>{
+test('Compose sandbox target and build arg load advanced explicitly with normal and shell precedence',(t)=>{
+ if(spawnSync('docker',['compose','version'],{encoding:'utf8'}).status!==0){t.skip('docker compose is not available');return;}
  const dir=mkdtempSync(join(tmpdir(),'distro-compose-'));
  try{
   copyFileSync('compose.yaml',join(dir,'compose.yaml'));

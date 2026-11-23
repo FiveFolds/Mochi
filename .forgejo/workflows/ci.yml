@@ -22,6 +22,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Ensure Node 24
         run: |
           set -eu
@@ -45,6 +47,13 @@ jobs:
           node_dir="${tarball%.tar.gz}"
           echo "${tmp}/${node_dir}/bin" >> "$GITHUB_PATH"
           "${tmp}/${node_dir}/bin/node" --version
+      - name: Ensure ffmpeg
+        run: |
+          set -eu
+          if command -v ffmpeg >/dev/null 2>&1; then
+            exit 0
+          fi
+          apt-get update && apt-get install -y --no-install-recommends ffmpeg
       - run: npm ci
       - run: npm run check
       - run: npm test
