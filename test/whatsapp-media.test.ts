@@ -30,3 +30,19 @@ test('metadata cannot silently select wrong media key derivation',async()=>{
  const f=await fixture('video',Buffer.from('video fixture'));
  await assert.rejects(whatsappMedia(f.item,'image',100,AbortSignal.timeout(1000),async()=>f.encrypted),/integrity/);
 });
+
+/**
+ * Nov 23: the owner sent a picture to convert to PDF, watched her ask "which file", and answered "This one" to a
+ * message that had never reached her. A document has no caption, and the DM path only counted image/audio/video as an
+ * attachment, so `!text && !attachment` silently dropped it.
+ */
+test('a document decrypts like any other media kind',async()=>{
+ const mediaKey=Buffer.alloc(32,5),{iv,cipherKey,macKey}=await getMediaKeys(mediaKey,'document');
+ const plain=Buffer.from('%PDF-1.7 fixture');
+ const cipher=createCipheriv('aes-256-cbc',cipherKey,iv);
+ const body=Buffer.concat([cipher.update(plain),cipher.final()]);
+ const encrypted=Buffer.concat([body,createHmac('sha256',macKey!).update(iv).update(body).digest().subarray(0,10)]);
+ const item={fileLength:plain.length,mediaKey,fileSha256:createHash('sha256').update(plain).digest(),fileEncSha256:createHash('sha256').update(encrypted).digest(),directPath:'/fixture.enc'};
+ const result=await whatsappMedia(item as never,'document',plain.length,AbortSignal.timeout(1000),async()=>encrypted as never);
+ assert.deepEqual(result,plain);
+});
