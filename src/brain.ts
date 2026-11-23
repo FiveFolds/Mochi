@@ -59,6 +59,7 @@ import {checkClaims} from './claim-check.js';
 import type { StoredMessage } from './history.js';
 import type { PreparedMedia } from './media.js';
 import {contextOwner,ownerFactKey} from './owner-context.js';
+import {inLiveCall} from './voice-owner-context.js';
 import { profileContext, profileStore, inQuietHours } from './owner-profile.js';
 import { appraise, updateMood, moodLine, moods } from './mood.js';
 import { lessonsContext, looksLikeCorrection, queueCorrection } from './self-improve.js';
@@ -341,7 +342,12 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   })();
   const moveNote = unopenedGif
     ? 'MOVE this turn: their GIF link did not load. Say so in 2-3 casual words ("its not loading", "cant see it", "broken link") or just "?" — never lecture or argue about it.'
-    : move ? moveLine(move, register?.emoji) : '';
+    : move ? moveLine(move, register?.emoji, Boolean(conversation?.delivery.image)) : '';
+  // You can be on a call and typing at the same time, and this turn had no idea. Without it a text "why did you switch
+  // to spanish" reads as a fresh complaint with no context, and the call's own brain answers as if nothing was typed.
+  const callNote = incoming.senderId && inLiveCall(incoming.senderId)
+    ? 'You are on a live voice call with them right now. What you say on that call comes from a separate voice brain: it hears them, it does not see this chat. If they refer to something said on the call (a language you used, something you promised), treat it as true and answer about it plainly rather than asking what they mean. Keep this reply short, since it is competing with your own voice.'
+    : '';
   const corrected = Boolean(profileOwner) && history.some(m => m.role === 'assistant') && looksLikeCorrection(incoming.text);
   let moodNote = '';
   // Her mood must never break a reply: a disk error updating it falls through to no mood line.
@@ -377,7 +383,7 @@ Never call yourself "she", "her" or your own name in third person: you are "i". 
 Before you contradict or demand something in a group, check your own last few messages in this window for it: on Nov 22 you posted a link and then asked the same link be sent to you thirty seconds later.`
     : '';
   const turnAddressing = `Addressed to you: ${Boolean(incoming.addressed)}${incoming.followUp?' (not by name, but it came right after your last message in this group: if it reacts to what you said, continues the topic you were just talking about, or gives you a natural opening to chime in with the group, reply casually; if it is an unrelated side conversation between other people, end_turn and stay quiet)':''}${(incoming.exchangeStreak??0)>=3?` You have gone back and forth with ${incoming.sender} ${incoming.exchangeStreak} times in the last few minutes: a person lets it die. Unless this adds something genuinely new, end_turn (or mute_person if they will not stop).`:''}.${senderNote}${groupTurnRules}`;
-  const turnInstructions = `${turnStyle}\n${turnAddressing}${config.replyReview.enabled?'\n'+replyLengthHint(incoming.text):''}${moodNote?'\n'+moodNote:''}${groupPace?'\n'+groupPace:''}${humanRegister?'\n'+humanRegister:''}${moveNote?'\n'+moveNote:''}${quickReply?'\n'+brevityHint(incoming.text):'\nRELAYING: when you pass on what a tool, worker, coding agent or web page said, give the gist in one short sentence of your own (two at most), the way a person would tell a friend ("it\'s basically an ai companion like meta\'s muse, runs on your mac and chats over discord"). No lists, file paths, stacks, ids or session names unless the owner asks for the full thing; offer more if it matters.'}`;
+  const turnInstructions = `${turnStyle}\n${turnAddressing}${config.replyReview.enabled?'\n'+replyLengthHint(incoming.text):''}${moodNote?'\n'+moodNote:''}${groupPace?'\n'+groupPace:''}${humanRegister?'\n'+humanRegister:''}${moveNote?'\n'+moveNote:''}${callNote?'\n'+callNote:''}${quickReply?'\n'+brevityHint(incoming.text):'\nRELAYING: when you pass on what a tool, worker, coding agent or web page said, give the gist in one short sentence of your own (two at most), the way a person would tell a friend ("it\'s basically an ai companion like meta\'s muse, runs on your mac and chats over discord"). No lists, file paths, stacks, ids or session names unless the owner asks for the full thing; offer more if it matters.'}`;
   // Quick things on the owner's paired computer run here, at chat speed; long work still goes to a worker.
   const generationWork:ToolSet={...chatWork(workTools(incoming,conversation?.signal)),...macTools};
   // A successful handoff answers a task request; the turn may end after a short note.

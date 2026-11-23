@@ -44,7 +44,13 @@ export class VoiceSession {
  let context='';try{if(this.hooks.context)context=await this.hooks.context();}catch{/* No context is better than leaking unrelated scope. */}
  if(this.state!=='starting')return;if(!this.authorized())return this.stop('authorization_revoked');this.safeSend({type:'session.start',session:{model:this.cfg.model,store:false,audio:{format:{type:'audio/pcm',rate:24000},output:{voice:this.cfg.voice}},delegation:{type:'client'},instructions:this.instructions+context}});}
  private safeSend(event:ClientEvent){
-  try{if(this.wire.buffered()>16384)throw new Error('Voice backpressure');this.wire.send(event);}catch{this.stop('wire_or_emit_failure');}
+  // A busy pipe is not a broken call. Session start still refuses when the wire is already backed up (there is no
+  // conversation to preserve yet), but a microphone or audio frame is droppable, the way a real one drops behind:
+  // hanging up instead is why calls ended after a while with wire_or_emit_failure.
+  try{
+   if(event.type==='session.start'&&this.wire.buffered()>16384)throw new Error('Voice backpressure');
+   this.wire.send(event);
+  }catch{this.stop('wire_or_emit_failure');}
  }
  input(event:Record<string,unknown>){
   if(this.state!=='active'||!this.authorized())return this.stop('input_state_or_authorization');
@@ -138,7 +144,10 @@ export class VoiceSession {
     const oldest=this.outputTimes[0]!;const take=Math.min(drained,oldest.bytes);
     oldest.bytes-=take;drained-=take;if(!oldest.bytes)this.outputTimes.shift();
    }
-   try{this.emit({type:'audio',pcm:b.toString('base64')});this.mark('output_ipc');}catch{this.stop('wire_or_emit_failure');}
+   try{this.emit({type:'audio',pcm:b.toString('base64')});this.mark('output_ipc');}catch{
+    // One audio frame that could not be written is a busy pipe, not a dead call: skip it and keep talking.
+    this.diagnostic('output_ipc_dropped');
+   }
   }
  }
  private replyDelegation(id:string,content:string){

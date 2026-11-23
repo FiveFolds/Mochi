@@ -58,3 +58,15 @@ test('an explicit ask for silence outranks everything', () => {
   for (const text of ['please do not reply', 'dont answer me', 'stop replying', 'stay quiet', 'shut up'])
     assert.equal(owesAnswer(text), false, text);
 });
+
+/**
+ * The reaction move never mentioned a GIF, so she answered every funny line with a word or an emoji: her last sent
+ * GIF was Nov 20, three days before this was checked. A reaction is the one move people often make with a GIF instead
+ * of typing, so the hint offers it where the transport can actually send one.
+ */
+test('the reaction move offers a GIF only where one can be sent',async()=>{
+  const {moveLine}=await import('../src/texting-moves.ts');
+  assert.ok(moveLine('react',[],true).includes('reaction GIF'),'gif-capable turn is told about it');
+  assert.ok(!moveLine('react',[],false).includes('reaction GIF'),'a turn that cannot send one is not');
+  assert.ok(moveLine('react',[],true).includes('no text after it'),'the GIF is the whole reply, not a caption');
+});
