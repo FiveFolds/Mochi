@@ -44,6 +44,15 @@ class TextDM:
         if self.writer and not self.writer.is_closing() and not getattr(self.writer, "_kamakura_dead", False):
             pass
         else:
+            # Stop the old reader loop first: its finally closes the writer it was handed, and if that is the
+            # live object it kills the connection we are about to make (Nov 24: reconnect flapped every minute).
+            if self.task:
+                self.task.cancel()
+                try:
+                    await self.task
+                except BaseException:
+                    pass
+                self.task = None
             self.writer = self.reader = None
             path, token = os.environ["DISCORD_TEXT_IPC_PATH"], os.environ["DISCORD_TEXT_IPC_TOKEN"]
             for name, mode in ((os.path.dirname(path), 0o700), (path, 0o600)):
@@ -295,9 +304,12 @@ class TextDM:
             raise ValueError("Command denied")
 
     async def commands(self):
+        # Bind the objects this loop owns: a later ready() replaces self.writer, and closing self.writer from
+        # here would tear down the new connection instead of this one.
+        reader, writer = self.reader, self.writer
         try:
             while True:
-                raw = await self.reader.readline()
+                raw = await reader.readline()
                 if not raw:
                     break
                 m = json.loads(raw)
@@ -333,13 +345,12 @@ class TextDM:
             pass  # Do not log text, tokens, signed URLs or raw HTTP errors.
         finally:
             self.uploads.clear()
-            # Mark the connection dead so the next ready() reconnects instead of writing into a closed socket.
-            if self.writer:
-                try:
-                    self.writer._kamakura_dead = True
-                except Exception:
-                    pass
-                self.writer.close()
+            # Mark the connection this loop owned as dead so ready() reconnects; never touch a newer one.
+            try:
+                writer._kamakura_dead = True
+            except Exception:
+                pass
+            writer.close()
 
     async def close(self):
         if self.task:

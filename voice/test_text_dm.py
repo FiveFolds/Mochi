@@ -269,3 +269,23 @@ class ReconnectTests(unittest.IsolatedAsyncioTestCase):
         await adapter.ready()
         self.assertIs(adapter.writer, live, 'an open connection is reused')
         adapter.write.assert_awaited_with({'type': 'ready', 'self': '33'})
+
+    async def test_a_reader_loop_closes_only_the_connection_it_started_on(self):
+        """ready() replaces self.writer on reconnect; the old loop must not close the new one."""
+        class W:
+            def __init__(self): self.closed = False
+            def is_closing(self): return self.closed
+            def close(self): self.closed = True
+        class R:
+            def __init__(self): self.q = asyncio.Queue()
+            async def readline(self): return await self.q.get()
+        old, new, r = W(), W(), R()
+        adapter = self.make(old)
+        adapter.reader = r
+        task = asyncio.create_task(adapter.commands())
+        await asyncio.sleep(0)
+        adapter.writer = new      # a reconnect happened while the old loop was still reading
+        r.q.put_nowait(b'')       # the old connection reaches EOF
+        await task
+        self.assertTrue(old.closed, 'the old connection is closed')
+        self.assertFalse(new.closed, 'the live connection is left alone')
