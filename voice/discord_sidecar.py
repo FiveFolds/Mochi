@@ -438,6 +438,7 @@ async def main():
             s["voice"] = None
 
         async def close(self):
+            print("text-ipc-client-close", file=sys.stderr, flush=True)
             await self.text_dm.close()
             await self.finish()
             await super().close()

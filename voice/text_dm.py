@@ -359,6 +359,7 @@ class TextDM:
             writer.close()
 
     async def close(self):
+        print("text-ipc-close", file=sys.stderr, flush=True)
         if self.task:
             self.task.cancel()
             await asyncio.gather(self.task, return_exceptions=True)

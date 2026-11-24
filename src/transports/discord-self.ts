@@ -66,7 +66,7 @@ export class DiscordSelfTransport implements Transport {
   if(!st.isDirectory()||st.isSymbolicLink()||st.uid!==process.getuid?.()||(st.mode&0o777)!==0o700)throw new Error('Unsafe text IPC directory');
   this.stopped=false;this.generation++;this.callback=callback;this.abort=new AbortController();
   this.server=createServer(socket=>{
-   if(this.peer||this.stopped){logger.warn({event:'discord_text_socket_rejected',peer:Boolean(this.peer),stopped:this.stopped},'Text IPC connection refused');socket.destroy();return;}this.peer=socket;let buffer=Buffer.alloc(0);const timer=setTimeout(()=>socket.destroy(),3000);
+   if(this.peer||this.stopped){logger.warn({event:'discord_text_socket_rejected',peer:Boolean(this.peer),stopped:this.stopped},'Text IPC connection refused');socket.destroy();return;}this.peer=socket;let buffer=Buffer.alloc(0);const timer=setTimeout(()=>{logger.warn({event:'discord_text_hello_timeout'},'Text IPC hello did not arrive');socket.destroy();},3000);
    socket.on('error',error=>{logger.warn({event:'discord_text_socket_error',err:errorType(error)},'Text IPC socket error');socket.destroy();});socket.on('close',()=>{clearTimeout(timer);logger.warn({event:'discord_text_socket_closed',authenticated:this.authenticated},'Text IPC connection closed');this.authenticated=false;this.generation++;this.peer=undefined;this.destinations.clear();for(const p of this.pending.values()){clearTimeout(p.timer);p.reject();}this.pending.clear();});
    socket.on('data',chunk=>{
     try{
