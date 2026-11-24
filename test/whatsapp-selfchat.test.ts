@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {WhatsAppTransport} from '../src/transports/whatsapp.js';
 import {whatsappConfig} from '../src/whatsapp-config.js';
 const self='15551234567@s.whatsapp.net',other='15557654321@s.whatsapp.net';
-const cfg=()=>whatsappConfig({WHATSAPP_ENABLED:'true',WHATSAPP_AUTH_DIR:'/run/private/wa',WHATSAPP_OWNER_NUMBERS:JSON.stringify({'+15551234567':'1000000001','+15557654321':'1000000002'}),WHATSAPP_ALLOWED_NUMBERS:'+15551234567,+15557654321',SANDBOX_ALLOWED_USERS:'1000000001,1000000002'});
+const cfg=()=>whatsappConfig({WHATSAPP_ENABLED:'true',WHATSAPP_AUTH_DIR:'/run/private/wa',WHATSAPP_OWNER_NUMBERS:JSON.stringify({'+15551234567':'1000001','+15557654321':'1000002'}),WHATSAPP_ALLOWED_NUMBERS:'+15551234567,+15557654321',SANDBOX_ALLOWED_USERS:'1000001,1000002'});
 function fixture(claims=new Set<string>()){
  const got:any[]=[],sent:any[]=[];
  const tr:any=new WhatsAppTransport(cfg(),{claim:async(id:string)=>{if(claims.has(id))return false;claims.add(id);return true}});
@@ -15,7 +15,7 @@ const msg=(chat:string,id:string,fromMe=false)=>({key:{remoteJid:chat,id,fromMe}
 test('trusted LID owners accepted, stranger/group/hinted PN denied, alias dedup',async()=>{
  const f=fixture();
  await f.tr.receive(msg('123@lid','one'),f.socket);
- assert.equal(f.got[0].senderId,'1000000002');
+ assert.equal(f.got[0].senderId,'1000002');
  await f.tr.receive(msg(other,'one'),f.socket);assert.equal(f.got.length,1);
  for(const chat of ['789@lid','99999999999@s.whatsapp.net','123@g.us'])await f.tr.receive({...msg(chat,'deny'),key:{...msg(chat,'deny').key,remoteJidAlt:self}},f.socket);
  assert.equal(f.got.length,1);
@@ -32,7 +32,7 @@ test('only linked-owner selfchat allowed; outgoing races and restart echoes deni
  await restarted.tr.receive(msg('456@lid',id,true),restarted.socket);
  assert.equal(restarted.got.length,0);
  await restarted.tr.receive(msg('456@lid','human-new',true),restarted.socket);
- assert.equal(restarted.got[0].senderId,'1000000001');
+ assert.equal(restarted.got[0].senderId,'1000001');
 });
 test('outbound claim failure prevents send entirely',async()=>{
  const f=fixture();await f.tr.receive(msg(self,'human',true),f.socket);

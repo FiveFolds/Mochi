@@ -4,7 +4,7 @@ set -eu
 [ "$(id -u)" = 0 ] || exit 1
 CONFIG=${KAMAKURA_REMAPPED_CONFIG:-/etc/kamakura/remapped-daemon.json}
 SOCKET=${KAMAKURA_REMAPPED_SOCKET:-/var/run/kamakura-root-docker.sock}
-PYTHON=${KAMAKURA_HOST_PYTHON:-/opt/hako/bin/python3}
+PYTHON=${KAMAKURA_HOST_PYTHON:-python3}
 # Source hook only. Must precede dockerd, including restored containers.
 KAMAKURA_HOST_PYTHON="$PYTHON" sh "$(dirname "$0")/remapped-network.sh" --guard-only
 # Mandatory even when daemon already runs. Never fall back to an unmounted host directory.

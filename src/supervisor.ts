@@ -13,7 +13,7 @@ export interface Evidence { text: string; images: EvidenceImage[]; truncated: bo
 const EVIDENCE_CHARS = 40000, ITEM_CHARS = 1500, IMAGES = 3;
 const clip = (text: string, max = ITEM_CHARS) => text.length <= max ? text : `${text.slice(0, Math.floor(max * 0.45))} …[${text.length - max} chars omitted]… ${text.slice(-Math.floor(max * 0.55))}`;
 
-/** Pull images out of a raw tool output (sandbox/Mac tools: images[]; send_file: image) so they are attached, never stringified as base64. */
+/** Pull images out of a raw tool output (sandbox/local-device tools: images[]; send_file: image) so they are attached, never stringified as base64. */
 function splitImages(output: unknown): { rest: unknown; images: { mediaType: string; data: string }[] } {
   if (!output || typeof output !== 'object' || Array.isArray(output)) return { rest: output, images: [] };
   const value = output as Record<string, unknown>;

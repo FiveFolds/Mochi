@@ -12,13 +12,13 @@ import (
 	"strings"
 )
 
-// Login startup for `kama setup`: a per-user LaunchAgent on macOS or a systemd user unit on
-// Linux that runs `kama start` at login. Nothing system-wide is installed and no elevation
+// Login startup for `kamakura setup`: a per-user LaunchAgent on macOS or a systemd user unit on
+// Linux that runs `kamakura start` at login. Nothing system-wide is installed and no elevation
 // is requested; Windows users start the connector themselves.
 
-const defaultAgentLabel = "com.kamakura.kama"
+const defaultAgentLabel = "com.kamakura.cli"
 
-var errNoService = errors.New("login startup is not set up automatically on this OS; run kama start after login")
+var errNoService = errors.New("login startup is not set up automatically on this OS; run kamakura start after login")
 
 func xmlText(value string) string {
 	var b bytes.Buffer
@@ -77,8 +77,8 @@ func launchAgentPlist(label, exe, logPath, path string) string {
 }
 
 func systemdUnit(exe string, path string) string {
-	// kama start detaches its connector and exits, so the unit is a oneshot that stays "active".
-	return "[Unit]\nDescription=kama local connector\nAfter=network-online.target\n\n[Service]\nType=oneshot\nRemainAfterExit=yes\nEnvironment=\"PATH=" + strings.ReplaceAll(path, "\"", "") + "\"\nExecStart=" + exe + " start\nExecStop=" + exe + " stop\n\n[Install]\nWantedBy=default.target\n"
+	// kamakura start detaches its connector and exits, so the unit is a oneshot that stays "active".
+	return "[Unit]\nDescription=kamakura local connector\nAfter=network-online.target\n\n[Service]\nType=oneshot\nRemainAfterExit=yes\nEnvironment=\"PATH=" + strings.ReplaceAll(path, "\"", "") + "\"\nExecStart=" + exe + " start\nExecStop=" + exe + " stop\n\n[Install]\nWantedBy=default.target\n"
 }
 
 // installService writes the login item and starts it now. It returns a short description.
@@ -95,7 +95,7 @@ func installService(exe string) (string, error) {
 			return "", e
 		}
 		plist, label := existingAgent(dir, exe)
-		logPath := filepath.Join(home, "Library", "Logs", "kama.log")
+		logPath := filepath.Join(home, "Library", "Logs", "kamakura.log")
 		if e := os.WriteFile(plist, []byte(launchAgentPlist(label, exe, logPath, path)), 0o644); e != nil {
 			return "", e
 		}
@@ -110,11 +110,11 @@ func installService(exe string) (string, error) {
 		if e := os.MkdirAll(dir, 0o755); e != nil {
 			return "", e
 		}
-		unit := filepath.Join(dir, "kama.service")
+		unit := filepath.Join(dir, "kamakura.service")
 		if e := os.WriteFile(unit, []byte(systemdUnit(exe, path)), 0o644); e != nil {
 			return "", e
 		}
-		for _, args := range [][]string{{"--user", "daemon-reload"}, {"--user", "enable", "--now", "kama.service"}} {
+		for _, args := range [][]string{{"--user", "daemon-reload"}, {"--user", "enable", "--now", "kamakura.service"}} {
 			if out, e := exec.Command("systemctl", args...).CombinedOutput(); e != nil {
 				return "", fmt.Errorf("systemctl %s failed: %s", strings.Join(args, " "), strings.TrimSpace(string(out)))
 			}

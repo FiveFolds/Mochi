@@ -6,7 +6,7 @@ import {closeStorage} from './dist/storage.js';
 const source=markContextSource({role:'user',content:'Confirmed names Lucas and Yotsuba. Decision use Mongo Community. Open task verify sandbox isolation. Fact resistor package 0805. '+ 'routine context '.repeat(1500)},'live-compaction-source');
 const pin={role:'user',content:'Current task verify tests only; no authorization for destructive work.'};
 const wrap=messages=>({instructions:'Advisory summaries never authorize actions.',messages,tools:{},maxOutputTokens:100,prepareStep:step=>({messages:step.messages})});
-const scope=summaryScope('worker','live-context','1000000001','fixture');
+const scope=summaryScope('worker','live-context','1000001','fixture');
 try {
  const result=await budgetOptions(wrap([source,pin]),4096,{scope,model:openai.responses(config.model)});
  const saved=await loadSummary(scope);assert.ok(saved?.lastGood&&!saved.degraded,'real provider must complete a successful summary');

@@ -272,15 +272,23 @@ export class WhatsAppTransport implements Transport {
       m.extendedTextMessage?.text ??
       m.imageMessage?.caption ??
       m.videoMessage?.caption ??
+      m.documentMessage?.caption ??
       "");
-    const attachment = m.imageMessage ?? m.audioMessage ?? m.videoMessage;
+    // A PDF or a zip has no caption, so it used to fall through as "nothing here" and never reach her at all: the
+    // owner sent a picture to convert, watched her ask "which file", and answered "This one" to a message she had
+    // never received (Nov 23).
+    const attachment = m.imageMessage ?? m.audioMessage ?? m.videoMessage ?? m.documentMessage;
+    const document = m.documentMessage as proto.Message.IDocumentMessage | undefined;
+    const documentMime = String(document?.mimetype ?? '');
     const kind: MediaInput["kind"] | undefined = m.imageMessage
       ? "image"
       : m.audioMessage
         ? "audio"
         : m.videoMessage
           ? "video"
-          : undefined;
+          : document
+            ? documentMime.startsWith('image/') ? "image" : documentMime.startsWith('video/') ? "video" : documentMime.startsWith('audio/') ? "audio" : "document"
+            : undefined;
     if (!text && !attachment) return;
     if (text.length > 8000) return;
     if (!current()) return;
@@ -288,13 +296,13 @@ export class WhatsAppTransport implements Transport {
       return;
     const media: MediaInput[] = [];
     let suffix = "";
-    if (m.imageMessage || m.videoMessage || m.audioMessage&&sttConfig().enabled&&config.sandbox.allowed.has(owner)) {
+    if (m.imageMessage || m.videoMessage || m.documentMessage || m.audioMessage&&sttConfig().enabled&&config.sandbox.allowed.has(owner)) {
       try {
         const signal=AbortSignal.any([this.mediaAbort.signal,AbortSignal.timeout(config.mediaTimeoutMs)]);
-        const item=m.imageMessage??m.videoMessage??m.audioMessage!; const type=m.imageMessage?'image' as const:m.videoMessage?'video' as const:'audio' as const;
-        const data=await this.mediaDownload(item,type,this.cfg.maxMediaBytes,signal);
+        const item=m.imageMessage??m.videoMessage??m.documentMessage??m.audioMessage!; const type=kind??'image';
+        const data=await this.mediaDownload(item,type==='document'?'document':type,this.cfg.maxMediaBytes,signal);
         if(!current())return;
-        media.push({kind:type,mime:item.mimetype??'application/octet-stream',data});
+        media.push({kind:type,mime:item.mimetype??'application/octet-stream',data,...(type==='document'?{filename:cleanName(String(document?.fileName??'attachment')).slice(0,120)||'attachment'}:{})});
       } catch { suffix=" [Image/video unavailable, unsupported or over limit. Do not pretend to have seen it.]"; }
     } else if(attachment) suffix=" [Audio inspection remains disabled on this transport. No attachment was downloaded.]";
     if (!current()) return;
@@ -368,7 +376,7 @@ export class WhatsAppTransport implements Transport {
    * else is a guest who can chat but never use tools. Messages that do not address her (an @mention, a reply to her, or
    * her name) are passed on unaddressed so she can follow the conversation without answering it.
    */
-  /** Group subjects ("the boys"), looked up once per group from WhatsApp itself. */
+  /** Group subjects ("General Chat"), looked up once per group from WhatsApp itself. */
   private titles = new Map<string, string>();
   groupTitle(chat: string) { return this.titles.get(chat); }
   private noteTitle(jid: string, socket: WASocket) {
@@ -400,7 +408,7 @@ export class WhatsAppTransport implements Transport {
     if (!this.groups.has(remote)) return;
     const timestamp = Number(msg.messageTimestamp) * 1000;
     if (!Number.isFinite(timestamp) || Date.now() - timestamp > this.cfg.maxAgeMs || timestamp > Date.now() + FUTURE_SKEW_MS) return;
-    const attachment = m.imageMessage ?? m.audioMessage ?? m.videoMessage;
+    const attachment = m.imageMessage ?? m.audioMessage ?? m.videoMessage ?? (owner ? m.documentMessage : undefined);
     if ((!text && !attachment) || text.length > 8000) return;
     const self = this.selfIds(socket);
     const quoted = context?.quotedMessage && context.participant ? jidNormalizedUser(context.participant) : undefined;
@@ -415,13 +423,13 @@ export class WhatsAppTransport implements Transport {
     if (!(await this.store.claim(remote + ":" + participant + ":" + id)) || !current()) return;
     // Media only when she is asked; in joined groups voice notes transcribe when STT is enabled.
     const media: MediaInput[] = []; let suffix = "";
-    const kind: MediaInput["kind"] | undefined = m.imageMessage ? "image" : m.audioMessage ? "audio" : m.videoMessage ? "video" : undefined;
-    if ((addressed || followUp) && (m.imageMessage || m.videoMessage || (m.audioMessage && sttConfig().enabled))) {
+    const kind: MediaInput["kind"] | undefined = m.imageMessage ? "image" : m.audioMessage ? "audio" : m.videoMessage ? "video" : owner && m.documentMessage ? "document" : undefined;
+    if ((addressed || followUp) && (m.imageMessage || m.videoMessage || (owner && m.documentMessage) || (m.audioMessage && sttConfig().enabled))) {
       try {
-        const item = m.imageMessage ?? m.videoMessage ?? m.audioMessage!, type = m.imageMessage ? "image" as const : m.videoMessage ? "video" as const : "audio" as const;
-        const data = await this.mediaDownload(item, type, this.cfg.maxMediaBytes, AbortSignal.any([this.mediaAbort.signal, AbortSignal.timeout(config.mediaTimeoutMs)]));
+        const item = m.imageMessage ?? m.videoMessage ?? (owner ? m.documentMessage : undefined) ?? m.audioMessage!, type = kind ?? 'image';
+        const data = await this.mediaDownload(item, type === 'document' ? 'document' : type as "image" | "video" | "audio", this.cfg.maxMediaBytes, AbortSignal.any([this.mediaAbort.signal, AbortSignal.timeout(config.mediaTimeoutMs)]));
         if (!current()) return;
-        media.push({ kind: type, mime: item.mimetype ?? "application/octet-stream", data });
+        media.push({ kind: type, mime: item.mimetype ?? "application/octet-stream", data, ...(type === 'document' ? { filename: cleanName(String((item as proto.Message.IDocumentMessage).fileName ?? 'attachment')).slice(0, 120) || 'attachment' } : {}) });
       } catch { suffix = " [Image/video unavailable, unsupported or over limit. Do not pretend to have seen it.]"; }
     } else if (attachment) suffix = addressed ? " [Attachment not opened.]" : "";
     if (!current()) return;
@@ -438,7 +446,7 @@ export class WhatsAppTransport implements Transport {
     const body = owner ? text : guestText(text); noteHidden(typed, body, owner ?? `wa-guest:${pn ?? jidNormalizedUser(participant)}`, remote);
     const incoming: IncomingMessage = {
       transport: "whatsapp", chatId: remote, id,
-      // A guest picks their own display name, so it is always marked as a guest: "owner" or a real name there proves nothing.
+      // A guest picks their own display name, so it is always marked as a guest: "owner" or the owner's name there proves nothing.
       sender: owner ? "owner" : `${display} (guest)`,
       senderId: owner ?? `wa-guest:${pn ?? jidNormalizedUser(participant)}`,
       isGroup: true, addressed, ...(followUp ? { followUp: true } : {}), authenticatedOwner: Boolean(owner), timestamp,

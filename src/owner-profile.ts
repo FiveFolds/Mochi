@@ -75,7 +75,7 @@ export interface OwnerProfile extends Reflection {
   suggestPausedUntil?: number;
   /** "Quiet today": nothing proactive until then. */
   quietUntil?: number;
-  /** Set by the owner ("I'm in Delhi now"); wins over the configured timezone. */
+  /** Set by the owner ("I'm in London now"); wins over the configured timezone. */
   timezone?: string;
 }
 export interface OwnerMessage { text: string; at: number; chat: string }
@@ -635,7 +635,7 @@ export function startProfiler(deps: Omit<ProfilerDeps, 'store'>): () => void {
 }
 
 /**
- * The paired computer dropping off silently (kama stopped, a lost Tailscale route) left her Mac
+ * The paired computer dropping off silently (kamakura stopped, a lost Tailscale route) left local device
  * tools failing with nobody told. After 10 minutes offline, outside the owner's quiet hours, she
  * says so once per outage, with what to check. Only for computers that stay on: one that had been
  * up for hours and dropped, not a laptop that sleeps when its lid closes (that is not news), and at
@@ -676,7 +676,7 @@ export function startDeviceWatch(deps: { owners: () => string[]; devices: (owner
           const [transport, id] = splitChat(chat);
           const since = new Intl.DateTimeFormat('en-GB', { timeZone: rhythm?.tz ?? ownerTimeZone(owner, config.time), hour: '2-digit', minute: '2-digit' }).format(state.offlineSince);
           const which = several && device.name ? device.name.replace(/\.local$/, '') : 'your computer';
-          await (deps.schedule ?? reminders.schedule.bind(reminders))(transport, id, owner, `heads up: i can't reach ${which} since about ${since}, so anything on it is off for me. on that mac, kama status should say running and connected; if it says stopped, run kama start (and if it's running but not connected, check tailscale).`, now + 5000);
+          await (deps.schedule ?? reminders.schedule.bind(reminders))(transport, id, owner, `heads up: i can't reach ${which} since about ${since}, so anything on it is off for me. on that computer, kamakura status should say running and connected; if it says stopped, run kamakura start (and if it's running but not connected, check tailscale).`, now + 5000);
           state.told = true; state.toldAt = now;
           logger.info({ event: 'owner_device_offline_notice' }, 'Told the owner a computer is unreachable');
         }

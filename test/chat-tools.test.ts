@@ -4,7 +4,7 @@ import {HistoryStore} from '../src/history.js';import {chatTools} from '../src/c
 import {mkdtempSync,rmSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';import {namespace} from '../src/keys.js';
 const options={toolCallId:'t',messages:[]};
 test('explicit tools serialize bubbles and validate reactions/reply targets; owner search finds beyond recent window',async()=>{
- const dir=mkdtempSync(join(tmpdir(),'chattools-'));const owner='1000000001';config.sandbox.allowed.add(owner);
+ const dir=mkdtempSync(join(tmpdir(),'chattools-'));const owner='1000001';config.sandbox.allowed.add(owner);
  try{const history=new HistoryStore(dir,2);await history.add(`telegram:${owner}`,{role:'user',senderId:owner,id:'1',text:'the old project was lunar wrench',at:1});for(let n=2;n<8;n++)await history.add(`telegram:${owner}`,{role:'user',senderId:owner,id:String(n),text:'recent',at:n});
  const incoming={transport:'telegram' as const,chatId:owner,senderId:owner,sender:'owner',id:'7',text:'hi',timestamp:7,isGroup:false};const sent:string[]=[];let active=true;
  const tools=chatTools(incoming,history,{send:async(text,id)=>{sent.push(`${text}/${id??''}`);},react:async emoji=>{sent.push(emoji);},current:()=>active},await history.get(`telegram:${owner}`),()=>{});

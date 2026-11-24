@@ -10,11 +10,11 @@ import (
 	"strconv"
 )
 
-// The driver gets Accessibility and Screen Recording, so kama only runs one it can vouch for: the
-// pinned, checksum-verified copy from kama install-driver, or a Cua driver the owner installed
+// The driver gets Accessibility and Screen Recording, so kamakura only runs one it can vouch for: the
+// pinned, checksum-verified copy from kamakura install-driver, or a Cua driver the owner installed
 // themselves when macOS verifies it is signed by Cua (Developer ID team below) and it is at least
-// the pinned version. An installed one wins when it qualifies, so Cua's own updates reach kama
-// without a kama release; anything else falls back to the bundled copy.
+// the pinned version. An installed one wins when it qualifies, so Cua's own updates reach kamakura
+// without a kamakura release; anything else falls back to the bundled copy.
 
 const cuaTeamID = "YCK386LBJ7"
 
@@ -84,7 +84,7 @@ func compareVersions(a, b string) int {
 	return 0
 }
 
-// Driver is the binary kama runs and where it came from, for kama status.
+// Driver is the binary kamakura runs and where it came from, for kamakura status.
 type Driver struct{ Path, Version, Source string }
 
 func selectDriver() (Driver, error) {
@@ -113,14 +113,14 @@ func selectDriver() (Driver, error) {
 		return Driver{}, e
 	}
 	if _, e = os.Stat(p); e != nil {
-		return Driver{}, errors.New("install verified driver with kama install-driver first, or install Cua Driver")
+		return Driver{}, errors.New("install verified driver with kamakura install-driver first, or install Cua Driver")
 	}
 	return Driver{Path: p, Version: driverVersion, Source: "bundled"}, nil
 }
 
 // driverArgs: on macOS the installed app's plain "mcp" proxies to CuaDriver.app, so Screen
 // Recording and Accessibility stay with Cua's signed app identity. With --direct the MCP process
-// owns them and macOS attributes them to kama, whose home-built signature changes on every
+// owns them and macOS attributes them to kamakura, whose home-built signature changes on every
 // rebuild, so the owner is asked again each time. The bundled copy is not an app: it stays direct.
 func driverArgs(d Driver) []string {
 	if d.Source == "installed" && runtime.GOOS == "darwin" {

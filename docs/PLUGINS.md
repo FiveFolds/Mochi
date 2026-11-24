@@ -20,7 +20,7 @@ skipped with a warning, not an error.
 
 ## The manifest
 
-Each plugin exports a `MochiPlugin` via `definePlugin`. See `src/plugins/example/index.ts` for a
+Each plugin exports a `KamakuraPlugin` via `definePlugin`. See `src/plugins/example/index.ts` for a
 working reference.
 
 ```ts

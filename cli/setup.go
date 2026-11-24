@@ -10,14 +10,14 @@ import (
 	"time"
 )
 
-const autoResumeWarning = "Note: with auto-resume on, the assistant can run commands on this computer as soon as kama starts, including after a reboot while you are away. Dangerous actions still need your approval in the DM, and kama pause or kama stop takes over at any time."
+const autoResumeWarning = "Note: with auto-resume on, the assistant can run commands on this computer as soon as kamakura starts, including after a reboot while you are away. Dangerous actions still need your approval in the DM, and kamakura pause or kamakura stop takes over at any time."
 
 // startHook lets tests start the connector without a login service (set in init to avoid an initialization cycle).
 var startHook func() error
 
 func init() { startHook = func() error { return command([]string{"start"}) } }
 
-// pairClient never follows redirects, like kama auth; tests swap in their TLS test client.
+// pairClient never follows redirects, like kamakura auth; tests swap in their TLS test client.
 var pairClient = func() *http.Client {
 	return &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
@@ -27,7 +27,7 @@ func startsPaused(c Config, foreground bool) bool { return foreground || !c.Auto
 
 // setup pairs this computer and starts the connector now and at every login, in one command:
 //
-//	kama setup [CODE] [--server ORIGIN] [--auto-resume] [--no-service]
+//	kamakura setup [CODE] [--server ORIGIN] [--auto-resume] [--no-service]
 //
 // A server given before is reused, so re-pairing only needs the new code.
 func setup(args []string) error {
@@ -48,7 +48,7 @@ func setup(args []string) error {
 		case code == "":
 			code = strings.TrimSpace(arg)
 		default:
-			return errors.New("usage: kama setup [CODE] [--server ORIGIN] [--auto-resume] [--no-service]")
+			return errors.New("usage: kamakura setup [CODE] [--server ORIGIN] [--auto-resume] [--no-service]")
 		}
 	}
 	var previous Config
@@ -60,7 +60,7 @@ func setup(args []string) error {
 		fmt.Print("Pairing code from /pair in your owner DM: ")
 		scanner := bufio.NewScanner(os.Stdin)
 		if !scanner.Scan() || strings.TrimSpace(scanner.Text()) == "" {
-			return errors.New("missing code: send /pair in your owner DM, then run kama setup CODE")
+			return errors.New("missing code: send /pair in your owner DM, then run kamakura setup CODE")
 		}
 		code = strings.TrimSpace(scanner.Text())
 	}
@@ -95,7 +95,7 @@ func setup(args []string) error {
 				return e
 			}
 		case e != nil:
-			return fmt.Errorf("paired, but setting up login startup failed: %w (run kama start yourself)", e)
+			return fmt.Errorf("paired, but setting up login startup failed: %w (run kamakura start yourself)", e)
 		default:
 			how = "starts at every login via " + described
 		}
@@ -110,13 +110,13 @@ func setup(args []string) error {
 		time.Sleep(100 * time.Millisecond)
 	}
 	if !fresh(s) {
-		return errors.New("paired, but the connector did not start; try kama start --foreground to see why")
+		return errors.New("paired, but the connector did not start; try kamakura start --foreground to see why")
 	}
-	fmt.Println("kama is running and " + how + ".")
+	fmt.Println("kamakura is running and " + how + ".")
 	if c.AutoResume {
 		fmt.Println("It is resumed: the assistant can work on this computer now.")
 	} else {
-		fmt.Println("It is paused. Run kama resume when you want the assistant to work here, or kama auto-resume on to skip this step.")
+		fmt.Println("It is paused. Run kamakura resume when you want the assistant to work here, or kamakura auto-resume on to skip this step.")
 	}
 	return nil
 }
@@ -136,7 +136,7 @@ func stopRunning() error {
 			return nil
 		}
 	}
-	return errors.New("the running connector did not stop; run kama stop and try again")
+	return errors.New("the running connector did not stop; run kamakura stop and try again")
 }
 
 func short(id string) string {

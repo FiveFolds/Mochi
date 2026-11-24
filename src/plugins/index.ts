@@ -3,15 +3,15 @@ import { logger } from '../logger.js';
 import { examplePlugin } from './example/index.js';
 import { animePlugin } from './anime/index.js';
 import { servicesPlugin } from './services/index.js';
-import type { MochiPlugin } from './types.js';
+import type { KamakuraPlugin } from './types.js';
 
 /** Every plugin shipped in the build. Add new plugins here. */
-export const registry: readonly MochiPlugin[] = [examplePlugin, animePlugin, servicesPlugin];
+export const registry: readonly KamakuraPlugin[] = [examplePlugin, animePlugin, servicesPlugin];
 
 const namePattern = /^[a-z][a-z0-9-]{1,31}$/;
 
 /** Throws on a malformed manifest. A plugin that declares a surface must implement it, and vice versa. */
-export function validatePlugin(plugin: MochiPlugin): void {
+export function validatePlugin(plugin: KamakuraPlugin): void {
   if (!namePattern.test(plugin.name)) throw new Error(`Plugin name "${plugin.name}" must match ${namePattern}`);
   if (!plugin.version.trim()) throw new Error(`Plugin "${plugin.name}" needs a version`);
   if (!plugin.permissions.length) throw new Error(`Plugin "${plugin.name}" declares no permissions`);
@@ -28,21 +28,21 @@ for (const plugin of registry) validatePlugin(plugin);
 
 export interface PluginSelection {
   /** Enabled plugins whose requires are all satisfied, in the requested order. */
-  selected: MochiPlugin[];
+  selected: KamakuraPlugin[];
   /** Requested names with no matching plugin. */
   unknown: string[];
   /** Known plugins skipped because a required config key is missing. */
-  skipped: MochiPlugin[];
+  skipped: KamakuraPlugin[];
 }
 
 /** Resolve enabled plugin names against a registry. Pure so it can be tested without config. */
 export function selectPlugins(
-  plugins: readonly MochiPlugin[],
+  plugins: readonly KamakuraPlugin[],
   names: Iterable<string>,
   available: (key: string) => boolean = key => Boolean(process.env[key]),
 ): PluginSelection {
   const byName = new Map(plugins.map(plugin => [plugin.name, plugin]));
-  const selected: MochiPlugin[] = [], unknown: string[] = [], skipped: MochiPlugin[] = [];
+  const selected: KamakuraPlugin[] = [], unknown: string[] = [], skipped: KamakuraPlugin[] = [];
   for (const name of names) {
     const plugin = byName.get(name);
     if (!plugin) { unknown.push(name); continue; }
@@ -60,7 +60,7 @@ export function assertPlugins(): void {
 }
 
 /** Enabled and satisfied plugins, in ENABLED_PLUGINS order. Empty unless ENABLE_PLUGINS is set. */
-export const activePlugins: readonly MochiPlugin[] = config.plugins.enabled ? selection.selected : [];
+export const activePlugins: readonly KamakuraPlugin[] = config.plugins.enabled ? selection.selected : [];
 
 if (config.plugins.enabled) for (const plugin of selection.skipped) {
   logger.warn({ event: 'plugin_skipped', plugin: plugin.name, requires: plugin.requires }, 'Plugin enabled but required config is missing; skipping');

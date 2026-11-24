@@ -7,7 +7,7 @@ import { routineTools, fireFollowup, startWorkers, stopWorkers } from '../src/wo
 import { profileStore } from '../src/owner-profile.js';
 import type { IncomingMessage } from '../src/types.js';
 
-const owner = '1000000001';
+const owner = '1000001';
 const incoming: IncomingMessage = { transport: 'telegram', chatId: owner, senderId: owner, sender: 'owner', id: '1', text: 'every morning at 9 check my downloads', isGroup: false, credentialEligible: true, timestamp: Date.now() };
 const opts = { toolCallId: 't', messages: [] };
 
@@ -31,8 +31,8 @@ test('a routine is created, fires, books its next run under the same id, and can
     assert.equal(runs.length, 2, 'the fired reminder is still pending in this unit test, plus the newly booked next run');
     assert.ok(runs.some(r => r.due > pending!.due), 'the next run is later than the one that fired');
     // Her own checks wait out the owner's quiet hours instead of running a worker at night.
-    const hour = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'Africa/Algiers', hourCycle: 'h23', hour: '2-digit' }).format(Date.now())) % 24;
-    profileStore().put({ owner, updatedAt: 0, through: 0, rhythm: { tz: 'Africa/Algiers', quiet: [hour, (hour + 3) % 24], busiest: [], topDays: [], perDay: 0 }, summary: '', interests: [], projects: [], preferences: [], recurring: [], openLoops: [], suggestions: [], suppressed: [], forgotten: [], acted: [] });
+    const hour = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'Africa/Lagos', hourCycle: 'h23', hour: '2-digit' }).format(Date.now())) % 24;
+    profileStore().put({ owner, updatedAt: 0, through: 0, rhythm: { tz: 'Africa/Lagos', quiet: [hour, (hour + 3) % 24], busiest: [], topDays: [], perDay: 0 }, summary: '', interests: [], projects: [], preferences: [], recurring: [], openLoops: [], suggestions: [], suppressed: [], forgotten: [], acted: [] });
     const own = { ...pending!, id: 99, routine: { ...pending!.routine!, key: 'auto-1', auto: true } };
     await fireFollowup(own, { scheduledOwnerMessage: (_c, _o, text, id) => ({ ...incoming, id, text, credentialEligible: false, learningEligible: false }), send: async (_c, text) => { sent.push(text); } });
     const deferred = (await reminders.list(owner, owner)).filter(r => r.routine?.key === 'auto-1');

@@ -92,7 +92,7 @@ export function sandboxOptions(userId: string, settings: Settings, workspace: st
 }
 
 /**
- * macOS home folders are case-insensitive: /Users/x/projects/mochi and /Users/x/Projects/Mochi are one
+ * macOS home folders are case-insensitive: /Users/alice/projects/kamakura and /Users/alice/Projects/Kamakura are one
  * folder, but Docker records whichever spelling compose was started from. A plain string compare then
  * refused the owner's existing box ("image, policy or namespace mismatch") after core was started via
  * the lowercase path (2026-10-28). Other hosts keep the exact comparison.

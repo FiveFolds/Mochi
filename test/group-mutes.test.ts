@@ -15,30 +15,30 @@ test('once she mutes someone their messages stop starting turns until it ends; t
   const mutes = new GroupMutes(join(dir, 'm.json'), () => now), turns: string[] = [], recorded: string[] = [];
   const route = groupRouter(m => turns.push(m.text), m => recorded.push(m.text), 60, () => now, mutes);
   try {
-    const rude = msg('wa-guest:1', 'Kai (guest)', 'nino you suck');
-    route(rude); route(msg('wa-guest:2', 'Tunde (guest)', 'lol'));
+    const rude = msg('wa-guest:1', 'Bob (guest)', 'kamakura you suck');
+    route(rude); route(msg('wa-guest:2', 'Carol (guest)', 'lol'));
     const tools = muteTools(rude, mutes) as Record<string, { execute: (i: object, o: object) => Promise<Record<string, unknown>> }>;
     assert.ok(!tools.unmute_person, 'only the owner can unmute');
     assert.equal((await tools.mute_person!.execute({ minutes: 60 }, call)).muted, true);
-    route(msg('wa-guest:1', 'Kai (guest)', 'nino answer me'));
-    route(msg('wa-guest:2', 'Tunde (guest)', 'nino hi'));
-    assert.deepEqual(turns, ['nino you suck', 'lol', 'nino hi'], 'Kai is muted, Tunde is not');
+    route(msg('wa-guest:1', 'Bob (guest)', 'kamakura answer me'));
+    route(msg('wa-guest:2', 'Carol (guest)', 'kamakura hi'));
+    assert.deepEqual(turns, ['kamakura you suck', 'lol', 'kamakura hi'], 'Bob is muted, Carol is not');
     await new Promise(resolve => setImmediate(resolve));
-    assert.ok(recorded.includes('nino answer me'), 'still kept as context');
+    assert.ok(recorded.includes('kamakura answer me'), 'still kept as context');
 
-    const ownerMsg = msg('1000000001', 'owner', 'nino mute tunde', { authenticatedOwner: true });
+    const ownerMsg = msg('1000001', 'owner', 'kamakura mute carol', { authenticatedOwner: true });
     const ownerTools = muteTools(ownerMsg, mutes) as typeof tools;
     assert.equal((await ownerTools.mute_person!.execute({ minutes: 60 }, call)).muted, false, 'the owner is never muted');
-    assert.equal((await ownerTools.mute_person!.execute({ who: 'tunde', minutes: 30 }, call)).who, 'Tunde (guest)');
-    route(msg('wa-guest:2', 'Tunde (guest)', 'nino?'));
-    assert.equal(turns.at(-1), 'nino hi');
+    assert.equal((await ownerTools.mute_person!.execute({ who: 'carol', minutes: 30 }, call)).who, 'Carol (guest)');
+    route(msg('wa-guest:2', 'Carol (guest)', 'kamakura?'));
+    assert.equal(turns.at(-1), 'kamakura hi');
     assert.equal((await tools.mute_person!.execute({ who: 'owner', minutes: 60 }, call)).muted, false, 'a guest cannot get her to mute the owner');
-    route(ownerMsg); assert.equal(turns.at(-1), 'nino mute tunde', 'the owner always gets through');
+    route(ownerMsg); assert.equal(turns.at(-1), 'kamakura mute carol', 'the owner always gets through');
 
-    assert.deepEqual((await ownerTools.unmute_person!.execute({ who: 'tunde' }, call)).unmuted, ['Tunde (guest)']);
-    route(msg('wa-guest:2', 'Tunde (guest)', 'nino back?')); assert.equal(turns.at(-1), 'nino back?');
+    assert.deepEqual((await ownerTools.unmute_person!.execute({ who: 'carol' }, call)).unmuted, ['Carol (guest)']);
+    route(msg('wa-guest:2', 'Carol (guest)', 'kamakura back?')); assert.equal(turns.at(-1), 'kamakura back?');
     now += 61 * 60000;
-    route(msg('wa-guest:1', 'Kai (guest)', 'nino sorry')); assert.equal(turns.at(-1), 'nino sorry', 'the mute ends on its own');
+    route(msg('wa-guest:1', 'Bob (guest)', 'kamakura sorry')); assert.equal(turns.at(-1), 'kamakura sorry', 'the mute ends on its own');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -48,12 +48,12 @@ test('a long back-and-forth with one guest is counted for her and then cools; th
   const turns: IncomingMessage[] = [];
   const route = groupRouter(m => turns.push(m), () => {}, 60, () => now, new GroupMutes(join(dir, 'm.json'), () => now));
   try {
-    for (let i = 0; i < EXCHANGE_LIMIT + 2; i++) { route(msg('wa-guest:9', 'ariaisabot (guest)', `rat ${i}`)); now += 5000; }
+    for (let i = 0; i < EXCHANGE_LIMIT + 2; i++) { route(msg('wa-guest:9', 'Dan (guest)', `rat ${i}`)); now += 5000; }
     assert.equal(turns.length, EXCHANGE_LIMIT, 'the bot stops getting turns');
     assert.deepEqual(turns.map(t => t.exchangeStreak), Array.from({ length: EXCHANGE_LIMIT }, (_, i) => i + 1));
-    for (let i = 0; i < EXCHANGE_LIMIT + 2; i++) route(msg('1000000001', 'owner', `nino ${i}`, { authenticatedOwner: true }));
+    for (let i = 0; i < EXCHANGE_LIMIT + 2; i++) route(msg('1000001', 'owner', `kamakura ${i}`, { authenticatedOwner: true }));
     assert.equal(turns.length, EXCHANGE_LIMIT * 2 + 2, 'the owner always gets through');
-    now += 4 * 60000; route(msg('wa-guest:9', 'ariaisabot (guest)', 'back'));
+    now += 4 * 60000; route(msg('wa-guest:9', 'Dan (guest)', 'back'));
     assert.equal(turns.at(-1)!.exchangeStreak, 1, 'cooled down after a few quiet minutes');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

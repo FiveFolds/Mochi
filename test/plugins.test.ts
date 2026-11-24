@@ -5,7 +5,7 @@ import { tool } from 'ai';
 import { z } from 'zod';
 import { validatePlugin, selectPlugins, registry } from '../src/plugins/index.js';
 import { pluginRuntime } from '../src/plugins/runtime.js';
-import { definePlugin, type MochiPlugin } from '../src/plugins/types.js';
+import { definePlugin, type KamakuraPlugin } from '../src/plugins/types.js';
 import type { IncomingMessage } from '../src/types.js';
 
 const message = { transport: 'telegram', chatId: '1', id: 'm1', sender: 'alice', text: 'hi', isGroup: false, timestamp: 1 } as IncomingMessage;
@@ -27,8 +27,8 @@ test('validatePlugin rejects malformed manifests and accepts the shipped registr
 });
 
 test('selectPlugins honours order, requires and unknown names', () => {
-  const alpha: MochiPlugin = { name: 'alpha', version: '1.0.0', permissions: ['tools'], tools: () => ({}) };
-  const beta: MochiPlugin = { name: 'beta', version: '1.0.0', permissions: ['tools'], requires: ['NEEDED_KEY'], tools: () => ({}) };
+  const alpha: KamakuraPlugin = { name: 'alpha', version: '1.0.0', permissions: ['tools'], tools: () => ({}) };
+  const beta: KamakuraPlugin = { name: 'beta', version: '1.0.0', permissions: ['tools'], requires: ['NEEDED_KEY'], tools: () => ({}) };
   const all = selectPlugins([alpha, beta], ['alpha', 'beta'], () => true);
   assert.deepEqual(all.selected.map(p => p.name), ['alpha', 'beta']);
   assert.deepEqual(selectPlugins([alpha, beta], ['beta', 'alpha'], () => true).selected.map(p => p.name), ['beta', 'alpha']);

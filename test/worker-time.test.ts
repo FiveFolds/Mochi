@@ -8,9 +8,9 @@ test('worker puts fresh trusted owner clock last, never in stable instructions',
  const fetch=globalThis.fetch,auth=sandboxes.authorized,key=process.env.OPENAI_API_KEY;
  const zones={...config.time.ownerTimeZones};
  const allowed=new Set(config.telegramAllowed);const providerKey=config.provider.apiKey;
- config.telegramAllowed.add('1000000001');config.provider.apiKey='test-key';
+ config.telegramAllowed.add('1000001');config.provider.apiKey='test-key';
  process.env.OPENAI_API_KEY='test-key';sandboxes.authorized=()=>true;
- config.time.ownerTimeZones['1000000001']='America/Vancouver';
+ config.time.ownerTimeZones['1000001']='America/Vancouver';
  let phase=0;let stable='';
  globalThis.fetch=async(_url,init)=>{
   const body=JSON.parse(String(init?.body));phase++;
@@ -24,7 +24,7 @@ test('worker puts fresh trusted owner clock last, never in stable instructions',
   return new Response(JSON.stringify({id:'resp_test',created_at:1,model:config.model,status:'completed',output,usage:{input_tokens:10,output_tokens:10,total_tokens:20}}),{headers:{'content-type':'application/json'}});
  };
  try{
-  const incoming={transport:'telegram' as const,chatId:'1000000001',senderId:'1000000001',sender:'owner',id:'1',text:'check the current date',isGroup:false,credentialEligible:true,timestamp:Date.parse('2026-10-01T00:00:00Z')};
+  const incoming={transport:'telegram' as const,chatId:'1000001',senderId:'1000001',sender:'owner',id:'1',text:'check the current date',isGroup:false,credentialEligible:true,timestamp:Date.parse('2026-10-01T00:00:00Z')};
   const result=await runWorker({id:'clock-test',incoming,task:'check the date',sendMessage:async()=>({sent:true})},new AbortController().signal);
   assert.equal(result,'date checked');assert.equal(phase,2);
  }finally{globalThis.fetch=fetch;sandboxes.authorized=auth;config.telegramAllowed=allowed;config.provider.apiKey=providerKey;config.time.ownerTimeZones=zones;if(key===undefined)delete process.env.OPENAI_API_KEY;else process.env.OPENAI_API_KEY=key;stopLearning();sandboxes.stop();}

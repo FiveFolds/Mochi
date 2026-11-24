@@ -8,7 +8,7 @@ test('casual brevity leaves additive bubbles, native reactions, quiet closure an
   let active = true;
   const sent: string[] = [], reactions: string[] = [];
   const completion = chatCompletion();
-  const incoming = {transport:'telegram' as const,chatId:'1000000002',senderId:'1000000002',sender:'owner',id:'1',text:'two separate messages',timestamp:1,isGroup:false};
+  const incoming = {transport:'telegram' as const,chatId:'1000002',senderId:'1000002',sender:'owner',id:'1',text:'two separate messages',timestamp:1,isGroup:false};
   // No history operations in this delivery-only control, so no storage or migration.
   const history = Object.create(HistoryStore.prototype) as HistoryStore;
   const tools = chatTools(incoming, history, {current:()=>active,send:async text=>{sent.push(text);},react:async emoji=>{reactions.push(emoji);}}, [], (_text,purpose,finish)=>completion.delivered(purpose,finish));

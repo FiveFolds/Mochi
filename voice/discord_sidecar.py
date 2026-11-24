@@ -23,6 +23,14 @@ from latency import InputPacer, mark, duration
 from protocol import AudioGate, ReceiveGate, authorize, decode_pcm, LINE
 from gateway_watchdog import Watchdog, DOWN_AFTER
 
+# How long a failed cleanup keeps new calls out. Long enough for the library to drop a stale voice client, short
+# enough that one bad call does not mean no calls until the process restarts.
+VOICE_BLOCK_SECONDS = 45
+
+
+class Backpressure(Exception):
+    """A droppable frame did not fit the wire. Not a fault: the caller skips it and carries on."""
+
 # Free-form exception messages are never emitted. Only exact fixed reasons survive.
 DIAGNOSTIC_REASONS = frozenset((
     "Call identity changed", "Model not ready", "DAVE state unknown",
@@ -324,6 +332,11 @@ async def main():
             super().__init__(max_messages=100, enable_debug_events=True)
             self.active = None
             self.voice_blocked = False
+            # Why it blocked and when, so the block expires instead of lasting until a restart. A cleanup that could
+            # not be confirmed leaves a stale voice client in the library: retrying too soon reuses it, but never
+            # retrying at all means no calls until the container restarts (Nov 22: five calls in a row refused).
+            self.voice_blocked_at = 0.0
+            self.voice_blocked_reason = ""
             from text_dm import TextDM
             self.text_dm = TextDM(self, discord, owners, self_id)
             self.gateway = Watchdog()
@@ -401,7 +414,7 @@ async def main():
                 try:
                     await asyncio.wait_for(voice.disconnect(force=True), 3)
                 except Exception:
-                    self.voice_blocked = True
+                    self.block_voice("disconnect_unconfirmed")
             while not s["input"].empty():
                 s["input"].get_nowait()
             s["voice"] = None
@@ -482,9 +495,28 @@ async def main():
         def valid(self, call, ringing=True):
             return self.valid_reason(call, ringing) == "valid"
 
+        def block_voice(self, reason):
+            if not self.voice_blocked:
+                self.voice_blocked_at = time.monotonic()
+                self.voice_blocked_reason = reason
+            self.voice_blocked = True
+
+        def voice_block_active(self):
+            # A block is a cool-off, not a death sentence: the library's stale client is dropped once the wait is
+            # over, and a fresh accept tries again with a clean object.
+            if not self.voice_blocked:
+                return False
+            if time.monotonic() - self.voice_blocked_at < VOICE_BLOCK_SECONDS:
+                return True
+            self.voice_blocked = False
+            self.voice_blocked_at = 0.0
+            self.voice_blocked_reason = ""
+            return False
+
         async def accept(self, call):
             caller = self.event_entry("accept_entry", call)
-            gate = "already_active" if self.active else "voice_blocked" if self.voice_blocked else self.valid_reason(call)
+            blocked = self.voice_block_active()
+            gate = "already_active" if self.active else "voice_blocked" if blocked else self.valid_reason(call)
             diagnostic("call_gate", caller=caller, gate=gate)
             if gate != "valid":
                 return
@@ -544,19 +576,19 @@ async def main():
                     # The library registers a partial voice client before connect returns.
                     # Never leave that object cached after timeout/caller departure.
                     if str(exc) == "Connect cancellation incomplete":
-                        self.voice_blocked = True
+                        self.block_voice("connect_cancellation_incomplete")
                     partial = s["voice"] or self.voice_client
                     trace("partial_cleanup", "start")
                     if partial:
                         try:
                             await asyncio.wait_for(partial.disconnect(force=True), 3)
                         except Exception as cleanup_error:
-                            self.voice_blocked = True
+                            self.block_voice("partial_disconnect_failed")
                             trace("partial_cleanup", "error", error=cleanup_error)
                         finally:
                             partial.cleanup()
                         if partial in self.voice_clients:
-                            self.voice_blocked = True
+                            self.block_voice("stale_client_cached")
                     trace("partial_cleanup", "done",
                           {"voice_clients": len(self.voice_clients),
                            "voice_blocked": int(self.voice_blocked)})
@@ -589,9 +621,9 @@ async def main():
                                     return False
                         confirmed = await asyncio.wait_for(wait_complete(), 4)
                         if not confirmed:
-                            self.voice_blocked = True
+                            self.block_voice("completion_unconfirmed")
                     except Exception:
-                        self.voice_blocked = True
+                        self.block_voice("completion_handshake_failed")
                 if self.active is s:
                     self.active = None
 
@@ -637,7 +669,14 @@ async def main():
                 send_at = time.perf_counter()
                 if real_input:
                     duration(s["counts"], "input_queue", at, send_at)
-                await send(writer, {**s["identity"], "type": "audio", "seq": sequence, "pcm": base64.b64encode(data).decode(), "speech": speech})
+                try:
+                    await send(writer, {**s["identity"], "type": "audio", "seq": sequence, "pcm": base64.b64encode(data).decode(), "speech": speech})
+                except Backpressure:
+                    # The pipe is full this tick. Skip the frame and keep the call; a dropped 20ms of microphone is
+                    # exactly what a busy encoder does, and hanging up over it is what ended calls mid-conversation.
+                    s["counts"]["ipc_dropped_frames"] = s["counts"].get("ipc_dropped_frames", 0) + 1
+                    sequence += 1
+                    continue
                 duration(s["counts"], "ipc_send", send_at)
                 if real_input:
                     mark(s["counts"], "input_send", s["metric_origin"])
@@ -685,7 +724,14 @@ async def main():
 
 async def send(writer, event):
     data = (json.dumps(event, separators=(",", ":")) + "\n").encode()
-    if len(data) > LINE or writer.is_closing() or writer.transport.get_write_buffer_size() > 16384:
+    # A busy pipe is not a dead call. Frames are droppable: a real microphone drops behind too. Anything else
+    # (identity, ready, clean, end) has to get through, so a backed-up wire there is a real fault.
+    droppable = event.get("type") == "audio"
+    if len(data) > LINE or writer.is_closing():
+        raise ValueError("IPC framing")
+    if writer.transport.get_write_buffer_size() > 16384:
+        if droppable:
+            raise Backpressure()
         raise ValueError("IPC backpressure")
     writer.write(data)
     await asyncio.wait_for(writer.drain(), .1)

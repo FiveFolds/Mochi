@@ -11,7 +11,7 @@ const json = (output: unknown[]) => new Response(JSON.stringify({ id: 'resp_test
 const call = (name: string, args: unknown) => json([{ type: 'function_call', id: 'fc_0', call_id: 'call_0', name, arguments: JSON.stringify(args), status: 'completed' }]);
 
 test('a nudge about running work: she sees it, a second worker is refused, and a spent bubble budget ends the turn', async () => {
-  const original = globalThis.fetch, auth = sandboxes.authorized, key = process.env.OPENAI_API_KEY, owner = '1000000001';
+  const original = globalThis.fetch, auth = sandboxes.authorized, key = process.env.OPENAI_API_KEY, owner = '1000001';
   process.env.OPENAI_API_KEY = 'test-key'; sandboxes.authorized = () => true; config.telegramAllowed.add(owner);
   let release!: () => void; const hold = new Promise<void>(resolve => { release = resolve; });
   let workerRuns = 0; startWorkers(async () => {});

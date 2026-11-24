@@ -12,7 +12,7 @@ import (
 // overwrite or stop the developer's own paired connector (config.json, control.json)
 // on any platform.
 func TestMain(m *testing.M) {
-	home, e := os.MkdirTemp("", "kama-test-home-")
+	home, e := os.MkdirTemp("", "kamakura-test-home-")
 	if e != nil {
 		fmt.Fprintln(os.Stderr, e)
 		os.Exit(1)

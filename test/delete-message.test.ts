@@ -29,14 +29,14 @@ test('she can delete her own recent messages; a guest turn is capped and a faile
 });
 
 test('WhatsApp deletes only messages she sent, newest first, for everyone', async () => {
-  const owner = '7000000032', env = { WHATSAPP_ENABLED: 'true', WHATSAPP_AUTH_DIR: '/run/private/wa', WHATSAPP_OWNER_NUMBERS: JSON.stringify({ '+15551234567': owner }), WHATSAPP_ALLOWED_NUMBERS: '+15551234567', SANDBOX_ALLOWED_USERS: owner };
+  const owner = '1000001', env = { WHATSAPP_ENABLED: 'true', WHATSAPP_AUTH_DIR: '/run/private/wa', WHATSAPP_OWNER_NUMBERS: JSON.stringify({ '+15551234567': owner }), WHATSAPP_ALLOWED_NUMBERS: '+15551234567', SANDBOX_ALLOWED_USERS: owner };
   config.sandbox.allowed.add(owner);
   try {
     const group = '120363000000000001@g.us', sent: [string, Record<string, unknown>][] = [];
     const groups = { has: (j: string) => j === group, enable: () => {}, disable: () => true };
     const tr: any = new WhatsAppTransport(whatsappConfig(env), { claim: async () => true }, undefined, undefined, undefined, groups);
     tr.stopped = false; tr.connected = true;
-    tr.socket = { user: { id: '15550001111:3@s.whatsapp.net', lid: '424242:3@lid' }, end: () => {}, sendMessage: async (chat: string, content: Record<string, unknown>, opts: { messageId?: string }) => { sent.push([chat, content]); return { key: { id: opts?.messageId ?? 'x', remoteJid: chat } }; } };
+    tr.socket = { user: { id: '15550009999:3@s.whatsapp.net', lid: '424242:3@lid' }, end: () => {}, sendMessage: async (chat: string, content: Record<string, unknown>, opts: { messageId?: string }) => { sent.push([chat, content]); return { key: { id: opts?.messageId ?? 'x', remoteJid: chat } }; } };
     await tr.send(group, 'first thing'); await tr.send(group, 'second thing'); await tr.send(group, 'third');
     const ids = sent.map(() => '');
     await tr.unsend(group, { count: 2 });

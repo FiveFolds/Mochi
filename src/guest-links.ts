@@ -4,7 +4,7 @@ import {chatKey,type IncomingMessage} from './types.js';
 
 // A guest in a group may have her read the page they themselves linked, so she knows what they shared ("what do you
 // think of this" with an article used to get a blind answer). Nothing else: no search, no other page, and no videos,
-// because watching runs yt-dlp inside the owner's box, which holds his files and the key to his Mac.
+// because watching runs yt-dlp inside the owner's box, which holds their files and keys to their computers.
 const PER_TURN = 2, PER_GUEST = 4, PER_CHAT = 15, WINDOW_MS = 3600000;
 const reads = new Map<string, number[]>();
 

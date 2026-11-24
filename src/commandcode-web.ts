@@ -1,5 +1,5 @@
 // Web search through the commandcode gateway: its /responses endpoint forwards the built-in
-// web_search tool to models whose upstream supports it (gpt-5.6-luna on the owner's plan; the open
+// web_search tool to models whose upstream supports it (configured via WEB_SEARCH_MODEL; other
 // models ignore it). Same tool names and result shape as the other web backends.
 import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';

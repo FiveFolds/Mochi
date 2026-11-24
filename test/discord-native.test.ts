@@ -23,8 +23,8 @@ test('calls-only native namespace is explicit, path-safe, and cannot be a fabric
  assert(ownerId(owner));assert(!ownerId('discord-1/../2'));assert(!ownerId('discord-18446744073709551616'));
  assert.equal(discordConfig(env).enabled,false);assert.equal(voiceConfig(env).bridge!.chats.get(owner),'voice:'+owner);
  for(const patch of [{DISCORD_VOICE_OWNER_IDS:JSON.stringify({[user]:other})},{DISCORD_VOICE_MAIN_CHATS:JSON.stringify({[owner]:'telegram:'+owner}),TELEGRAM_ALLOWED_CHATS:owner},{DISCORD_VOICE_MAIN_CHATS:JSON.stringify({[owner]:'voice:'+other})},{DISCORD_VOICE_MAIN_CHATS:JSON.stringify({[owner]:'discord:dm'})}])assert.throws(()=>voiceConfig({...env,...patch}));
- const legacy=voiceConfig({...env,DISCORD_VOICE_OWNER_IDS:JSON.stringify({[user]:'1000000002'}),SANDBOX_ALLOWED_USERS:'1000000002',TELEGRAM_ALLOWED_CHATS:'1000000002',DISCORD_VOICE_MAIN_CHATS:JSON.stringify({'1000000002':'telegram:1000000002'})});
- assert.equal(legacy.bridge!.chats.get('1000000002'),'telegram:1000000002');
+ const legacy=voiceConfig({...env,DISCORD_VOICE_OWNER_IDS:JSON.stringify({[user]:'1000002'}),SANDBOX_ALLOWED_USERS:'1000002',TELEGRAM_ALLOWED_CHATS:'1000002',DISCORD_VOICE_MAIN_CHATS:JSON.stringify({'1000002':'telegram:1000002'})});
+ assert.equal(legacy.bridge!.chats.get('1000002'),'telegram:1000002');
 });
 test('private internal history/context/tools and call-only reply, no cross-owner reads or serialized capability',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'voice-native-'));config.sandbox.allowed.add(owner);config.sandbox.allowed.add(other);
@@ -37,13 +37,13 @@ test('private internal history/context/tools and call-only reply, no cross-owner
    assert.equal(learningScope(m),JSON.stringify(['owner',owner]));
    assert.equal(ownerEvidence(m,new Set([owner])),undefined);
    assert.deepEqual(Object.keys(workerTool(m)),[]);
-   assert.notEqual(summaryScope('chat','discord:voice:'+owner,owner),summaryScope('chat','telegram:1000000002','1000000002'));
+   assert.notEqual(summaryScope('chat','discord:voice:'+owner,owner),summaryScope('chat','telegram:1000002','1000002'));
    for(const forged of [{...m},{...m,senderId:other},{...m,chatId:'voice:'+other},{...m,transport:'telegram' as const,chatId:owner},{...m,isGroup:true}]){assert(!contextOwner(forged));assert(!canWork(forged,()=>true));}
    assert.equal(conversation.delivery.voice,undefined);await assert.rejects(conversation.delivery.react(m,'👍'));
    await conversation.delivery.send('test result');
   };
   const cfg=voiceConfig(env);const bridge=new VoiceBridge(cfg,history,facts,join(dir,'history'),run);
-  for(const identity of [{call:'b'.repeat(32),user:foreign,owner},{call:'b'.repeat(32),user,owner:other},{call:'b'.repeat(32),user,owner:'1000000002'}])assert.throws(()=>bridge.hooks(identity,()=>active));
+  for(const identity of [{call:'b'.repeat(32),user:foreign,owner},{call:'b'.repeat(32),user,owner:other},{call:'b'.repeat(32),user,owner:'1000002'}])assert.throws(()=>bridge.hooks(identity,()=>active));
   assert.equal(reads.length,0);
   const hooks=bridge.hooks({call:'a'.repeat(32),user,owner},()=>active);
   const digest=await hooks.context!();assert.match(digest,/"recent":\[\]/);assert.match(digest,/"facts":\[\]/);
@@ -56,7 +56,7 @@ test('private internal history/context/tools and call-only reply, no cross-owner
  }finally{config.sandbox.allowed.delete(owner);config.sandbox.allowed.delete(other);await rm(dir,{recursive:true,force:true});}
 });
 test('sandbox provisioning and container labels use separate native namespace',()=>{
- const manager=new SandboxManager({...config.sandbox,allowed:new Set([owner])});assert(manager.authorized(owner));assert(!manager.authorized(user));assert(!manager.authorized('1000000002'));
+ const manager=new SandboxManager({...config.sandbox,allowed:new Set([owner])});assert(manager.authorized(owner));assert(!manager.authorized(user));assert(!manager.authorized('1000002'));
  const options=sandboxOptions(owner,config.sandbox,'/workspaces/'+owner,'f'.repeat(64));assert.equal(options.Labels!['kamakura.owner'],owner);assert.equal(options.HostConfig!.Mounts![0]!.Source,'/workspaces/'+owner);
  const workspace=readFileSync(new URL('../src/workspace.ts',import.meta.url),'utf8');assert.match(workspace,/ownerId\(userId\)/);
  const provision=readFileSync(new URL('../deploy/provision-sandbox-volumes.py',import.meta.url),'utf8');assert.match(provision,/discord-/);

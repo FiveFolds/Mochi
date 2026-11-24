@@ -15,12 +15,12 @@ const text = (value: string) => json([{ type: 'message', id: 'msg_0', role: 'ass
 const calls = (...list: [string, unknown][]) => json(list.map(([name, args], i) => ({ type: 'function_call', id: `fc_${i}`, call_id: `call_${i}`, name, arguments: JSON.stringify(args), status: 'completed' })));
 test('a handoff gets one note: a bubble already sent drops the reply, and the note blocks a second bubble, also in parallel', async () => {
   const original = globalThis.fetch; const auth = sandboxes.authorized; const key = process.env.OPENAI_API_KEY;
-  process.env.OPENAI_API_KEY = 'test-key'; sandboxes.authorized = () => true; config.telegramAllowed.add('1000000001');
+  process.env.OPENAI_API_KEY = 'test-key'; sandboxes.authorized = () => true; config.telegramAllowed.add('1000001');
   // Each scenario starts a worker; they must not run into the concurrency cap.
   const concurrency = config.workerConcurrency, perOwner = config.workerPerOwner;
   Object.assign(config, { workerConcurrency: 10, workerPerOwner: 10 });
   startWorkers(async () => {});
-  const incoming = { transport: 'telegram' as const, chatId: '1000000001', senderId: '1000000001', sender: 'owner', id: '1', text: 'check smb', isGroup: false, credentialEligible: true, timestamp: 0, learningEligible: false };
+  const incoming = { transport: 'telegram' as const, chatId: '1000001', senderId: '1000001', sender: 'owner', id: '1', text: 'check smb', isGroup: false, credentialEligible: true, timestamp: 0, learningEligible: false };
   const task = { task: 'Check the server Mac smb and report its status.' };
   try {
     for (const [name, script] of [

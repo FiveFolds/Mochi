@@ -114,7 +114,7 @@ test('a hold that runs too long lets the waiting message interrupt as usual', as
 test('group turns from different senders run one at a time per chat, so each sees the reply before it; DMs stay independent', async () => {
   const log: string[] = [];
   const queue = new ReplyBatches(5, 1000, async m => { log.push('start ' + m.senderId); await pause(40); log.push('end ' + m.senderId); }, () => {}, error => { throw error; });
-  const group = (senderId: string): IncomingMessage => ({ transport: 'whatsapp', chatId: '1203@g.us', senderId, sender: senderId, id: senderId + Math.random(), text: 'nino', isGroup: true, timestamp: 0 });
+  const group = (senderId: string): IncomingMessage => ({ transport: 'whatsapp', chatId: '1203@g.us', senderId, sender: senderId, id: senderId + Math.random(), text: 'kamakura', isGroup: true, timestamp: 0 });
   try {
     queue.receive(group('a')); queue.receive(group('b'));
     await pause(150);

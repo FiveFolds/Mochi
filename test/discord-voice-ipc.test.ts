@@ -150,7 +150,7 @@ test('approved voice base fits startup budget without replacing the text persona
   const {readFile}=await import('node:fs/promises');
   const index=await readFile(new URL('../src/index.ts',import.meta.url),'utf8');
   // Calls are the same person as the chat: no separate voice character, and the persona file is only read.
-  assert.doesNotMatch(index,/Kama|shrine cat|instructions:'/);
+  assert.doesNotMatch(index,/shrine cat|instructions:'/);
   const {voiceCallStyle}=await import('../src/discord-voice-service.js');assert.match(voiceCallStyle,/LIVE VOICE CALL/);
   const before=await readFile(new URL('../persona.md',import.meta.url),'utf8');
   await f.hello();
@@ -183,7 +183,7 @@ test('voice diagnostic stack excludes free-form messages and payloads',async()=>
 
 test('voice event entry retains only authorized diagnostic fields',async()=>{
  const {safeVoiceDiagnostic}=await import('../src/discord-voice-service.js');
- assert.deepEqual(safeVoiceDiagnostic({stage:'accept_entry',callerDiscordId:'123456789012345678',gate:'allowlist_miss',counters:{voice_clients:1},token:'SECRET'}),{stage:'accept_entry',counters:{voice_clients:1},errorType:'other',callerDiscordId:'123456789012345678',gate:'allowlist_miss'});
+ assert.deepEqual(safeVoiceDiagnostic({stage:'accept_entry',callerDiscordId:'111111111111111111',gate:'allowlist_miss',counters:{voice_clients:1},token:'SECRET'}),{stage:'accept_entry',counters:{voice_clients:1},errorType:'other',callerDiscordId:'111111111111111111',gate:'allowlist_miss'});
 });
 
 test('handshake trace accepts fixed stages and booleans only',async()=>{

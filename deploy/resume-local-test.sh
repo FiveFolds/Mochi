@@ -1,7 +1,7 @@
 #!/bin/sh
 # This Hako deployment only. Root hook, fail closed before allowing the bot to recreate boxes.
 set -eu
-cd /home/operator/kamakura
+cd /home/kit/kamakura
 export SANDBOX_ROOT=/var/lib/kamakura-work SANDBOX_INSTANCE=remapped
 export SANDBOX_USERNS_ROOT=true SANDBOX_ROOTFS_MODE=writable
 export SANDBOX_ROOTFS_SIZE=${SANDBOX_ROOTFS_SIZE:-8G}
@@ -19,7 +19,7 @@ if ! docker info >/dev/null 2>&1; then
   docker info >/dev/null
 fi
 sh deploy/reattach-remapped-work.sh
-for owner in 1000000001 1000000002; do
+for owner in 1000001 1000002; do
   test -s "/var/lib/kamakura-loopback/migration-$owner.json"
 done
 if ! docker -H "unix://$DOCKER_SOCKET_PATH" info >/dev/null 2>&1; then

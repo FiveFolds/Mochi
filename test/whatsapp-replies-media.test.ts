@@ -7,7 +7,7 @@ import { whatsappConfig } from '../src/whatsapp-config.js';
 import { localDMOwner } from '../src/local-dm-context.js';
 import type { IncomingMessage } from '../src/types.js';
 
-const owner = '1000000001', chat = '15551234567@s.whatsapp.net', bot = { id: '15550001111:3@s.whatsapp.net', lid: '424242:3@lid' };
+const owner = '1000001', chat = '15551234567@s.whatsapp.net', bot = { id: '15550009999:3@s.whatsapp.net', lid: '424242:3@lid' };
 const env = { WHATSAPP_ENABLED: 'true', WHATSAPP_AUTH_DIR: '/run/private/wa', WHATSAPP_OWNER_NUMBERS: JSON.stringify({ '+15551234567': owner }), WHATSAPP_ALLOWED_NUMBERS: '+15551234567', SANDBOX_ALLOWED_USERS: owner };
 
 test('a reply to one of her messages can carry file sends; a quote of anything else, or a forward, cannot', async () => {
@@ -16,7 +16,7 @@ test('a reply to one of her messages can carry file sends; a quote of anything e
   tr.stopped = false; tr.connected = true; tr.socket = { user: bot, signalRepository: { lidMapping: { getPNForLID: async () => null } } }; tr.onMessage = (m: IncomingMessage) => got.push(m);
   const send = async (message: unknown) => { await tr.receive({ key: { remoteJid: chat, id: randomUUID() }, messageTimestamp: Date.now() / 1000, message }, tr.socket); return got.at(-1)!; };
   try {
-    const toHer = await send({ extendedTextMessage: { text: 'send me that file', contextInfo: { stanzaId: 'h1', participant: '15550001111@s.whatsapp.net', quotedMessage: { conversation: 'the apk is built' } } } });
+    const toHer = await send({ extendedTextMessage: { text: 'send me that file', contextInfo: { stanzaId: 'h1', participant: '15550009999@s.whatsapp.net', quotedMessage: { conversation: 'the apk is built' } } } });
     assert.equal(localDMOwner(toHer), owner);
     assert.equal(toHer.credentialEligible, false, 'credentials still need a plain direct message');
     const toHerLid = await send({ extendedTextMessage: { text: 'that one', contextInfo: { stanzaId: 'h2', participant: '424242@lid', quotedMessage: { conversation: 'done' } } } });
