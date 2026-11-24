@@ -17,10 +17,10 @@ const text = (model: string, value: string) => json(model, [{ type: 'message', i
 
 test('DeepSeek thinking chat delegates, then its plain handoff text is delivered once and the turn ends', async () => {
  const original = globalThis.fetch; const auth = sandboxes.authorized;
- sandboxes.authorized = () => true; config.telegramAllowed.add('7000000032');
+ sandboxes.authorized = () => true; config.telegramAllowed.add('1000001');
  const delivered: string[] = []; const chat: string[] = []; let chatCalls = 0; let toolChoice: unknown;
  startWorkers(async (_job, value) => { delivered.push(value); });
- const incoming = { transport: 'telegram' as const, chatId: '7000000032', senderId: '7000000032', sender: 'owner', id: '1', text: 'clone my repo and run the tests', isGroup: false, credentialEligible: true, timestamp: 0, learningEligible: false };
+ const incoming = { transport: 'telegram' as const, chatId: '1000001', senderId: '1000001', sender: 'owner', id: '1', text: 'clone my repo and run the tests', isGroup: false, credentialEligible: true, timestamp: 0, learningEligible: false };
  try {
   globalThis.fetch = async (_url, init) => {
    const body = JSON.parse(String(init?.body));

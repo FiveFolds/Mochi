@@ -11,9 +11,9 @@ export function outOfCredits(error: unknown): boolean {
   }
   return /insufficient (?:credits?|balance|funds)|purchase more credits|out of credits|credit balance is too low|quota (?:exceeded|exhausted)/i.test(parts.join(' '));
 }
-export const CREDITS_NOTICE = "my model provider is out of credits, so i can't think right now. top up commandcode and i'm back.";
+export const CREDITS_NOTICE = "my model provider is out of credits, so i can't think right now. top up your provider balance and i'm back.";
 export function failureNotice(kind: 'timeout' | 'failure', handedOff: boolean, credits = false): string {
-  if (credits) return handedOff ? "i started that, but my model provider just ran out of credits, so the worker can't run. top up commandcode and tell me to continue." : CREDITS_NOTICE;
+  if (credits) return handedOff ? "i started that, but my model provider just ran out of credits, so the worker can't run. top up your provider balance and tell me to continue." : CREDITS_NOTICE;
   if (handedOff) return "i started that in the background, but my reply failed. it'll message you here when it's done.";
   return kind === 'timeout' ? 'that timed out before i could reply. could you try again?' : 'something broke on my end before i could reply. could you try again?';
 }

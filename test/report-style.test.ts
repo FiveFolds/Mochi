@@ -16,7 +16,7 @@ const report = `SSH works now. Both answers:\n\n**1. Kaguya dub queue: finished,
 
 test('report-style results are condensed, chat-sized ones are left alone', () => {
   assert.equal(needsCondense(report), true);
-  assert.equal(needsCondense("yep, I'm in: it's Homes-MacBook-Air."), false);
+  assert.equal(needsCondense("yep, I'm in: it's Owner-Laptop."), false);
   assert.equal(needsCondense('x'.repeat(701)), true);
 });
 

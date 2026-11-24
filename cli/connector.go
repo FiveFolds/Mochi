@@ -166,7 +166,7 @@ func runWithDialer(cfg Config, runID string, dial *websocket.Dialer) error {
 		_ = c.send(map[string]any{"type": "pause", "paused": true})
 		// Every connection opens paused; the monitor then applies the owner's own
 		// pause/resume choice from control.json, so a reconnect keeps it instead of
-		// re-pausing. kama start and terminal mode still begin each run paused.
+		// re-pausing. kamakura start and terminal mode still begin each run paused.
 		session, stop := context.WithCancel(ctx)
 		jobs := make(chan Request, 1)
 		done := make(chan struct{})

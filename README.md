@@ -32,8 +32,6 @@ docker compose config --quiet
 docker compose up -d --build
 ```
 
-[Forgejo mirror](https://git.operator.dev/operator/Mochi).
-
 ## Configuration
 
 Channel access in `.env`: tokens for enabled channels and their owner IDs or allowlists.
@@ -47,7 +45,7 @@ Storage is SQLite in `DATA_DIR/storage-sqlite`; there is nothing to choose or ru
 
 ## Updates
 
-Server updates for standard Linux Compose installs use `./update.sh`. Update the stopped CLI connector with `kamakura-cli update`. Auto-updates stay off.
+Server updates for standard Linux Compose installs use `./update.sh`. Update the stopped CLI connector with `kamakura update`. Auto-updates stay off.
 
 Wait for the chosen commit's CI to publish its GHCR image and CLI release before updating; a pushed commit alone does not mean either artifact is available. See [update and rollback details](docs/UPDATES.md).
 

@@ -5,7 +5,7 @@ import { config } from './dist/config.js';
 import { runWorker } from './dist/worker.js';
 import { workTools } from './dist/work-tools.js';
 import { sandboxes } from './dist/sandbox.js';
-const owner = '7000000032';
+const owner = '1000001';
 const filename = `live-worker-${randomUUID()}.txt`;
 const text = `Startup tool check. Create ${filename} containing exactly alpha. Edit alpha to beta using edit_file. Read it with read_file, find it with list_files using the exact filename, and grep beta using that filename glob. Report the verified result. Do not modify anything else or access keys. No web fetch is needed.`;
 const incoming = { transport: 'telegram', chatId: owner, senderId: owner, sender: 'live test', id: filename, text, isGroup: false, timestamp: Date.now() };

@@ -10,7 +10,7 @@ import type { HistoryStore } from '../src/history.js';
 const respond = (message: Record<string, unknown>, finish: string) => new Response(JSON.stringify({ id: 'chatcmpl_test', object: 'chat.completion', created: 1, model: 'deepseek/deepseek-v4.1-flash', choices: [{ index: 0, message: { role: 'assistant', content: '', ...message }, finish_reason: finish }], usage: { prompt_tokens: 10, completion_tokens: 2048 } }), { status: 200, headers: { 'content-type': 'application/json' } });
 const cutOff = () => respond({ reasoning_content: 'thinking '.repeat(50) }, 'length');
 const call = (name: string, args: unknown) => respond({ tool_calls: [{ id: 'call_0', type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, 'tool_calls');
-const incoming = { transport: 'telegram' as const, chatId: '7000000032', senderId: '7000000032', sender: 'owner', id: '1', text: 'smb is the server mac name btw, ssh into smb and check there', isGroup: false, credentialEligible: true, timestamp: 0, learningEligible: false };
+const incoming = { transport: 'telegram' as const, chatId: '1000001', senderId: '1000001', sender: 'owner', id: '1', text: 'smb is the server mac name btw, ssh into smb and check there', isGroup: false, credentialEligible: true, timestamp: 0, learningEligible: false };
 
 // Nov 6, 23:02: reasoning spent all 2048 output tokens, the turn ended with nothing sent and no notice.
 test('a turn cut off by the output limit before saying anything retries without reasoning, and fails loudly if still empty', async () => {

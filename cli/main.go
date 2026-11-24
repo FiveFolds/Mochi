@@ -59,7 +59,7 @@ func serverChoice(args []string) ([]string, string, bool, error) {
 	}
 	explicit := core != ""
 	if core == "" {
-		core = "https://kamakura.kobosh.com"
+		core = "https://kamakura.example.com"
 	}
 	if _, e := coreEndpoint(core, "/", false); e != nil {
 		return nil, "", false, e
@@ -67,21 +67,21 @@ func serverChoice(args []string) ([]string, string, bool, error) {
 	return remaining, core, explicit, nil
 }
 
-const usageText = `kama connects this computer to your assistant so it can run commands here.
+const usageText = `kamakura connects this computer to your assistant so it can run commands here.
 
 Getting started (one time):
   1. Send /pair in your owner DM and copy the code it gives you.
-  2. kama setup CODE [--server https://your-server] [--auto-resume]
-     Pairs, remembers the server, and starts kama now and at every login.
+  2. kamakura setup CODE [--server https://your-server] [--auto-resume]
+     Pairs, remembers the server, and starts kamakura now and at every login.
 
 Everyday:
-  kama status              Is it connected, and is it paused?
-  kama resume              Let the assistant run commands here.
-  kama pause               Stop new work and cancel what is running.
-  kama auto-resume on|off  Start resumed after login and restarts (off: always start paused).
+  kamakura status              Is it connected, and is it paused?
+  kamakura resume              Let the assistant run commands here.
+  kamakura pause               Stop new work and cancel what is running.
+  kamakura auto-resume on|off  Start resumed after login and restarts (off: always start paused).
 
 More:
-  kama start [--foreground] | stop | auth | install-driver | update [TAG] | version
+  kamakura start [--foreground] | stop | auth | install-driver | update [TAG] | version
 `
 
 func command(args []string) error {
@@ -128,7 +128,7 @@ func command(args []string) error {
 			return e
 		}
 		if e = writeJSON("config.json", c); e == nil {
-			fmt.Println("Device paired. Run kama start, then kama resume when ready.")
+			fmt.Println("Device paired. Run kamakura start, then kamakura resume when ready.")
 		}
 		return e
 	case "install-driver":
@@ -140,7 +140,7 @@ func command(args []string) error {
 	case "start":
 		var c Config
 		if e := readJSON("config.json", &c); e != nil {
-			return errors.New("run kama auth first")
+			return errors.New("run kamakura auth first")
 		}
 		var s State
 		_ = readJSON("state.json", &s)
@@ -178,14 +178,14 @@ func command(args []string) error {
 			_ = readJSON("state.json", &s)
 			if s.RunID == runID && fresh(s) {
 				if startPaused {
-					fmt.Println("Connector started paused. Use kama resume to allow approved core requests, kama pause to take over.")
+					fmt.Println("Connector started paused. Use kamakura resume to allow approved core requests, kamakura pause to take over.")
 				} else {
-					fmt.Println("Connector started resumed (auto-resume is on). Use kama pause to take over.")
+					fmt.Println("Connector started resumed (auto-resume is on). Use kamakura pause to take over.")
 				}
 				return nil
 			}
 		}
-		return errors.New("connector did not start; try kama start --foreground")
+		return errors.New("connector did not start; try kamakura start --foreground")
 	case "_run":
 		if len(args) != 2 {
 			return errors.New("invalid connector invocation")
@@ -231,16 +231,16 @@ func command(args []string) error {
 			fmt.Printf("Driver: %s %s (%s)\n", d.Source, d.Version, d.Path)
 		}
 		if s.Paused {
-			fmt.Println("Paused: the assistant cannot run commands here. Run kama resume when you want it to.")
+			fmt.Println("Paused: the assistant cannot run commands here. Run kamakura resume when you want it to.")
 		}
 		return nil
 	case "auto-resume":
 		if len(args) != 2 || (args[1] != "on" && args[1] != "off") {
-			return errors.New("usage: kama auto-resume on|off")
+			return errors.New("usage: kamakura auto-resume on|off")
 		}
 		var c Config
 		if e := readJSON("config.json", &c); e != nil {
-			return errors.New("not paired yet: run kama setup CODE")
+			return errors.New("not paired yet: run kamakura setup CODE")
 		}
 		c.AutoResume = args[1] == "on"
 		if e := writeJSON("config.json", c); e != nil {
@@ -248,13 +248,13 @@ func command(args []string) error {
 		}
 		if c.AutoResume {
 			fmt.Println(autoResumeWarning)
-			fmt.Println("Auto-resume on: from the next start or login, kama starts resumed. Run kama resume to resume now.")
+			fmt.Println("Auto-resume on: from the next start or login, kamakura starts resumed. Run kamakura resume to resume now.")
 		} else {
-			fmt.Println("Auto-resume off: kama starts paused; run kama resume each time you want it to work.")
+			fmt.Println("Auto-resume off: kamakura starts paused; run kamakura resume each time you want it to work.")
 		}
 		return nil
 	}
-	return errors.New("unknown kama command")
+	return errors.New("unknown kamakura command")
 }
 func terminalControl(runID string) {
 	fmt.Println("Starts paused. Type resume, pause, or stop. Closing stdin pauses.")

@@ -77,7 +77,7 @@ export async function healOnce(deps: HealingDeps): Promise<void> {
   const short = latest.some(o => !o.ok && outOfCreditsText(o.detail)) && !latest.some(o => o.ok);
   if (short && creditsShortSince === undefined) { creditsShortSince = now; logger.warn({ event: 'self_heal_out_of_credits' }, 'Model provider is out of credits'); }
   if (!short && creditsShortSince !== undefined && latest.some(o => o.ok)) creditsShortSince = undefined;
-  if (creditsShortSince !== undefined) await tellOnce(deps, 'credits', "heads up: my model provider is out of credits, so my background work and checks are failing. top up commandcode and i'll pick back up on my own.", now);
+  if (creditsShortSince !== undefined) await tellOnce(deps, 'credits', "heads up: my model provider is out of credits, so my background work and checks are failing. top up your provider credits and i'll pick back up on my own.", now);
 }
 
 export function startSelfHealing(deps: HealingDeps, everyMs = 5 * 60000): { tick: () => Promise<void>; stop: () => void } {

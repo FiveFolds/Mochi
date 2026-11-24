@@ -9,8 +9,8 @@ import (
 )
 
 func TestLiveDriverMCP(t *testing.T) {
-	if os.Getenv("KAMA_TEST_LIVE_DRIVER") != "1" {
-		t.Skip("set KAMA_TEST_LIVE_DRIVER=1 after verified local installation")
+	if os.Getenv("KAMAKURA_TEST_LIVE_DRIVER") != "1" {
+		t.Skip("set KAMAKURA_TEST_LIVE_DRIVER=1 after verified local installation")
 	}
 	m := &MCP{}
 	defer m.Close()

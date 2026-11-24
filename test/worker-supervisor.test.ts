@@ -8,12 +8,12 @@ const usage = { input_tokens: 10, output_tokens: 5 };
 const json = (output: unknown[]) => new Response(JSON.stringify({ id: 'resp_test', created_at: 1, model: config.workerModel, status: 'completed', output, usage }), { status: 200, headers: { 'content-type': 'application/json' } });
 const text = (value: string) => json([{ type: 'message', id: 'm', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: value, annotations: [] }] }]);
 const call = () => json([{ type: 'function_call', id: 'fc1', call_id: 'c1', name: 'run_command', arguments: JSON.stringify({ command: 'ls /work', risk: 'normal', purpose: 'fixture' }), status: 'completed' }]);
-const incoming = { transport: 'telegram' as const, chatId: '7000000032', senderId: '7000000032', sender: 'owner', id: '1', text: 'launch the app and tell me if it works', isGroup: false, credentialEligible: true, timestamp: 0, learningEligible: false };
+const incoming = { transport: 'telegram' as const, chatId: '1000001', senderId: '1000001', sender: 'owner', id: '1', text: 'launch the app and tell me if it works', isGroup: false, credentialEligible: true, timestamp: 0, learningEligible: false };
 const unsupported = (claim: string, why: string) => JSON.stringify({ verdict: 'unsupported', problems: [{ claim, why }] });
 
 async function scenario(verdicts: string[], firstReply: 'tools' | 'text' = 'tools', rewrite?: string) {
   const original = globalThis.fetch, run = sandboxes.run, auth = sandboxes.authorized;
-  sandboxes.authorized = () => true; config.telegramAllowed.add('7000000032');
+  sandboxes.authorized = () => true; config.telegramAllowed.add('1000001');
   sandboxes.run = async () => ({ exitCode: 0, output: 'app-debug.apk', timedOut: false, truncated: false });
   const reviews: string[] = [], revisions: string[] = [], rewrites: string[] = [];
   try {
@@ -59,7 +59,7 @@ test('an unreadable review fails open, and runs without tools or with the superv
 
 test('three identical tool errors end the run with a written report instead of burning the step budget', async () => {
   const original = globalThis.fetch, run = sandboxes.run, auth = sandboxes.authorized;
-  sandboxes.authorized = () => true; config.telegramAllowed.add('7000000032');
+  sandboxes.authorized = () => true; config.telegramAllowed.add('1000001');
   sandboxes.run = async () => { throw new Error('Existing owner box retained; security change needs operator reconciliation'); };
   const work: Record<string, unknown>[] = [];
   try {

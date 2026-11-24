@@ -18,7 +18,7 @@ test('casual hints keep the length limits but let her text back instead of passi
 // Nov 18 screenshot: "The donkey in the back" -> 12 words of correction; "Same thing bruh" -> a comeback built from his words.
 test('a casual reply far longer than the message, or made of its words, is sent back for a rewrite', async () => {
   const {casualReplyIssue} = await import('../src/chat-tools.js');
-  assert.match(casualReplyIssue('thats an 18th century engraving and the donkey is a horse, pocket', '[replying to Nino Nakano] The donkey in the back')!, /they wrote 5 words, you wrote 12/);
+  assert.match(casualReplyIssue('thats an 18th century engraving and the donkey is a horse, pocket', '[replying to Alice] The donkey in the back')!, /they wrote 5 words, you wrote 12/);
   assert.match(casualReplyIssue('same thing to a man who cant tell a horse from a donkey', 'Same thing bruh')!, /Too long|their own words/);
   assert.match(casualReplyIssue('same thing bro', 'Same thing bruh')!, /their own words/);
   for (const [them, her] of [['The donkey in the back', 'thats a horse lmao'], ['Same thing bruh', 'its really not'], ['fr', 'fr'], ['yo', 'yo'], ['man this new kernel broke my wifi again', 'which kernel, the 6.18 one?']])
@@ -46,17 +46,17 @@ test('through a real group turn the long reply is bounced and the short rewrite 
 test('moves follow a human-like mix shaped by the message', async () => {
   const {moveWeights, pickMove, moveLine} = await import('../src/texting-moves.js');
   const sum = (w: Record<string, number>) => Object.values(w).reduce((a, b) => a + b, 0);
-  for (const t of ['why', 'kai wants to marry you', "God damn you're stupid", '[replying to Nino] Same thing bruh']) assert.ok(Math.abs(sum(moveWeights(t)) - 1) < 1e-9, t);
+  for (const t of ['why', 'bob wants to marry you', "God damn you're stupid", '[replying to Alice] Same thing bruh']) assert.ok(Math.abs(sum(moveWeights(t)) - 1) < 1e-9, t);
   assert.ok(moveWeights('why').plain >= 0.5, 'a question is mostly answered plainly');
   assert.ok(moveWeights("God damn you're stupid").jab > 0.5, 'an insult is mostly bitten back');
-  const said = moveWeights('kai wants to marry you');
+  const said = moveWeights('bob wants to marry you');
   assert.ok(said.share + said.ask >= 0.4 && said.huh + said.react >= 0.25, 'a statement mostly gets chatting, often just a bare "??" or reaction');
   assert.match(moveLine('huh'), /"\?\?"/);
-  assert.equal(pickMove('kai wants to marry you', 0), 'share');
-  assert.equal(pickMove('kai wants to marry you', 0.999), 'react');
+  assert.equal(pickMove('bob wants to marry you', 0), 'share');
+  assert.equal(pickMove('bob wants to marry you', 0.999), 'react');
   assert.match(moveLine('react'), /bare reaction/);
   // Over many turns the mix is mostly not jabs.
-  let jabs = 0; for (let i = 0; i < 1000; i++) if (pickMove('kai wants to marry you', i / 1000) === 'jab') jabs++;
+  let jabs = 0; for (let i = 0; i < 1000; i++) if (pickMove('bob wants to marry you', i / 1000) === 'jab') jabs++;
   assert.ok(jabs > 150 && jabs < 250, `about 20% jabs, got ${jabs / 10}%`);
 });
 
@@ -64,11 +64,11 @@ test('a reused bit is spent; a short plain message is chat even with "why" in it
   const {reusedBit, shortChat} = await import('../src/chat-tools.js');
   const her = (text: string) => ({role: 'assistant' as const, text, at: 0});
   const them = (text: string) => ({role: 'user' as const, text, at: 0});
-  const recent = [them('The donkey in the back'), her('the donkey is a horse'), them('Same thing bruh'), her('cant tell a horse from a donkey'), them('nino'), her('what'), them('kai wants to marry you'), her('kai can want all he likes'), them('why')];
-  assert.match(reusedBit('still a donkey guy either way', 'that was lucas tho 💀', recent)!, /"donkey" bit/);
-  assert.equal(reusedBit('lucas can sod off too', 'that was lucas tho 💀', recent), undefined);
+  const recent = [them('The donkey in the back'), her('the donkey is a horse'), them('Same thing bruh'), her('cant tell a horse from a donkey'), them('kamakura'), her('what'), them('bob wants to marry you'), her('bob can want all he likes'), them('why')];
+  assert.match(reusedBit('still a donkey guy either way', 'that was dan tho 💀', recent)!, /"donkey" bit/);
+  assert.equal(reusedBit('lucas can sod off too', 'that was dan tho 💀', recent), undefined);
   assert.equal(reusedBit('whats the donkey doing', 'the donkey moved', recent), undefined, 'a word they are still using is the topic, not a bit');
-  assert.ok(shortChat('why') && shortChat('[replying to Nino] that was lucas tho 💀'));
+  assert.ok(shortChat('why') && shortChat('[replying to Alice] that was dan tho 💀'));
   assert.ok(!shortChat('can you download the new episode of one piece for me please') && !shortChat('look https://x.com/a'));
 });
 
@@ -119,9 +119,9 @@ test('a reply to nothing is three words at most, and a long message does not buy
 
 test('a short tease aimed at her mostly gets "??"; a question or a line about someone else does not', async () => {
   const {moveWeights} = await import('../src/texting-moves.js');
-  for (const tease of ['nino got selective reading', "[replying to you] you're so slow", '[replying to you] cooked'])
+  for (const tease of ['kamakura got selective reading', "[replying to you] you're so slow", '[replying to you] cooked'])
     assert.ok(moveWeights(tease, true).huh >= 0.3, tease);
-  for (const [text, toHer] of [['you coming tonight?', true], ['kai wants to marry you', false], ['why are you like this', true], ['nino this kernel broke my wifi again yesterday', true]] as const)
+  for (const [text, toHer] of [['you coming tonight?', true], ['bob wants to marry you', false], ['why are you like this', true], ['kamakura this kernel broke my wifi again yesterday', true]] as const)
     assert.ok(moveWeights(text, toHer).huh <= 0.15, text);
 });
 
@@ -167,9 +167,9 @@ test('a short report loses its bookkeeping; asked-for output and code keep it', 
   const {plainReport, keepVerbatim} = await import('../src/report-style.js');
   assert.equal(plainReport('done. funny-short.mp4, 908KB, 7s, went through to china (receipt dfa050d0…) and shooting squad (e44a4d18…), both came back sent'),
     'done. funny-short.mp4, 908KB, 7s, went through to china and shooting squad, both came back sent');
-  assert.equal(plainReport('sent. taildrop accepted it, went to the `pixel` peer (100.64.0.10) with exit 0 and no errors, should be sitting in the tailscale inbox on your phone'),
+  assert.equal(plainReport('sent. taildrop accepted it, went to the `pixel` peer (100.77.188.52) with exit 0 and no errors, should be sitting in the tailscale inbox on your phone'),
     'sent. taildrop accepted it, went to the `pixel` peer, should be sitting in the tailscale inbox on your phone');
-  for (const keep of ['your tailscale ip is 100.64.0.10', 'its on the mac', '```\nexit 0\n```']) assert.equal(plainReport(keep), keep);
+  for (const keep of ['your tailscale ip is 100.77.188.52', 'its on the mac', '```\nexit 0\n```']) assert.equal(plainReport(keep), keep);
   assert.ok(keepVerbatim('receipt dfa050d0', 'paste the full log'), 'asked-for output is the caller\'s to keep');
 });
 
@@ -240,6 +240,6 @@ test('bare GIF links stay casual (<=4 words) and stiff movie-villain / debate-cl
   for (const plain of ['hell nah', 'fuck no lmao', 'thats tragic about your cat', 'bold move tbh']) assert.equal(casualReplyIssue(plain, 'you are so mid at baking and you know it'), undefined, plain);
   for (const ok of ['hell nah', 'fuck no', 'fuh nah']) assert.equal(casualReplyIssue(ok, 'come on do it'), undefined, ok);
   const {shortChat} = await import('../src/chat-tools.js');
-  for (const ask of ['wdym', 'Nino tell him', 'what happened', 'now get to fucking work']) assert.equal(shortChat(ask), false, ask);
+  for (const ask of ['wdym', 'Kamakura tell him', 'what happened', 'now get to fucking work']) assert.equal(shortChat(ask), false, ask);
   assert.equal(casualReplyIssue('the external drive disconnected earlier so forgejo went down', 'so why did it go down?'), undefined, 'questions get room for a real answer');
 });

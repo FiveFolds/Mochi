@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {WhatsAppTransport} from '../src/transports/whatsapp.js';
 import {whatsappConfig} from '../src/whatsapp-config.js';
-const owner='7000000032',chat='15551234567@s.whatsapp.net';
+const owner='1000001',chat='15551234567@s.whatsapp.net';
 const cfg=whatsappConfig({WHATSAPP_ENABLED:'true',WHATSAPP_AUTH_DIR:'/run/private/wa',WHATSAPP_OWNER_NUMBERS:JSON.stringify({'+15551234567':owner}),WHATSAPP_ALLOWED_NUMBERS:'+15551234567',SANDBOX_ALLOWED_USERS:owner});
 test('WA authenticates/claims before download, passes only video/image, failure is honest and audio stays disabled',async()=>{
  let downloads=0,claims=0;const received:any[]=[];let fail=false;

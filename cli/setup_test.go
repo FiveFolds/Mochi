@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// fakeStart stands in for kama start: it records the start control and reports a fresh running state.
+// fakeStart stands in for kamakura start: it records the start control and reports a fresh running state.
 func fakeStart(t *testing.T, paused *bool) func() error {
 	return func() error {
 		var c Config
@@ -107,28 +107,28 @@ func TestAutoResumeCommand(t *testing.T) {
 
 func TestExistingLaunchAgentIsReused(t *testing.T) {
 	dir := t.TempDir()
-	exe := "/Users/someone/go/bin/kama"
+	exe := "/Users/someone/go/bin/kamakura"
 	if p, label := existingAgent(dir, exe); label != defaultAgentLabel || filepath.Base(p) != defaultAgentLabel+".plist" {
 		t.Fatalf("no agent yet: %s %s", p, label)
 	}
-	mine := filepath.Join(dir, "dev.someone.kama.plist")
-	if e := os.WriteFile(mine, []byte(launchAgentPlist("dev.someone.kama", exe, "/tmp/kama.log", "/usr/bin")), 0o644); e != nil {
+	mine := filepath.Join(dir, "dev.someone.kamakura.plist")
+	if e := os.WriteFile(mine, []byte(launchAgentPlist("dev.someone.kamakura", exe, "/tmp/kamakura.log", "/usr/bin")), 0o644); e != nil {
 		t.Fatal(e)
 	}
 	_ = os.WriteFile(filepath.Join(dir, "other.plist"), []byte("<string>/bin/other</string><string>start</string>"), 0o644)
-	if p, label := existingAgent(dir, exe); p != mine || label != "dev.someone.kama" {
+	if p, label := existingAgent(dir, exe); p != mine || label != "dev.someone.kamakura" {
 		t.Fatalf("existing agent not reused: %s %s", p, label)
 	}
 }
 
 func TestLaunchAgentPlistEscapesValues(t *testing.T) {
-	plist := launchAgentPlist("com.kamakura.kama", "/Users/a&b/kama", "/tmp/k.log", "/usr/bin:/x<y>")
-	for _, want := range []string{"<string>/Users/a&amp;b/kama</string>", "<string>start</string>", "<string>/usr/bin:/x&lt;y&gt;</string>", "<key>RunAtLoad</key>"} {
+	plist := launchAgentPlist("com.kamakura.cli", "/Users/a&b/kamakura", "/tmp/k.log", "/usr/bin:/x<y>")
+	for _, want := range []string{"<string>/Users/a&amp;b/kamakura</string>", "<string>start</string>", "<string>/usr/bin:/x&lt;y&gt;</string>", "<key>RunAtLoad</key>"} {
 		if !strings.Contains(plist, want) {
 			t.Fatalf("plist missing %q:\n%s", want, plist)
 		}
 	}
-	if unit := systemdUnit("/home/a/kama", "/usr/bin:/a b"); !strings.Contains(unit, "Environment=\"PATH=/usr/bin:/a b\"") || !strings.Contains(unit, "ExecStart=/home/a/kama start") {
+	if unit := systemdUnit("/home/a/kamakura", "/usr/bin:/a b"); !strings.Contains(unit, "Environment=\"PATH=/usr/bin:/a b\"") || !strings.Contains(unit, "ExecStart=/home/a/kamakura start") {
 		t.Fatalf("unit:\n%s", unit)
 	}
 }

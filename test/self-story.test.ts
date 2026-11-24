@@ -9,7 +9,7 @@ const { SelfStore, reflectOnSelf, selfContext } = await import('../src/people.js
 const fresh = () => new SelfStore(join(mkdtempSync(join(tmpdir(), 'self-')), 'self.json'));
 const facts = ['i run a patisserie', "i've been up since 5 doing croissants", 'my clock is analog and wrong by four minutes', 'i have a pixel, i wanted an unlocked bootloader'];
 
-// Nov 19: "been up since 5 doing croissants", then to Robin quoting it back: "no that was him".
+// Nov 19: "been up since 5 doing croissants", then to Bob quoting it back: "no that was him".
 test('what she said about herself comes back when someone quotes it or asks about her, and not otherwise', () => {
   const store = fresh(); store.put({ facts, updatedAt: 1, through: 1 });
   assert.match(selfContext('Been up since 5 doing croissants. Is that not at the bakery?', true, store), /- i've been up since 5 doing croissants/);

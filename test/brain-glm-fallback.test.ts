@@ -15,9 +15,9 @@ const text = (model: string, value: string) => new Response(JSON.stringify({ id:
 
 test('GLM chat asks for auto tool choice and delivers its plain text once', async () => {
  const original = globalThis.fetch; const auth = sandboxes.authorized;
- sandboxes.authorized = () => true; config.telegramAllowed.add('7000000032');
+ sandboxes.authorized = () => true; config.telegramAllowed.add('1000001');
  const chat: string[] = []; let chatCalls = 0; let toolChoice: unknown;
- const incoming = { transport: 'telegram' as const, chatId: '7000000032', senderId: '7000000032', sender: 'owner', id: '1', text: 'hey, how are you doing?', isGroup: false, credentialEligible: true, timestamp: 0, learningEligible: false };
+ const incoming = { transport: 'telegram' as const, chatId: '1000001', senderId: '1000001', sender: 'owner', id: '1', text: 'hey, how are you doing?', isGroup: false, credentialEligible: true, timestamp: 0, learningEligible: false };
  try {
   globalThis.fetch = async (_url, init) => {
    const body = JSON.parse(String(init?.body));

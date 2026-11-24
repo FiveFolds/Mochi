@@ -81,7 +81,7 @@ export function guestText(text: string): string {
 
 export const isGuest = (senderId?: string) => /^(?:discord|wa)-guest:/.test(senderId ?? '');
 
-/** A stored message as she reads it back: history from before this cleaning (Robin's tags are still in one group's) too. */
+/** A stored message as she reads it back: history from before this cleaning (including legacy group tags) too. */
 export function storedText(text: string, senderId?: string): string {
   return isGuest(senderId) ? foldEncoded(plainTokens(tidy(cleanText(text)))) : cleanText(text);
 }

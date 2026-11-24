@@ -6,8 +6,8 @@ import { sandboxes } from '../src/sandbox.js';
 import type { HistoryStore } from '../src/history.js';
 test('actual SDK quick work is available first; premature end after progress continues within same turn',async()=>{
  const original=globalThis.fetch;const run=sandboxes.run;const auth=sandboxes.authorized;const key=process.env.OPENAI_API_KEY;
- process.env.OPENAI_API_KEY='test-key';sandboxes.authorized=()=>true;config.telegramAllowed.add('7000000032');
- const incoming={transport:'telegram' as const,chatId:'7000000032',senderId:'7000000032',sender:'owner',id:'1',text:'check the sandbox once and tell me the result',isGroup:false,credentialEligible:true,timestamp:0,learningEligible:false};
+ process.env.OPENAI_API_KEY='test-key';sandboxes.authorized=()=>true;config.telegramAllowed.add('1000001');
+ const incoming={transport:'telegram' as const,chatId:'1000001',senderId:'1000001',sender:'owner',id:'1',text:'check the sandbox once and tell me the result',isGroup:false,credentialEligible:true,timestamp:0,learningEligible:false};
  const response=(calls:{name:string,args:unknown}[])=>new Response(JSON.stringify({id:'resp_test',created_at:1,model:config.model,status:'completed',output:calls.map((c,i)=>({type:'function_call',id:`fc_${i}`,call_id:`call_${i}`,name:c.name,arguments:JSON.stringify(c.args),status:'completed'})),usage:{input_tokens:10,output_tokens:10,total_tokens:20}}),{headers:{'content-type':'application/json'}});
  const history={} as HistoryStore;
  try{

@@ -56,9 +56,9 @@ The account needs Docker access, which confers host-level power. No watchtower.
 
 ## CLI
 
-`kamakura-cli update` selects the newest published GitHub prerelease.
-`kamakura-cli update abcdef0` chooses an explicit release, including a deliberate
-downgrade. `kamakura-cli version` prints the embedded full build revision.
+`kamakura update` selects the newest published GitHub prerelease.
+`kamakura update abcdef0` chooses an explicit release, including a deliberate
+downgrade. `kamakura version` prints the embedded full build revision.
 Legacy/manual builds without version metadata must select a tag explicitly.
 Stop the connector first; pairing/config/auth files are not changed.
 

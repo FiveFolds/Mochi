@@ -4,8 +4,8 @@ import { sameJob } from '../src/worker.js';
 import { repairToolCalls } from '../src/model-provider.js';
 
 test('an update to a running job is recognised as the same job, a different task is not', () => {
-  const first = 'On the owner\'s Mac (ssh alias "mac" per /work/.ssh/config), open the commandcode coding agent inside the Ancord projects folder and have it fix the voice connection problem, then open a PR.';
-  const update = 'Ongoing: on the owner\'s Mac (ssh alias "mac"), a commandcode agent session is already open inside the Ancord project folder and working on the voice problem. Owner update: skip the notarization step and also fix the UI sizing.';
+  const first = 'On the owner\'s Mac (ssh alias "mac" per /work/.ssh/config), open the coding agent inside the AcmeChat projects folder and have it fix the voice connection problem, then open a PR.';
+  const update = 'Ongoing: on the owner\'s Mac (ssh alias "mac"), a coding agent session is already open inside the AcmeChat project folder and working on the voice problem. Owner update: skip the notarization step and also fix the UI sizing.';
   assert.equal(sameJob(first, update), true);
   assert.equal(sameJob(first, 'Download the English dub of Frieren season 1 into the anime library on the server Mac and report the episode count.'), false);
   assert.equal(sameJob('check disk space', 'check disk space'), false, 'too little to tell: left to the model');
@@ -25,9 +25,9 @@ test('a tool call that arrives without its arguments field is completed instead 
 test('from a group, a task in her own box starts without asking; one on the owner\'s computers still asks', async () => {
   const { touchesOwnerMachines } = await import('../src/brain.js');
   const { boxOnlyTools } = await import('../src/worker.js');
-  for (const task of ['Download the YouTube video at https://www.youtube.com/watch?v=UqU-EXvRUgA as an mp4 in the sandbox and send the file to the owner in this Discord chat.', 'Get the CBSE Class 12 board sample papers (official CBSE sample question papers) along with their solved answer keys, zip them, and send the zip to the owner in this chat', 'Run fastfetch in the owner\'s sandbox box and report the plain output back'])
+  for (const task of ['Download the YouTube video at https://www.youtube.com/watch?v=UqU-EXvRUgA as an mp4 in the sandbox and send the file to the owner in this Discord chat.', 'Get the public exam sample papers (official sample question papers) along with their solved answer keys, zip them, and send the zip to the owner in this chat', 'Run fastfetch in the owner\'s sandbox box and report the plain output back'])
     assert.equal(touchesOwnerMachines(task), false, task);
-  for (const task of ['On the owner\'s Mac (ssh alias "mac" in /work/.ssh/config, or use the paired local computer), open Gmail in the browser', 'The owner wants the CBSE board sample papers. They are on his own Mac (paired device "Owners-MacBook-Air")', 'check the anime queue on the server mac'])
+  for (const task of ['On the owner\'s Mac (ssh alias "mac" in /work/.ssh/config, or use the paired local computer), open Gmail in the browser', 'The owner wants the exam sample papers. They are on their own computer (paired device "Owner-Laptop")', 'check the anime queue on the server mac'])
     assert.equal(touchesOwnerMachines(task), true, task);
   const ran: string[] = [];
   const tools: Record<string, any> = { run_command: { execute: async (input: { command: string }) => { ran.push(input.command); return { output: 'ok' }; } }, exec_py: { execute: async (input: { code: string }) => { ran.push(input.code); return { text: 'ok' }; } } };

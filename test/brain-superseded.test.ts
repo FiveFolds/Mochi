@@ -8,8 +8,8 @@ import type { HistoryStore } from '../src/history.js';
 
 test('a turn superseded mid-delivery stops instead of retrying tools that can only fail', async () => {
  const original = globalThis.fetch; const auth = sandboxes.authorized; const key = process.env.OPENAI_API_KEY;
- process.env.OPENAI_API_KEY = 'test-key'; sandboxes.authorized = () => true; config.telegramAllowed.add('7000000032');
- const incoming = { transport: 'telegram' as const, chatId: '7000000032', senderId: '7000000032', sender: 'owner', id: '1', text: 'tell me three things', isGroup: false, credentialEligible: true, timestamp: 0, learningEligible: false };
+ process.env.OPENAI_API_KEY = 'test-key'; sandboxes.authorized = () => true; config.telegramAllowed.add('1000001');
+ const incoming = { transport: 'telegram' as const, chatId: '1000001', senderId: '1000001', sender: 'owner', id: '1', text: 'tell me three things', isGroup: false, credentialEligible: true, timestamp: 0, learningEligible: false };
  const response = (name: string, args: unknown) => new Response(JSON.stringify({ id: 'resp_test', created_at: 1, model: config.model, status: 'completed', output: [{ type: 'function_call', id: 'fc_0', call_id: 'call_0', name, arguments: JSON.stringify(args), status: 'completed' }], usage: { input_tokens: 10, output_tokens: 5 } }), { status: 200, headers: { 'content-type': 'application/json' } });
  let current = true; let calls = 0; const sent: string[] = [];
  try {

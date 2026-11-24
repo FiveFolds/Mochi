@@ -12,7 +12,7 @@ import {reminders} from '../src/reminder-store.js';
 import {followupTool,startFollowup,startWorkers,stopWorkers} from '../src/worker.js';
 import type {IncomingMessage} from '../src/types.js';
 
-const owner='7000000032';
+const owner='1000001';
 const incoming=():IncomingMessage=>({transport:'telegram',chatId:owner,senderId:owner,sender:'owner',id:'1',text:'check the download later',isGroup:false,credentialEligible:true,timestamp:Date.now()});
 
 test('a scheduled task is deferred when it cannot start, never run twice after a lapsed start, and reported when it gives up',async()=>{

@@ -7,7 +7,7 @@ import {FactsStore,factConfirmation} from '../src/facts.js';
 import {config} from '../src/config.js';
 import {chatKey,type IncomingMessage} from '../src/types.js';
 import {ownerFactKey} from '../src/owner-context.js';
-const owner='7000000032',other='7000000031',fact='I like green tea';
+const owner='1000001',other='1000002',fact='I like green tea';
 function messages(){
  config.sandbox.allowed.add(owner);config.sandbox.allowed.add(other);config.telegramAllowed.add(owner);config.telegramAllowed.add(other);
  const wa:IncomingMessage={transport:'whatsapp',chatId:'15551234567@s.whatsapp.net',senderId:owner,sender:'owner',id:'direct',text:fact,timestamp:1,isGroup:false,authenticatedOwner:true,learningEligible:true};

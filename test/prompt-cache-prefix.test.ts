@@ -8,9 +8,9 @@ const { sandboxes } = await import('../src/sandbox.js');
 // the history; the per-step trailing system message is re-sent uncached on every model call, so it must stay small.
 test('two turns in a chat share the whole prompt up to the new message, and the trailing per-step message is small', async () => {
   const bodies: string[] = [];
-  config.telegramAllowed.add('7000000032'); sandboxes.authorized = () => true;
+  config.telegramAllowed.add('1000001'); sandboxes.authorized = () => true;
   globalThis.fetch = (async (_u: unknown, init?: RequestInit) => { bodies.push(String(init?.body)); return new Response(JSON.stringify({ id: 'x', object: 'chat.completion', created: 1, model: 'm', choices: [{ index: 0, message: { role: 'assistant', content: '', tool_calls: [{ id: 'c', type: 'function', function: { name: 'end_turn', arguments: '{}' } }] }, finish_reason: 'tool_calls' }], usage: { prompt_tokens: 1, completion_tokens: 1 } }), { headers: { 'content-type': 'application/json' } }); }) as typeof fetch;
-  const base = { transport: 'telegram' as const, chatId: '7000000032', senderId: '7000000032', sender: 'owner', isGroup: false, credentialEligible: true, learningEligible: false };
+  const base = { transport: 'telegram' as const, chatId: '1000001', senderId: '1000001', sender: 'owner', isGroup: false, credentialEligible: true, learningEligible: false };
   const history = [{ role: 'user' as const, text: 'hey', at: Date.now() - 600000 }, { role: 'assistant' as const, text: 'hi', at: Date.now() - 590000 }];
   const delivery = { current: () => true, send: async () => {}, react: async () => {} };
   await think(history, { ...base, id: '10', text: 'check if the anime downloads finished', timestamp: Date.now() - 60000 }, undefined, undefined, { history: {} as never, delivery });

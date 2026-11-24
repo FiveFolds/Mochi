@@ -201,7 +201,7 @@ test('Builder empty HTTP200 is a failed stream, never successful empty text',asy
  const events=[];for await(const e of result.fullStream)events.push(e.type);
  assert.ok(events.includes('error'));assert.equal(await result.finishReason,'error');assert.equal(await result.text,'');assert.equal(attempts,1);
 });
-test('actual Kama conversation uses Builder AUTO tools and isolated continuation with no real send',async()=>{
+test('actual Kamakura conversation uses Builder AUTO tools and isolated continuation with no real send',async()=>{
  const {think,reminders}=await import('../src/brain.js');
  const original=globalThis.fetch,saved={...config.generation},web=config.webSearch,learning=config.learning.enabled,fast=config.fastModel;
  let attempts=0;const bodies:any[]=[];let sends=0;

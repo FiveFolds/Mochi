@@ -19,7 +19,7 @@ type Config struct {
 	DeviceID string `json:"deviceId"`
 	Token    string `json:"token"`
 	OwnerID  string `json:"ownerId"`
-	// AutoResume starts each run resumed (kama setup --auto-resume / kama auto-resume on).
+	// AutoResume starts each run resumed (kamakura setup --auto-resume / kamakura auto-resume on).
 	AutoResume bool `json:"autoResume,omitempty"`
 }
 type Control struct {
@@ -40,7 +40,7 @@ func configDir() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	p = filepath.Join(p, "kama")
+	p = filepath.Join(p, "kamakura")
 	if err = os.MkdirAll(p, 0700); err != nil {
 		return "", err
 	}
@@ -59,7 +59,7 @@ func writeJSON(name string, v any) error {
 	if e != nil {
 		return e
 	}
-	f, e := os.CreateTemp(filepath.Dir(p), ".kama-")
+	f, e := os.CreateTemp(filepath.Dir(p), ".kamakura-")
 	if e != nil {
 		return e
 	}

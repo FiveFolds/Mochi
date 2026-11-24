@@ -27,7 +27,7 @@ test('state comes from the visible screen: working, waiting, idle, exited', () =
 });
 
 test('the watcher tells the owner once per change: a permission prompt, then done, then exit', async () => {
-  const owner = 'agent-owner', name = 'mochi-claude-t1';
+  const owner = 'agent-owner', name = 'kamakura-claude-t1';
   const base: AgentSession = { name, agent: 'claude', owner, deviceId: 'd1', transport: 'discord', chat: 'dm:1', dir: '~', startedAt: 0, state: 'working', changedAt: 0, sentAt: 1 };
   sessionStore().upsert(base);
   const screens = [
@@ -48,8 +48,8 @@ test('the watcher tells the owner once per change: a permission prompt, then don
 });
 
 test('the watcher saves state before telling, never re-notifies on a failed notice, skips sessions quiet for 3 hours and backs off failures', async () => {
-  const owner = 'agent-owner-2', base: AgentSession = { name: 'mochi-claude-t2', agent: 'claude', owner, deviceId: 'd1', transport: 'discord', chat: 'dm:1', dir: '~', startedAt: 0, state: 'working', changedAt: 0, sentAt: 1 };
-  const stuck: AgentSession = { ...base, name: 'mochi-claude-stuck', state: 'starting', changedAt: 0, sentAt: 0 };
+  const owner = 'agent-owner-2', base: AgentSession = { name: 'kamakura-claude-t2', agent: 'claude', owner, deviceId: 'd1', transport: 'discord', chat: 'dm:1', dir: '~', startedAt: 0, state: 'working', changedAt: 0, sentAt: 1 };
+  const stuck: AgentSession = { ...base, name: 'kamakura-claude-stuck', state: 'starting', changedAt: 0, sentAt: 0 };
   sessionStore().upsert(base); sessionStore().upsert(stuck);
   let now = 1000, polls = 0, notices = 0, fail = false;
   const screen = 'Edited main.ts; all 12 tests pass.\n> ';

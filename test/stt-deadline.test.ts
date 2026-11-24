@@ -77,7 +77,7 @@ test('deadline rechecks final validation even when timer callback is delayed',as
  await assert.rejects(transcribeVoiceNote(audio,cfg,()=>{if(++checks===2)clock.advance(60000,false);return true;},new AbortController().signal,async()=>Response.json({text:'late validated text'}),clock),/stt_timeout/);
  assert.equal(clock.cleared,true);
 });
-test('timeouts expose no provider diagnostics or made-up transcript to Kama',()=>{
+test('timeouts expose no provider diagnostics or made-up transcript to Kamakura',()=>{
  const text=voiceNoteFailure(new VoiceNoteError('stt_http_500'));
  assert.match(text,/Couldn’t hear.*try sending it again/);
  assert.doesNotMatch(text,/stt_|STT_|500|provider|transcript:/);

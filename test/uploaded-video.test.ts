@@ -6,7 +6,7 @@ import {prepareIncomingMedia} from '../src/media.js';
 import {inspectionCache,videoLinkTools} from '../src/video-link.js';
 import {bindDiscordDM} from '../src/discord-dm-context.js';
 import type {IncomingMessage} from '../src/types.js';
-const owner='42',account='900000000000000002',jpg=Buffer.from([255,216,1,255,217]);
+const owner='42',account='333333333333333333',jpg=Buffer.from([255,216,1,255,217]);
 test('all three transports share first5s two frames; stop performs no further work, next/seek/overlap and owner-channel isolation',async()=>{
  const old={stage:sandboxes.stageVideoUpload,inspect:sandboxes.inspectVideo,remove:sandboxes.removeVideoUpload};
  const env={enabled:process.env.VIDEO_LINK_ENABLED,vision:process.env.VISION_ENABLED};

@@ -19,4 +19,4 @@ Defaults and environment limits
 
 Existing per-owner source bytes, question count, global cache count/bytes and TTL also apply. Every returned index has processed, duplicate or omitted status and a bounded reason. A known total is separate from complete coverage; unknown totals never claim completeness. A processed slide has an opaque owner/channel-bound handle sharing its parent budget. Followups always submit the fresh actual question. Expiry removes cached media and aliases.
 
-Metadata is bounded, labelled untrusted publisher data and never visual confirmation. Gemini credentials remain core-only. Luna, YouTube/TikTok and existing grounding page behavior are unchanged. Search links appear only with actual provider search metadata and valid suggestions. No private-person identification or media generation.
+Metadata is bounded, labelled untrusted publisher data and never visual confirmation. Gemini credentials remain core-only. Kamakura, YouTube/TikTok and existing grounding page behavior are unchanged. Search links appear only with actual provider search metadata and valid suggestions. No private-person identification or media generation.

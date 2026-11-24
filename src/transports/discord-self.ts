@@ -27,7 +27,7 @@ export class DiscordSelfTransport implements Transport {
  private token=randomBytes(32).toString('hex');private directory=(process.env.DISCORD_VOICE_IPC_DIR??'/tmp/kamakura-discord-voice')+'-text';
  private self=process.env.DISCORD_VOICE_SELF_ID??'';private callback?:(message:IncomingMessage)=>void;
  private destinations=new Map<string,{account:string;owner:string;channel:string}>();
- /** Group names as Discord shows them ("CCP"), learned from messages there and persisted across restarts. */
+ /** Group names as Discord shows them ("Dev Chat"), learned from messages there and persisted across restarts. */
  private titles=new Map<string,string>();
  private readonly titlesFile=join(config.dataDir,'discord-group-titles.json');
  groupTitle(chat:string){return this.titles.get(chat);}
@@ -211,7 +211,7 @@ export class DiscordSelfTransport implements Transport {
   // What a guest typed can't carry hidden text or pass for her labels; the transport's own labels are added after.
   const body=owner?text:guestText(text);noteHidden(m.text,body,owner??`discord-guest:${author}`,chat);
   const message:IncomingMessage={transport:'discord',chatId:chat,id,
-   // A guest picks their own display name, so it is always marked as a guest: "owner" or a real name there proves nothing.
+   // A guest picks their own display name, so it is always marked as a guest: "owner" or the owner's name there proves nothing.
    sender:owner?'owner':`${name} (guest)`,senderId:owner??`discord-guest:${author}`,
    isGroup:true,addressed,...(followUp?{followUp:true}:{}),authenticatedOwner:Boolean(owner),...(owner?{authenticatedAccountId:author}:{}),
    text:(repliedTo?replyLabel(repliedTo):'')+(body||'[media attachment]')+suffix,media,timestamp:m.at,credentialEligible:false,learningEligible:false,
