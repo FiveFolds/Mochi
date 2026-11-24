@@ -57,6 +57,7 @@ export class LocalDMControl {
    if(outgoingText(text)!==text||Buffer.byteLength(text)>1900){this.routes.delete(n.approvalId);throw new Error('Approval too long');}
    try{
     const messageId=idOf(await s.send(text));
+    logger.info({event:'local_approval_delivery',react:Boolean(s.react),id:Boolean(messageId),fromGroup:Boolean(group)},'Device approval delivered');
     if(messageId){entry.messageId=messageId;if(s.react)await Promise.allSettled([s.react(messageId,'👍'),s.react(messageId,'👎')]);}
    }catch{this.routes.delete(n.approvalId);throw new Error('Approval delivery failed');}
   }};
