@@ -269,10 +269,19 @@ function validateStdioCommand(command: unknown): string {
   if (command.startsWith('-')) {
     throw new McpError(400, 'MCP stdio command cannot start with "-"');
   }
-  if (/[\s\x00-\x1f\x7f;&|`$<>(){}!*?~\[\]]/.test(command)) {
+  if (command !== command.trim()) {
+    throw new McpError(400, 'Invalid MCP stdio command: leading or trailing whitespace is not allowed');
+  }
+  if (/[^\S ]|[\x00-\x1f\x7f;&|`$<>(){}!*?~\[\]]/.test(command)) {
     throw new McpError(
       400,
-      'Invalid MCP stdio command: whitespace, control characters, and shell metacharacters are not allowed',
+      'Invalid MCP stdio command: control characters and shell metacharacters are not allowed',
+    );
+  }
+  if (command.includes(' ') && !command.includes('/') && !command.includes('\\')) {
+    throw new McpError(
+      400,
+      'Invalid MCP stdio command: spaces are only allowed in executable paths, not bare command names',
     );
   }
   return command;

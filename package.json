@@ -1,6 +1,6 @@
 {
   "name": "kamakura",
-  "version": "1.0.0",
+  "version": "0.1.0",
   "description": "Self-hosted single-owner AI assistant with Telegram, WhatsApp, Discord, web UI, and isolated Docker sandboxes",
   "homepage": "https://git.yuk1n0w.dev/yuk1n0w/Mochi",
   "bugs": "https://git.yuk1n0w.dev/yuk1n0w/Mochi/issues",

@@ -41,7 +41,7 @@ import { maybeAutoOpenSetup, openSetupWizard } from './setup.js';
 
 const TOKEN_STORAGE_KEY = 'mochi_token';
 const THEME_STORAGE_KEY = 'mochi-theme';
-const APP_VERSION = 'v1.0.0';
+const APP_VERSION = 'v0.1.0';
 
 let selectedProfileId = 'default';
 let workspaceInitialized = false;

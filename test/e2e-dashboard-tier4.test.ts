@@ -9,6 +9,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { describe, test } from 'node:test';
 
 import {
@@ -73,11 +74,13 @@ describe('Tier 4 — Real-World Operator Workflows', () => {
       const afterCfg = (await h.api(ENDPOINTS.config)).json<{ config: Record<string, any> }>();
       assert.equal(afterCfg.config.chat?.maxSteps, 14);
       assert.equal(afterCfg.config.dashboard?.theme, 'nous-blue');
-      assert.equal(fileMode0600(h.envPath), 0o600);
+      if (process.platform !== 'win32') {
+        assert.equal(fileMode0600(h.envPath), 0o600);
+      }
 
       // 6. Cold subprocess probe verifies src/config.ts reads persisted .env cleanly
       const probe = await h.runRestartProbe<{ model: string; keyLen: number }>(
-        `const { config } = await import(${JSON.stringify(resolve('src/config.ts'))}); console.log(JSON.stringify({ model: config.model, keyLen: config.provider.apiKey.length }));`
+        `const { config } = await import(${JSON.stringify(pathToFileURL(resolve('src/config.ts')).href)}); console.log(JSON.stringify({ model: config.model, keyLen: config.provider.apiKey.length }));`
       );
       assert.equal(probe.model, 'gpt-6-luna');
       assert.equal(probe.keyLen, apiKey.length);
