@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,rmSync,writeFileSync,readFileSync,copyFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
 import {spawnSync} from 'node:child_process';
 import {parse} from 'dotenv';
 test('example keys partition once with required providers basic and optional triplets advanced',()=>{
@@ -16,7 +17,7 @@ test('Node optional advanced config precedence preserves shell, normal and advan
  const dir=mkdtempSync(join(tmpdir(),'env-split-')),envPath=join(dir,'.env');
  try{
   writeFileSync(envPath,'SPLIT_VALUE=normal\n');
-  const code="await import("+JSON.stringify(resolve('src/env.ts'))+");console.log(JSON.stringify([process.env.SPLIT_VALUE,process.env.ADVANCED_ONLY]))";
+  const code="await import("+JSON.stringify(pathToFileURL(resolve('src/env.ts')).href)+");console.log(JSON.stringify([process.env.SPLIT_VALUE,process.env.ADVANCED_ONLY]))";
   const run=(extra={})=>spawnSync(process.execPath,['--import','tsx','--input-type=module','-e',code],{env:{...process.env,DOTENV_CONFIG_PATH:envPath,...extra},encoding:'utf8'});
   let r=run();assert.equal(r.status,0,r.stderr);assert.deepEqual(JSON.parse(r.stdout),['normal',null]);
   writeFileSync(join(dir,'.env.advanced'),'SPLIT_VALUE=advanced\nADVANCED_ONLY=present\n');
