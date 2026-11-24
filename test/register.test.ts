@@ -42,7 +42,7 @@ test('the emoji budget follows the people in the chat, works in persona mode, an
   } finally { config.chatStyleMode = prevMode; }
 });
 
-test('register skips stray gender/skin-tone modifiers and flags Nino verbal tics like obviously/exactly', () => {
+test('register skips stray gender/skin-tone modifiers and flags repetitive assistant verbal tics like obviously/exactly', () => {
   const lines: HistoryLine[] = [];
   for (let i = 0; i < 40; i++) {
     lines.push(them(['a', 'b', 'c'][i % 3]!, i % 4 === 0 ? 'btw thats crazy 💀' : 'nah tho 🤷🏻‍♂️', i));

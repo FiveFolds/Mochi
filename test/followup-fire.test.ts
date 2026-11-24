@@ -7,7 +7,7 @@ import {DeferDelivery} from '../src/reminders.js';
 import {fireFollowup,followupTask,startFollowup,startWorkers,stopWorkers} from '../src/worker.js';
 import type {IncomingMessage} from '../src/types.js';
 
-const owner='1000000001';
+const owner='1000001';
 const item={id:7,chat:owner,owner,text:'Check free space on the anime volume and report it.',depth:1};
 const minted=(text:string,id:string):IncomingMessage=>({transport:'telegram',chatId:owner,senderId:owner,sender:'owner',id,text,isGroup:false,credentialEligible:false,learningEligible:false,timestamp:Date.now()});
 

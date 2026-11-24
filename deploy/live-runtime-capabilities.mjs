@@ -21,7 +21,7 @@ const previous = [
   { role: 'assistant', text: 'no vm, no vnc or browser session, just this chat. the strict no-kittens policy.', at: 2 },
 ];
 try {
-  for (const owner of ['1000000001', '1000000002']) {
+  for (const owner of ['1000001', '1000002']) {
     const prompts = [
       ['you got a pc?', /(?:linux|container|sandbox|virtual|box|desktop)/i],
       ['vm?', /(?:linux|container|sandbox|virtual|box|desktop)/i],

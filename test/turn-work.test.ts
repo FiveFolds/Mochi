@@ -43,7 +43,7 @@ test('her own ways of saying "on it" are promises when she can work; "still goin
 test('a second "still going" in a chat is sent back for what is actually happening', async () => {
   const { chatTools } = await import('../src/chat-tools.js');
   const sent: string[] = [];
-  const m = { transport: 'whatsapp', chatId: '120363000000000015@g.us', id: 's1', sender: 'owner', senderId: '6612253948', text: 'Progress??', isGroup: true, addressed: true, authenticatedOwner: true, timestamp: Date.now(), credentialEligible: false, learningEligible: false };
+  const m = { transport: 'whatsapp', chatId: '120363000000000015@g.us', id: 's1', sender: 'owner', senderId: '1000004', text: 'Progress??', isGroup: true, addressed: true, authenticatedOwner: true, timestamp: Date.now(), credentialEligible: false, learningEligible: false };
   const recent = [{ role: 'user' as const, text: 'Progress??', at: Date.now() - 60000 }, { role: 'assistant' as const, text: "still going terminal one's at it now", at: Date.now() - 50000 }];
   const tools = chatTools(m as never, {} as never, { current: () => true, send: async (t: string) => { sent.push(t); }, react: async () => {} }, recent, () => {}) as Record<string, { execute: (i: object, o: object) => Promise<unknown> }>;
   const refused = await tools.send_message!.execute({ text: "it's still going bro", purpose: 'progress' }, { toolCallId: 't', messages: [] }) as { sent: boolean; reason?: string };

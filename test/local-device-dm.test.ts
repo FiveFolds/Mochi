@@ -49,7 +49,7 @@ test('pair/list/revoke direct commands on both transports never require Telegram
  assert.equal(await control.handle({...m},devices),true);assert.equal(out.length,0);
  await control.handle(m,devices);await control.handle(m,devices);assert.equal(out.length,1);
  // The reply is one copyable command carrying the code.
- const code=out[0]!.match(/^kama setup ([a-f0-9]{64})(?: --server \S+)?$/m)?.[1]??'';assert.match(code,/^[a-f0-9]{64}$/);
+ const code=out[0]!.match(/^kamakura setup ([a-f0-9]{64})(?: --server \S+)?$/m)?.[1]??'';assert.match(code,/^[a-f0-9]{64}$/);
  const paired=await devices.pair(code,'fixture','linux');await assert.rejects(devices.pair(code,'fixture','linux'));
  await control.handle(trusted('/devices',transport,()=>true,out),devices);assert(out.at(-1)!.includes(paired.deviceId));
  await control.handle(trusted('/revoke '+paired.deviceId,transport,()=>true,out),devices);assert.equal((await devices.list(owner)).length,0);

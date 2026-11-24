@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {voiceConfig} from '../src/discord-voice-config.js';
 import {VoiceLines,pcm} from '../src/discord-voice-protocol.js';
-import {VoiceSession,type VoiceWire,type Backend} from '../src/discord-voice-session.js';
+import {VoiceSession,inputDeadMs,inputHeartbeatMs,inputStallMs,type VoiceWire,type Backend} from '../src/discord-voice-session.js';
 import type {ServerEvent,ClientEvent} from 'openai/resources/live/live';
 const self='222222222222222222',user='111111111111111111';
 const env={DISCORD_VOICE_ENABLED:'true',DISCORD_VOICE_SELF_ID:self,DISCORD_VOICE_USER_TOKEN:'test-only',OPENAI_LIVE_BASE_URL:'https://api.openai.com/v1',OPENAI_LIVE_MODEL:'gpt-live-1',DISCORD_VOICE_BACKEND_BASE_URL:'https://backend.example.test/v1',DISCORD_VOICE_BACKEND_API_KEY:'offline-backend',DISCORD_VOICE_BACKEND_MODEL:'backend-model',OPENAI_LIVE_API_KEY:'test-only',SANDBOX_ALLOWED_USERS:'1',DISCORD_VOICE_ALLOWED_USERS:user,DISCORD_VOICE_OWNER_IDS:JSON.stringify({[user]:'1'})};
@@ -71,7 +71,49 @@ test('oversized provider audio and transcript retention reject',()=>{
  const g=fixture();active(g);g.session.event(event({type:'session.input_transcript.delta',event_id:'a',delta:'x'.repeat(4001),start_ms:0,end_ms:1}));assert.equal(g.session.state,'closing');g.session.disconnected();
 });
 test('local freshness watchdog ends call without input heartbeats',async()=>{
- const f=fixture();active(f);await new Promise(r=>setTimeout(r,260));assert.equal(f.session.state,'closing');assert.equal(f.session.stopReason,'input_heartbeat_stale');f.session.disconnected();
+ // Nov 22: a flat 200ms test hung up mid-answer, because any stall in this process looked like the sidecar going
+ // quiet. Silence now only ends a call when this process was healthy enough to have seen the frames arrive.
+ const real=Date.now;let now=real();
+ try{
+  Date.now=()=>now;
+  const f=fixture();active(f);
+  const pace=()=> (f.session as unknown as {pace():void}).pace();
+  // A healthy tick loop with nothing arriving: 20ms per tick, no frames, so the silence is real.
+  pace();
+  for(let t=0;t<inputHeartbeatMs+40;t+=20){now+=20;pace();if(f.session.state==='closing')break;}
+  assert.equal(f.session.state,'closing');assert.equal(f.session.stopReason,'input_heartbeat_stale');
+  f.session.disconnected();
+ }finally{Date.now=real;}
+});
+test('a stalled process is not mistaken for a dead sidecar',async()=>{
+ const real=Date.now;let now=real();
+ try{
+  Date.now=()=>now;
+  const f=fixture();active(f);
+  const pace=()=> (f.session as unknown as {pace():void}).pace();
+  pace();
+  // The process was blocked for over the heartbeat, so this tick is late and the silence is ours. The call survives.
+  now+=inputStallMs+120;pace();
+  assert.notEqual(f.session.state,'closing','a late tick does not hang up');
+  // Once it is ticking normally again with no frames, the call ends as it should.
+  for(let t=0;t<inputHeartbeatMs+40;t+=20){now+=20;pace();if(f.session.state==='closing')break;}
+  assert.equal(f.session.state,'closing');assert.equal(f.session.stopReason,'input_heartbeat_stale');
+  f.session.disconnected();
+ }finally{Date.now=real;}
+});
+test('a dead pipe still ends the call even while the process keeps ticking',async()=>{
+ const real=Date.now;let now=real();
+ try{
+  Date.now=()=>now;
+  const f=fixture();active(f);
+  const pace=()=> (f.session as unknown as {pace():void}).pace();
+  pace();
+  // Keep ticking normally while nothing ever arrives: past the absolute deadline the pipe is dead.
+  for(let t=0;t<inputDeadMs+40;t+=20){now+=20;pace();if(f.session.state==='closing')break;}
+  assert.equal(f.session.state,'closing');
+  assert.equal(f.session.stopReason,'input_heartbeat_stale');
+  f.session.disconnected();
+ }finally{Date.now=real;}
 });
 test('provider finalized event differs from uncertain disconnect',()=>{
  const f=fixture();active(f);f.session.event(event({type:'session.usage.updated',usage:{seconds:2}}));f.session.disconnected();assert.equal(f.session.finalized,false);assert.equal(f.session.seconds,2);

@@ -8,7 +8,7 @@ test('a casual bubble loses its closing full stop and an ordinary capitalised fi
   assert.equal(textLike('Checking SMB now'), 'checking SMB now');
   assert.equal(textLike('revolutionary. saturday morning mystery solved.'), 'revolutionary. saturday morning mystery solved');
   assert.equal(textLike('done. 1:30pm, sharp.'), 'done. 1:30pm, sharp');
-  for (const keep of ['SMB is up.', 'Homes-MacBook-Air is back', 'wait...', 'see https://example.com/a.', 'run `kama start`.', 'line one.\nline two.', 'you sure?', 'lmao no']) assert.equal(textLike(keep), keep.startsWith('SMB') ? 'SMB is up' : keep, keep);
+  for (const keep of ['SMB is up.', 'Owner-Laptop is back', 'wait...', 'see https://example.com/a.', 'run `kamakura start`.', 'line one.\nline two.', 'you sure?', 'lmao no']) assert.equal(textLike(keep), keep.startsWith('SMB') ? 'SMB is up' : keep, keep);
   assert.equal(textLike('Done. The file is sent.', true), 'Done. The file is sent.', 'answers and voice are untouched');
   // Nov 20: DeepSeek's "how/what exactly" interrogation tic on short casual questions.
   assert.equal(textLike('worse off how exactly'), 'worse off how');

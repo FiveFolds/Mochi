@@ -22,5 +22,5 @@ test('quoted JSON/config credentials and full escaped whitespace values are dete
   }
 });
 test('ordinary profile JSON is not classified as credentials',()=>{
-  assert.deepEqual(credentialValues('{"name":"Koharu","username":"operator"}'),[]);
+  assert.deepEqual(credentialValues('{"name":"Example","username":"example-user"}'),[]);
 });

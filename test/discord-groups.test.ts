@@ -14,6 +14,7 @@ import type { IncomingMessage } from '../src/types.js';
 
 const a = '111111111111111111', self = '333333333333333333', owner = '91', guest = '555555555555555555', channel = '777777777777777777', chat = 'channel:' + channel;
 const env = { DISCORD_ENABLED: 'false', DISCORD_SELF_DM_ENABLED: 'true', DISCORD_VOICE_ENABLED: 'true', DISCORD_ALLOWED_USERS: a, DISCORD_OWNER_IDS: JSON.stringify({ [a]: owner }), DISCORD_VOICE_OWNER_IDS: JSON.stringify({ [a]: owner }), SANDBOX_ALLOWED_USERS: owner };
+const bot = config.botName.split(/\s+/)[0] || 'Kamakura';
 
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), 'discord-groups-'));
@@ -24,23 +25,23 @@ function fixture() {
   tr.stopped = false; tr.authenticated = true; tr.callback = (m: IncomingMessage) => received.push(m);
   tr.write = (m: unknown) => writes.push(m);
   tr.command = async (c: string, type: string, data: Record<string, unknown>) => { commands.push([c, type, data]); };
-  const say = (author: string, text: string, extra: Record<string, unknown> = {}) => tr.receiveGroup({ self, channel, id: String(800000000000000000n + BigInt(++n)), author, owner: author === a ? owner : null, name: author === a ? 'the owner' : 'Ann', text, at: Date.now(), mentioned: false, reference: false, repliedToSelf: false, snapshots: false, embeds: false, attachments: [], ...extra });
+  const say = (author: string, text: string, extra: Record<string, unknown> = {}) => tr.receiveGroup({ self, channel, id: String(800000000000000000n + BigInt(++n)), author, owner: author === a ? owner : null, name: author === a ? 'Alice' : 'Ann', text, at: Date.now(), mentioned: false, reference: false, repliedToSelf: false, snapshots: false, embeds: false, attachments: [], ...extra });
   return { tr, groups, received, commands, writes, say, done: () => { groups.disable(chat); rmSync(dir, { recursive: true, force: true }); } };
 }
 
 test('Discord groups: an owner /join opens a channel to everyone for chat; only the owner gets work and file sends', async () => {
   config.sandbox.allowed.add(owner); const f = fixture();
   try {
-    await f.say(guest, 'kamakura hi'); await f.say(guest, '/join');
+    await f.say(guest, `${bot} hi`); await f.say(guest, '/join');
     assert.equal(f.received.length, 0, 'nothing from a channel that was never joined, and a guest cannot join her');
     await f.say(a, '/join');
     assert.ok(f.groups.has(chat)); assert.deepEqual(f.writes.at(-1), { type: 'groups', self, channels: [channel] }, 'the sidecar learns the joined channel');
     assert.deepEqual(f.commands.at(-1)!.slice(0, 2), [chat, 'send']);
     f.tr.destinations.set('dm:' + a, { account: a, owner, channel: '999999999999999999' });
-    await f.say(guest, 'kamakura what do you think');
+    await f.say(guest, `${bot} what do you think`);
     await f.say(guest, 'random chatter');
-    await f.say(a, 'kamakura send the screenshot here');
-    await f.say(a, 'kamakura send this', { snapshots: true });
+    await f.say(a, `${bot} send the screenshot here`);
+    await f.say(a, `${bot} send this`, { snapshots: true });
     await f.say(guest, 'yo', { mentioned: true });
     const [g, chatter, mine, forwarded, mention] = f.received;
     assert.deepEqual([g!.sender, g!.senderId, g!.addressed, g!.isGroup], ['Ann (guest)', 'discord-guest:' + guest, true, true]);
@@ -62,13 +63,13 @@ test('Discord groups: an owner /join opens a channel to everyone for chat; only 
     f.tr.lastSpoke.set(chat, Date.now() - 4 * 60000); await f.say(guest, 'ok later');
     assert.equal(f.received.at(-1)!.followUp, undefined);
     await f.tr.send(chat, 'who wants food');
-    await f.say(guest, 'yeah you coming?', { reference: true, repliedToId: '666666666666666666', repliedToName: 'Kai', referenceId: '900000000000000001', quoted: 'anyone up?' });
-    assert.deepEqual([f.received.at(-1)!.text, f.received.at(-1)!.addressed, f.received.at(-1)!.followUp], ['[replying to Kai (guest)] yeah you coming?', false, undefined]);
+    await f.say(guest, 'yeah you coming?', { reference: true, repliedToId: '666666666666666666', repliedToName: 'Dan', referenceId: '900000000000000001', quoted: 'anyone up?' });
+    assert.deepEqual([f.received.at(-1)!.text, f.received.at(-1)!.addressed, f.received.at(-1)!.followUp], ['[replying to Dan (guest)] yeah you coming?', false, undefined]);
     await f.say(guest, 'you down?', { mentionsOthers: true });
     assert.equal(f.received.at(-1)!.followUp, undefined, 'an @mention of someone else is not to her');
     await f.say(guest, 'me', { reference: true, repliedToSelf: true, repliedToId: self, referenceId: '900000000000000002', quoted: 'who wants food' });
     assert.deepEqual([f.received.at(-1)!.text, f.received.at(-1)!.addressed], ['[replying to you] me', true]);
-    await f.say(guest, 'he said that', { reference: true, repliedToId: a, repliedToName: 'the owner', referenceId: '900000000000000003', quoted: 'x' });
+    await f.say(guest, 'he said that', { reference: true, repliedToId: a, repliedToName: 'Alice', referenceId: '900000000000000003', quoted: 'x' });
     assert.equal(f.received.at(-1)!.replyContext?.author, 'the owner');
     await f.say(guest, '/leave'); assert.ok(f.groups.has(chat), 'a guest cannot make her leave');
     await f.say(a, '/leave');
@@ -76,7 +77,7 @@ test('Discord groups: an owner /join opens a channel to everyone for chat; only 
     assert.equal(uploadScope(mine!), undefined, 'file sends end when she leaves');
     assert.equal(groupControl(mine!), undefined);
     assert.throws(() => f.tr.preflight(chat, 'send'), /not joined/);
-    const before = f.received.length; await f.say(guest, 'kamakura?'); assert.equal(f.received.length, before);
+    const before = f.received.length; await f.say(guest, `${bot}?`); assert.equal(f.received.length, before);
   } finally { config.sandbox.allowed.delete(owner); f.done(); }
 });
 
@@ -84,13 +85,13 @@ test('Discord groups: after she speaks, only her exchange or someone she named g
   config.sandbox.allowed.add(owner); const f = fixture();
   try {
     f.groups.enable(chat, owner);
-    await f.say(guest, 'kamakura you up');
+    await f.say(guest, `${bot} you up`);
     await f.tr.send(chat, 'barely');
     await f.say(guest, 'same');
-    await f.say('444444444444444444', 'dawg', { name: 'Null' });
-    await f.tr.send(chat, 'null has opinions');
-    await f.say('444444444444444444', 'i do', { name: 'Null' });
-    // 'kamakura you up' is addressed; then her exchange continues, a third person does not, and someone she named does.
+    await f.say('444444444444444444', 'dawg', { name: 'Eve' });
+    await f.tr.send(chat, 'eve has opinions');
+    await f.say('444444444444444444', 'i do', { name: 'Eve' });
+    // `${bot} you up` is addressed; then her exchange continues, a third person does not, and someone she named does.
     assert.deepEqual(f.received.slice(-4).map(m => [m.addressed, m.followUp ?? false]), [[true, false], [false, true], [false, false], [false, true]]);
   } finally { f.done(); }
 });
@@ -99,7 +100,7 @@ test('Discord groups: a line about her in the third person is not a follow-up to
   config.sandbox.allowed.add(owner); const f = fixture();
   try {
     f.groups.enable(chat, owner);
-    await f.say(a, 'hi kamakura');
+    await f.say(a, `hi ${bot}`);
     await f.tr.send(chat, 'hey');
     await f.say(a, 'she still retains memories and notes on everyone tho');
     await f.say(a, 'you remember me right');
@@ -111,12 +112,12 @@ test('Discord groups: substantive replies from other guests right after she spea
   config.sandbox.allowed.add(owner); const f = fixture();
   try {
     f.groups.enable(chat, owner);
-    await f.say(a, 'kamakura what do you think of kde');
+    await f.say(a, `${bot} what do you think of kde`);
     await f.tr.send(chat, 'kde is for people who like fixing kde');
     // Another group member jumps in with a real take (not bare 1-word noise like "dawg").
-    await f.say('444444444444444444', 'it was okay for me', { name: 'Vampire' });
-    await f.say('555555555555555556', 'dawg', { name: 'Null' });
-    await f.say('444444444444444444', 'really?', { name: 'Vampire' });
+    await f.say('444444444444444444', 'it was okay for me', { name: 'Dan' });
+    await f.say('555555555555555556', 'dawg', { name: 'Eve' });
+    await f.say('444444444444444444', 'really?', { name: 'Dan' });
     // Even after >3 min waiting for a worker, when she posts her result, the owner's follow-up reaches her.
     f.tr.exchanges.joined(chat, a, Date.now() - 6 * 60000);
     await f.tr.send(chat, 'done, jellyfin is back up');
@@ -132,9 +133,9 @@ test('Discord groups: owner with linked DM can schedule routines and follow-ups 
   try {
     f.groups.enable(chat, owner);
     f.tr.destinations.set('dm:' + a, { account: a, owner, channel: '999999999999999999' });
-    await f.say(a, 'kamakura check my drives every hour');
-    await f.say(guest, 'kamakura check my drives every hour');
-    await f.say(a, 'kamakura check my drives every hour', { snapshots: true });
+    await f.say(a, `${bot} check my drives every hour`);
+    await f.say(guest, `${bot} check my drives every hour`);
+    await f.say(a, `${bot} check my drives every hour`, { snapshots: true });
     const [mine, fromGuest, forwarded] = f.received.slice(-3);
     const rTools = routineTools(mine!);
     const fTools = followupTool(mine!, 1);

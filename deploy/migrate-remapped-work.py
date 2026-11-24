@@ -8,8 +8,8 @@ import stat
 import subprocess
 import tempfile
 
-USERS = ('1000000001', '1000000002')
-SOURCE = Path('/home/operator/kamakura/sandboxes')
+USERS = ('1000001', '1000002')
+SOURCE = Path('/home/kit/kamakura/sandboxes')
 TARGET = Path('/var/lib/kamakura-work')
 OFFSET = 200000
 

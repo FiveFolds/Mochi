@@ -8,7 +8,7 @@ const m = (text: string, over: Partial<IncomingMessage> = {}): IncomingMessage =
 
 test('plain conversation skips thinking; anything that looks like a request keeps it', () => {
   for (const text of ['lol', 'i almost fell off my chair 😭', 'good night bbg', 'that was so funny']) assert.equal(conversationalOnly(m(text)), true, text);
-  for (const text of ['open spotify', 'can you check my downloads', 'send me a screenshot', 'how much space is left', 'what is on my screen', 'https://youtu.be/x', 'skim my chats now', 'remind me at 5', 'wdym', 'Nino tell him', 'why does the git keep going down', 'now get to fucking work']) assert.equal(conversationalOnly(m(text)), false, text);
+  for (const text of ['open spotify', 'can you check my downloads', 'send me a screenshot', 'how much space is left', 'what is on my screen', 'https://youtu.be/x', 'skim my chats now', 'remind me at 5', 'wdym', 'Kamakura tell him', 'why does the git keep going down', 'now get to fucking work']) assert.equal(conversationalOnly(m(text)), false, text);
   assert.equal(conversationalOnly(m('lol', { media: [{ kind: 'image' } as never] })), false, 'attachments need thought');
   assert.equal(conversationalOnly(m('x'.repeat(200))), false, 'long messages need thought');
 });

@@ -8,7 +8,7 @@ const settle = async (jobs: BackgroundJobs) => { for (let i = 0; i < 6; i++) { a
 
 test('reportsFailure picks up failed reports, not successes', () => {
   for (const text of ['No sources found for sub, so nothing was downloaded.', "I couldn't download it: HTTP 403.", 'The search failed twice.']) assert.equal(reportsFailure(text), true, text);
-  for (const text of ['Done: 12 episodes downloaded.', "yep, I'm in: it's Homes-MacBook-Air."]) assert.equal(reportsFailure(text), false, text);
+  for (const text of ['Done: 12 episodes downloaded.', "yep, I'm in: it's Owner-Laptop."]) assert.equal(reportsFailure(text), false, text);
   // A caveat on finished work or a failure word after the lead is not a failed approach (Nov 6: this retried a finished job).
   for (const text of ["S3 dubs are in with old subs removed, but S1/S2 dubs are still downloading. I can't actually listen to confirm the audio sounds English.", "Done, both seasons swapped to dubs. ffprobe confirms aac but I can't verify they're actually English.", 'Got all 12 episodes. One mirror was not found, so I used another.']) assert.equal(reportsFailure(text), false, text);
 });

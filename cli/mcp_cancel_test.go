@@ -13,7 +13,7 @@ import (
 )
 
 func TestBlockedStdinHelper(t *testing.T) {
-	if os.Getenv("KAMA_BLOCKED_STDIN_HELPER") != "1" {
+	if os.Getenv("KAMAKURA_BLOCKED_STDIN_HELPER") != "1" {
 		return
 	}
 	fmt.Println("ready")
@@ -25,7 +25,7 @@ func TestMCPBlockedStdinCancellation(t *testing.T) {
 	for _, deadline := range []bool{true, false} {
 		t.Run(fmt.Sprint("deadline=", deadline), func(t *testing.T) {
 			c := exec.Command(os.Args[0], "-test.run=^TestBlockedStdinHelper$")
-			c.Env = append(os.Environ(), "KAMA_BLOCKED_STDIN_HELPER=1")
+			c.Env = append(os.Environ(), "KAMAKURA_BLOCKED_STDIN_HELPER=1")
 			in, e := c.StdinPipe()
 			if e != nil {
 				t.Fatal(e)

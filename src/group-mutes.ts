@@ -22,7 +22,7 @@ export class GroupMutes {
     for (const [key, mute] of Object.entries(all)) if (!(mute.until > now)) delete all[key];
     const tmp = this.path + '.tmp'; writeFileSync(tmp, JSON.stringify(all), { mode: 0o600 }); renameSync(tmp, this.path);
   }
-  /** Who has spoken in this group lately, by label, so "mute kai" can find him. */
+  /** Who has spoken in this group lately, by label, so "mute <name>" can find them. */
   noteSender(message: IncomingMessage): void {
     if (!message.isGroup || !message.senderId) return;
     const chat = chatKey(message), seen = this.senders.get(chat) ?? new Map<string, string>();

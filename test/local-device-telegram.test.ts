@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {config} from '../src/config.js';
 import {trustedLocalOwner} from '../src/local-device-telegram.js';
 import type {Message} from 'grammy/types';
-const owner='1000000001';
+const owner='1000001';
 const message={message_id:1,date:1,chat:{id:Number(owner),type:'private'},from:{id:Number(owner),is_bot:false,first_name:'Owner'},text:'/pair'} as Message;
 test('trusted local control excludes groups, forwarded or quoted commands and other identities',()=>{
  const hadTelegram=config.telegramAllowed.has(owner),hadSandbox=config.sandbox.allowed.has(owner);config.telegramAllowed.add(owner);config.sandbox.allowed.add(owner);

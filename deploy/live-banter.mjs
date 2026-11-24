@@ -8,7 +8,8 @@ process.env.DATA_DIR = dir;
 const { config } = await import('./dist/config.js');
 const { think, reminders } = await import('./dist/brain.js');
 const { sandboxes } = await import('./dist/sandbox.js');
-const owners = ['1000000001', '1000000002'];
+const owners = process.env.LIVE_TEST_OWNERS ? process.env.LIVE_TEST_OWNERS.split(',').map(s => s.trim()).filter(Boolean) : [...config.learning.owners];
+assert.ok(owners.length > 0, 'Set LIVE_TEST_OWNERS or LEARNING_OWNER_IDS');
 assert.deepEqual([...config.learning.owners].sort(), [...owners].sort());
 assert.equal(config.reasoningEffort, 'medium');
 const cases = [
@@ -48,5 +49,5 @@ try {
       history.push({ role: 'user', text: item.text, at: Date.now() }, { role: 'assistant', text: answer, at: Date.now() });
     }
   }));
-  console.log('PASS actual medium-effort two-owner banter constraints; humor quality requires separate transcript review');
+  console.log('PASS actual medium-effort owner banter constraints; humor quality requires separate transcript review');
 } finally { await reminders.close(); sandboxes.stop(); await (await import('./dist/storage.js')).closeStorage(); rmSync(dir, { recursive: true, force: true }); }

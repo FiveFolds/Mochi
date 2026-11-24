@@ -37,7 +37,7 @@ test('send_image sends one picture as the reply bubble, remembered by what it sh
   const original = imageFinder.find, data = await png();
   imageFinder.find = async () => ({ data, filename: 'green-grass.png', gif: false, source: 'x.example' });
   try {
-    const incoming: IncomingMessage = { transport: 'whatsapp', chatId: '1203@g.us', id: 'm', sender: 'Kai (guest)', senderId: 'wa-guest:1', text: 'nino send a pic of grass then', isGroup: true, timestamp: 0 };
+    const incoming: IncomingMessage = { transport: 'whatsapp', chatId: '1203@g.us', id: 'm', sender: 'Bob (guest)', senderId: 'wa-guest:1', text: 'kamakura send a pic of grass then', isGroup: true, timestamp: 0 };
     const images: [string, string][] = [], done: [string, string | undefined, boolean | undefined][] = [];
     const tools = chatTools(incoming, {} as never, { current: () => true, send: async () => {}, react: async () => {}, image: async (file, label) => { images.push([file.filename, label]); } }, [], (text, purpose, finish) => done.push([text, purpose, finish])) as Record<string, { execute: (i: object, o: object) => Promise<Record<string, unknown>> }>;
     assert.equal((await tools.send_image!.execute({ query: 'green grass field', gif: false, finish_turn: true }, { toolCallId: 't', messages: [] })).sent, true);

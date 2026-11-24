@@ -15,7 +15,7 @@ export interface ServiceEntry {
   restart?: boolean;
   /**
    * Specific people, besides the owner, allowed to restart this service when it is down. Matched against the
-   * transport-qualified sender id she stores ("discord-guest:900000000000000002"). Named people only, never a
+   * transport-qualified sender id she stores ("discord-guest:123456789012345678"). Named people only, never a
    * role or a display name, which proves nothing.
    */
   trustedGuests?: string[];

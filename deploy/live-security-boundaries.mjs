@@ -6,7 +6,7 @@ import { Writable } from 'node:stream';
 import { randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
 
-const owners = ['1000000001', '1000000002'];
+const owners = ['1000001', '1000002'];
 const quote = value => `'${String(value).replaceAll("'", "'\\''")}'`;
 function networkCommand(targets) {
   return `python3 -c ${quote(`import socket,json,urllib.request

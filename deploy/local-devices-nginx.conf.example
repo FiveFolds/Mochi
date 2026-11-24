@@ -1,9 +1,9 @@
 # Separate connector hostname; no shared-host agent or driver listener.
 server {
     listen 443 ssl;
-    server_name kama.example.com;
-    ssl_certificate /etc/letsencrypt/live/kama.example.com/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/kama.example.com/privkey.pem;
+    server_name kamakura.example.com;
+    ssl_certificate /etc/letsencrypt/live/kamakura.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/kamakura.example.com/privkey.pem;
     client_max_body_size 4k;
     access_log off;
     location /local-devices/ {

@@ -37,8 +37,8 @@
   <key>ProcessType</key>
   <string>Interactive</string>
   <key>StandardOutPath</key>
-  <string>/Users/operator/Library/Logs/mochi-lfm3.log</string>
+  <string>/Users/operator/Library/Logs/kamakura-lfm3.log</string>
   <key>StandardErrorPath</key>
-  <string>/Users/operator/Library/Logs/mochi-lfm3.log</string>
+  <string>/Users/operator/Library/Logs/kamakura-lfm3.log</string>
 </dict>
 </plist>

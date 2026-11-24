@@ -33,7 +33,7 @@ else
   rm -rf /var/lib/apt/lists/*
 fi
 chmod -R a+rX /opt/playwright
-# Owner ssh aliases live in persistent /work/.ssh/config (for example `ssh mac`). ssh reads the
+# Owner ssh aliases live in persistent /work/.ssh/config (for example `ssh my-host`). ssh reads the
 # passwd home (/root), not HOME=/work, so include it system-wide; a missing file is ignored.
 mkdir -p /etc/ssh/ssh_config.d
 printf 'Include /work/.ssh/config\n' > /etc/ssh/ssh_config.d/05-work.conf

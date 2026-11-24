@@ -28,7 +28,7 @@ test('runtime inventory is based on tools, not blanket access or a fictional wor
   assert.match(text, /Starting a background worker is not available in this turn/);
   assert.doesNotMatch(text, /This owner has an isolated Linux/);
   assert.doesNotMatch(text, /includes an XFCE/);
-  assert.doesNotMatch(text, /Optional kama CLI local-computer pairing is configured/);
+  assert.doesNotMatch(text, /Optional kamakura CLI local-computer pairing is configured/);
 });
 test('disabled or unconfigured services and group restrictions are reflected without denying the box', () => {
   const text = runtimeCapabilities({ ...base, isGroup: true, localDevices: { enabled: false, publicUrl: '' } });

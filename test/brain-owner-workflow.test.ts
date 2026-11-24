@@ -6,7 +6,7 @@ import { config } from '../src/config.js';
 import { hasCredentials } from '../src/credentials.js';
 test('actual SDK owner-DM uses credentials transiently, awaits ack and redacts its reply; forwarded keys never reach model',async()=>{
  const fetch=globalThis.fetch;const run=sandboxes.run;const auth=sandboxes.authorized;const env=process.env.OPENAI_API_KEY;
- process.env.OPENAI_API_KEY='test-key';const owner='1000000001';config.telegramAllowed.add(owner);
+ process.env.OPENAI_API_KEY='test-key';const owner='1000001';config.telegramAllowed.add(owner);
  sandboxes.authorized=()=>true;const key='tskey-auth-sdkdummy0123456789';let phase=0;const events:string[]=[];
  sandboxes.run=async()=>{events.push('execute');return {exitCode:0,output:key,timedOut:false,truncated:false};};
  const output=(parts:unknown[])=>new Response(JSON.stringify({id:'resp_test',created_at:1,model:config.model,status:'completed',output:parts,usage:{input_tokens:10,output_tokens:10,total_tokens:20}}),{headers:{'content-type':'application/json'}});
