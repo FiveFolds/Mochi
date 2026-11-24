@@ -96,7 +96,8 @@ jobs:
         run: sh voice/install.sh "${{ runner.temp }}/voice-venv"
       - name: Run voice unit tests
         working-directory: voice
-        run: "${{ runner.temp }}/voice-venv/bin/python" -m unittest test_protocol test_latency test_gateway_watchdog test_text_dm -v
+        run: |
+          "${{ runner.temp }}/voice-venv/bin/python" -m unittest test_protocol test_latency test_gateway_watchdog test_text_dm -v
 
   deploy:
     name: Deploy script tests
