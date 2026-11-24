@@ -49,7 +49,7 @@ test('web search is opt-in and is an executable tool for every provider',async()
  }finally{config.webSearch=saved;globalThis.fetch=original;}
 });
 test('compose search has no host ports and only verified engines configured',()=>{
- const compose=readFileSync('compose.yaml','utf8'),settings=readFileSync('deploy/searxng/settings.yml','utf8');
+ const compose=readFileSync('compose.yaml','utf8').replace(/\r\n/g,'\n'),settings=readFileSync('deploy/searxng/settings.yml','utf8');
  const service=compose.split('  searxng:\n')[1].split('  sandbox-image:\n')[0];
  assert.match(service,/searxng\/searxng/);assert.doesNotMatch(service,/\n    ports:/);assert.match(service,/settings.yml:ro/);assert.match(compose,/search-internal:\n    internal: true/);
  assert.match(settings,/keep_only: \[brave, yahoo, wikipedia, brave.images, bing images, giphy\]/);assert.match(settings,/formats: \[json\]/);assert.match(settings,/limiter: false/);

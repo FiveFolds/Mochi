@@ -1315,8 +1315,11 @@ describe('Tier 2: Boundary & Corner Cases', () => {
       const h = await createHarness();
       const ws = new WebSocket(h.wsUrl + '?token=' + encodeURIComponent(h.token));
       await waitForWsMessage(ws, m => m.type === 'auth_ok');
+      const closePromise = ws.readyState === WebSocket.CLOSED
+        ? Promise.resolve()
+        : new Promise(r => ws.once('close', r));
       await h.transport.stop();
-      await new Promise(r => ws.once('close', r));
+      await closePromise;
       assert.equal(ws.readyState, WebSocket.CLOSED);
       await h.cleanup();
     });

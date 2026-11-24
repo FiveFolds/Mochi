@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, test } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { parse as parseDotenv } from 'dotenv';
 
 import {
@@ -1872,9 +1873,9 @@ describe('Tier 1 — F14: All 15 Dashboard Frontend Pages', () => {
     const h = await createDashboardHarness();
     try {
       if (typeof (globalThis as any).window === 'undefined') (globalThis as any).window = globalThis;
-      const chatMod = await import(resolve(h.staticDir, 'chat.js'));
-      const sessMod = await import(resolve(h.staticDir, 'sessions.js'));
-      const wsMod = await import(resolve(h.staticDir, 'workspace.js'));
+      const chatMod = await import(pathToFileURL(resolve(h.staticDir, 'chat.js')).href);
+      const sessMod = await import(pathToFileURL(resolve(h.staticDir, 'sessions.js')).href);
+      const wsMod = await import(pathToFileURL(resolve(h.staticDir, 'workspace.js')).href);
 
       assert.match(chatMod.renderMarkdown('**bold**'), /<strong>bold<\/strong>/);
       assert.equal(chatMod.escapeHtml('<script>'), '&lt;script&gt;');
