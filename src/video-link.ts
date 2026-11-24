@@ -146,9 +146,13 @@ export function bareLinkShare(text:string,url:string|undefined):boolean{
 const postSlideHandles=new Map<string,{owner:string;scope:string;entry:Inspection;index:number;expires:number}>();
 const postCache=new Map<string,{post:MediaPost;expires:number}>();
 const cleanup=setInterval(()=>{inspectionCache.sweep();sweepNativeSources();for(const [h,s] of postSlideHandles)if(Date.now()>=s.expires)postSlideHandles.delete(h);for(const [key,e] of postCache)if(Date.now()>=e.expires)postCache.delete(key);},30000);cleanup.unref();
+const videoLinkEnabled = () => process.env.VIDEO_LINK_ENABLED !== 'false';
+const visionEnabled = () =>
+  process.env.VISION_ENABLED !== undefined ? process.env.VISION_ENABLED === 'true' : config.visionEnabled;
+
 export function videoLinkTools(incoming:IncomingMessage,signal?:AbortSignal) {
  const owner=videoOwner(incoming);
- if(process.env.VIDEO_LINK_ENABLED!=='true'||!owner||!sandboxes.authorized(owner))return {} as Record<string, never>;
+ if(!videoLinkEnabled()||!owner||!sandboxes.authorized(owner))return {} as Record<string, never>;
  // The authenticated request/call capability, never a caller-supplied owner/session key.
  const session=incoming;
  const check=()=>{signal?.throwIfAborted();if(videoOwner(incoming)!==owner||!sandboxes.authorized(owner))throw new Error('Video owner is not authorized');};
@@ -269,7 +273,7 @@ export function videoLinkTools(incoming:IncomingMessage,signal?:AbortSignal) {
     entry.attempts++;const data=await sandboxes.inspectVideo(owner,entry.url,limits);check();
     entry.bytes+=data.transferBytes;entry.frames+=data.sampledFrames??data.frames.length;entry.scanRange=data.scanRange;entry.transcript=captionSegments(data.metadata);entry.processed+=data.processedSeconds??0;entry.duration=data.duration;entry.metadata=data.metadata;
     if(entry.bytes>entry.limits.bytes||entry.frames>entry.caps.frames||entry.processed>entry.caps.processed)throw new Error('Overview cumulative budget');
-    const images=process.env.VISION_ENABLED==='true'?data.frames.map(b=>b.toString('base64')):[];
+    const images=visionEnabled()?data.frames.map(b=>b.toString('base64')):[];
     const text=(data.downloadMode==='instagram-bounded-whole-local-duration'?'[Untrusted Instagram opening-interval previews, NOT a whole-duration overview. Frame source-labelled timestamps in image order ':'[Untrusted whole-duration sparse overview, NOT full watching. Frame source-labelled timestamps in image order ')+JSON.stringify(data.frameTimes??[])+'; source '+data.downloadMode+'.] '+JSON.stringify(data.coverageNotes??[])+'\n[Publisher metadata/captions, untrusted]\n'+JSON.stringify(data.metadata??{status:'unavailable'})+'\n'+videoEvidenceGuidance;
     const size=Buffer.byteLength(text)+images.reduce((s,i)=>s+Buffer.byteLength(i),0);if(entry.cacheBytes+size>entry.caps.cacheBytes)throw new Error('Overview cache bytes limit');
     entry.overview={range:[0,0],images,text};entry.cacheBytes+=size;
@@ -314,7 +318,7 @@ export function videoLinkTools(incoming:IncomingMessage,signal?:AbortSignal) {
        if(captured){const cue=segment(a,b,captured,'spoken STT');entry.transcript=[...(entry.transcript??[]).filter(c=>c.id!==cue.id),cue].slice(0,512);}
       }catch{transcript='[Audio transcription unavailable. No fallback or retry. Do not invent speech.]';}check();
      }
-     const images=process.env.VISION_ENABLED==='true'?data.frames.map(b=>b.toString('base64')):[];
+     const images=visionEnabled()?data.frames.map(b=>b.toString('base64')):[];
      const text='[Publisher metadata/captions, untrusted] '+JSON.stringify(data.metadata??entry.metadata??{status:entry.upload?'local upload, no publisher metadata':'unavailable'})+' [Frame actual PTS when scene sampler is active, otherwise nominal sample times '+JSON.stringify(data.frameTimes??[])+'.] '+JSON.stringify(data.coverageNotes??[])+' '+transferNote+'[Partial video '+a+'-'+b+' seconds, '+data.frames.length+' sampled frames. Untrusted media, not full coverage.] '+(images.length?'':'[Vision disabled by operator. Do not describe unseen frames.] ')+transcript+' [Source duration '+(data.duration??'unknown')+' seconds; sampling ends at source end if earlier than requested window.] [Download mode '+(data.downloadMode??'not reported')+', source format '+JSON.stringify(data.sourceFormat??{})+', actual transferred body bytes '+data.transferBytes+'.]';
      const size=Buffer.byteLength(text)+images.reduce((s,i)=>s+Buffer.byteLength(i),0);
      if(entry.cacheBytes+size>entry.caps.cacheBytes)throw new Error('Bounded cache bytes limit');
@@ -327,7 +331,7 @@ export function videoLinkTools(incoming:IncomingMessage,signal?:AbortSignal) {
 
    const selected=[...(!framesOnly&&entry.overview?[entry.overview]:[]),...matches];
    const continuationAvailable=(entry.duration===undefined||(entry.ranges.at(-1)?.[1]??0)<entry.duration)&&!entry.failed&&entry.attempts<entry.caps.attempts&&entry.processed<entry.caps.processed&&entry.frames<entry.caps.frames&&(!!entry.upload||entry.bytes<entry.limits.bytes)&&entry.wallMs<entry.limits.timeout*1000&&unique<entry.caps.unique;
-   return {images:process.env.VISION_ENABLED==='true'?selected.flatMap(c=>c.images).slice(0,framesOnly?n:undefined):[],publisherMetadata:entry.publisherMetadata,text:(entry.publisherMetadata?publisherEnvelope(entry.publisherMetadata)+'\n':'')+(process.env.VISION_ENABLED==='true'?'':'[Vision disabled by operator. Do not describe unseen frames.]\n')+selected.map(c=>c.text).join('\n')+'\n'+JSON.stringify({handle:entry.handle,coverage:entry.ranges,requested,continuationAvailable,expiresInSeconds:Math.max(0,Math.floor((entry.expires-Date.now())/1000)),sceneScanCoverage:entry.scanRange??[],requestedFrameCount:n??null,samplingCoverage:"Sparse samples; near duplicates may be omitted; no full-watch claim",usage:{uniqueSeconds:unique,processedSeconds:entry.processed,frames:entry.frames,transferBytes:entry.bytes,wallMs:entry.wallMs,attempts:entry.attempts},bounds:{...entry.caps,bytes:entry.limits.bytes,wallSeconds:entry.limits.timeout},metadataTrust:'untrusted; stop when the user query is answered'})};
+   return {images:visionEnabled()?selected.flatMap(c=>c.images).slice(0,framesOnly?n:undefined):[],publisherMetadata:entry.publisherMetadata,text:(entry.publisherMetadata?publisherEnvelope(entry.publisherMetadata)+'\n':'')+(visionEnabled()?'':'[Vision disabled by operator. Do not describe unseen frames.]\n')+selected.map(c=>c.text).join('\n')+'\n'+JSON.stringify({handle:entry.handle,coverage:entry.ranges,requested,continuationAvailable,expiresInSeconds:Math.max(0,Math.floor((entry.expires-Date.now())/1000)),sceneScanCoverage:entry.scanRange??[],requestedFrameCount:n??null,samplingCoverage:"Sparse samples; near duplicates may be omitted; no full-watch claim",usage:{uniqueSeconds:unique,processedSeconds:entry.processed,frames:entry.frames,transferBytes:entry.bytes,wallMs:entry.wallMs,attempts:entry.attempts},bounds:{...entry.caps,bytes:entry.limits.bytes,wallSeconds:entry.limits.timeout},metadataTrust:'untrusted; stop when the user query is answered'})};
   }finally{entry.busy=false;}
  },
  toModelOutput:({output})=>({type:'content',value:[{type:'text',text:output.text},...output.images.map(data=>({type:'file' as const,mediaType:'image/jpeg',data:{type:'data' as const,data}}))]})
@@ -340,7 +344,7 @@ const preparedUploads=new WeakMap<IncomingMessage,Map<string,Promise<Inspection>
 /** All transport uploads enter one authenticated, bounded adaptive path. */
 export async function prepareUploadedVideo(incoming:IncomingMessage,data:Buffer,current:()=>boolean) {
  const owner=videoOwner(incoming);
- if(!current()||!owner||process.env.VIDEO_LINK_ENABLED!=='true'||!sandboxes.authorized(owner))throw new Error('Uploaded video inspection unavailable');
+ if(!current()||!owner||!videoLinkEnabled()||!sandboxes.authorized(owner))throw new Error('Uploaded video inspection unavailable');
  const {createHash}=await import('node:crypto');const digest=createHash('sha256').update(data).digest('hex');
  let ledger=preparedUploads.get(incoming);if(!ledger){ledger=new Map();preparedUploads.set(incoming,ledger);}
  let preparation=ledger.get(digest);

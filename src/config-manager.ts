@@ -448,7 +448,7 @@ export const CONFIG_SCHEMA_FIELDS: readonly ConfigFieldDescriptor[] = [
   f('voice', 'backendBaseUrl', 'Voice Backend Base URL', 'Voice delegation backend base URL', 'string', 'https://api.openai.com/v1', { envVar: 'DISCORD_VOICE_BACKEND_BASE_URL', validator: 'httpUrlOrEmpty', hotReloadable: false }),
   f('voice', 'backendModel', 'Voice Backend Model', 'Voice delegation backend model ID (for example qwen3.5-27b or mimo-v2.6-flash). Leave blank to use the provider default.', 'string', '', { envVar: 'DISCORD_VOICE_BACKEND_MODEL', hotReloadable: false, maxBytes: 200 }),
   f('voice', 'songId', 'Song ID', 'Shazam song recognition tool (on/off)', 'enum', 'on', { options: ['on', 'off'], envVar: 'SONG_ID', hotReloadable: false }),
-  f('voice', 'videoLinkEnabled', 'Video Link Enabled', 'Enable public video link inspection tools', 'boolean', false, { envVar: 'VIDEO_LINK_ENABLED', hotReloadable: true }),
+  f('voice', 'videoLinkEnabled', 'Video Link Enabled', 'Enable public video link inspection tools', 'boolean', true, { envVar: 'VIDEO_LINK_ENABLED', hotReloadable: true }),
   f('voice', 'geminiVideoBaseUrl', 'Gemini Video Base URL', 'Native Gemini video HTTPS origin', 'string', '', { envVar: 'GEMINI_VIDEO_BASE_URL', validator: 'httpsOriginOrEmpty', hotReloadable: true }),
   f('voice', 'geminiVideoGoogleSearch', 'Gemini Video Search Grounding', 'Opt-in Gemini Google Search grounding', 'boolean', false, { envVar: 'GEMINI_VIDEO_GOOGLE_SEARCH', hotReloadable: false }),
   f('voice', 'mediaMaxBytes', 'Max Media Bytes', 'Max incoming media size bytes', 'integer', 20971520, { min: 1024, max: 20971520, envVar: 'MAX_MEDIA_BYTES', hotReloadable: true }),
