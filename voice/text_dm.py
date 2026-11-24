@@ -3,6 +3,7 @@ import asyncio
 import json
 import os
 import stat
+import sys
 import time
 import io
 import base64
@@ -341,10 +342,12 @@ class TextDM:
                     # Only our own fixed validation strings, and only when no network call happened: never HTTP detail.
                     reason = str(error)[:60] if not m.get("_sent") else None
                 await self.write({"type": "result", "request": m.get("request"), "ok": ok, **({"refused": True} if refused else {}), **({"reason": reason} if reason else {}), **({"id": m["_sent_id"]} if m.get("_sent_id") else {})})
-        except Exception:
-            pass  # Do not log text, tokens, signed URLs or raw HTTP errors.
+        except Exception as error:
+            # Type name only: never message text, tokens, paths or signed URLs.
+            print("text-ipc-loop-error", type(error).__name__, file=sys.stderr, flush=True)
         finally:
             self.uploads.clear()
+            print("text-ipc-loop-exit", file=sys.stderr, flush=True)
             # Mark the connection this loop owned as dead so ready() reconnects; never touch a newer one.
             try:
                 writer._kamakura_dead = True
