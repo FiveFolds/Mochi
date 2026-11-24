@@ -21,7 +21,7 @@ test('two turns in a chat share the whole prompt up to the new message, and the 
   const sa = order(a), sb = order(b); let i = 0; while (i < sa.length && sa[i] === sb[i]) i++;
   assert.equal(JSON.stringify(a.tools), JSON.stringify(b.tools), 'tool schemas are identical across turns');
   assert.equal(a.messages[0].content, b.messages[0].content, 'the system prompt is identical across turns');
-  assert.ok(sa.slice(0, i).includes('(UTC)]\\nhi'), 'the shared prefix reaches into the history');
+  assert.ok(sa.slice(0, i).includes('(UTC)] hi'), 'the shared prefix reaches into the history');
   const trailing = (x: any) => String(x.messages.at(-1).content);
   assert.equal(a.messages.at(-1).role, 'system');
   assert.ok(trailing(a).length < 3000, `trailing per-step message is ${trailing(a).length} characters (it was 17.5k with the static rules in it)`);

@@ -65,3 +65,52 @@ jobs:
           config-path: .gitleaks.toml
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  cli:
+    name: Go CLI
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: cli
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.8'
+          cache-dependency-path: cli/go.sum
+      - run: go vet ./...
+      - run: go test -race ./...
+      - run: go build ./...
+
+  voice:
+    name: Voice sidecar tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install voice sidecar environment
+        run: sh voice/install.sh "${{ runner.temp }}/voice-venv"
+      - name: Run voice unit tests
+        working-directory: voice
+        run: |
+          "${{ runner.temp }}/voice-venv/bin/python" -m unittest test_protocol test_latency test_gateway_watchdog test_text_dm -v
+
+  deploy:
+    name: Deploy script tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run standalone deploy unit tests
+        run: |
+          set -eu
+          for f in deploy/test-*.py; do
+            python3 "$f" -v
+          done

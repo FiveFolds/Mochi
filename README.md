@@ -41,7 +41,7 @@ sudo chown -R 1000:1000 data sandboxes
 
 The `core` container runs as `node` (UID/GID `1000`). If your host user differs, set `KAMAKURA_UID` and `KAMAKURA_GID` in `.env` and rechown `data` and `sandboxes` to match.
 
-Canonical repository: <https://git.yuk1n0w.dev/yuk1n0w/Mochi>.
+Canonical repository: <https://git.yuk1n0w.dev/yuk1n0w/Mochi> (GitHub mirror: <https://github.com/FiveFolds/Mochi>).
 
 ## Configuration
 

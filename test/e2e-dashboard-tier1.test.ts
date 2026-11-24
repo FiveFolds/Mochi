@@ -102,7 +102,9 @@ describe('Tier 1 — F1: .env & Config Persistence Engine', () => {
 
       const cfgFile = join(h.dataDir, 'dashboard-config.json');
       assert(existsSync(cfgFile), 'dashboard-config.json must exist on disk');
-      assert.equal(fileMode0600(cfgFile), 0o600);
+      if (process.platform !== 'win32') {
+        assert.equal(fileMode0600(cfgFile), 0o600);
+      }
 
       await h.restart();
       const afterRestart = await h.api(ENDPOINTS.config);
@@ -171,8 +173,10 @@ describe('Tier 1 — F1: .env & Config Persistence Engine', () => {
       assert.match(envContent, /^DEFAULT_TIMEZONE=America\/New_York$/m);
       assert.match(advContent, /^# Advanced settings/m);
       assert.match(advContent, /^LOG_LEVEL=debug$/m);
-      assert.equal(fileMode0600(h.envPath), 0o600);
-      assert.equal(fileMode0600(h.advancedEnvPath), 0o600);
+      if (process.platform !== 'win32') {
+        assert.equal(fileMode0600(h.envPath), 0o600);
+        assert.equal(fileMode0600(h.advancedEnvPath), 0o600);
+      }
     } finally {
       await h.cleanup();
     }
@@ -206,7 +210,9 @@ describe('Tier 1 — F2: Secret Masking & API Keys Manager', () => {
 
       const onDisk = readFileSync(h.envPath, 'utf-8');
       assert.match(onDisk, new RegExp(`OPENAI_API_KEY=${secret}`));
-      assert.equal(fileMode0600(h.envPath), 0o600);
+      if (process.platform !== 'win32') {
+        assert.equal(fileMode0600(h.envPath), 0o600);
+      }
     } finally {
       await h.cleanup();
     }
@@ -670,7 +676,9 @@ describe('Tier 1 — F5: MCP Subsystem', () => {
       const srv = servers.find((s) => s.name === 'echo-stdio');
       assert(srv);
       assert.match(String(srv.env?.API_TOKEN ?? ''), /^«redacted:.*»$/);
-      assert.equal(fileMode0600(join(h.dataDir, 'mcp-servers.json')), 0o600);
+      if (process.platform !== 'win32') {
+        assert.equal(fileMode0600(join(h.dataDir, 'mcp-servers.json')), 0o600);
+      }
     } finally {
       await h.cleanup();
     }
@@ -835,7 +843,9 @@ describe('Tier 1 — F6: Webhooks Subsystem', () => {
       assert.equal(sub.secret_set, true);
       assert.equal(sub.secret, undefined);
       assert.equal(sub.secretHash, undefined);
-      assert.equal(fileMode0600(join(h.dataDir, 'webhook-subscriptions.json')), 0o600);
+      if (process.platform !== 'win32') {
+        assert.equal(fileMode0600(join(h.dataDir, 'webhook-subscriptions.json')), 0o600);
+      }
     } finally {
       await h.cleanup();
     }
@@ -1449,7 +1459,9 @@ describe('Tier 1 — F10: Cron, Pairing & Channels APIs', () => {
       assert(tg);
       assert.equal(tg.configured, true);
       assert.match(readFileSync(h.envPath, 'utf-8'), /TELEGRAM_BOT_TOKEN=/);
-      assert.equal(fileMode0600(h.envPath), 0o600);
+      if (process.platform !== 'win32') {
+        assert.equal(fileMode0600(h.envPath), 0o600);
+      }
     } finally {
       await h.cleanup();
     }

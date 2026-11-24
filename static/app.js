@@ -41,7 +41,7 @@ import { maybeAutoOpenSetup, openSetupWizard } from './setup.js';
 
 const TOKEN_STORAGE_KEY = 'mochi_token';
 const THEME_STORAGE_KEY = 'mochi-theme';
-const APP_VERSION = 'v1.0.0';
+const APP_VERSION = 'v0.1.0';
 
 let selectedProfileId = 'default';
 let workspaceInitialized = false;
@@ -157,11 +157,12 @@ export function showLoginScreen(message = '', isInfo = false) {
 }
 
 function isShellReady() {
-  if (!getToken()) return false;
-  if (typeof document === 'undefined') return true;
+  if (typeof document === 'undefined') return Boolean(getToken());
   const loginScreen = document.getElementById('loginScreen');
   if (loginScreen && !loginScreen.hidden) return false;
-  return true;
+  const appShell = document.getElementById('appShell');
+  if (appShell && appShell.hidden) return false;
+  return Boolean(getToken()) || Boolean(loginScreen);
 }
 
 function hideLoginScreen() {
@@ -1604,6 +1605,7 @@ export function initModalsAndShortcuts() {
         title: 'Run First-Time Setup Wizard',
         kbd: 'Setup',
         run: () => {
+          closeModal();
           openSetupWizard({ apiRequest, showToast, getToken });
         },
       },
@@ -1865,6 +1867,7 @@ export function initModalsAndShortcuts() {
                 openSettingsModal();
               }, { icon: isDark ? 'sun' : 'moon' }),
               button('Setup Wizard', () => {
+                closeModal();
                 openSetupWizard({ apiRequest, showToast, getToken });
               }, { primary: true }),
               button('Full Dashboard Config', () => {

@@ -29,7 +29,7 @@ export async function maybeAutoOpenSetup({ apiRequest }) {
       markSetupCompletedLocally();
       return false;
     }
-    const envVars = envRes.ok && Array.isArray(envRes.data?.vars) ? envRes.data.vars : [];
+    const envVars = envRes.ok && Array.isArray(envRes.data?.keys) ? envRes.data.keys : [];
     const apiKeyVar = envVars.find((v) => v.key === 'OPENAI_API_KEY');
     if (apiKeyVar && apiKeyVar.isSet) {
       markSetupCompletedLocally();

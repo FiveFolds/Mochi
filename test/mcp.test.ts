@@ -488,7 +488,9 @@ test('McpManager CRUD, persistence across instances, 0o600 permissions, and corr
     assert.equal(added.env?.LOG_LEVEL, 'info');
 
     const storePath = join(dir, 'mcp-servers.json');
-    assert.equal(statSync(storePath).mode & 0o777, 0o600);
+    if (process.platform !== 'win32') {
+      assert.equal(statSync(storePath).mode & 0o777, 0o600);
+    }
 
     // Persistence across fresh instance
     const m2 = new McpManager({ dataDir: dir });
@@ -568,12 +570,26 @@ test('McpManager validation, secret masking, masked overwrite rejection, and ${E
     }
 
     // Invalid stdio commands & dangerous env -> 400
-    for (const badCmd of ['', '-flag', 'node;rm -rf /', 'node && id', 'node|cat', 'node $(id)', 'node\0x', 'a b']) {
+    for (const badCmd of ['', '-flag', ' node', 'node ', 'node\tfoo', 'node\nfoo', 'node;rm -rf /', 'node && id', 'node|cat', 'node $(id)', 'node\0x', 'a b']) {
       assert.throws(
         () => mgr.add({ name: 'bad-cmd', transport: 'stdio', command: badCmd }),
         (err: unknown) => err instanceof McpError && err.status === 400,
       );
     }
+
+    // Valid executable paths containing spaces (spawned with shell: false) -> allowed
+    const winSpaceCmd = mgr.add({
+      name: 'win-space-cmd',
+      transport: 'stdio',
+      command: 'C:\\Program Files\\nodejs\\node.exe',
+    });
+    assert.equal(winSpaceCmd.command, 'C:\\Program Files\\nodejs\\node.exe');
+    const posixSpaceCmd = mgr.add({
+      name: 'posix-space-cmd',
+      transport: 'stdio',
+      command: '/Applications/My App/bin/mcp-server',
+    });
+    assert.equal(posixSpaceCmd.command, '/Applications/My App/bin/mcp-server');
     for (const dangerousKey of ['LD_PRELOAD', 'LD_LIBRARY_PATH', 'DYLD_INSERT_LIBRARIES', 'NODE_OPTIONS', 'PYTHONPATH']) {
       assert.throws(
         () => mgr.add({ name: 'bad-env', transport: 'stdio', command: 'node', env: { [dangerousKey]: '/tmp/x' } }),

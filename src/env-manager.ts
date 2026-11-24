@@ -550,7 +550,7 @@ export const ENV_CATALOG: readonly EnvCatalogEntry[] = [
   entry('DISCORD_VOICE_MAIN_CHATS', 'voice', 'JSON map of owner ID to destination chat key', { advanced: true, restartRequired: true, defaultValue: '{}' }),
   entry('DISCORD_VOICE_CONTEXT_BYTES', 'voice', 'Voice context budget in bytes (256..5000)', { advanced: true, restartRequired: true, defaultValue: '4000' }),
   entry('DISCORD_VOICE_TRANSCRIPT_BYTES', 'voice', 'Voice transcript byte cap (12000..4194304)', { advanced: true, restartRequired: true, defaultValue: '1048576' }),
-  entry('VIDEO_LINK_ENABLED', 'media', 'Enable public video link inspection tools', { advanced: true, restartRequired: false, defaultValue: 'false' }),
+  entry('VIDEO_LINK_ENABLED', 'media', 'Enable public video link inspection tools', { advanced: true, restartRequired: false, defaultValue: 'true' }),
   entry('VIDEO_LINK_INITIAL_SECONDS', 'media', 'Initial clip seconds (1..60)', { advanced: true, restartRequired: false, defaultValue: '5' }),
   entry('VIDEO_LINK_INITIAL_FRAMES', 'media', 'Initial sampled frames (1..8)', { advanced: true, restartRequired: false, defaultValue: '2' }),
   entry('VIDEO_LINK_CHUNK_SECONDS', 'media', 'Follow-up chunk seconds (1..60)', { advanced: true, restartRequired: false, defaultValue: '5' }),

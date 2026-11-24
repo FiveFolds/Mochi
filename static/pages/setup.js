@@ -62,7 +62,7 @@ export async function render(root, ctx) {
   ]);
 
   const cfg = cfgRes.ok && cfgRes.data?.config ? cfgRes.data.config : {};
-  const envs = envRes.ok && Array.isArray(envRes.data?.vars) ? envRes.data.vars : [];
+  const envs = envRes.ok && Array.isArray(envRes.data?.keys) ? envRes.data.keys : [];
   const envMap = new Map(envs.map((v) => [v.key, v]));
   const sandboxData = sandboxRes.ok ? sandboxRes.data || {} : {};
 
@@ -566,7 +566,7 @@ export async function render(root, ctx) {
         oninput: (e) => { state.sandboxMemory = e.target.value; },
       });
 
-      const dockerOnline = Boolean(sandboxData?.dockerAvailable);
+      const dockerOnline = Boolean(sandboxData?.docker?.available ?? sandboxData?.dockerAvailable);
 
       body.append(
         h('div', { class: 'dp-card' },
@@ -655,6 +655,11 @@ export async function render(root, ctx) {
 
     const finishSetup = async () => {
       if (state.saving) return;
+      const nextPassword = state.operatorPassword.trim();
+      if (nextPassword && nextPassword.length < 6) {
+        ctx.toast('Operator password must be at least 6 characters (or leave blank)', 'error');
+        return;
+      }
       state.saving = true;
       try {
         try {
