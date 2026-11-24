@@ -23,7 +23,7 @@ Use Docker Engine on Linux, OrbStack on macOS, or Docker Desktop with WSL2 on Wi
 ## Quick start
 
 ```sh
-git clone https://git.operator.dev/operator/Mochi.git
+git clone https://git.yuk1n0w.dev/yuk1n0w/Mochi.git
 cd Mochi
 cp .env.example .env
 # Add credentials and owner IDs; prepare storage using the setup guide.
@@ -41,7 +41,7 @@ sudo chown -R 1000:1000 data sandboxes
 
 The `core` container runs as `node` (UID/GID `1000`). If your host user differs, set `KAMAKURA_UID` and `KAMAKURA_GID` in `.env` and rechown `data` and `sandboxes` to match.
 
-Canonical repository: <https://git.operator.dev/operator/Mochi>.
+Canonical repository: <https://git.yuk1n0w.dev/yuk1n0w/Mochi>.
 
 ## Configuration
 
@@ -90,7 +90,7 @@ Optional private SearXNG search (web and images) works with every LLM provider. 
 
 The Docker Compose deployment publishes the web surfaces on loopback (`127.0.0.1`) by default, and the dashboard is not published at all unless you pass `-f compose.webui.yaml`. Place a TLS-terminating reverse proxy in front of them if accessed over a network, and keep `DEBUG_WEBCHAT_TUNNEL=0` unless you intentionally need a public tunnel. When running outside Compose, set `LOCAL_DEVICES_HOST`, `NOVNC_HOST` and `DEBUG_WEBCHAT_HOST` to `127.0.0.1` explicitly, because those listeners otherwise bind all interfaces.
 
-Do not report security vulnerabilities in public issues. Use the private "Report a security issue" / advisory feature on <https://git.operator.dev/operator/Mochi> — see [SECURITY.md](SECURITY.md) for scope and details.
+Do not report security vulnerabilities in public issues. Use the private "Report a security issue" / advisory feature on <https://git.yuk1n0w.dev/yuk1n0w/Mochi> — see [SECURITY.md](SECURITY.md) for scope and details.
 
 ## Contributing
 

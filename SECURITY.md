@@ -6,7 +6,7 @@ This repository is pre-1.0. Only the `main` branch is supported; there are no ba
 
 ## Reporting a vulnerability
 
-Report security issues **privately** using the "Report a security issue" / private security advisory feature on the forge at <https://git.operator.dev/operator/Mochi>.
+Report security issues **privately** using the "Report a security issue" / private security advisory feature on the forge at <https://git.yuk1n0w.dev/yuk1n0w/Mochi>.
 
 - Do **not** open a public issue or pull request for a security bug.
 - Do **not** paste real API keys, bot tokens, owner IDs, chat IDs, phone numbers, or `DATA_DIR` contents in your report.

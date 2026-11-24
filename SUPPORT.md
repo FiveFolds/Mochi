@@ -2,7 +2,7 @@
 
 ## Where to ask
 
-- **Bugs:** Open an issue using the bug report template on the forge (<https://git.operator.dev/operator/Mochi/issues>).
+- **Bugs:** Open an issue using the bug report template on the forge (<https://git.yuk1n0w.dev/yuk1n0w/Mochi/issues>).
 - **Setup questions:** Use repository discussions or an issue (if enabled for questions) after checking the documentation below.
 - **Security vulnerabilities:** Do **not** open a public issue. Use the forge's private security advisory feature as described in [SECURITY.md](SECURITY.md).
 
