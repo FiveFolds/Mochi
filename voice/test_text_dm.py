@@ -289,3 +289,22 @@ class ReconnectTests(unittest.IsolatedAsyncioTestCase):
         await task
         self.assertTrue(old.closed, 'the old connection is closed')
         self.assertFalse(new.closed, 'the live connection is left alone')
+
+    async def test_a_successful_command_keeps_the_reader_loop_alive(self):
+        """reason was only assigned on the failure path, so every success raised UnboundLocalError and the
+        reader loop died, closing the authenticated socket and timing out replies (Nov 24)."""
+        class W:
+            def is_closing(self): return False
+            def close(self): pass
+        class R:
+            def __init__(self): self.lines = [b'{"type":"send"}\n']
+            async def readline(self): return self.lines.pop(0) if self.lines else b''
+        adapter = self.make(W())
+        adapter.reader = R()
+        adapter.write = AsyncMock()
+        adapter.command = AsyncMock(return_value=None)
+        await adapter.commands()
+        adapter.write.assert_awaited()
+        payload = adapter.write.call_args.args[0]
+        self.assertTrue(payload['ok'], 'the command is reported as succeeded')
+        self.assertNotIn('reason', payload, 'no reason on a success')

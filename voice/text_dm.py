@@ -333,6 +333,7 @@ class TextDM:
                                     titles[cid] = name
                         await self.write({"type": "group_titles", "self": self.self_id, "titles": titles})
                     continue
+                reason = None
                 try:
                     await asyncio.wait_for(self.command(m), 12)
                     ok, refused = True, False
