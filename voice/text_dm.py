@@ -38,7 +38,13 @@ class TextDM:
             return
         if not self.client.user or str(self.client.user.id) != self.self_id:
             raise ValueError("Self identity mismatch")
-        if not self.writer:
+        # Reconnect when the previous connection died. Core restarts on every deploy, and the old writer stays
+        # non-None while the socket is gone, so the old guard never reconnected: message() then dropped every
+        # inbound DM silently and she looked offline while the container was healthy (Nov 24, ~2h).
+        if self.writer and not self.writer.is_closing() and not getattr(self.writer, "_kamakura_dead", False):
+            pass
+        else:
+            self.writer = self.reader = None
             path, token = os.environ["DISCORD_TEXT_IPC_PATH"], os.environ["DISCORD_TEXT_IPC_TOKEN"]
             for name, mode in ((os.path.dirname(path), 0o700), (path, 0o600)):
                 st = os.lstat(name)
@@ -327,7 +333,12 @@ class TextDM:
             pass  # Do not log text, tokens, signed URLs or raw HTTP errors.
         finally:
             self.uploads.clear()
+            # Mark the connection dead so the next ready() reconnects instead of writing into a closed socket.
             if self.writer:
+                try:
+                    self.writer._kamakura_dead = True
+                except Exception:
+                    pass
                 self.writer.close()
 
     async def close(self):

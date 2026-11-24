@@ -236,3 +236,36 @@ class EmbedTests(unittest.TestCase):
         self.assertEqual([a['url'] for a in out],['https://media.discordapp.net/external/a/https/media.tenor.com/x.png'])
         self.assertEqual(TextDM.embed_media(SimpleNamespace(embeds=[foreign],attachments=[])),[])
         self.assertEqual(TextDM.embed_media(SimpleNamespace(embeds=[gif],attachments=[1,2,3,4])),[],'four attachments already')
+
+class ReconnectTests(unittest.IsolatedAsyncioTestCase):
+    """Nov 24: core restarted, the old text socket died, TextDM.ready() saw a non-None writer and never
+    reconnected, so every inbound DM was dropped for two hours while the container looked healthy."""
+
+    def make(self, writer):
+        adapter = TextDM(SimpleNamespace(user=SimpleNamespace(id=33)), SimpleNamespace(), {'11': '91'}, '33')
+        adapter.enabled = True
+        adapter.writer = writer
+        adapter.write = AsyncMock()
+        return adapter
+
+    async def test_ready_reconnects_when_the_previous_connection_is_marked_dead(self):
+        class Dead:
+            def is_closing(self): return False
+            def close(self): pass
+            _kamakura_dead = True
+        adapter = self.make(Dead())
+        # The socket path is not configured here, so a reconnect attempt must be made rather than skipped.
+        with self.assertRaises(Exception):
+            await adapter.ready()
+        self.assertIsNone(adapter.writer, 'the dead writer is dropped before reconnecting')
+
+    async def test_ready_sends_ready_on_an_open_connection_without_reconnecting(self):
+        class Live:
+            def is_closing(self): return False
+            def close(self): pass
+        live = Live()
+        adapter = self.make(live)
+        adapter.restore_destinations = AsyncMock()
+        await adapter.ready()
+        self.assertIs(adapter.writer, live, 'an open connection is reused')
+        adapter.write.assert_awaited_with({'type': 'ready', 'self': '33'})

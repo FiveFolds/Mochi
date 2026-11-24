@@ -353,6 +353,11 @@ async def main():
 
         async def on_resumed(self):
             diagnostic("gateway_resumed")
+            # A resume is exactly when core may have restarted underneath us; re-take the text socket.
+            try:
+                await self.text_dm.ready()
+            except Exception:
+                pass  # Never log tokens or socket paths.
 
         def gateway_healthy(self):
             return (not self.is_closed() and self.is_ready() and getattr(self, "ws", None) is not None
@@ -362,6 +367,13 @@ async def main():
             # Reconnect can leave a session that looks alive but delivers nothing; exit so core restarts it.
             while not self.is_closed():
                 await asyncio.sleep(30)
+                # Taking the text socket back is cheap and never touches a call: try it before deciding the
+                # session is dead, so a core restart repairs itself instead of costing two hours of silence.
+                try:
+                    if self.text_dm.enabled and (self.text_dm.writer is None or self.text_dm.writer.is_closing()):
+                        await self.text_dm.ready()
+                except Exception:
+                    pass  # Never log tokens or socket paths; the gateway check below still covers a real outage.
                 action, outage = self.gateway.step(self.gateway_healthy(), time.monotonic())
                 if action == "down":
                     diagnostic("gateway_down")
