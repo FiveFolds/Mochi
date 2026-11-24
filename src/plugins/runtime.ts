@@ -2,14 +2,14 @@ import type { ToolSet } from 'ai';
 import { logger, errorType } from '../logger.js';
 import { activePlugins } from './index.js';
 import type { IncomingMessage } from '../types.js';
-import type { MochiPlugin } from './types.js';
+import type { KamakuraPlugin } from './types.js';
 
 function hookFailed(name: string, hook: string, error: unknown): void {
   logger.warn({ event: 'plugin_hook_failed', plugin: name, hook, err: errorType(error) }, 'Plugin hook failed');
 }
 
 /** Build the per-turn surfaces for a set of plugins. Every call is isolated from plugin errors. */
-export function pluginRuntime(plugins: readonly MochiPlugin[]) {
+export function pluginRuntime(plugins: readonly KamakuraPlugin[]) {
   // Chat turns skip workerOnly plugins; worker turns include everything.
   const visible = (worker: boolean) => plugins.filter(plugin => worker || !plugin.workerOnly);
 
@@ -40,7 +40,7 @@ export function pluginRuntime(plugins: readonly MochiPlugin[]) {
     return parts.filter(Boolean).join('\n');
   };
 
-  const each = (hook: string, run: (plugin: MochiPlugin) => void) => {
+  const each = (hook: string, run: (plugin: KamakuraPlugin) => void) => {
     for (const plugin of plugins) { try { run(plugin); } catch (error) { hookFailed(plugin.name, hook, error); } }
   };
 

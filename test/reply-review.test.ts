@@ -23,7 +23,7 @@ test('incomplete model edits retain the whole original draft',()=>{
  assert.equal(completeReviewedText({text:'good edit',finishReason:'stop'},'original'),'good edit');
 });
 const options={toolCallId:'review',messages:[]};
-const incoming={transport:'telegram' as const,chatId:'7000000032',senderId:'7000000032',sender:'owner',id:'1',text:'made a shelf',timestamp:1,isGroup:false};
+const incoming={transport:'telegram' as const,chatId:'1000001',senderId:'1000001',sender:'owner',id:'1',text:'made a shelf',timestamp:1,isGroup:false};
 test('review uses replacement, keeps originals on invalid edit or network failure, preserves URLs',async()=>{
  const input={draft:'original',latest:'hello',evidence:'untrusted'};
  assert.equal(await reviewDraft(input,async()=>'shorter'),'shorter');

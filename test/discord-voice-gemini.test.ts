@@ -103,9 +103,9 @@ test('after an interruption the rest of that answer is dropped until the next tu
   await f.send({serverContent:{interrupted:true}});
   await f.send({serverContent:{modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000',data:audio(960)}}]},outputTranscription:{text:'provide short answers'}}});
   await f.send({serverContent:{turnComplete:true}});
-  await f.send({serverContent:{modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000',data:audio(960)}}]},outputTranscription:{text:'Nino.'}}});
+  await f.send({serverContent:{modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000',data:audio(960)}}]},outputTranscription:{text:'Kamakura.'}}});
   await f.send({serverContent:{turnComplete:true}});
-  assert.deepEqual(f.events.slice(1).map(e=>e.type==='session.output_transcript.delta'?e.delta:e.type),['session.output_audio.delta','I can only','session.output_audio.delta','Nino.']);
+  assert.deepEqual(f.events.slice(1).map(e=>e.type==='session.output_transcript.delta'?e.delta:e.type),['session.output_audio.delta','I can only','session.output_audio.delta','Kamakura.']);
  }finally{await f.cleanup();}
 });
 

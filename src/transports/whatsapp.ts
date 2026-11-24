@@ -376,7 +376,7 @@ export class WhatsAppTransport implements Transport {
    * else is a guest who can chat but never use tools. Messages that do not address her (an @mention, a reply to her, or
    * her name) are passed on unaddressed so she can follow the conversation without answering it.
    */
-  /** Group subjects ("the boys"), looked up once per group from WhatsApp itself. */
+  /** Group subjects ("General Chat"), looked up once per group from WhatsApp itself. */
   private titles = new Map<string, string>();
   groupTitle(chat: string) { return this.titles.get(chat); }
   private noteTitle(jid: string, socket: WASocket) {
@@ -446,7 +446,7 @@ export class WhatsAppTransport implements Transport {
     const body = owner ? text : guestText(text); noteHidden(typed, body, owner ?? `wa-guest:${pn ?? jidNormalizedUser(participant)}`, remote);
     const incoming: IncomingMessage = {
       transport: "whatsapp", chatId: remote, id,
-      // A guest picks their own display name, so it is always marked as a guest: "owner" or a real name there proves nothing.
+      // A guest picks their own display name, so it is always marked as a guest: "owner" or the owner's name there proves nothing.
       sender: owner ? "owner" : `${display} (guest)`,
       senderId: owner ?? `wa-guest:${pn ?? jidNormalizedUser(participant)}`,
       isGroup: true, addressed, ...(followUp ? { followUp: true } : {}), authenticatedOwner: Boolean(owner), timestamp,

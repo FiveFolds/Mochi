@@ -63,7 +63,7 @@ function lastWord(entry: ActiveJob): string {
 }
 /** A stopped or failed worker as she would text it (the owner saw "the worker failed after 0 steps (1 min)..." three times). */
 export function stopNotice(kind: 'timed out' | 'cancelled' | 'interrupted' | 'failed' | 'credits', entry: { steps: number; minutes: number; last: string }, limitMinutes: number): string {
-  if (kind === 'credits') return "couldn't do that, my model provider's out of credits. top up commandcode and say continue";
+  if (kind === 'credits') return "couldn't do that, my model provider's out of credits. top up your provider balance and say continue";
   if (kind === 'timed out') return `ran out of time after ${limitMinutes} min before it finished${entry.last}. something might still be running, say continue and i'll pick it back up`;
   if (kind === 'failed' && entry.steps === 0) return "couldn't even get that started, something on my side broke. try again in a bit";
   if (kind === 'failed') return `that broke partway through${entry.last}. some of it might've happened, say continue and i'll pick it back up`;

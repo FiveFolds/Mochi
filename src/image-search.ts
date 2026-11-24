@@ -13,7 +13,7 @@ import { readableUrl } from './web-read.js';
 const MAX_BYTES = 8 * 1024 * 1024, MAX_REDIRECTS = 3;
 export type FoundImage = { data: Buffer; filename: string; gif: boolean; source: string; /** Where it came from, so the same one is not sent twice in a row. */ url?: string; /** What it shows, when the source says (Tenor does). */ description?: string };
 
-// Stock libraries (watermarked previews) and AI-image sites: the first result for "trump mcdonalds drive thru" was a generated one.
+// Stock libraries (watermarked previews) and AI-image sites: the first result for "a celebrity drive-thru meme" was a generated one.
 const JUNK_HOST = /(?:^|\.)(?:ipic\.ai|freepik\.com|shutterstock\.com|alamy\.com|dreamstime\.com|istockphoto\.com|123rf\.com|depositphotos\.com|vecteezy\.com|craiyon\.com|lexica\.art|civitai\.com|openart\.ai|nightcafe\.studio|playground\.com|stablediffusionweb\.com|pixai\.art|seaart\.ai)$/i;
 export type ImageHit = { url: string; title: string };
 /** Image results for a query, with the page's own title for each: GIFs first from giphy when one is wanted. */

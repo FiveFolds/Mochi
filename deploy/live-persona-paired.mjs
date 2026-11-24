@@ -31,7 +31,7 @@ try {
     await Promise.all(selected.slice(start, start + 2).map(async item => {
       const history = [], turns = [];
       for (const [index, text] of item.turns.entries()) {
-        const incoming = { transport: 'telegram', chatId: '7000000031', senderId: '7000000031', sender: 'owner', id: `${item.id}-${index}`, text, isGroup: false, addressed: true, timestamp: Date.now(), learningEligible: false, credentialEligible: false };
+        const incoming = { transport: 'telegram', chatId: '1000002', senderId: '1000002', sender: 'owner', id: `${item.id}-${index}`, text, isGroup: false, addressed: true, timestamp: Date.now(), learningEligible: false, credentialEligible: false };
         const sent = [];
         await think(history, incoming, undefined, undefined, { history: store, delivery: { current: () => true, send: async value => { sent.push(value); }, react: async () => {} } });
         const reply = sent.join('\n');

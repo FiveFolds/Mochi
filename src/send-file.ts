@@ -78,7 +78,7 @@ export function sendFileTools(m:IncomingMessage,signal?:AbortSignal):ToolSet{
   await recordSentFile?.(`${m.transport}:${destination}`,scope.owner,`[sent a file: ${file.path.split('/').at(-1)!}]`).catch(()=>{});
   // Whoever sends a picture sees it, so it never describes what it sent from someone else's report.
   const mediaType=file.bytes<=3*1024*1024?sentImageType(file.data):undefined;
-  // Where it went, in her words: a worker reported "sent to the china group, though the result doesn't confirm the group
+  // Where it went, in her words: a worker reported "sent to the team group, though the result doesn't confirm the group
   // name" (Nov 19) because the result never said.
   const to=group?`the ${group} group`:m.isGroup?'this group':'this chat';
   return {sent:true,bytes:file.bytes,receipt:sent.receipt,to,...(mediaType?{image:{mediaType,data:Buffer.from(file.data).toString('base64')}}:{})} satisfies SendResult;

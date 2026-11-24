@@ -14,11 +14,11 @@ const text = (value: string) => json([{ type: 'message', id: 'msg_0', role: 'ass
 
 test('chat delegates a task to a worker, ends after a short handoff, and the worker result is delivered', async () => {
  const original = globalThis.fetch; const auth = sandboxes.authorized; const key = process.env.OPENAI_API_KEY;
- process.env.OPENAI_API_KEY = 'test-key'; sandboxes.authorized = () => true; config.telegramAllowed.add('7000000032');
+ process.env.OPENAI_API_KEY = 'test-key'; sandboxes.authorized = () => true; config.telegramAllowed.add('1000001');
  let workerModel = ''; const priorQuick = config.workerQuickModel; config.workerQuickModel = 'quick-fixture-model';
  const delivered: string[] = []; const chat: string[] = []; const chatTools: string[][] = []; let chatInstructions = ''; let chatCalls = 0;
  startWorkers(async (_job, value) => { delivered.push(value); });
- const incoming = { transport: 'telegram' as const, chatId: '7000000032', senderId: '7000000032', sender: 'owner', id: '1', text: 'install htop in my box', isGroup: false, credentialEligible: true, timestamp: 0, learningEligible: false };
+ const incoming = { transport: 'telegram' as const, chatId: '1000001', senderId: '1000001', sender: 'owner', id: '1', text: 'install htop in my box', isGroup: false, credentialEligible: true, timestamp: 0, learningEligible: false };
  try {
   globalThis.fetch = async (_url, init) => {
    const body = JSON.parse(String(init?.body));

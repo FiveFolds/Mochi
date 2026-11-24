@@ -10,7 +10,7 @@ const { think, reminders } = await import('./dist/brain.js');
 const { lessons, reflectOwner } = await import('./dist/learning-runtime.js');
 const { learningScope } = await import('./dist/learning.js');
 const { sandboxes } = await import('./dist/sandbox.js');
-const owners = ['7000000032', '7000000031'];
+const owners = ['1000001', '1000002'];
 assert.deepEqual([...config.learning.owners].sort(), [...owners].sort());
 assert.equal(config.reasoningEffort, 'medium');
 const inputs = ['Howdy ho', 'Wsg', 'hello there', 'morning', 'hey again', 'yo', 'back again', 'salutations', 'good evening', 'hiya', 'hello', 'just passing through', 'hey', 'got a minute', 'hi again'];

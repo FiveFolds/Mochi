@@ -1,4 +1,4 @@
-module kobosh.com/kama
+module github.com/koboshcom/kamakura/cli
 
 go 1.26.8
 

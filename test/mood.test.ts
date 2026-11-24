@@ -20,7 +20,7 @@ test('an untouched mood eases back to baseline: about half gone in one half-life
 
 test('appraisal catches the obvious cues and fatigue, and is neutral otherwise', () => {
   assert.deepEqual(appraise('what time is it').emotion, {v: 0, a: 0, d: 0}, 'a neutral message moves nothing');
-  assert.ok(appraise('thanks nino youre the best').emotion.v > 0.3, 'warmth lifts valence');
+  assert.ok(appraise('thanks kamakura youre the best').emotion.v > 0.3, 'warmth lifts valence');
   const harsh = appraise('youre useless, do your job').emotion;
   assert.ok(harsh.v < -0.3 && harsh.a > 0.3, 'being snapped at drops valence and raises arousal');
   assert.ok(appraise('LETS GO it works!!!').emotion.a > 0.3, 'hype raises arousal');

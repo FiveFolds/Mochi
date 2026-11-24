@@ -127,7 +127,7 @@ export function lessonTools(incoming: import('./types.js').IncomingMessage): imp
       execute: async () => ({ lessons: selfLessons().list(owner).map(l => ({ id: l.id, kind: l.kind, lesson: l.text, learned: new Date(l.at).toISOString(), from: l.evidence })) }),
     }),
     save_lesson: tool({
-      description: 'Save a rule the owner explicitly taught you about how to behave or work ("next time search before saying something isn\'t out", "don\'t paste whole reports", "always check the mac first"). It applies from now on in chat and in every worker. Not for facts about the owner or their preferences (remember_fact), and only from the owner\'s own words.',
+      description: 'Save a rule the owner explicitly taught you about how to behave or work ("next time search before saying something isn\'t out", "don\'t paste whole reports", "always check the target machine first"). It applies from now on in chat and in every worker. Not for facts about the owner or their preferences (remember_fact), and only from the owner\'s own words.',
       inputSchema: z.object({ lesson: z.string().trim().min(5).max(240).describe('The rule in imperative form, in your words'), kind: z.enum(['behavior', 'fact']).default('behavior') }),
       execute: async ({ lesson, kind }) => {
         const saved = selfLessons().add(owner, { kind, text: lesson, evidence: incoming.text.slice(0, 200) });

@@ -206,7 +206,7 @@ def update(d, root, a):
         if len(candidates)!=1:raise UpdateError("Exactly one running Compose core for this checkout is required")
         old=candidates[0]
         labels=old["Config"].get("Labels",{})
-        if any(k.startswith("kat.beta.") for k in labels):
+        if any(k.startswith("io.kamakura.beta.") for k in labels):
             raise UpdateError("Beta overlays are unsupported; use the protected overlay deployment procedure")
         cfgpaths=labels.get("com.docker.compose.project.config_files","").split(",")
         allowed={str(root/"compose.yaml"),str(root/"compose.whatsapp.yaml")}

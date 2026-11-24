@@ -7,7 +7,7 @@ import { config } from '../src/config.js';
 import { sandboxes } from '../src/sandbox.js';
 import type { IncomingMessage } from '../src/types.js';
 
-const owner = '7000000032';
+const owner = '1000001';
 const incoming = (chatId = owner): IncomingMessage => ({ transport: 'telegram', chatId, senderId: owner, sender: 'owner', id: '1', text: 'ya know the original song?', isGroup: false, credentialEligible: true, timestamp: Date.now() });
 const step = (...tools: string[]) => ({ toolCalls: tools.map(toolName => ({ toolName })) });
 

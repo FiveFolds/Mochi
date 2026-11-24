@@ -51,16 +51,16 @@ test('owner-joined Discord group transcribes owner and guest voice notes; unjoin
  const {discordGroups}=await import('../src/whatsapp-groups.js');
  const old={url:process.env.STT_URL,key:process.env.STT_KEY,model:process.env.STT_MODEL,fetch:globalThis.fetch};
  process.env.STT_URL='https://fixture.test/v1';process.env.STT_KEY='own-stt-only';process.env.STT_MODEL='Systran/faster-distil-whisper-large-v3';
- const chatId='channel:1487549844875546664';
+ const chatId='channel:888888888888888888';
  discordGroups().enable(chatId,'discord-owner');
  let calls=0;
  globalThis.fetch=async()=>{calls++;return Response.json({text:'listen to this'});};
  try{
-  const guest=await prepareVoiceNote({transport:'discord',chatId,senderId:'discord-guest',sender:'Robin',id:'g1',text:'',isGroup:true,authenticatedOwner:false,timestamp:Date.now()},wav(),()=>true);
+  const guest=await prepareVoiceNote({transport:'discord',chatId,senderId:'discord-guest',sender:'Bob',id:'g1',text:'',isGroup:true,authenticatedOwner:false,timestamp:Date.now()},wav(),()=>true);
   assert.match(guest.text,/listen to this/);assert.equal(calls,1);
   const ownerNote=await prepareVoiceNote({transport:'discord',chatId,senderId:'discord-owner',sender:'Owner',id:'o1',text:'',isGroup:true,authenticatedOwner:true,timestamp:Date.now()},wav(),()=>true);
   assert.match(ownerNote.text,/listen to this/);assert.equal(calls,2);
-  const unjoined=await prepareVoiceNote({transport:'discord',chatId:'channel:9999999999999999999',senderId:'discord-guest',sender:'Robin',id:'u1',text:'',isGroup:true,authenticatedOwner:false,timestamp:Date.now()},wav(),()=>true);
+  const unjoined=await prepareVoiceNote({transport:'discord',chatId:'channel:9999999999999999999',senderId:'discord-guest',sender:'Bob',id:'u1',text:'',isGroup:true,authenticatedOwner:false,timestamp:Date.now()},wav(),()=>true);
   assert.doesNotMatch(unjoined.text,/listen to this/);assert.equal(calls,2);
  }finally{
   discordGroups().disable(chatId);

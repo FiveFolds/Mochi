@@ -6,7 +6,7 @@ import { config } from '../src/config.js';
 import type { IncomingMessage } from '../src/types.js';
 
 test('a preference the owner stated reaches every worker for that owner', async () => {
-  const owner = '7000000032'; config.telegramAllowed.add(owner);
+  const owner = '1000001'; config.telegramAllowed.add(owner);
   const said = 'from now on always file anime like the rest of my library';
   const incoming: IncomingMessage = { transport: 'telegram', chatId: owner, senderId: owner, sender: 'owner', id: '1', text: said, isGroup: false, credentialEligible: true, learningEligible: true, timestamp: Date.now() };
   try {

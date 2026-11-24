@@ -64,7 +64,7 @@ const VERB_AFTER_REQUEST = /\b(?:will|would|should|could|may|might|shall|gonna|g
  * and is not just a laugh or a sign-off.
  *
  * The second half is what actually kept failing. The owner sent "let's hop in bed", "wanna fuck" and "hop in" as
- * replies to her and got nothing, then asked "wow ignored me completely nino" and got nothing again. Those carry no
+ * replies to her and got nothing, then asked "wow ignored me completely" and got nothing again. Those carry no
  * question mark and no imperative, so owesAnswer alone never saw them. Declining a request is a reply; silence is not.
  */
 export function owesReply(text: string, addressed: boolean): boolean {
@@ -102,7 +102,7 @@ export function moveWeights(text: string, toHer = false): Record<Move, number> {
   if (!t || nothingToSay(text)) return {react: 0.6, huh: 0.4, ask: 0, jab: 0, plain: 0, share: 0};
   // Snapped at: mostly bite back.
   if (INSULT.test(t)) return {jab: 0.65, huh: 0.05, plain: 0.1, share: 0, ask: 0, react: 0.2};
-  // A short tease aimed at her ("nino got selective reading", "you're so slow"): a bare "??" is what people send back,
+  // A short tease aimed at her ("someone got selective reading", "you're so slow"): a bare "??" is what people send back,
   // not a question about it (Nov 19). Before the question check: "you're" matches it.
   const wordCount = t.split(/\s+/).length;
   if (toHer && wordCount <= 5 && !/\?/.test(t) && !/^(?:why|what|who|how|when|where|which|wdym)\b/i.test(t)) return {huh: 0.35, react: 0.15, jab: 0.2, share: wordCount <= 2 ? 0 : 0.15, ask: 0.05, plain: wordCount <= 2 ? 0.25 : 0.1};

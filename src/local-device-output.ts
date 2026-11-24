@@ -24,9 +24,9 @@ export interface ListedDevice { deviceId: string; name: string; connected: boole
 /**
  * Which computer to act on: the one named by id (it must be connected), or the only connected one.
  * With several connected and no id, refuse with the list: silently using a default sent "on the
- * Air" actions to the other Mac. Names are not matched (two Macs were both "...-MacBook-Air").
+ * laptop" actions to the other machine. Names are not matched (two computers had similar "...-Laptop" names).
  */
-/** A computer by what the model was given: its deviceId, or its name the way the owner says it ("Owners-MacBook-Air", "air"). */
+/** A computer by what the model was given: its deviceId, or its name the way the owner says it ("Owner-Laptop", "laptop"). */
 function byName(list: ListedDevice[], wanted: string): ListedDevice | undefined {
   const norm = (text: string) => text.toLowerCase().replace(/\.local$/, '').replace(/[^a-z0-9]+/g, '');
   const key = norm(wanted);
@@ -41,9 +41,9 @@ function byName(list: ListedDevice[], wanted: string): ListedDevice | undefined 
  * leaves the id out stays on it instead of failing (13 such failures in one form-filling job on Nov 9).
  */
 export function pickDevice(list: ListedDevice[], deviceId?: string, last?: string): ListedDevice {
-  if (deviceId) { const d = list.find(x => x.deviceId === deviceId) ?? byName(list, deviceId); if (!d) throw new Error(`Unknown computer ${JSON.stringify(deviceId.slice(0, 60))}: pass one of ${list.map(x => `${x.name.replace(/\.local$/, '')} = ${x.deviceId}`).join('; ') || 'none paired'}`); if (!d.connected) throw new Error(`${d.name} is not connected (kama stopped or paused)`); return d; }
+  if (deviceId) { const d = list.find(x => x.deviceId === deviceId) ?? byName(list, deviceId); if (!d) throw new Error(`Unknown computer ${JSON.stringify(deviceId.slice(0, 60))}: pass one of ${list.map(x => `${x.name.replace(/\.local$/, '')} = ${x.deviceId}`).join('; ') || 'none paired'}`); if (!d.connected) throw new Error(`${d.name} is not connected (kamakura stopped or paused)`); return d; }
   const live = list.filter(d => d.connected);
-  if (!live.length) throw new Error(list.length ? 'No paired computer is connected (kama stopped or paused)' : 'No computer is paired');
+  if (!live.length) throw new Error(list.length ? 'No paired computer is connected (kamakura stopped or paused)' : 'No computer is paired');
   if (live.length === 1) return live[0]!;
   const same = last ? live.find(d => d.deviceId === last) : undefined;
   if (same) return same;
