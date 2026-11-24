@@ -14,7 +14,7 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-REGISTRY = "ghcr.io/koboshcom/kamakura"
+REGISTRY = "git.yuk1n0w.dev/yuk1n0w/mochi"
 COMPAT = "io.kamakura.storage-contract"
 HEALTH = "io.kamakura.readiness"
 MIN_FREE = 2 * 1024**3

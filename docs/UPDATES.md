@@ -2,7 +2,7 @@
 
 Standard Linux Docker Compose installs can run `./update.sh` from any directory.
 A published seven-character tag or full commit can be selected with
-`./update.sh abcdef0`. CI publishes only `ghcr.io/koboshcom/kamakura:latest`
+`./update.sh abcdef0`. CI publishes only `git.yuk1n0w.dev/yuk1n0w/mochi:latest`
 and seven-character commit tags, for Linux amd64/arm64. Full commits resolve to
 that short tag and must match the image's full revision label.
 

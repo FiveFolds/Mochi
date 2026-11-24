@@ -177,7 +177,7 @@ func TestCLIUpdateReleaseSelection(t *testing.T) {
 }
 func TestCLIUpdateSameReleaseOrigin(t *testing.T) {
 	name := "kamakura-cli-aaaaaaa-linux-amd64.zip"
-	base := "https://github.com/koboshcom/kamakura/releases/download/aaaaaaa/"
+	base := "https://git.yuk1n0w.dev/yuk1n0w/Mochi/releases/download/aaaaaaa/"
 	r := cliRelease{Tag: "aaaaaaa", Assets: []releaseAsset{{name, base + name, 100}, {"SHA256SUMS", base + "SHA256SUMS", 100}}}
 	if _, _, e := assetURLs(r, name); e != nil {
 		t.Fatal(e)
@@ -186,7 +186,7 @@ func TestCLIUpdateSameReleaseOrigin(t *testing.T) {
 	if _, _, e := assetURLs(r, name); e == nil {
 		t.Fatal("other release checksums")
 	}
-	for _, raw := range []string{"http://github.com/koboshcom/kamakura/releases/download/aaaaaaa/x", "https://github.com.evil.test/x", "https://github.com/other/repo/releases/download/x", "https://user@release-assets.githubusercontent.com/x", "https://release-assets.githubusercontent.com:444/x"} {
+	for _, raw := range []string{"http://git.yuk1n0w.dev/yuk1n0w/Mochi/releases/download/aaaaaaa/x", "https://git.yuk1n0w.dev.evil.test/x", "https://git.yuk1n0w.dev/other/repo/releases/download/x", "https://user@git.yuk1n0w.dev/yuk1n0w/Mochi/releases/download/x", "https://git.yuk1n0w.dev:444/yuk1n0w/Mochi/releases/download/x"} {
 		u, _ := url.Parse(raw)
 		if trustedDownloadURL(u) {
 			t.Fatal("trusted", raw)

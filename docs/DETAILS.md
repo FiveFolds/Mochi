@@ -33,7 +33,7 @@ On Linux, install [Docker Engine](https://docs.docker.com/engine/install/) with 
 Clone the repository, then work from its root.
 
 ```sh
-git clone https://github.com/koboshcom/kamakura.git
+git clone https://git.yuk1n0w.dev/yuk1n0w/Mochi.git
 cd kamakura
 docker info
 docker compose version
