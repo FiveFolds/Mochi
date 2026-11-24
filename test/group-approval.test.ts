@@ -60,6 +60,41 @@ test('an external action from a group request asks in the owner DM and runs when
   }
 });
 
+test('a worker asked from a group still offers the thumbs, so the id survives the copied route', async () => {
+  config.sandbox.allowed.add(owner);
+  const dm: string[] = [], thumbs: string[] = [];
+  const cloud = new DangerousConfirmations(500);
+  try {
+    const group = {
+      transport: 'discord', chatId: 'channel:900000000000000011', senderId: owner, sender: owner,
+      authenticatedOwner: true, isGroup: true, text: 'run the thing', id: randomUUID(), timestamp: Date.now(),
+    } as IncomingMessage;
+    bindGroupUpload(group, () => true, async () => ({receipt: 'r'}));
+    bindGroupControl(group, {
+      chat: 'dm:' + owner, transport: 'discord', account: owner,
+      send: async text => { dm.push(text); return {id: 'approval-9'}; },
+      react: async (id, emoji) => { thumbs.push(id + ' ' + emoji); },
+      upload: async () => ({receipt: 'r'}),
+    });
+    const job = copyDiscordDM(group, {...group});
+    copyApprovalRoute(group, job, () => true);
+    const pending = cloud.require(job, 'run_command', {command: 'ls'});
+    await tick();
+    assert.deepEqual(thumbs.sort(), ['approval-9 👍', 'approval-9 👎'].sort(), 'the copied route keeps the send receipt and the react capability');
+    const thumb = {
+      transport: 'discord', chatId: 'dm:' + owner, senderId: owner, sender: owner,
+      authenticatedOwner: true, isGroup: false, text: '[reaction]', id: 'approval-9', timestamp: Date.now(),
+      reactionKey: {messageId: 'approval-9', emoji: '👍'},
+    } as IncomingMessage;
+    bindLocalDM(thumb, () => true, async () => ({}));
+    await handleConfirmation(thumb, undefined, cloud);
+    await pending;
+  } finally {
+    cloud.close();
+    config.sandbox.allowed.delete(owner);
+  }
+});
+
 test('a group request with no DM route still refuses rather than running unapproved', async () => {
   const cloud = new DangerousConfirmations(200);
   try {

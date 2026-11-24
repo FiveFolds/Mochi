@@ -75,7 +75,7 @@ export class DiscordSelfTransport implements Transport {
       const m=JSON.parse(line.toString());
       if(!this.authenticated){if(m.type!=='hello'||m.self!==this.self||typeof m.token!=='string'||m.token.length!==64||!timingSafeEqual(Buffer.from(m.token),Buffer.from(this.token)))throw new Error('IPC auth');this.authenticated=true;clearTimeout(timer);this.write({type:'hello'});this.pushGroups();continue;}
       if(m.type==='ready'){if(m.self!==this.self)throw new Error('Identity');logger.info({event:'discord_text_ready'},'Discord self DM listener ready');continue;}
-      if(m.type==='result'){const p=this.pending.get(m.request);if(p){clearTimeout(p.timer);this.pending.delete(m.request);if(m.ok===true)p.resolve(m);else p.reject(m.refused===true);}continue;}
+      if(m.type==='result'){const p=this.pending.get(m.request);if(p){clearTimeout(p.timer);this.pending.delete(m.request);if(m.ok===true)p.resolve(m);else p.reject(m.refused===true);}if(m.ok!==true&&typeof m.reason==='string')logger.warn({event:'discord_text_refused',reason:m.reason},'Discord text command refused');continue;}
       if(m.type==='reaction'){this.reaction(m);continue;}
       if(m.type==='destination'){this.restore(m);continue;}
       if(m.type==='group_titles'){

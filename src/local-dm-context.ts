@@ -61,7 +61,7 @@ const approvalRoutes=new WeakMap<IncomingMessage,OwnerDMRoute>();
 export function approvalRoute(message:IncomingMessage){return approvalRoutes.get(message);}
 export function copyApprovalRoute(source:IncomingMessage,copy:IncomingMessage,current:()=>boolean){
  const dm=approvalRoutes.get(source)??groupControl(source)?.dm;
- if(dm)approvalRoutes.set(copy,{...dm,send:async text=>{if(!current())throw new Error('DM unavailable');await dm.send(text);}});
+ if(dm)approvalRoutes.set(copy,{...dm,send:async text=>{if(!current())throw new Error('DM unavailable');return dm.send(text);}});
 }
 /** Where this message may upload files: the owner's DM scope, or the owner's own message in a joined group. */
 export function uploadScope(message:IncomingMessage){const dm=localDMScope(message);return dm?.upload?dm:groupUploadScope(message);}

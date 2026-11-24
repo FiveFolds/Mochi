@@ -2,6 +2,7 @@ import {randomUUID,createHash} from 'node:crypto';
 import {localDMScope,consumeLocalCommand,groupControl,approvalRoute,type DMSend,type DMReact} from './local-dm-context.js';
 import {outgoingText} from './outgoing-text.js';
 import {exactLocalActionPreview} from './local-devices.js';
+import {logger,errorType} from './logger.js';
 import type {IncomingMessage} from './types.js';
 /** Where a pending external-action approval goes, and what may answer it. */
 type Route={owner:string;chat:string;transport:string;account?:string;send:DMSend;react?:DMReact;current:()=>boolean;fromGroup:boolean};
@@ -48,9 +49,10 @@ export class DangerousConfirmations {
    // Offer the two thumbs on the message she just sent, so the owner can answer with one tap.
    const offer=(sent:void|{id?:string})=>{
     const messageId=sent&&typeof sent==='object'&&typeof sent.id==='string'?sent.id:undefined;
+    logger.info({event:'confirmation_delivery',react:Boolean(route.react),id:Boolean(messageId),fromGroup:route.fromGroup,transport:route.transport},'Approval request delivered');
     if(!messageId||!route.react)return;
     const open=this.pending.get(id);if(open)open.messageId=messageId;
-    const react=(emoji:string)=>Promise.resolve().then(()=>route.react!(messageId,emoji)).catch(()=>undefined);
+    const react=(emoji:string)=>Promise.resolve().then(()=>route.react!(messageId,emoji)).catch(error=>{logger.warn({event:'confirmation_thumb_failed',emoji,err:errorType(error)},'Could not offer a thumb');});
     return Promise.all([react('👍'),react('👎')]);
    };
    Promise.resolve().then(()=>route.send(text)).then(offer).catch(()=>done(new Error('Confirmation delivery failed')));

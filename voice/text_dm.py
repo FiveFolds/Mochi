@@ -320,7 +320,9 @@ class TextDM:
                     http = getattr(self.discord, "HTTPException", None)
                     ok = False
                     refused = not m.get("_sent") or bool(http and isinstance(error, http) and getattr(error, "status", 500) < 500)
-                await self.write({"type": "result", "request": m.get("request"), "ok": ok, **({"refused": True} if refused else {}), **({"id": m["_sent_id"]} if m.get("_sent_id") else {})})
+                    # Only our own fixed validation strings, and only when no network call happened: never HTTP detail.
+                    reason = str(error)[:60] if not m.get("_sent") else None
+                await self.write({"type": "result", "request": m.get("request"), "ok": ok, **({"refused": True} if refused else {}), **({"reason": reason} if reason else {}), **({"id": m["_sent_id"]} if m.get("_sent_id") else {})})
         except Exception:
             pass  # Do not log text, tokens, signed URLs or raw HTTP errors.
         finally:
