@@ -23,6 +23,7 @@ interface Row {_id:string;ns:string;scope:string;envelope:{current:{revision:str
 export interface HabitCapture {owner:string;source:Source;text:string;zone?:string}
 /** Capture directly from the authenticated adapter envelope, never from old history or a model summary. */
 export function captureHabit(m:IncomingMessage,now=Date.now()):HabitCapture|undefined {
+ if(m.transport==='web')return;
  const owner=contextOwner(m),scope=localDMScope(m);
  if(!scope||scope.owner!==owner||m.text!==scope.original||m.id!==scope.id||m.timestamp!==scope.at)return;
  if(!config.learning.enabled||!owner||!config.learning.owners.has(owner)||m.learningEligible!==true||m.isGroup||m.replyContext||m.media?.length)return;

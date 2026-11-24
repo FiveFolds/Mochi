@@ -23,14 +23,25 @@ Use Docker Engine on Linux, OrbStack on macOS, or Docker Desktop with WSL2 on Wi
 ## Quick start
 
 ```sh
-git clone https://github.com/koboshcom/kamakura.git
-cd kamakura
+git clone https://git.operator.dev/operator/Mochi.git
+cd Mochi
 cp .env.example .env
 # Add credentials and owner IDs; prepare storage using the setup guide.
 docker compose --profile build build sandbox-image egress-image
 docker compose config --quiet
 docker compose up -d --build
 ```
+
+### First run: file ownership
+
+```sh
+mkdir -p data sandboxes
+sudo chown -R 1000:1000 data sandboxes
+```
+
+The `core` container runs as `node` (UID/GID `1000`). If your host user differs, set `KAMAKURA_UID` and `KAMAKURA_GID` in `.env` and rechown `data` and `sandboxes` to match.
+
+Canonical repository: <https://git.operator.dev/operator/Mochi>.
 
 ## Configuration
 
@@ -45,18 +56,48 @@ Storage is SQLite in `DATA_DIR/storage-sqlite`; there is nothing to choose or ru
 
 ## Updates
 
-Server updates for standard Linux Compose installs use `./update.sh`. Update the stopped CLI connector with `kamakura update`. Auto-updates stay off.
+Server updates for standard Linux Compose installs use `./update.sh`. Update the stopped CLI connector with `kamakura-cli update`. Auto-updates stay off.
 
-Wait for the chosen commit's CI to publish its GHCR image and CLI release before updating; a pushed commit alone does not mean either artifact is available. See [update and rollback details](docs/UPDATES.md).
+Releases are cut from a tagged commit; a pushed commit alone is not a release. See [update and rollback details](docs/UPDATES.md).
+
+## Web UI (optional)
+
+The browser dashboard is the opt-in debug web transport (`DEBUG_WEBCHAT=1` / `DebugWebTransport`). The default Compose stack does not publish it. To enable it with the opt-in overlay [`compose.webui.yaml`](compose.webui.yaml), set `DEBUG_WEBCHAT_OWNER_ID` to your numeric owner ID in `.env`, generate a token, and start the stack:
+
+```sh
+printf 'DEBUG_WEBCHAT_TOKEN=%s\n' "$(openssl rand -hex 32)" >> .env
+docker compose -f compose.yaml -f compose.webui.yaml up -d --build
+```
+
+Then open `http://127.0.0.1:47863/?token=<token>`. The dashboard port is published on loopback (`127.0.0.1`) only; put a TLS reverse proxy in front of it if it must be reached from another machine. `DEBUG_WEBCHAT_TOKEN` is a bearer secret and must not be committed.
 
 ## Documentation
 
 - [Setup, storage, boxes and security](docs/DETAILS.md)
 - [Configuration reference](docs/CONFIGURATION.md)
+- [Model providers](docs/MODELS.md)
+- [Plugins](docs/PLUGINS.md)
 - [Discord owner DMs](docs/DISCORD.md)
+- [Discord DM voice](docs/DISCORD-VOICE.md)
+- [Storage recovery and reminders](docs/STORAGE-RECOVERY.md)
 - [Images](docs/VISION.md) and [media settings](docs/MEDIA-SETTINGS.md)
 - [Computer-use CLI](cli/README.md)
-- [Plugins](docs/PLUGINS.md)
 - [Commands](docs/COMMANDS.md)
 
 Optional private SearXNG search (web and images) works with every LLM provider. See [search setup](docs/web-search.md).
+
+## Security
+
+The Docker Compose deployment publishes the web surfaces on loopback (`127.0.0.1`) by default, and the dashboard is not published at all unless you pass `-f compose.webui.yaml`. Place a TLS-terminating reverse proxy in front of them if accessed over a network, and keep `DEBUG_WEBCHAT_TUNNEL=0` unless you intentionally need a public tunnel. When running outside Compose, set `LOCAL_DEVICES_HOST`, `NOVNC_HOST` and `DEBUG_WEBCHAT_HOST` to `127.0.0.1` explicitly, because those listeners otherwise bind all interfaces.
+
+Do not report security vulnerabilities in public issues. Use the private "Report a security issue" / advisory feature on <https://git.operator.dev/operator/Mochi> — see [SECURITY.md](SECURITY.md) for scope and details.
+
+## Contributing
+
+Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup and PR expectations, and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for community standards.
+
+## License
+
+GNU Affero General Public License v3.0 or later. See [LICENSE](LICENSE).
+
+Copyright (C) 2026 FiveFolds.

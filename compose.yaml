@@ -16,7 +16,7 @@ services:
         required: true
     environment:
       # Explicit representative application settings support shell overrides, including empty.
-      OPENAI_MODEL: ${OPENAI_MODEL-gpt-5}
+      OPENAI_MODEL: ${OPENAI_MODEL-}
       DEFAULT_TIMEZONE: ${DEFAULT_TIMEZONE-UTC}
       NOVNC_PORT: ${NOVNC_PORT:-${DESKTOP_PORT:-47831}}
       LOCAL_DEVICES_PORT: ${LOCAL_DEVICES_PORT:-47943}
@@ -52,6 +52,7 @@ services:
       # Dedicated local service port. Operator's HTTPS proxy owns domains/TLS.
       - "${NOVNC_BIND_ADDRESS:-${DESKTOP_BIND_ADDRESS:-127.0.0.1}}:${NOVNC_PORT:-${DESKTOP_PORT:-47831}}:${NOVNC_PORT:-${DESKTOP_PORT:-47831}}"
       - "${LOCAL_DEVICES_BIND_ADDRESS:-127.0.0.1}:${LOCAL_DEVICES_PORT:-47943}:${LOCAL_DEVICES_PORT:-47943}"
+    user: "${KAMAKURA_UID:-1000}:${KAMAKURA_GID:-1000}"
     group_add:
       - "${DOCKER_GID:-0}"
     volumes:

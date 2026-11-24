@@ -3,7 +3,7 @@ import {config} from './config.js';
 import {videoTitleGuidance} from './video-title-policy.js';
 export interface RuntimeCapabilities {
   toolNames: string[];
-  transport?: "telegram" | "whatsapp" | "discord";
+  transport?: "telegram" | "whatsapp" | "discord" | "web";
   isGroup: boolean;
   sandbox: { disk: number };
   desktopPublicBaseUrl: string;

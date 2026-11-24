@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability (private advisory)
+    url: https://git.operator.dev/operator/Mochi
+    about: Do not report vulnerabilities here. Use the forge's private "Report a security issue" / advisory feature; see SECURITY.md.
