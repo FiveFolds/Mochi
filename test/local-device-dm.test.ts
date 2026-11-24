@@ -177,3 +177,36 @@ test('with one connected computer the model can leave deviceId out, and operatio
   await assert.rejects(tools.local_snapshot!.execute({}, o), /No computer is paired/);
  } finally { config.sandbox.allowed.delete(owner); }
 });
+
+// Nov 24: the thumbs never appeared on a Mac approval, so "/approve" was the only way through. The Mac approval path
+// had no reaction affordance at all.
+test('a thumb answers a local device approval, and an unrelated one answers nothing', async () => {
+ config.sandbox.allowed.add(owner);
+ try {
+  for (const [emoji, allow] of [['👍', true], ['👎', false]] as const) {
+   const control = new LocalDMControl(), out: string[] = [], thumbs: string[] = [];
+   const origin = message('list the folder');
+   bindLocalDM(origin, () => true, async (text: string) => { out.push(text); return { id: 'approval-42' }; }, undefined, undefined,
+     async (id: string, glyph: string) => { thumbs.push(id + ' ' + glyph); });
+   const ctx = control.approvalContext(origin), approvalId = randomUUID();
+   await ctx.notify(owner, { approvalId, deviceId: 'dev-1', action: 'shell', preview: 'ls ~/Movies', digest: 'abcdef' });
+   assert.deepEqual(thumbs.sort(), ['approval-42 👍', 'approval-42 👎'].sort(), 'both thumbs sit on the approval message');
+   assert.match(out[0]!, /react 👍 or 👎/, 'the text says the thumbs work');
+   let approved: boolean | undefined;
+   const devices = { approve: async (_o: string, id: string, yes: boolean) => { approved = yes; return id === approvalId; } } as unknown as LocalDevices;
+   const reaction = { ...message('[reaction]'), id: 'approval-42', reactionKey: { messageId: 'approval-42', emoji } } as IncomingMessage;
+   bindLocalDM(reaction, () => true, async (text: string) => { out.push(text); return {}; });
+   assert.equal(await control.handleReaction(reaction, devices), true);
+   assert.equal(approved, allow, `${emoji} means ${allow ? 'approve' : 'deny'}`);
+   assert.match(out.at(-1)!, allow ? /Approved/ : /Denied/);
+  }
+  // An unrelated reaction on the same message is not an answer.
+  const control = new LocalDMControl(), thumbs: string[] = [];
+  const origin = message('task');
+  bindLocalDM(origin, () => true, async () => ({ id: 'approval-7' }), undefined, undefined, async (id, glyph) => { thumbs.push(id + ' ' + glyph); });
+  await control.approvalContext(origin).notify(owner, { approvalId: randomUUID(), deviceId: 'd', action: 'shell', preview: 'ls', digest: 'x' });
+  const shrug = { ...message('[reaction]'), id: 'approval-7', reactionKey: { messageId: 'approval-7', emoji: '🤷' } } as IncomingMessage;
+  bindLocalDM(shrug, () => true, async () => ({}));
+  assert.equal(await control.handleReaction(shrug, undefined), false, 'an unrelated emoji does not answer an approval');
+ } finally { config.sandbox.allowed.delete(owner); }
+});

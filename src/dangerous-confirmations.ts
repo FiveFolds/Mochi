@@ -1,5 +1,5 @@
 import {randomUUID,createHash} from 'node:crypto';
-import {localDMScope,consumeLocalCommand,groupControl,approvalRoute,type DMSend,type DMReact} from './local-dm-context.js';
+import {localDMScope,consumeLocalCommand,groupControl,approvalRoute,APPROVE_REACTIONS,DENY_REACTIONS,type DMSend,type DMReact} from './local-dm-context.js';
 import {outgoingText} from './outgoing-text.js';
 import {exactLocalActionPreview} from './local-devices.js';
 import {logger,errorType} from './logger.js';
@@ -8,7 +8,7 @@ import type {IncomingMessage} from './types.js';
 type Route={owner:string;chat:string;transport:string;account?:string;send:DMSend;react?:DMReact;current:()=>boolean;fromGroup:boolean};
 type Pending={expires:number;owner:string;chat:string;transport:string;account?:string;fromGroup:boolean;current:()=>boolean;messageId?:string;done:(error?:Error)=>void};
 /** The thumbs she offers on her own approval message; the owner's own words still work too. */
-const ALLOW=new Set(['👍','✅','☑️','✔️','thumbsup','white_check_mark']),DENY=new Set(['👎','❌','⛔','🛑','✖️','thumbsdown','x','cross_mark']);
+const ALLOW=APPROVE_REACTIONS,DENY=DENY_REACTIONS;
 export class DangerousConfirmations {
  private pending=new Map<string,Pending>();
  constructor(private ttlMs=600000){}

@@ -7,6 +7,9 @@ export type GroupUploadTarget=(target:string)=>{chat:string;upload:FileUpload}|u
 export type DMSend=(text:string)=>Promise<void|{id?:string}>;
 /** React to a message core sent to this DM (an approval request offering thumbs up/down). */
 export type DMReact=(messageId:string,emoji:string)=>Promise<void>;
+/** The two thumbs that answer an approval message; the owner's own words still work too. */
+export const APPROVE_REACTIONS=new Set(['👍','✅','☑️','✔️','thumbsup','white_check_mark']);
+export const DENY_REACTIONS=new Set(['👎','❌','⛔','🛑','✖️','thumbsdown','x','cross_mark']);
 type Scope={commandEligible:boolean;owner:string;chat:string;transport:string;account?:string;current:()=>boolean;send:DMSend;react?:DMReact;original:string;id:string;at:number;upload?:FileUpload;groupTargets?:GroupUploadTarget};
 const scopes=new WeakMap<IncomingMessage,Scope>();
 const consumed=new WeakSet<Scope>();

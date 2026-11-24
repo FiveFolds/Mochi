@@ -6,7 +6,7 @@ import {localDMControl,LocalDMControl} from './local-device-dm.js';
 /** Runs before turn queues, so a waiting action never blocks its own consent. */
 export async function handleConfirmation(message:IncomingMessage,devices:LocalDevices|undefined,cloud: DangerousConfirmations=dangerousConfirmations,local:LocalDMControl=localDMControl):Promise<boolean>{
  // A thumb on her approval message is an answer too, and must never reach the chat model as a message.
- if(message.reactionKey){await cloud.handleReaction(message);return true;}
+ if(message.reactionKey){if(!await cloud.handleReaction(message))await local.handleReaction(message,devices);return true;}
  const match=/^\/(confirm|cancel)(?:\s+([a-f0-9-]{36}))?$/i.exec(message.text.trim());if(!match)return false;
  const s=consumeLocalCommand(message);if(!s)return true;
  const candidates=[...cloud.eligible(message).map(p=>({...p,kind:'cloud' as const})),...local.eligible(message,devices).map(p=>({...p,kind:'local' as const}))];
