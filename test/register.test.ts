@@ -21,7 +21,8 @@ test('a chat\'s register is the words several of them use, the ones she skips, a
   assert.ok(r.rarely.includes('lol') && r.overused.includes('man'));
   assert.deepEqual(r.emoji, ['😭']);
   assert.ok(r.emojiRate > 0.2);
-  assert.match(registerLine(r), /Their words here: lol crazy idk fr 😭\. .*never two in one.*you hardly ever use "lol".*You say "man" far more than they do/);
+  assert.match(registerLine(r), /Their words here: lol crazy idk fr 😭\. .*never two in one.*you hardly ever use them.*You say "man" far more than they do/);
+  assert.ok(!registerLine(r).includes('"lol"'), 'the words are not listed twice');
 });
 
 test('the emoji budget follows the people in the chat, works in persona mode, and their usual emoji can repeat', async () => {

@@ -30,13 +30,14 @@ export interface IncomingMessage {
   text: string;
   isGroup: boolean;
   timestamp: number;
-  reactionKey?: unknown;
+  /** A reaction the owner added in a DM, forwarded by the adapter: the message it landed on and the emoji. */
+  reactionKey?: { messageId: string; emoji: string };
 }
 
 export interface Transport {
   name: IncomingMessage['transport'];
   start(onMessage: (message: IncomingMessage) => void): Promise<void>;
-  send(chatId: string, text: string, options?: { replyTo?: string }): Promise<void>;
+  send(chatId: string, text: string, options?: { replyTo?: string }): Promise<void | { id?: string }>;
   preflight?(chatId:string,kind:'send'|'react'|'voice',id?:string):void;
   sendVoice?(chatId:string,audio:Buffer,options?:{replyTo?:string}):Promise<void>;
   react?(message: IncomingMessage, emoji: string): Promise<void>;

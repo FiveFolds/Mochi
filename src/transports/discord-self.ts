@@ -48,7 +48,7 @@ export class DiscordSelfTransport implements Transport {
    writeFileSync(this.titlesFile,JSON.stringify(raw),{mode:0o600});
   }catch{}
  }
- private accepted=new Map<string,number>();private pending=new Map<string,{resolve:()=>void;reject:(refused?:boolean)=>void;timer:ReturnType<typeof setTimeout>}>();private queue=Promise.resolve();private queued=0;private abort=new AbortController();
+ private accepted=new Map<string,number>();private pending=new Map<string,{resolve:(result?:Record<string,unknown>)=>void;reject:(refused?:boolean)=>void;timer:ReturnType<typeof setTimeout>}>();private queue=Promise.resolve();private queued=0;private abort=new AbortController();
  private lastSpoke=new Map<string,number>();private exchanges=new Exchanges();
  private readonly typing:TypingActivity;
  constructor(private cfg:DiscordConfig,private download=downloadAttachment,private claims:DiscordClaims=new StoredDiscordClaims(),private groups:GroupStore=discordGroups()){
@@ -75,7 +75,8 @@ export class DiscordSelfTransport implements Transport {
       const m=JSON.parse(line.toString());
       if(!this.authenticated){if(m.type!=='hello'||m.self!==this.self||typeof m.token!=='string'||m.token.length!==64||!timingSafeEqual(Buffer.from(m.token),Buffer.from(this.token)))throw new Error('IPC auth');this.authenticated=true;clearTimeout(timer);this.write({type:'hello'});this.pushGroups();continue;}
       if(m.type==='ready'){if(m.self!==this.self)throw new Error('Identity');logger.info({event:'discord_text_ready'},'Discord self DM listener ready');continue;}
-      if(m.type==='result'){const p=this.pending.get(m.request);if(p){clearTimeout(p.timer);this.pending.delete(m.request);if(m.ok===true)p.resolve();else p.reject(m.refused===true);}continue;}
+      if(m.type==='result'){const p=this.pending.get(m.request);if(p){clearTimeout(p.timer);this.pending.delete(m.request);if(m.ok===true)p.resolve(m);else p.reject(m.refused===true);}continue;}
+      if(m.type==='reaction'){this.reaction(m);continue;}
       if(m.type==='destination'){this.restore(m);continue;}
       if(m.type==='group_titles'){
        if(m.self!==this.self||!m.titles||typeof m.titles!=='object'||Array.isArray(m.titles))throw new Error('Group titles');
@@ -127,7 +128,7 @@ export class DiscordSelfTransport implements Transport {
   const direct=!!text&&!attachments.length&&m.reference===false&&m.embeds===false&&!/^\s*>/m.test(text);
   const message:IncomingMessage={transport:'discord',chatId:chat,id,sender:owner,senderId:owner,authenticatedOwner:true,authenticatedAccountId:account,isGroup:false,addressed:true,text:(text||'[media attachment]')+suffix,media,timestamp:m.at,learningEligible:direct,credentialEligible:direct};
   bindDiscordDM(message,account,owner,active);
-  if(direct&&m.snapshots===false)bindLocalDM(message,active,async text=>{if(!active())throw new Error("DM unavailable");await this.send(chat,text);},async file=>{if(!active())throw new Error("DM unavailable");return this.uploadFile(chat,file);},this.groupTargetsFor(active));
+  if(direct&&m.snapshots===false)bindLocalDM(message,active,async text=>{if(!active())throw new Error("DM unavailable");return this.send(chat,text);},async file=>{if(!active())throw new Error("DM unavailable");return this.uploadFile(chat,file);},this.groupTargetsFor(active),(mid,emoji)=>{if(!active())throw new Error('DM unavailable');return this.reactTo(chat,mid,emoji);});
   this.callback?.(message);
  }
  /** The joined channels, so the sidecar forwards only those (and an owner's /join) and sends nowhere else. */
@@ -222,7 +223,7 @@ export class DiscordSelfTransport implements Transport {
    bindGroupUpload(message,active,async file=>{if(!active())throw new Error('Group unavailable');return this.uploadFile(chat,file);});
    // Their computer from the group, with approvals and private output in their DM, once that DM channel is known.
    const dm='dm:'+author;
-   if(this.destinations.get(dm)?.owner===owner)bindGroupControl(message,{chat:dm,transport:'discord',account:author,send:async t=>{if(!active())throw new Error('DM unavailable');await this.send(dm,t);},upload:async f=>{if(!active())throw new Error('DM unavailable');return this.uploadFile(dm,f);}});
+   if(this.destinations.get(dm)?.owner===owner)bindGroupControl(message,{chat:dm,transport:'discord',account:author,send:async t=>{if(!active())throw new Error('DM unavailable');return this.send(dm,t);},react:(mid,emoji)=>{if(!active())throw new Error('DM unavailable');return this.reactTo(dm,mid,emoji);},upload:async f=>{if(!active())throw new Error('DM unavailable');return this.uploadFile(dm,f);}});
   }
   this.callback?.(message);
  }
@@ -241,7 +242,7 @@ export class DiscordSelfTransport implements Transport {
   if(!active())return undefined;
   const message:IncomingMessage={transport:'discord',chatId:chat,id,sender:owner,senderId:owner,authenticatedOwner:true,authenticatedAccountId:account,isGroup:false,addressed:true,text,timestamp:Date.now(),learningEligible:false,credentialEligible:false};
   bindDiscordDM(message,account,owner,active);
-  bindLocalDM(message,active,async t=>{if(!active())throw new Error('DM unavailable');await this.send(chat,t);},async file=>{if(!active())throw new Error('DM unavailable');return this.uploadFile(chat,file);},this.groupTargetsFor(active));
+  bindLocalDM(message,active,async t=>{if(!active())throw new Error('DM unavailable');return this.send(chat,t);},async file=>{if(!active())throw new Error('DM unavailable');return this.uploadFile(chat,file);},this.groupTargetsFor(active),(mid,emoji)=>{if(!active())throw new Error('DM unavailable');return this.reactTo(chat,mid,emoji);});
   return message;
  }
  /** Configured, authorized owner DM chats, for notices that are not replies (outages). */
@@ -262,9 +263,9 @@ export class DiscordSelfTransport implements Transport {
   if(kind==='voice')throw new Error('DM voice notes unsupported');
   if((kind==='react'||id)&&(!id||(this.accepted.get(chat+':'+id)??0)<=Date.now()))throw new Error('DM target unavailable');
  }
- private async command(chat:string,type:string,data:Record<string,unknown>){
+ private async command(chat:string,type:string,data:Record<string,unknown>):Promise<Record<string,unknown>|undefined>{
   const d=DISCORD_GROUP.test(chat)?{group:true,channel:chat.slice(8)}:this.destinations.get(chat)!;const request=randomBytes(16).toString('hex');
-  await new Promise<void>((resolve,reject)=>{
+  return new Promise<Record<string,unknown>|undefined>((resolve,reject)=>{
    const fail=(refused?:boolean)=>reject(refused===true?new DeliveryRefusedError('Discord refused the message; nothing was sent'):new Error('Discord delivery unconfirmed, do not retry'));
    const timer=setTimeout(()=>{this.pending.delete(request);fail();},15000);this.pending.set(request,{resolve,reject:fail,timer});
    try{this.write({type,request,self:this.self,...d,...data});}catch{clearTimeout(timer);this.pending.delete(request);fail();}
@@ -272,8 +273,31 @@ export class DiscordSelfTransport implements Transport {
  }
  async send(chat:string,text:string,options?:{replyTo?:string}){
   // A group is not private: keys, tokens and passwords never go there, whoever's turn it was.
-  text=outgoingText(DISCORD_GROUP.test(chat)?redactCredentials(text):text);if(!text)return;if(text.length>2000)throw new Error('Discord text exceeds 2000 characters');this.preflight(chat,'send',options?.replyTo);await this.command(chat,'send',{text,...(options?.replyTo?{replyTo:options.replyTo}:{})});
+  text=outgoingText(DISCORD_GROUP.test(chat)?redactCredentials(text):text);if(!text)return;if(text.length>2000)throw new Error('Discord text exceeds 2000 characters');this.preflight(chat,'send',options?.replyTo);
+  const result=await this.command(chat,'send',{text,...(options?.replyTo?{replyTo:options.replyTo}:{})});
   if(DISCORD_GROUP.test(chat)){this.lastSpoke.set(chat,Date.now());this.exchanges.spoke(chat,text);}
+  const id=result&&typeof result.id==='string'?result.id:undefined;
+  return id?{id}:undefined;
+ }
+ /** React to a message core itself sent here (an approval request offering 👍/👎): not an inbound target. */
+ private async reactTo(chat:string,messageId:string,emoji:string){
+  if(!snowflake(messageId)||!emoji||emoji.length>16)throw new Error('Reaction unavailable');
+  this.preflight(chat,'send');
+  await this.command(chat,'react',{id:messageId,emoji});
+ }
+ /** The owner's reaction in an owner DM, forwarded by the sidecar so an approval request can be answered with a thumb. */
+ private reaction(m:Record<string,unknown>){
+  const account=m.account,owner=m.owner,channel=m.channel,id=m.message_id??m.id;
+  if(!this.authenticated||m.self!==this.self||!snowflake(account)||account===this.self||!snowflake(channel)||!snowflake(id)||typeof m.emoji!=='string'||!m.emoji||m.emoji.length>32)return;
+  const known=this.cfg.owners.get(account);if(!known||known!==owner||!config.sandbox.allowed.has(known))return;
+  const chat='dm:'+account;
+  if(this.destinations.get(chat)?.channel!==channel)return;
+  const message:IncomingMessage={transport:'discord',chatId:chat,id,sender:known,senderId:known,authenticatedOwner:true,authenticatedAccountId:account,isGroup:false,addressed:true,text:'[reaction]',timestamp:Date.now(),reactionKey:{messageId:id,emoji:m.emoji}};
+  const active=()=>!this.stopped&&this.authenticated&&this.cfg.owners.get(account)===known&&config.sandbox.allowed.has(known);
+  if(!active())return;
+  bindDiscordDM(message,account,known,active);
+  bindLocalDM(message,active,async text=>{if(!active())throw new Error('DM unavailable');return this.send(chat,text);},async file=>{if(!active())throw new Error('DM unavailable');return this.uploadFile(chat,file);},this.groupTargetsFor(active),(mid,emoji)=>{if(!active())throw new Error('DM unavailable');return this.reactTo(chat,mid,emoji);});
+  this.callback?.(message);
  }
  async unsend(chat:string,options:{count:number;contains?:string}){this.preflight(chat,'send');await this.command(chat,'unsend',{count:Math.min(10,Math.max(1,Math.round(options.count))),...(options.contains?{contains:options.contains.slice(0,200)}:{})});}
  async uploadFile(chat:string,file:{data:Buffer;filename:string}){

@@ -61,6 +61,30 @@ class TextTests(unittest.IsolatedAsyncioTestCase):
         m={'request':'d'*32,'type':'react','account':'11','owner':'91','channel':'44','self':'33','id':'55','emoji':'⭐'}
         await a.command(m);channel.partial.add_reaction.assert_awaited_once_with('⭐')
         with self.assertRaises(ValueError):await a.command({**m,'request':'e'*32,'id':'66'})
+    async def test_send_returns_id_and_her_own_message_can_be_reacted_to(self):
+        a=self.make();channel=DM();await a.message(self.msg(channel))
+        channel.send.return_value=SimpleNamespace(id=123456789012345678)
+        m={'request':'aa'*16,'type':'send','account':'11','owner':'91','channel':'44','self':'33','text':'approval?'}
+        await a.command(m)
+        self.assertEqual(m['_sent_id'],'123456789012345678')
+        self.assertIn(('44','123456789012345678'),a.own_sent)
+        # The approval message she just sent is a valid reaction target, unlike before.
+        await a.command({'request':'bb'*16,'type':'react','account':'11','owner':'91','channel':'44','self':'33','id':'123456789012345678','emoji':'👍'})
+        channel.partial.add_reaction.assert_awaited_once_with('👍')
+    async def test_forwards_owner_reactions_only_for_tracked_messages(self):
+        a=self.make();await a.message(self.msg(DM()));a.write.reset_mock()
+        a.own_sent[('44','7')]=time.monotonic()+60
+        await a.reaction(SimpleNamespace(user_id=11,message_id=7,channel_id=44,emoji=SimpleNamespace(name='👍')))
+        self.assertEqual(a.write.await_count,1)
+        row=a.write.call_args.args[0]
+        self.assertEqual((row['type'],row['message_id'],row['emoji']),( 'reaction','7','👍'))
+        a.write.reset_mock()
+        for payload in [SimpleNamespace(user_id=11,message_id=999,channel_id=44,emoji=SimpleNamespace(name='👍')),
+                        SimpleNamespace(user_id=22,message_id=7,channel_id=44,emoji=SimpleNamespace(name='👍')),
+                        SimpleNamespace(user_id=33,message_id=7,channel_id=44,emoji=SimpleNamespace(name='👍')),
+                        SimpleNamespace(user_id=11,message_id=7,channel_id=99,emoji=SimpleNamespace(name='👍'))]:
+            await a.reaction(payload)
+        self.assertEqual(a.write.await_count,0,'untracked, foreign, self and other-channel reactions stay quiet')
     async def test_restart_restores_only_owner_dm_destinations_for_unprompted_sends(self):
         a=self.make();owner=DM(11,44)
         a.client.private_channels=[owner,DM(99,77),object(),SimpleNamespace(recipient=None,id=5)]

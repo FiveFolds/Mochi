@@ -5,7 +5,7 @@
 import type { HistoryLine } from './history-storage.js';
 
 const SLANG = new Set(`bro bruh vro gng twin fr frfr ngl lowkey lowk highkey istg ts tbh deadass ong bet lmao lmfao lol wtf wth wym wdym idk idc ik rn atp smh ofc bro- nah naw yall dawg cuh fam bestie bruv innit mate wahala abeg oya omo yea yeah yep dude cooked aura goat mid valid based crazy insane peak ahh hmm huh sus ight aight sheesh cap yk ion ima finna tryna bruhh broo damn shit fuck btw tho js nws obv tbf ig nvm mb imo`.split(' '));
-const FILLER = new Set('man yeah nah real honestly actually literally tragic pest babe mate bro tho though anyway genuinely truly obviously dumbass exactly generous whole bit'.split(' '));
+const FILLER = new Set('man yeah nah real honestly actually literally tragic pest babe mate bro tho though anyway genuinely truly obviously dumbass exactly generous'.split(' '));
 // Real chat emoji, skipping standalone gender/skin-tone modifiers (♂ ♀ 🏻-🏿).
 const EMOJI = /(?![\u2640\u2642\u{1F3FB}-\u{1F3FF}])\p{Extended_Pictographic}/gu;
 
@@ -22,7 +22,8 @@ export function registerOf(lines: HistoryLine[]): Register {
   const them = count(theirs), me = count(hers), people = new Map<string, Set<string>>();
   for (const m of theirs) for (const t of tokens(m.text)) if (SLANG.has(t)) { const who = people.get(t) ?? new Set<string>(); who.add(m.senderId ?? m.sender ?? '?'); people.set(t, who); }
   const rate = (c: Map<string, number>, n: number, t: string) => n ? (c.get(t) ?? 0) / n : 0;
-  const overused = hers.length >= 30 ? [...FILLER].filter(t => (me.get(t) ?? 0) >= 5 && rate(me, hers.length, t) >= 0.01 && rate(me, hers.length, t) > 2 * rate(them, theirs.length, t)) : [];
+  // A high rate the people there do not share: at 1.5% it is a tic, below that it is ordinary English.
+  const overused = hers.length >= 30 ? [...FILLER].filter(t => (me.get(t) ?? 0) >= 5 && rate(me, hers.length, t) >= 0.015 && rate(me, hers.length, t) > 2.5 * rate(them, theirs.length, t)) : [];
   // A group's words are ones at least two people use, not one person's quirk; in a chat with one person, theirs.
   const humans = new Set(theirs.map(m => m.senderId ?? m.sender ?? '?')).size, enough = humans >= 3 ? 2 : 1;
   const words = [...people].filter(([t, who]) => who.size >= enough && (them.get(t) ?? 0) >= 3 && !overused.includes(t)).map(([t]) => t)
@@ -48,7 +49,7 @@ export async function chatRegister(chat: string, lines: () => Promise<HistoryLin
 /** The line she gets on a chat turn: their words to pick up now and then, and the fillers that are hers, not theirs. */
 export function registerLine(r: Register): string {
   const parts: string[] = [];
-  if (r.words.length || r.emoji.length) parts.push(`Their words here: ${[...r.words, ...r.emoji].join(' ')}. Use them the way they do, in some messages and never two in one, never forced in${r.rarely.length ? `; you hardly ever use ${r.rarely.map(w => `"${w}"`).join(', ')}` : ''}.`);
+  if (r.words.length || r.emoji.length) parts.push(`Their words here: ${[...r.words, ...r.emoji].join(' ')}. Use them the way they do, in some messages and never two in one, never forced in${r.rarely.length ? '; you hardly ever use them, so work one in now and then' : ''}.`);
   if (r.overused.length) parts.push(`You say ${r.overused.map(w => `"${w}"`).join(', ')} far more than they do: say it another way.`);
   return parts.join(' ');
 }

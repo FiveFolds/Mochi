@@ -13,6 +13,8 @@ class TextDM:
         self.client, self.discord, self.owners, self.self_id = client, discord, owners, self_id
         self.reader = self.writer = self.task = None
         self.channels, self.accepted, self.requests = {}, {}, set()
+        # Her own messages still open to a reaction (an approval request she asked the owner to answer with one).
+        self.own_sent = {}
         self.lock = asyncio.Lock()
         self.uploads = {}
         # Group DMs and server channels the owner joined her to, pushed by core. Nothing else outside owner DMs is forwarded.
@@ -203,8 +205,13 @@ class TextDM:
             # every reply in a group DM failed before it was sent (Nov 13). A deleted target sends as a plain message.
             m["_sent"] = True
             reference = self.discord.MessageReference(message_id=int(reply), channel_id=int(cid), fail_if_not_exists=False) if reply else None
-            await channel.send(text, allowed_mentions=self.discord.AllowedMentions.none(),
-                               **({"reference": reference, "mention_author": False} if reference else {}))
+            sent = await channel.send(text, allowed_mentions=self.discord.AllowedMentions.none(),
+                                      **({"reference": reference, "mention_author": False} if reference else {}))
+            # Core reacts to this same message to offer the owner a thumbs-up/thumbs-down answer.
+            sent_id = str(getattr(sent, "id", "") or "")
+            if sent_id:
+                m["_sent_id"] = sent_id
+                self.own_sent[(cid, sent_id)] = time.monotonic() + 900
         elif m.get("type") in ("file_begin", "file_chunk", "file_finish"):
             now = time.monotonic()
             self.uploads = {k:v for k,v in self.uploads.items() if v["expires"] > now}
@@ -242,7 +249,10 @@ class TextDM:
                         f.close()
         elif m.get("type") == "react":
             mid, emoji = m.get("id"), m.get("emoji")
-            if self.accepted.get((cid, mid), 0) <= time.monotonic() or not isinstance(emoji, str) or not emoji or len(emoji) > 16:
+            now = time.monotonic()
+            self.own_sent = {k: v for k, v in self.own_sent.items() if v > now}
+            # Her own recent message is a valid target: that is how an approval request offers its thumbs.
+            if (self.accepted.get((cid, mid), 0) <= now and self.own_sent.get((cid, mid), 0) <= now) or not isinstance(emoji, str) or not emoji or len(emoji) > 16:
                 raise ValueError("Reaction denied")
             get = getattr(channel, "get_partial_message", None)
             # Group DMs cannot build a partial message here: fetch the real one (it is a recent, accepted message).
@@ -310,7 +320,7 @@ class TextDM:
                     http = getattr(self.discord, "HTTPException", None)
                     ok = False
                     refused = not m.get("_sent") or bool(http and isinstance(error, http) and getattr(error, "status", 500) < 500)
-                await self.write({"type": "result", "request": m.get("request"), "ok": ok, **({"refused": True} if refused else {})})
+                await self.write({"type": "result", "request": m.get("request"), "ok": ok, **({"refused": True} if refused else {}), **({"id": m["_sent_id"]} if m.get("_sent_id") else {})})
         except Exception:
             pass  # Do not log text, tokens, signed URLs or raw HTTP errors.
         finally:
@@ -324,3 +334,28 @@ class TextDM:
             await asyncio.gather(self.task, return_exceptions=True)
         if self.writer:
             self.writer.close()
+
+    async def reaction(self, payload):
+        """The owner's reaction in an owner DM, forwarded so core can answer an approval request with a thumb."""
+        if not self.enabled:
+            return
+        account = str(getattr(payload, "user_id", "") or "")
+        mid = str(getattr(payload, "message_id", "") or "")
+        cid = str(getattr(payload, "channel_id", "") or "")
+        emoji = getattr(payload, "emoji", None)
+        name = str(getattr(emoji, "name", "") or "")
+        if not account or account == self.self_id or account not in self.owners or not mid.isdigit() or not cid.isdigit():
+            return
+        channel = self.channels.get(account)
+        if not channel or str(getattr(channel, "id", "")) != cid:
+            return
+        if not name or len(name) > 32:
+            return
+        now = time.monotonic()
+        self.own_sent = {k: v for k, v in self.own_sent.items() if v > now}
+        # Only a message core already tracks (the owner's, or one of hers) means anything to an open request.
+        if self.accepted.get((cid, mid), 0) <= now and self.own_sent.get((cid, mid), 0) <= now:
+            return
+        await self.write({"type": "reaction", "self": self.self_id, "account": account,
+                          "owner": self.owners[account], "channel": cid, "id": mid,
+                          "message_id": mid, "emoji": name})

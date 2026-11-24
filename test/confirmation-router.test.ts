@@ -34,6 +34,38 @@ test('bare cloud zero/one/many, owner/DM isolation, explicit selection and concu
  await denied;await handleConfirmation(msg('/cancel',out),undefined,c,l);assert.match(out.at(-1)!,/No pending/);
  }finally{c.close();config.sandbox.allowed.delete(owner);config.sandbox.allowed.delete(other)}
 });
+test('a thumb on her own approval message answers it; the other thumb cancels',async()=>{
+ config.sandbox.allowed.add(owner);
+ try{
+  const c=new DangerousConfirmations(5000),out:string[]=[],reacted:string[]=[];
+  let active=true;
+  const request=(text:string)=>{
+   const m={transport:'discord',chatId:'dm:test',senderId:owner,sender:owner,authenticatedOwner:true,isGroup:false,text,id:randomUUID(),timestamp:Date.now()} as IncomingMessage;
+   bindLocalDM(m,()=>active,async s=>{out.push(s);return {id:'approval-1'};},undefined,undefined,async(id,emoji)=>{reacted.push(id+' '+emoji)});
+   return m;
+  };
+  const reaction=(emoji:string)=>{
+   const m={transport:'discord',chatId:'dm:test',senderId:owner,sender:owner,authenticatedOwner:true,isGroup:false,text:'[reaction]',id:'approval-1',timestamp:Date.now(),reactionKey:{messageId:'approval-1',emoji}} as IncomingMessage;
+   bindLocalDM(m,()=>active,async s=>{out.push(s);return {};});
+   return m;
+  };
+  // She offers both thumbs on the message she just sent, without blocking delivery.
+  let allowed=0;const p=c.require(request('task'),'run_command',{command:'rm -rf /work/a'}).then(()=>{allowed++});
+  await tick();
+  assert.deepEqual(reacted.sort(),['approval-1 👍','approval-1 👎'].sort(),'both thumbs offered on her own message');
+  await handleConfirmation(reaction('👎'),undefined,c,new LocalDMControl());
+  await assert.rejects(p);assert.equal(allowed,0);assert.match(out.at(-1)!,/Cancelled/);
+  // A thumb with no matching request, or on someone else's message, is still swallowed and changes nothing.
+  const other=c.require(request('task'),'run_command',{command:'rm -rf /work/b'}).then(()=>{allowed++});
+  await tick();
+  await handleConfirmation({...reaction('👍'),reactionKey:{messageId:'not-ours',emoji:'👍'}},undefined,c,new LocalDMControl());
+  await handleConfirmation({...reaction('🤷'),reactionKey:{messageId:'approval-1',emoji:'🤷'}},undefined,c,new LocalDMControl());
+  assert.equal(c.eligible(request('task')).length,1,'still waiting: neither an unknown message nor an unrelated emoji answers it');
+  await handleConfirmation(reaction('👍'),undefined,c,new LocalDMControl());
+  await other;assert.equal(allowed,1);assert.match(out.at(-1)!,/Approved/);
+  c.close();
+ }finally{config.sandbox.allowed.delete(owner)}
+});
 test('expired, stale session, quoted/forwarded, replay and argument mutation never execute',async()=>{
  config.sandbox.allowed.add(owner);
  try{for(const mode of ['expire','stale','mutate','quote','forward'] as const){

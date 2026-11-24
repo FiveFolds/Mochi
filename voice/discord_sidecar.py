@@ -401,6 +401,12 @@ async def main():
             except Exception:
                 pass  # Never log message contents or signed attachment URLs.
 
+        async def on_raw_reaction_add(self, payload):
+            try:
+                await self.text_dm.reaction(payload)
+            except Exception:
+                pass  # A reaction is never worth a log line: no contents, just an emoji.
+
         async def finish(self):
             s = self.active
             if not s:

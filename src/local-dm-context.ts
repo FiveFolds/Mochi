@@ -3,13 +3,17 @@ import type {IncomingMessage} from './types.js';
 import {config} from './config.js';
 export type FileUpload=(file:{data:Buffer;filename:string})=>Promise<{receipt:string}>;
 export type GroupUploadTarget=(target:string)=>{chat:string;upload:FileUpload}|undefined;
-type Scope={commandEligible:boolean;owner:string;chat:string;transport:string;account?:string;current:()=>boolean;send:(text:string)=>Promise<void>;original:string;id:string;at:number;upload?:FileUpload;groupTargets?:GroupUploadTarget};
+/** A DM send reports the message id when the transport has one, so core can react to what it just sent. */
+export type DMSend=(text:string)=>Promise<void|{id?:string}>;
+/** React to a message core sent to this DM (an approval request offering thumbs up/down). */
+export type DMReact=(messageId:string,emoji:string)=>Promise<void>;
+type Scope={commandEligible:boolean;owner:string;chat:string;transport:string;account?:string;current:()=>boolean;send:DMSend;react?:DMReact;original:string;id:string;at:number;upload?:FileUpload;groupTargets?:GroupUploadTarget};
 const scopes=new WeakMap<IncomingMessage,Scope>();
 const consumed=new WeakSet<Scope>();
 // Only authenticated adapters mint capabilities. JSON identity flags grant nothing.
-export function bindLocalDM(message:IncomingMessage,current:()=>boolean,send:(text:string)=>Promise<void>,upload?:FileUpload,groupTargets?:GroupUploadTarget){
+export function bindLocalDM(message:IncomingMessage,current:()=>boolean,send:DMSend,upload?:FileUpload,groupTargets?:GroupUploadTarget,react?:DMReact){
  if(!['telegram','discord','whatsapp'].includes(message.transport)||message.isGroup||!message.senderId||!message.authenticatedOwner||!current()||!config.sandbox.allowed.has(message.senderId))throw new Error('Invalid local DM');
- scopes.set(message,{commandEligible:message.credentialEligible!==false&&!message.replyContext,owner:message.senderId,chat:message.chatId,transport:message.transport,account:message.authenticatedAccountId,current,send,original:message.text,id:message.id,at:message.timestamp,upload,groupTargets});
+ scopes.set(message,{commandEligible:message.credentialEligible!==false&&!message.replyContext,owner:message.senderId,chat:message.chatId,transport:message.transport,account:message.authenticatedAccountId,current,send,react,original:message.text,id:message.id,at:message.timestamp,upload,groupTargets});
 }
 /**
  * The owner's own message in a WhatsApp or Discord group they joined her to may upload files to that group, and nothing else: no
@@ -25,7 +29,7 @@ function groupUploadScope(message:IncomingMessage){
  return s&&s.current()&&config.sandbox.allowed.has(s.owner)&&message.isGroup&&message.senderId===s.owner&&message.chatId===s.chat&&message.transport===s.transport&&message.authenticatedOwner===true?s:undefined;
 }
 /** The owner's private chat on the same transport, for what a group must not see: approvals and private output. */
-export type OwnerDMRoute={chat:string;transport:string;account?:string;send:(text:string)=>Promise<void>;upload:FileUpload};
+export type OwnerDMRoute={chat:string;transport:string;account?:string;send:DMSend;react?:DMReact;upload:FileUpload};
 /**
  * The owner's own typed message in a joined group may also drive their paired computer from the chat turn, under the
  * group upload conditions. Every action but a read-only screenshot waits for an exact-action approval sent to the
