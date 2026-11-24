@@ -216,5 +216,8 @@ function safeVoiceStatus(error:unknown){const status=(error as {status?:unknown}
 export function safeVoiceStderrCode(line:string){
  // A traceback line may contain secrets after the colon, which are discarded.
  const match=/^(?:[a-zA-Z_][a-zA-Z0-9_]*\.)*(AttributeError|ValueError|TypeError|RuntimeError|TimeoutError|OpusError|CryptoError|ConnectionError|ClientException):/.exec(line);
- return match?.[1];
+ if(match)return match[1];
+ // Our own bounded markers: text-ipc-loop-start, text-ipc-loop-exit, text-ipc-loop-error <Type>, text-ipc-ready keep|reconnect.
+ const marker=/^(text-ipc-[a-z-]+)(?: ([A-Za-z]+))?$/.exec(line);
+ return marker?`${marker[1]}${marker[2]?'-'+marker[2]:''}`.slice(0,40):undefined;
 }
