@@ -102,3 +102,92 @@ jobs:
           chmod +x "$tmp/gitleaks"
           "$tmp/gitleaks" version
           "$tmp/gitleaks" git --config .gitleaks.toml --redact --no-banner
+
+  cli:
+    name: Go CLI
+    # Default Forgejo act_runner label; a self-hosted runner label may be needed depending on your instance.
+    runs-on: docker
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: cli
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ensure Go 1.26.8 and C toolchain
+        working-directory: .
+        run: |
+          set -eu
+          if ! command -v gcc >/dev/null 2>&1; then
+            apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev
+          fi
+          if command -v go >/dev/null 2>&1 && go version | grep -q 'go1\.26\.8 '; then
+            echo "Using preinstalled $(go version)"
+            exit 0
+          fi
+          case "$(uname -m)" in
+            x86_64) arch=amd64 ;;
+            aarch64|arm64) arch=arm64 ;;
+            *) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+          esac
+          tmp="${RUNNER_TEMP:-/tmp}/go1.26.8"
+          mkdir -p "$tmp"
+          tarball="go1.26.8.linux-${arch}.tar.gz"
+          curl -fsSL "https://go.dev/dl/${tarball}" -o "$tmp/${tarball}"
+          expected_sha="$(curl -fsSL "https://go.dev/dl/${tarball}.sha256" | tr -d '[:space:]')"
+          test -n "$expected_sha"
+          printf '%s  %s\n' "$expected_sha" "$tmp/${tarball}" | sha256sum -c -
+          tar -xzf "$tmp/${tarball}" -C "$tmp"
+          echo "${tmp}/go/bin" >> "$GITHUB_PATH"
+          "${tmp}/go/bin/go" version
+      - run: go vet ./...
+      - run: go test -race ./...
+      - run: go build ./...
+
+  voice:
+    name: Voice sidecar tests
+    # Default Forgejo act_runner label; a self-hosted runner label may be needed depending on your instance.
+    runs-on: docker
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ensure Python 3.12, venv, and git
+        run: |
+          set -eu
+          if ! command -v git >/dev/null 2>&1; then
+            apt-get update && apt-get install -y --no-install-recommends git
+          fi
+          if ! command -v python3.12 >/dev/null 2>&1; then
+            apt-get update && apt-get install -y --no-install-recommends python3.12 python3.12-venv
+          fi
+          if ! python3 --version 2>/dev/null | grep -q '^Python 3\.12\.'; then
+            shim="${RUNNER_TEMP:-/tmp}/py312-bin"
+            mkdir -p "$shim"
+            ln -sf "$(command -v python3.12)" "$shim/python3"
+            echo "$shim" >> "$GITHUB_PATH"
+          fi
+      - name: Install voice sidecar environment
+        run: sh voice/install.sh "${RUNNER_TEMP:-/tmp}/voice-venv"
+      - name: Run voice unit tests
+        working-directory: voice
+        run: "${RUNNER_TEMP:-/tmp}/voice-venv/bin/python" -m unittest test_protocol test_latency test_gateway_watchdog test_text_dm -v
+
+  deploy:
+    name: Deploy script tests
+    # Default Forgejo act_runner label; a self-hosted runner label may be needed depending on your instance.
+    runs-on: docker
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ensure Python 3
+        run: |
+          set -eu
+          if command -v python3 >/dev/null 2>&1; then
+            exit 0
+          fi
+          apt-get update && apt-get install -y --no-install-recommends python3
+      - name: Run standalone deploy unit tests
+        run: |
+          set -eu
+          for f in deploy/test-*.py; do
+            python3 "$f" -v
+          done
