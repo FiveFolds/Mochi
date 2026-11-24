@@ -42,7 +42,9 @@ class TextDM:
         # Reconnect when the previous connection died. Core restarts on every deploy, and the old writer stays
         # non-None while the socket is gone, so the old guard never reconnected: message() then dropped every
         # inbound DM silently and she looked offline while the container was healthy (Nov 24, ~2h).
-        if self.writer and not self.writer.is_closing() and not getattr(self.writer, "_kamakura_dead", False):
+        live = bool(self.writer) and not self.writer.is_closing() and not getattr(self.writer, "_kamakura_dead", False)
+        print("text-ipc-ready", "keep" if live else "reconnect", file=sys.stderr, flush=True)
+        if live:
             pass
         else:
             # Stop the old reader loop first: its finally closes the writer it was handed, and if that is the
@@ -308,6 +310,7 @@ class TextDM:
         # Bind the objects this loop owns: a later ready() replaces self.writer, and closing self.writer from
         # here would tear down the new connection instead of this one.
         reader, writer = self.reader, self.writer
+        print("text-ipc-loop-start", file=sys.stderr, flush=True)
         try:
             while True:
                 raw = await reader.readline()
