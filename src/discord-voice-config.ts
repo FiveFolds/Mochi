@@ -3,26 +3,32 @@ import {ownerId,discordOwner} from './owner-id.js';
 import {snowflake} from './discord-config.js';
 export interface VoiceBridgeConfig {context:boolean;delegate:boolean;transcript:boolean;chats:Map<string,string>;contextBytes:number;transcriptBytes:number}
 import {isAbsolute} from 'node:path';
-export interface VoiceConfig {bridge?:VoiceBridgeConfig;provider?:'gpt-live'|'xai'|'gemini';backendProvider?:'openai'|'xai';enabled:boolean;owners:Map<string,string>;selfId:string;token:string;python:string;directory:string;apiKey:string;baseUrl:string;endpoint:string;model:string;backendModel:string;backendBaseUrl:string;backendApiKey:string;voice:string;durationMs:number}
+export interface VoiceConfig {bridge?:VoiceBridgeConfig;provider?:'gpt-live'|'xai'|'gemini';backendProvider?:'openai'|'xai';enabled:boolean;voiceEnabled:boolean;owners:Map<string,string>;selfId:string;token:string;python:string;directory:string;apiKey:string;baseUrl:string;endpoint:string;model:string;backendModel:string;backendBaseUrl:string;backendApiKey:string;voice:string;durationMs:number}
 export function voiceConfig(env:NodeJS.ProcessEnv=process.env):VoiceConfig {
  if(env.DISCORD_VOICE_ENABLED&&!['true','false'].includes(env.DISCORD_VOICE_ENABLED))throw new Error('Invalid voice flag');
- const cfg:VoiceConfig={enabled:env.DISCORD_VOICE_ENABLED==='true',owners:new Map(),selfId:env.DISCORD_VOICE_SELF_ID??'',token:env.DISCORD_VOICE_USER_TOKEN??'',python:env.DISCORD_VOICE_PYTHON??'/app/voice-venv/bin/python',directory:env.DISCORD_VOICE_IPC_DIR??'/tmp/kamakura-discord-voice',apiKey:env.OPENAI_LIVE_API_KEY??'',baseUrl:env.OPENAI_LIVE_BASE_URL??'',endpoint:env.OPENAI_LIVE_ENDPOINT??'',model:env.OPENAI_LIVE_MODEL??'',backendModel:env.DISCORD_VOICE_BACKEND_MODEL??'',backendBaseUrl:env.DISCORD_VOICE_BACKEND_BASE_URL??'',backendApiKey:env.DISCORD_VOICE_BACKEND_API_KEY??'',voice:env.DISCORD_VOICE_VOICE??'marin',durationMs:Number(env.DISCORD_VOICE_MAX_SECONDS??300)*1000};
+ if(env.DISCORD_SELF_DM_ENABLED&&!['true','false'].includes(env.DISCORD_SELF_DM_ENABLED))throw new Error('Invalid self DM flag');
+ const voiceEnabled=env.DISCORD_VOICE_ENABLED==='true',selfDm=env.DISCORD_SELF_DM_ENABLED==='true';
+ const cfg:VoiceConfig={enabled:voiceEnabled||selfDm,voiceEnabled,owners:new Map(),selfId:env.DISCORD_VOICE_SELF_ID??'',token:env.DISCORD_VOICE_USER_TOKEN??'',python:env.DISCORD_VOICE_PYTHON??'/app/voice-venv/bin/python',directory:env.DISCORD_VOICE_IPC_DIR??'/tmp/kamakura-discord-voice',apiKey:env.OPENAI_LIVE_API_KEY??'',baseUrl:env.OPENAI_LIVE_BASE_URL??'',endpoint:env.OPENAI_LIVE_ENDPOINT??'',model:env.OPENAI_LIVE_MODEL??'',backendModel:env.DISCORD_VOICE_BACKEND_MODEL??'',backendBaseUrl:env.DISCORD_VOICE_BACKEND_BASE_URL??'',backendApiKey:env.DISCORD_VOICE_BACKEND_API_KEY??'',voice:env.DISCORD_VOICE_VOICE??'marin',durationMs:Number(env.DISCORD_VOICE_MAX_SECONDS??300)*1000};
  if(!cfg.enabled)return cfg;
- cfg.provider=(env.DISCORD_VOICE_PROVIDER??'gpt-live') as VoiceConfig['provider'];
- cfg.backendProvider=(env.DISCORD_VOICE_BACKEND_PROVIDER??'openai') as VoiceConfig['backendProvider'];
- if(cfg.provider==='gemini'){
-  cfg.apiKey=env.GEMINI_LIVE_API_KEY??'';cfg.baseUrl=env.GEMINI_LIVE_BASE_URL??'https://generativelanguage.googleapis.com';
-  cfg.endpoint=env.GEMINI_LIVE_ENDPOINT??'';cfg.model=env.GEMINI_LIVE_MODEL??'gemini-3.8-live';cfg.voice=env.GEMINI_LIVE_VOICE??'Kore';
+ if(voiceEnabled){
+  cfg.provider=(env.DISCORD_VOICE_PROVIDER??'gpt-live') as VoiceConfig['provider'];
+  cfg.backendProvider=(env.DISCORD_VOICE_BACKEND_PROVIDER??'openai') as VoiceConfig['backendProvider'];
+  if(cfg.provider==='gemini'){
+   cfg.apiKey=env.GEMINI_LIVE_API_KEY??'';cfg.baseUrl=env.GEMINI_LIVE_BASE_URL??'https://generativelanguage.googleapis.com';
+   cfg.endpoint=env.GEMINI_LIVE_ENDPOINT??'';cfg.model=env.GEMINI_LIVE_MODEL??'gemini-3.8-live';cfg.voice=env.GEMINI_LIVE_VOICE??'Kore';
+  }
+  if(cfg.provider==='xai'){
+   cfg.apiKey=env.XAI_VOICE_API_KEY??'';cfg.baseUrl=env.XAI_VOICE_BASE_URL??'https://api.x.ai/v1';
+   cfg.endpoint=env.XAI_VOICE_ENDPOINT??'';cfg.model=env.XAI_VOICE_MODEL??'grok-voice-3.0';cfg.voice=env.XAI_VOICE_VOICE??'Eve';
+  }
+  validateVoiceProviders(cfg);
  }
- if(cfg.provider==='xai'){
-  cfg.apiKey=env.XAI_VOICE_API_KEY??'';cfg.baseUrl=env.XAI_VOICE_BASE_URL??'https://api.x.ai/v1';
-  cfg.endpoint=env.XAI_VOICE_ENDPOINT??'';cfg.model=env.XAI_VOICE_MODEL??'grok-voice-3.0';cfg.voice=env.XAI_VOICE_VOICE??'Eve';
- }
- validateVoiceProviders(cfg);
  const canonical=new Set((env.SANDBOX_ALLOWED_USERS??'').split(',').map(s=>s.trim()));
- const allowed=new Set((env.DISCORD_VOICE_ALLOWED_USERS??'').split(',').map(s=>s.trim()).filter(Boolean));
- const rows:unknown=JSON.parse(env.DISCORD_VOICE_OWNER_IDS??'{}');
- if(!rows||typeof rows!=='object'||Array.isArray(rows)||!allowed.size||canonical.has('*')||!snowflake(cfg.selfId)||!cfg.token||!cfg.apiKey||!isAbsolute(cfg.directory)||!isAbsolute(cfg.python)||!Number.isInteger(cfg.durationMs)||cfg.durationMs<10000||cfg.durationMs>300000)throw new Error('Invalid voice configuration');
+ const allowedRaw=voiceEnabled?(env.DISCORD_VOICE_ALLOWED_USERS??''):(env.DISCORD_VOICE_ALLOWED_USERS||env.DISCORD_ALLOWED_USERS||'');
+ const allowed=new Set(allowedRaw.split(',').map(s=>s.trim()).filter(Boolean));
+ const rowsRaw=voiceEnabled?(env.DISCORD_VOICE_OWNER_IDS??'{}'):(env.DISCORD_VOICE_OWNER_IDS||env.DISCORD_OWNER_IDS||'{}');
+ const rows:unknown=JSON.parse(rowsRaw);
+ if(!rows||typeof rows!=='object'||Array.isArray(rows)||!allowed.size||canonical.has('*')||!snowflake(cfg.selfId)||!cfg.token||(voiceEnabled&&!cfg.apiKey)||!isAbsolute(cfg.directory)||!isAbsolute(cfg.python)||(voiceEnabled&&(!Number.isInteger(cfg.durationMs)||cfg.durationMs<10000||cfg.durationMs>300000)))throw new Error('Invalid voice configuration');
  for(const [id,owner]of Object.entries(rows)){
   if(!snowflake(id)||id===cfg.selfId||!allowed.has(id)||typeof owner!=='string'||!ownerId(owner)||owner.startsWith('discord-')&&owner!==discordOwner(id)||!canonical.has(owner))throw new Error('Invalid voice owner mapping');
   cfg.owners.set(id,owner);
@@ -52,7 +58,7 @@ export function voiceConfig(env:NodeJS.ProcessEnv=process.env):VoiceConfig {
 
 /** Validate both parts before IPC, login or any provider request, even with endpoint override. */
 export function validateVoiceProviders(cfg:VoiceConfig):void {
- if(!cfg.enabled)return;
+ if(!cfg.enabled||!cfg.voiceEnabled)return;
  if(!['gpt-live','xai','gemini'].includes(cfg.provider??'gpt-live'))throw new ProviderConfigError('DISCORD_VOICE_PROVIDER');
  if(!['openai','xai'].includes(cfg.backendProvider??'openai'))throw new ProviderConfigError('DISCORD_VOICE_BACKEND_PROVIDER');
  if(cfg.provider==='gemini'){

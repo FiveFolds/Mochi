@@ -111,7 +111,9 @@ def counted_audio_write(voice, counts, data, write):
 
 
 async def main():
-    if os.environ.get("DISCORD_VOICE_ENABLED") != "true":
+    voice_enabled = os.environ.get("DISCORD_VOICE_ENABLED") == "true"
+    self_dm_enabled = os.environ.get("DISCORD_SELF_DM_ENABLED") == "true"
+    if not voice_enabled and not self_dm_enabled:
         return
     owners, self_id = authorize(os.environ)
     path, secret = os.environ["DISCORD_VOICE_IPC_PATH"], os.environ["DISCORD_VOICE_IPC_TOKEN"]
@@ -130,202 +132,206 @@ async def main():
         raise ValueError("IPC handshake rejected")
     # Do not import a generic discord.py distribution in place of the pinned self fork.
     import discord
-    from discord.ext.native_voice import MediaSink
-    from audio_only import AudioOnlyVoiceClient
-    from discord.ext.native_voice.dave import _looks_like_dave_protocol_frame
     from importlib.metadata import version
-    if version("discord.py-self") != "2.2.0a5340+g2ba64a9a" or discord.__version__ != "2.2.0a" or version("discord-native-voice") != "0.1.1" or version("davey") != "0.1.6":
+    if version("discord.py-self") != "2.2.0a5340+g2ba64a9a" or discord.__version__ != "2.2.0a":
         raise RuntimeError("Unexpected discord.py-self build")
-    if not discord.opus.is_loaded():
-        library = ctypes.util.find_library("opus")
-        if not library:
-            raise RuntimeError("libopus missing")
-        discord.opus.load_opus(library)
+    ObservedVoiceClient = None
+    if voice_enabled:
+        from discord.ext.native_voice import MediaSink
+        from audio_only import AudioOnlyVoiceClient
+        from discord.ext.native_voice.dave import _looks_like_dave_protocol_frame
+        if version("discord-native-voice") != "0.1.1" or version("davey") != "0.1.6":
+            raise RuntimeError("Unexpected discord.py-self build")
+        if not discord.opus.is_loaded():
+            library = ctypes.util.find_library("opus")
+            if not library:
+                raise RuntimeError("libopus missing")
+            discord.opus.load_opus(library)
 
-    def trace(step, status, counters=None, error=None):
-        diagnostic("handshake_trace", counters, error, step=step, status=status)
+        def trace(step, status, counters=None, error=None):
+            diagnostic("handshake_trace", counters, error, step=step, status=status)
 
-    class ObservedVoiceClient(traced_voice_class(AudioOnlyVoiceClient, trace)):
-        def __init__(self, client, channel):
-            super().__init__(client, channel)
-            self.receive_counts = client.active["counts"]
-            self.user_expected = client.active["identity"]["user"]
-            self.metric_origin = client.active["metric_origin"]
+        class ObservedVoiceClient(traced_voice_class(AudioOnlyVoiceClient, trace)):
+            def __init__(self, client, channel):
+                super().__init__(client, channel)
+                self.receive_counts = client.active["counts"]
+                self.user_expected = client.active["identity"]["user"]
+                self.metric_origin = client.active["metric_origin"]
 
-        def send_audio_packet(self, data, *, encode=True):
-            parent = super().send_audio_packet
-            started = time.perf_counter()
-            before = self._audio_packet_count
-            counted_audio_write(self, self.receive_counts, data,
-                                lambda: parent(data, encode=encode))
-            duration(self.receive_counts, "discord_send", started)
-            if ((self._audio_packet_count - before) & 0xffffffff) == 1:
-                mark(self.receive_counts, "discord_write", self.metric_origin)
+            def send_audio_packet(self, data, *, encode=True):
+                parent = super().send_audio_packet
+                started = time.perf_counter()
+                before = self._audio_packet_count
+                counted_audio_write(self, self.receive_counts, data,
+                                    lambda: parent(data, encode=encode))
+                duration(self.receive_counts, "discord_send", started)
+                if ((self._audio_packet_count - before) & 0xffffffff) == 1:
+                    mark(self.receive_counts, "discord_write", self.metric_origin)
 
-        def _decode_media_packets(self, batch, *, received_at):
-            self.receive_counts["rtp_packets"] += len(batch)
-            packets = super()._decode_media_packets(batch, received_at=received_at)
-            self.receive_counts["native_media"] += len(packets)
-            return packets
+            def _decode_media_packets(self, batch, *, received_at):
+                self.receive_counts["rtp_packets"] += len(batch)
+                packets = super()._decode_media_packets(batch, received_at=received_at)
+                self.receive_counts["native_media"] += len(packets)
+                return packets
 
-        def _decode_decoded_media_packet(self, decoded, *, raw, received_at):
-            # Native transport authentication already succeeded. Before native
-            # DAVE decryption, reject unmapped/other callers, unready epochs and
-            # plaintext (including SFU silence). Never buffer stale ciphertext.
-            try:
-                connection = self._connection
-                expected = int(self.user_expected)
-                user = connection.ssrc_user_ids.get(decoded.ssrc)
-                session = connection.dave_session
-                reason = None
-                if user != expected:
-                    reason = "dave_identity_dropped"
-                elif not session or not session.ready or not connection.can_encrypt:
-                    reason = "dave_unready_dropped"
-                elif session.can_passthrough(user) or not _looks_like_dave_protocol_frame(decoded.payload):
-                    reason = "dave_plaintext_dropped"
-                if reason:
-                    counts = self.receive_counts
-                    counts[reason] = counts.get(reason, 0) + 1
-                    if counts[reason] == 1:
-                        diagnostic("dave_state", counts, gate="packet_dropped")
+            def _decode_decoded_media_packet(self, decoded, *, raw, received_at):
+                # Native transport authentication already succeeded. Before native
+                # DAVE decryption, reject unmapped/other callers, unready epochs and
+                # plaintext (including SFU silence). Never buffer stale ciphertext.
+                try:
+                    connection = self._connection
+                    expected = int(self.user_expected)
+                    user = connection.ssrc_user_ids.get(decoded.ssrc)
+                    session = connection.dave_session
+                    reason = None
+                    if user != expected:
+                        reason = "dave_identity_dropped"
+                    elif not session or not session.ready or not connection.can_encrypt:
+                        reason = "dave_unready_dropped"
+                    elif session.can_passthrough(user) or not _looks_like_dave_protocol_frame(decoded.payload):
+                        reason = "dave_plaintext_dropped"
+                    if reason:
+                        counts = self.receive_counts
+                        counts[reason] = counts.get(reason, 0) + 1
+                        if counts[reason] == 1:
+                            diagnostic("dave_state", counts, gate="packet_dropped")
+                        return None
+                    # The pinned parent invokes DaveSession.decrypt for this mapped user
+                    # and drops failures. A successful frame still passes sink identity,
+                    # arrival, sequence/replay, codec and PCM checks.
+                    return super()._decode_decoded_media_packet(decoded, raw=raw, received_at=received_at)
+                except Exception as exc:
+                    # Do not let a packet callback exception stop native listening.
+                    key = "sink_drop_dave_state"
+                    self.receive_counts[key] = self.receive_counts.get(key, 0) + 1
+                    if self.receive_counts[key] == 1:
+                        diagnostic("dave_state", self.receive_counts, exc, gate="packet_dropped")
                     return None
-                # The pinned parent invokes DaveSession.decrypt for this mapped user
-                # and drops failures. A successful frame still passes sink identity,
-                # arrival, sequence/replay, codec and PCM checks.
-                return super()._decode_decoded_media_packet(decoded, raw=raw, received_at=received_at)
-            except Exception as exc:
-                # Do not let a packet callback exception stop native listening.
-                key = "sink_drop_dave_state"
-                self.receive_counts[key] = self.receive_counts.get(key, 0) + 1
-                if self.receive_counts[key] == 1:
-                    diagnostic("dave_state", self.receive_counts, exc, gate="packet_dropped")
-                return None
 
-        def _log_packet_decode_error(self, message, *args):
-            key = "decrypt_errors" if "decrypt" in message else "transport_decode_errors"
-            self.receive_counts[key] += 1
-            exc = sys.exc_info()[1]
-            first_code = False
-            for code in ("NoValidCryptorFound", "NoDecryptorForUser", "UnencryptedWhenPassthroughDisabled"):
-                if exc and code in str(exc):
-                    self.receive_counts[code] += 1
-                    first_code = self.receive_counts[code] == 1
-            if self.receive_counts[key] == 1 or first_code:
-                diagnostic(key, self.receive_counts, exc)
+            def _log_packet_decode_error(self, message, *args):
+                key = "decrypt_errors" if "decrypt" in message else "transport_decode_errors"
+                self.receive_counts[key] += 1
+                exc = sys.exc_info()[1]
+                first_code = False
+                for code in ("NoValidCryptorFound", "NoDecryptorForUser", "UnencryptedWhenPassthroughDisabled"):
+                    if exc and code in str(exc):
+                        self.receive_counts[code] += 1
+                        first_code = self.receive_counts[code] == 1
+                if self.receive_counts[key] == 1 or first_code:
+                    diagnostic(key, self.receive_counts, exc)
 
-    class Playback(discord.AudioSource):
-        def __init__(self, gate):
-            self.gate = gate
+        class Playback(discord.AudioSource):
+            def __init__(self, gate):
+                self.gate = gate
 
-        def read(self):
-            pcm = self.gate.read()
-            if not pcm:
-                return b""
-            # Exact integer-ratio conversion, PCM24k mono to PCM48k stereo.
-            import array
-            samples = array.array("h", pcm)
-            out = array.array("h")
-            for value in samples:
-                out.extend((value, value, value, value))
-            return out.tobytes()
-
-        def is_opus(self):
-            return False
-
-        def cleanup(self):
-            self.gate.close()
-
-    class Sink(MediaSink):
-        def __init__(self, state):
-            super().__init__()
-            self.state = state
-            self.verify = ReceiveGate(state["identity"]["user"])
-            self.decoder = discord.opus.Decoder()
-
-        def wants_media(self, media_type, codec):
-            return media_type == "audio" and codec == "opus"
-
-        def write(self, packet):
-            s = self.state
-            s["counts"]["sink_packets"] += 1
-            stage = "dave_state"
-            if s["gate"].closed or s["failed"].is_set():
-                return
-            try:
-                # Native receive authenticates/decrypts upstream. Readiness may
-                # change at an epoch boundary, so uncertainty drops this packet.
-                connection = s["voice"]._connection
-                if not connection.dave_session or not connection.dave_session.ready or not connection.can_encrypt or connection.dave_session.can_passthrough(int(s["identity"]["user"])):
-                    raise ValueError("DAVE state unknown")
-                stage = "packet_identity_freshness"
-                now = time.perf_counter()
-                reason = self.verify.reject_reason(packet, now)
-                if reason is not None:
-                    # Fixed counters and the first stack per reason, no datagram content.
-                    # Rejected packets never update ordering state or reach Opus/PCM.
-                    key = "receive_" + reason
-                    s["counts"]["receive_dropped"] += 1
-                    s["counts"][key] = s["counts"].get(key, 0) + 1
-                    if packet.received_at is not None and math.isfinite(packet.received_at):
-                        s["counts"]["reject_age_ms"] = min(2147483647, max(0, int((now - packet.received_at) * 1000)))
-                    if self.verify.sequence is not None:
-                        s["counts"]["reject_sequence_delta"] = (packet.sequence - self.verify.sequence) & 0xffff
-                    if self.verify.timestamp is not None:
-                        s["counts"]["reject_timestamp_delta"] = (packet.timestamp - self.verify.timestamp) & 0xffffffff
-                    if s["counts"][key] == 1:
-                        try:
-                            raise ValueError(key)
-                        except ValueError as rejection:
-                            diagnostic(stage, s["counts"], rejection, gate="packet_dropped", attempt=s.get("diagnostic_id"))
-                    return
-                self.verify.check(packet, now)
-                s["counts"]["receive_resyncs"] = self.verify.resyncs
-                stage = "opus_packet_size"
-                if not 0 < len(packet.payload) <= 4096:
-                    s["counts"]["invalid_opus_packets"] = s["counts"].get("invalid_opus_packets", 0) + 1
-                    s["counts"]["invalid_opus_bytes"] = min(len(packet.payload), 2147483647)
-                    raise ValueError("Oversized Opus packet")
-                stage = "opus_decode"
-                origin = s.get("metric_origin", now)
-                mark(s["counts"], "recv", origin, packet.received_at)
-                pcm = self.decoder.decode(packet.payload, fec=False)
-                s["counts"]["opus_decoded"] += 1
-                mark(s["counts"], "decode", origin)
-                duration(s["counts"], "recv_decode", packet.received_at)
-                resample_at = time.perf_counter()
-                stage = "pcm_frame_size"
-                if len(pcm) != 3840:
-                    s["counts"]["invalid_pcm_frames"] = s["counts"].get("invalid_pcm_frames", 0) + 1
-                    s["counts"]["invalid_pcm_bytes"] = min(len(pcm), 2147483647)
-                    raise ValueError("Expected 20ms PCM")
-                # Native Decoder produces little-endian 48k stereo PCM. Low-pass
-                # each 2-sample pair while averaging channels to PCM24k mono.
+            def read(self):
+                pcm = self.gate.read()
+                if not pcm:
+                    return b""
+                # Exact integer-ratio conversion, PCM24k mono to PCM48k stereo.
                 import array
                 samples = array.array("h", pcm)
-                converted = array.array("h", (sum(samples[i:i+4]) // 4 for i in range(0, 1920, 4))).tobytes()
-                mark(s["counts"], "resample", origin)
-                duration(s["counts"], "resample", resample_at)
-                speech = audioop.rms(converted, 2) >= 180
-                if s.get("was_speech", False) and not speech:
-                    mark(s["counts"], "speech_end", origin)
-                s["was_speech"] = speech
-                stage = "barge_in"
-                if s["gate"].speech(speech):
-                    diagnostic(stage, s["counts"], gate="best_effort_flush")
-                stage = "receive_queue"
-                s["input"].put_nowait((packet.received_at, converted, speech))
-                s["counts"]["pcm_queued"] += 1
-                if speech:
-                    s["counts"]["speech_frames"] += 1
-            except Exception as exc:
-                # Packet-level errors must not tear down the receiver before MLS
-                # welcome/commit can complete. Drop, count and log once per stage.
-                key = "sink_drop_" + stage
-                s["counts"]["receive_dropped"] += 1
-                s["counts"][key] = s["counts"].get(key, 0) + 1
-                if s["counts"][key] == 1:
-                    diagnostic(stage, s["counts"], exc, gate="packet_dropped", attempt=s.get("diagnostic_id"))
+                out = array.array("h")
+                for value in samples:
+                    out.extend((value, value, value, value))
+                return out.tobytes()
+
+            def is_opus(self):
+                return False
+
+            def cleanup(self):
+                self.gate.close()
+
+        class Sink(MediaSink):
+            def __init__(self, state):
+                super().__init__()
+                self.state = state
+                self.verify = ReceiveGate(state["identity"]["user"])
+                self.decoder = discord.opus.Decoder()
+
+            def wants_media(self, media_type, codec):
+                return media_type == "audio" and codec == "opus"
+
+            def write(self, packet):
+                s = self.state
+                s["counts"]["sink_packets"] += 1
+                stage = "dave_state"
+                if s["gate"].closed or s["failed"].is_set():
+                    return
+                try:
+                    # Native receive authenticates/decrypts upstream. Readiness may
+                    # change at an epoch boundary, so uncertainty drops this packet.
+                    connection = s["voice"]._connection
+                    if not connection.dave_session or not connection.dave_session.ready or not connection.can_encrypt or connection.dave_session.can_passthrough(int(s["identity"]["user"])):
+                        raise ValueError("DAVE state unknown")
+                    stage = "packet_identity_freshness"
+                    now = time.perf_counter()
+                    reason = self.verify.reject_reason(packet, now)
+                    if reason is not None:
+                        # Fixed counters and the first stack per reason, no datagram content.
+                        # Rejected packets never update ordering state or reach Opus/PCM.
+                        key = "receive_" + reason
+                        s["counts"]["receive_dropped"] += 1
+                        s["counts"][key] = s["counts"].get(key, 0) + 1
+                        if packet.received_at is not None and math.isfinite(packet.received_at):
+                            s["counts"]["reject_age_ms"] = min(2147483647, max(0, int((now - packet.received_at) * 1000)))
+                        if self.verify.sequence is not None:
+                            s["counts"]["reject_sequence_delta"] = (packet.sequence - self.verify.sequence) & 0xffff
+                        if self.verify.timestamp is not None:
+                            s["counts"]["reject_timestamp_delta"] = (packet.timestamp - self.verify.timestamp) & 0xffffffff
+                        if s["counts"][key] == 1:
+                            try:
+                                raise ValueError(key)
+                            except ValueError as rejection:
+                                diagnostic(stage, s["counts"], rejection, gate="packet_dropped", attempt=s.get("diagnostic_id"))
+                        return
+                    self.verify.check(packet, now)
+                    s["counts"]["receive_resyncs"] = self.verify.resyncs
+                    stage = "opus_packet_size"
+                    if not 0 < len(packet.payload) <= 4096:
+                        s["counts"]["invalid_opus_packets"] = s["counts"].get("invalid_opus_packets", 0) + 1
+                        s["counts"]["invalid_opus_bytes"] = min(len(packet.payload), 2147483647)
+                        raise ValueError("Oversized Opus packet")
+                    stage = "opus_decode"
+                    origin = s.get("metric_origin", now)
+                    mark(s["counts"], "recv", origin, packet.received_at)
+                    pcm = self.decoder.decode(packet.payload, fec=False)
+                    s["counts"]["opus_decoded"] += 1
+                    mark(s["counts"], "decode", origin)
+                    duration(s["counts"], "recv_decode", packet.received_at)
+                    resample_at = time.perf_counter()
+                    stage = "pcm_frame_size"
+                    if len(pcm) != 3840:
+                        s["counts"]["invalid_pcm_frames"] = s["counts"].get("invalid_pcm_frames", 0) + 1
+                        s["counts"]["invalid_pcm_bytes"] = min(len(pcm), 2147483647)
+                        raise ValueError("Expected 20ms PCM")
+                    # Native Decoder produces little-endian 48k stereo PCM. Low-pass
+                    # each 2-sample pair while averaging channels to PCM24k mono.
+                    import array
+                    samples = array.array("h", pcm)
+                    converted = array.array("h", (sum(samples[i:i+4]) // 4 for i in range(0, 1920, 4))).tobytes()
+                    mark(s["counts"], "resample", origin)
+                    duration(s["counts"], "resample", resample_at)
+                    speech = audioop.rms(converted, 2) >= 180
+                    if s.get("was_speech", False) and not speech:
+                        mark(s["counts"], "speech_end", origin)
+                    s["was_speech"] = speech
+                    stage = "barge_in"
+                    if s["gate"].speech(speech):
+                        diagnostic(stage, s["counts"], gate="best_effort_flush")
+                    stage = "receive_queue"
+                    s["input"].put_nowait((packet.received_at, converted, speech))
+                    s["counts"]["pcm_queued"] += 1
+                    if speech:
+                        s["counts"]["speech_frames"] += 1
+                except Exception as exc:
+                    # Packet-level errors must not tear down the receiver before MLS
+                    # welcome/commit can complete. Drop, count and log once per stage.
+                    key = "sink_drop_" + stage
+                    s["counts"]["receive_dropped"] += 1
+                    s["counts"][key] = s["counts"].get(key, 0) + 1
+                    if s["counts"][key] == 1:
+                        diagnostic(stage, s["counts"], exc, gate="packet_dropped", attempt=s.get("diagnostic_id"))
 
     class Client(discord.Client):
         def __init__(self):
@@ -455,10 +461,14 @@ async def main():
                 self.event_entry("gateway_call_entry")
 
         async def on_call_create(self, call):
+            if not voice_enabled:
+                return
             self.event_entry("incoming_create", call)
             await self.accept(call)
 
         async def on_call_update(self, before, after):
+            if not voice_enabled:
+                return
             caller = self.event_entry("incoming_update", after)
             if self.active and str(after.channel.id) == self.active["identity"]["channel"]:
                 if not self.valid(after, ringing=False):
@@ -479,6 +489,8 @@ async def main():
                 self.active["departed"].set()
 
         async def on_voice_state_update(self, member, before, after):
+            if not voice_enabled:
+                return
             self.event_entry("voice_state_entry", self.active["call"] if self.active else None)
             if self.active and not self.valid(self.active["call"], ringing=False):
                 self.active["gate"].close()
