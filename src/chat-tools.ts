@@ -92,6 +92,25 @@ const TASK_VERB=/\b(?:open|close|launch|quit|send|show|check|find|search|look\s+
 export function shortChat(text:string):boolean{const bare=text.replace(/^(?:\s*\[[^\]\n]{0,80}\]\s*)+/,'').trim(),words=bare.split(/\s+/).filter(Boolean);return nothingToSay(text)||words.length>0&&words.length<=6&&!/https?:\/\//i.test(bare)&&!TASK_VERB.test(bare);}
 const BIT_FILLER=new Set(['that','this','with','your','have','just','like','what','when','they','them','then','than','been','were','will','would','could','should','about','still','even','only','really','cause','because','dont','cant','wont','thats','whats','youre','theyre','there','their','here','some','more','much','very','also','into','from','over','again','never','always','maybe','gonna','wanna','gotta','yeah','okay','lmao','bruh','know','think','thing','said','want','good','make','getting','going','doing','time','actually']);
 const bitWords=(text:string)=>new Set((text.toLowerCase().match(/[a-z]{4,}/g)??[]).filter(w=>!BIT_FILLER.has(w)));
+const TIC_WORDS=/\b(bro|bruh|man|dawg|mate)\b/gi;
+const TIC_RECENT_WINDOW=4;
+/** Strip a repeated leading/trailing vocative filler ("pick a number bro" -> "pick a number") when already used recently. */
+export function stripRepeatedTic(reply:string,incomingText:string,recent:readonly StoredMessage[]):string{
+ const recentMine=recent.filter(m=>m.role==='assistant'&&!m.text.startsWith('[')).slice(-TIC_RECENT_WINDOW).map(m=>m.text);
+ if(!recentMine.length)return reply;
+ let out=reply;
+ for(const tic of ['bro','bruh','man','dawg','mate']){
+  const rx=new RegExp(`\\b${tic}\\b`,'i');
+  if(!rx.test(out)||rx.test(incomingText)||!recentMine.some(t=>rx.test(t)))continue;
+  // Trailing vocative: "pick a number bro" / "youre tweaking, bro!" -> "pick a number" / "youre tweaking!"
+  const trailing=new RegExp(`[\\s,]+${tic}(?=[.!?…]*\\s*$)`,'i');
+  // Leading vocative (only when not the grammatical subject like "bro is cooked"):
+  const leading=new RegExp(`^${tic}(?:\\s*,\\s*|\\s+(?!(?:is|was|are|were|got|has|had|just|really|actually|literally|still|did|does|can|cant|can't|wont|won't|will|would|could|should|aint|ain't|thinks?|said|says|wants?|needs?|looks?|seems?|might|may)\\b))`,'i');
+  const next=out.replace(trailing,'').replace(leading,'').replace(/\s{2,}/g,' ').trim();
+  if(next.length>=2)out=next;
+ }
+ return out;
+}
 /**
  * A word she keeps coming back to that nobody else is saying any more is a running bit, and a reused bit is spent
  * (Nov 18: "donkey" in four replies in a row after the owner had moved on). Returns the reason for a rewrite.
@@ -100,6 +119,15 @@ export function reusedBit(reply:string,incomingText:string,recent:readonly Store
  const mine=recent.filter(m=>m.role==='assistant'&&!m.text.startsWith('[sent')).slice(-4).map(m=>bitWords(m.text));
  const theirs=new Set([...recent.filter(m=>m.role==='user').slice(-3).map(m=>m.text),incomingText].flatMap(t=>[...bitWords(t)]));
  for(const word of bitWords(reply))if(!theirs.has(word)&&mine.filter(w=>w.has(word)).length>=2)return `You've already done the "${word}" bit; it's spent. Say something new, or just react.`;
+ // Vocative filler tic ("bro", "man", "bruh", "dawg", "mate"): Nov 25 hit 31% "bro" across replies because 3-letter words bypassed bitWords.
+ const ticMatches=[...new Set([...reply.toLowerCase().matchAll(TIC_WORDS)].map(m=>m[1]!))];
+ if(ticMatches.length){
+  const recentMine=recent.filter(m=>m.role==='assistant'&&!m.text.startsWith('[')).slice(-TIC_RECENT_WINDOW).map(m=>m.text);
+  for(const tic of ticMatches){
+   const rx=new RegExp(`\\b${tic}\\b`,'i');
+   if(!rx.test(incomingText)&&recentMine.some(t=>rx.test(t)))return `You already used "${tic}" in a recent reply; drop the filler and say it without "${tic}".`;
+  }
+ }
  // Three words in a row from one of her last two replies, even when they came from them: "notes on everyone is the easy
  // bit" and then "notes on everyone with no idea what to do with them" (Nov 20).
  const run=(t:string)=>{const w=t.toLowerCase().match(/[\p{L}\p{N}']+/gu)??[];return new Set(w.slice(2).map((x,i)=>`${w[i]} ${w[i+1]} ${x}`));};
@@ -219,7 +247,8 @@ export function chatTools(incoming:IncomingMessage, history:HistoryStore, delive
  const remember=(id:string)=>{known.add(id);while(known.size>256)known.delete(known.values().next().value!);};
  const check=(id?:string)=>{if(!delivery.current())throw new Error('Turn superseded');if(id&&!known.has(id))throw new Error('Reply target must be a known message in this chat');};
  const serial=<T>(fn:()=>Promise<T>):Promise<T>=>{const next=queue.then(fn);queue=next.then(()=>undefined,()=>undefined);return next;};
- const send=async(text:string,id?:string,voice=false,purpose?:string,messages:ModelMessage[]=[],signal?:AbortSignal,finishTurn?:boolean,canRewrite=true)=>serial(async()=>{check(id);signal?.throwIfAborted();if(bubbles>=config.maxReplyMessages)throw new Error('Message budget reached');if(!voice&&deliveredTexts.size>=1&&(incoming.isGroup?!(purpose==='answer'&&progressSent):casual&&purpose!=='answer'&&purpose!=='progress'))throw new Error(incoming.isGroup?'Already said this turn: in a group a reply is one message, and you sent it. The turn is over.':'Already said this turn: a casual reply is one message, and you sent it. The turn is over.');if(review&&!voice&&purpose!=='progress'){text=await review(text,messages,signal);check(id);signal?.throwIfAborted();}if(canRewrite&&!voice&&purpose!=='answer'&&purpose!=='progress'&&casualRejections<3){const issue=(casual?casualReplyIssue(text,incoming.text):undefined)??reusedBit(text,incoming.text,recent)??unbackedWorkClaim(text,workChecked);if(issue){casualRejections++;throw new Error(casualRejections>=2?`${issue} Keep it tiny or call end_turn.`:issue);}}if(canRewrite&&!voice&&purpose!=='progress'&&lengthRejections<1&&tooLongForChat(text,incoming.text)){lengthRejections++;throw new Error(`Too long for chat (${text.length} characters). Say it like a friend texting, in your own words: the gist in one or two short sentences, no lists, paths, stacks, ids or session names. Give the full version only if the owner asks for it.`);}if(verify&&!voice&&purpose!=='progress'&&claimRejections<1){const verdict=await verify(text,messages,signal);check(id);signal?.throwIfAborted();if(!verdict.ok){claimRejections++;throw new Error(`Unsupported claim in this bubble: ${verdict.reason??'check your tools first'}. Confirm it with recent_activity, worker_status or a worker, then send the supported wording.`);}}if(!canRewrite&&casual&&incoming.isGroup&&!voice&&purpose!=='answer'&&purpose!=='progress'){const issue=casualReplyIssue(text,incoming.text)??reusedBit(text,incoming.text,recent);if(issue){
+ const send=async(text:string,id?:string,voice=false,purpose?:string,messages:ModelMessage[]=[],signal?:AbortSignal,finishTurn?:boolean,canRewrite=true)=>serial(async()=>{check(id);signal?.throwIfAborted();if(bubbles>=config.maxReplyMessages)throw new Error('Message budget reached');if(!voice&&deliveredTexts.size>=1&&(incoming.isGroup?!(purpose==='answer'&&progressSent):casual&&purpose!=='answer'&&purpose!=='progress'))throw new Error(incoming.isGroup?'Already said this turn: in a group a reply is one message, and you sent it. The turn is over.':'Already said this turn: a casual reply is one message, and you sent it. The turn is over.');if(review&&!voice&&purpose!=='progress'){text=await review(text,messages,signal);check(id);signal?.throwIfAborted();}if(canRewrite&&!voice&&purpose!=='answer'&&purpose!=='progress'&&casualRejections<3){const issue=(casual?casualReplyIssue(text,incoming.text):undefined)??reusedBit(text,incoming.text,recent)??unbackedWorkClaim(text,workChecked);if(issue){casualRejections++;throw new Error(casualRejections>=2?`${issue} Keep it tiny or call end_turn.`:issue);}}if(canRewrite&&!voice&&purpose!=='progress'&&lengthRejections<1&&tooLongForChat(text,incoming.text)){lengthRejections++;throw new Error(`Too long for chat (${text.length} characters). Say it like a friend texting, in your own words: the gist in one or two short sentences, no lists, paths, stacks, ids or session names. Give the full version only if the owner asks for it.`);}if(verify&&!voice&&purpose!=='progress'&&claimRejections<1){const verdict=await verify(text,messages,signal);check(id);signal?.throwIfAborted();if(!verdict.ok){claimRejections++;throw new Error(`Unsupported claim in this bubble: ${verdict.reason??'check your tools first'}. Confirm it with recent_activity, worker_status or a worker, then send the supported wording.`);}}if(!canRewrite&&!voice&&purpose!=='answer'&&purpose!=='progress')text=stripRepeatedTic(text,incoming.text,recent);
+if(!canRewrite&&casual&&incoming.isGroup&&!voice&&purpose!=='answer'&&purpose!=='progress'){const issue=casualReplyIssue(text,incoming.text)??reusedBit(text,incoming.text,recent);if(issue){
    // A reply that would have been sent back is normally dropped in a casual group turn. Not when the message asked her
    // something: dropping it left 80 generated tokens and no answer at all (Nov 22, "alright just check my commits mate").
    // Silence is the worse failure, so keep the shortest honest version of what she said.

@@ -92,6 +92,10 @@ test('a worker asked for from a group waits for the owner\'s yes in their DM; no
     assert.equal(await second, false);
 
     assert.equal(await control.requestTask(group, 'never answered', 30), false, 'no answer is a no');
+    const abort = new AbortController();
+    const aborted = control.requestTask(group, 'aborted turn', 60000, abort.signal);
+    abort.abort();
+    assert.equal(await aborted, false, 'an aborted turn cancels a pending group approval immediately instead of blocking the chat');
     const guest = { ...group, senderId: 'discord-guest:9', authenticatedOwner: false } as IncomingMessage;
     assert.equal(await control.requestTask(guest, 'guest task'), false, 'a guest message has no route to ask');
   } finally { config.sandbox.allowed.delete(owner); }

@@ -58,7 +58,7 @@ export class StoredWhatsAppClaims implements ClaimStore {
  * and the unknown key names (never values) are logged. Forwarding and quotes live in contextInfo,
  * which is checked separately.
  */
-const ROUTINE_CONTEXT_KEYS = new Set(["deviceListMetadata", "deviceListMetadataVersion", "messageSecret", "paddingBytes", "reportingTokenVersion", "messageAddOnDurationInSecs", "threadId"]);
+const ROUTINE_CONTEXT_KEYS = new Set(["deviceListMetadata", "deviceListMetadataVersion", "messageSecret", "paddingBytes", "reportingTokenVersion", "messageAddOnDurationInSecs", "threadId", "limitSharingV2"]);
 export function routineContextInfo(info: unknown): boolean {
   if (info === undefined || info === null) return true;
   if (typeof info !== "object") return false;

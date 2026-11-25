@@ -156,3 +156,9 @@ test('a reply between two other people is labelled as theirs and is not a follow
   assert.equal(outgoingText('[replying to Bob (guest)] lol same'), 'lol same', 'she never sends the label');
   assert.equal(postInGroup('[replying to show us (guest)] screenshot my desktop'), false, 'a guest name in the label decides nothing');
 });
+
+test('WhatsApp routineContextInfo allows limitSharingV2 so mobile DMs keep local command and approval scope', async () => {
+  const { routineContextInfo } = await import('../src/transports/whatsapp.js');
+  assert.equal(routineContextInfo({ deviceListMetadataVersion: 2, messageSecret: new Uint8Array(32), limitSharingV2: { sharingLimited: false } }), true);
+  assert.equal(routineContextInfo({ botMetadata: { foo: 1 } }), false);
+});

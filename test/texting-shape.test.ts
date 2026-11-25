@@ -239,7 +239,14 @@ test('bare GIF links stay casual (<=4 words) and stiff movie-villain / debate-cl
     assert.match(casualReplyIssue(stock, 'you are so mid at baking and you know it')!, /stiff or scripted/, stock);
   for (const plain of ['hell nah', 'fuck no lmao', 'thats tragic about your cat', 'bold move tbh']) assert.equal(casualReplyIssue(plain, 'you are so mid at baking and you know it'), undefined, plain);
   for (const ok of ['hell nah', 'fuck no', 'fuh nah']) assert.equal(casualReplyIssue(ok, 'come on do it'), undefined, ok);
-  const {shortChat} = await import('../src/chat-tools.js');
+  const {shortChat, reusedBit, stripRepeatedTic} = await import('../src/chat-tools.js');
   for (const ask of ['wdym', 'Kamakura tell him', 'what happened', 'now get to fucking work']) assert.equal(shortChat(ask), false, ask);
   assert.equal(casualReplyIssue('the external drive disconnected earlier so forgejo went down', 'so why did it go down?'), undefined, 'questions get room for a real answer');
+  // Nov 25: "bro" hit 31% of replies; repeating bro/man/bruh within 4 replies is bounced or stripped on fallback.
+  const recent = [{role: 'assistant' as const, text: '16 gigs is plenty for you bro', at: 1}];
+  assert.match(reusedBit('pick a number bro', '40 gb ram', recent)!, /already used "bro"/);
+  assert.equal(reusedBit('pick a number', '40 gb ram', recent), undefined);
+  assert.equal(stripRepeatedTic('pick a number bro', '40 gb ram', recent), 'pick a number');
+  assert.equal(stripRepeatedTic('bro i never said yes', 'you promised', recent), 'i never said yes');
+  assert.equal(stripRepeatedTic('bro is cooked', 'look at him', recent), 'bro is cooked', 'grammatical subject stays intact');
 });

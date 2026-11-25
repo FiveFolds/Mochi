@@ -453,7 +453,7 @@ Before you contradict or demand something in a group, check your own last few me
         else if(!covered){
           if(!groupControl(incoming)){groupTurn.denied=true;return refused('Work on the owner\'s machines from this group needs an approval in their DM, and their DM is not reachable from here.');}
           if(!bubbleStarted&&sendNote){bubbleStarted=true;await sendNote({text:'check your dm to approve',purpose:'progress'},opts).catch(()=>{});}
-          if(!await localDMControl.requestTask(incoming,handoff.task)){groupTurn.denied=true;return refused('The owner did not approve this in their DM (denied or no answer).');}
+          if(!await localDMControl.requestTask(incoming,handoff.task,90000,opts?.abortSignal)){groupTurn.denied=true;return refused('The owner did not approve this in their DM (denied or no answer).');}
           grantGroup(incoming);
         }
       }
@@ -490,7 +490,7 @@ Before you contradict or demand something in a group, check your own last few me
           if(!groupControl(incoming)){groupTurn.denied=true;return refused('Scheduling from this group needs an approval in their DM, and their DM is not reachable from here.');}
           const notifyGroup=(messaging as ToolSet).send_message?.execute;
           if(!sentIntent&&notifyGroup)await notifyGroup({text:'check your dm to approve',purpose:'progress'},opts).catch(()=>{});
-          if(!await localDMControl.requestTask(incoming,what)){groupTurn.denied=true;return refused('The owner did not approve this in their DM (denied or no answer).');}
+          if(!await localDMControl.requestTask(incoming,what,90000,opts?.abortSignal)){groupTurn.denied=true;return refused('The owner did not approve this in their DM (denied or no answer).');}
           grantGroup(incoming);
         }
         return execute(args,opts);

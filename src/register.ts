@@ -22,8 +22,8 @@ export function registerOf(lines: HistoryLine[]): Register {
   const them = count(theirs), me = count(hers), people = new Map<string, Set<string>>();
   for (const m of theirs) for (const t of tokens(m.text)) if (SLANG.has(t)) { const who = people.get(t) ?? new Set<string>(); who.add(m.senderId ?? m.sender ?? '?'); people.set(t, who); }
   const rate = (c: Map<string, number>, n: number, t: string) => n ? (c.get(t) ?? 0) / n : 0;
-  // A high rate the people there do not share: at 1.5% it is a tic, below that it is ordinary English.
-  const overused = hers.length >= 30 ? [...FILLER].filter(t => (me.get(t) ?? 0) >= 5 && rate(me, hers.length, t) >= 0.015 && rate(me, hers.length, t) > 2.5 * rate(them, theirs.length, t)) : [];
+  // A high rate the people there do not share, OR an absolute verbal tic (>= 8% of her own replies, like spamming "bro").
+  const overused = hers.length >= 30 ? [...FILLER].filter(t => (me.get(t) ?? 0) >= 5 && rate(me, hers.length, t) >= 0.015 && (rate(me, hers.length, t) > 2.5 * rate(them, theirs.length, t) || rate(me, hers.length, t) >= 0.08)) : [];
   // A group's words are ones at least two people use, not one person's quirk; in a chat with one person, theirs.
   const humans = new Set(theirs.map(m => m.senderId ?? m.sender ?? '?')).size, enough = humans >= 3 ? 2 : 1;
   const words = [...people].filter(([t, who]) => who.size >= enough && (them.get(t) ?? 0) >= 3 && !overused.includes(t)).map(([t]) => t)

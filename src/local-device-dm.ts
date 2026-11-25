@@ -22,15 +22,18 @@ export class LocalDMControl {
   * is approved first, in the owner's DM (Nov 12: a shell approval went unanswered and she started a worker for the same
   * thing instead). Resolves false when denied, unanswered after ten minutes, or the DM cannot be reached.
   */
- async requestTask(message:IncomingMessage,task:string,ttlMs=TTL_MS):Promise<boolean>{
+ async requestTask(message:IncomingMessage,task:string,ttlMs=TTL_MS,signal?:AbortSignal):Promise<boolean>{
+  if(signal?.aborted)return false;
   const group=groupControl(message);if(!group)return false;
   for(const [id,t] of this.tasks)if(t.expires<=Date.now())this.tasks.delete(id);
   if(this.tasks.size>=64)return false;
   const id=randomUUID(),preview=outgoingText(task.replace(/\s+/g,' ').trim().slice(0,900));
   const react:DMReact|undefined=group.dm.react;
   return new Promise<boolean>(resolve=>{
+   const onAbort=()=>done(false);
    const timer=setTimeout(()=>done(false),ttlMs);timer.unref?.();
-   const done=(allow:boolean)=>{if(!this.tasks.delete(id))return;clearTimeout(timer);resolve(allow);};
+   const done=(allow:boolean)=>{if(!this.tasks.delete(id))return;clearTimeout(timer);signal?.removeEventListener('abort',onAbort);resolve(allow);};
+   signal?.addEventListener('abort',onAbort,{once:true});
    const record=(sent:void|{id?:string})=>{
     const messageId=idOf(sent);if(!messageId)return;
     const open=this.tasks.get(id);if(open)open.messageId=messageId;
