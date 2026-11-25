@@ -53,6 +53,9 @@ test('a pass stores a profile once there is enough new; people are taken most re
   assert.equal(store.get(chat, bob)?.nickname, 'keyboard boy');
   assert.equal(saved?.through, 108);
   assert.deepEqual(due(lines, chat, store, 10 * 3600000), ['discord-guest:2'], 'nothing new from Bob since');
+  // Another person in the same group cannot inherit Bob's existing nickname.
+  const eve = await reflectOnPerson(chat, 'discord-guest:2', lines, { store, now: () => 6, generate: async () => '{"nickname":"keyboard boy","details":["uses linux"],"read":[],"withYou":"chats"}' }, AbortSignal.timeout(1000));
+  assert.equal(eve?.nickname, '');
   assert.equal(await reflectOnPerson(chat, 'discord-guest:3', lines, { store, generate: async () => '{}' }, AbortSignal.timeout(1000)), undefined, 'too little to go on');
 });
 

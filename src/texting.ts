@@ -10,7 +10,7 @@ const STARTERS = new Set(['ok', 'okay', 'k', 'yeah', 'yea', 'yes', 'yep', 'no', 
 // a new message rather than a comma (McCulloch, Because Internet). Contractions lose their apostrophe about half the time.
 const OPENER = /^(nah|yeah|yea|yep|nope|no|ok|okay|bet|god|bro|bruh|damn|fine|sure|wait|oh|lol|lmao|well|so|ngl|tbh|honestly|man|girl|babe|right|shit|fuck|hell|look|listen|please|still|also|anyway|actually)\s*,\s+(?=\S)/i;
 const TAG = /\s*,\s+(dumbass|idiot|dipshit|weirdo|clown|loser|nerd|bro|bruh|man|babe|bitch|dog|dawg|gng|fam|cuh|twin|mate|boss|chief|kid|pal|dude|buddy|pest|prick|twat|prat|moron|muppet|freak|bastard|cunt|tho|though|lol|lmao|huh|too|ngl|tbh|fr|yeah|right|honestly|actually|genius|asshole|shithead)([!?]*)$/i;
-const CONTRACTIONS: Record<string, string> = { "i'm": 'im', "don't": 'dont', "can't": 'cant', "that's": 'thats', "you're": 'youre', "didn't": 'didnt', "isn't": 'isnt', "what's": 'whats', "doesn't": 'doesnt', "won't": 'wont', "ain't": 'aint', "wasn't": 'wasnt', "haven't": 'havent', "couldn't": 'couldnt', "wouldn't": 'wouldnt', "shouldn't": 'shouldnt', "there's": 'theres', "i've": 'ive', "aren't": 'arent' };
+const CONTRACTIONS: Record<string, string> = { "i'm": 'im', "don't": 'dont', "can't": 'cant', "that's": 'thats', "didn't": 'didnt', "isn't": 'isnt', "what's": 'whats', "won't": 'wont', "ain't": 'aint', "wasn't": 'wasnt', "there's": 'theres', "i've": 'ive' };
 /** Commas and apostrophes the way a short text carries them. Only short single-clause bubbles: longer ones keep their punctuation to stay readable. */
 export function loosePunctuation(text: string, split = false): string {
   if (text.length > 90 || /["“”]/.test(text)) return text;
@@ -40,7 +40,7 @@ export function textLike(text: string, keep = false, split = false): string {
   if (keep || !text || text.includes('\n') || /```|`|https?:\/\//.test(text)) return text;
   // Empty tails a model hangs on a line ("…eat a lot of shit, honestly", "…still are, funny that") and courtroom
   // "how/what exactly" interrogation tics ("worse off how exactly", "with what exactly", "why exactly").
-  let out = text.replace(/,\s*(?:honestly|funny that)[.!]?\s*$/i, '').replace(/(?<![.\s])\.(\s*)$/, '$1').trimEnd();
+  let out = text.replace(/,\s*(?:honestly|funny that|anyway|obviously)[.!]?\s*$/i, '').replace(/(?<![.\s])\.(\s*)$/, '$1').trimEnd();
   if (out.length <= 70 && /\b(?:what|how|who|where|when|why|which)\b/i.test(out) && out.split(/\s+/).length <= 7) {
     out = out.replace(/\s+exactly([?!]*)$/i, '$1');
   }

@@ -65,11 +65,12 @@ export function casualReplyIssue(reply:string,ownerText:string):string|undefined
  if(theirs.length>=3&&mine.length>=3&&word(mine[0]!)===word(theirs[0]!)&&word(mine[1]!)===word(theirs[1]!))return 'That reply is built out of their own words. Say your own thing instead of turning their message into a comeback.';
  if(describesBack(reply,theirs.join(' ')))return 'That describes their message back to them and then comments on it, like a narrator. Nobody says that out loud: say what you would actually say to them (react, ask, or call it) in your own words.';
  if(AI_APHORISM.test(reply))return 'That reads like a written aphorism or essay punchline. Say what you would actually text in a few plain words.';
- if(STIFF_LINE.test(reply))return 'That is a stock comeback, stiff or scripted. Say it the way people here actually text, plain and blunt ("hell nah", "fuck no", "fuh nah", "shut up lmao", "its not loading", "cant see it").';
+ if(STIFF_LINE.test(reply))return 'That is a stock comeback, stiff or scripted. Say it the way people here actually text, plain and blunt ("hell nah", "fuck no", "shut up lmao", "no way", "nah fr").';
 }
 // Literary antithesis / essayist tics DeepSeek falls into in banter (Nov 20 screenshot: "plagued is a generous word for
-// it", "notes on everyone is the easy bit making it actually stick is where it breaks").
-const AI_APHORISM=/\b(?:is a (?:generous|kind|strong|polite|bold) word|the easy (?:bit|part)\b.{0,50}\b(?:breaks|hard|actual)|doing (?:a lot of )?(?:heavy lifting|work)|with no idea what to do with)\b/i;
+// it", "notes on everyone is the easy bit making it actually stick is where it breaks"; Nov 25: "five days is generous
+// honestly", "40x isnt an investment its a coin flip").
+const AI_APHORISM=/\b(?:is a (?:generous|kind|strong|polite|bold) word|is generous(?:\s+(?:honestly|tbh|ngl))?[.!]*$|the easy (?:bit|part)\b.{0,50}\b(?:breaks|hard|actual)|doing (?:a lot of )?(?:heavy lifting|work)|with no idea what to do with|(?:isn'?t|is not|aint|ain'?t)\s+(?:an?\s+)?[a-z]{3,18}(?:,\s*|\s+)(?:it'?s|its|thats|that'?s)\s+(?:an?\s+)?[a-z]{3,18}\b)/i;
 // Movie-villain refusals & debate-club replies nobody actually texts on Discord (Nov 20: "not a chance, prick",
 // "cant open that so its useless as an argument").
 // The same family over a week of her group lines, none of which the people there ever used: "bold words from…" 9 times,
@@ -92,14 +93,15 @@ const TASK_VERB=/\b(?:open|close|launch|quit|send|show|check|find|search|look\s+
 export function shortChat(text:string):boolean{const bare=text.replace(/^(?:\s*\[[^\]\n]{0,80}\]\s*)+/,'').trim(),words=bare.split(/\s+/).filter(Boolean);return nothingToSay(text)||words.length>0&&words.length<=6&&!/https?:\/\//i.test(bare)&&!TASK_VERB.test(bare);}
 const BIT_FILLER=new Set(['that','this','with','your','have','just','like','what','when','they','them','then','than','been','were','will','would','could','should','about','still','even','only','really','cause','because','dont','cant','wont','thats','whats','youre','theyre','there','their','here','some','more','much','very','also','into','from','over','again','never','always','maybe','gonna','wanna','gotta','yeah','okay','lmao','bruh','know','think','thing','said','want','good','make','getting','going','doing','time','actually']);
 const bitWords=(text:string)=>new Set((text.toLowerCase().match(/[a-z]{4,}/g)??[]).filter(w=>!BIT_FILLER.has(w)));
-const TIC_WORDS=/\b(bro|bruh|man|dawg|mate)\b/gi;
+const TIC_WORDS=/\b(bro|bruh|man|dawg|mate|gng)\b/gi;
 const TIC_RECENT_WINDOW=4;
+const TRAILING_CRUTCH=/\b(then|though|tho|obviously|honestly|anyway)[.!?…\s]*$/i;
 /** Strip a repeated leading/trailing vocative filler ("pick a number bro" -> "pick a number") when already used recently. */
 export function stripRepeatedTic(reply:string,incomingText:string,recent:readonly StoredMessage[]):string{
  const recentMine=recent.filter(m=>m.role==='assistant'&&!m.text.startsWith('[')).slice(-TIC_RECENT_WINDOW).map(m=>m.text);
  if(!recentMine.length)return reply;
  let out=reply;
- for(const tic of ['bro','bruh','man','dawg','mate']){
+ for(const tic of ['bro','bruh','man','dawg','mate','gng']){
   const rx=new RegExp(`\\b${tic}\\b`,'i');
   if(!rx.test(out)||rx.test(incomingText)||!recentMine.some(t=>rx.test(t)))continue;
   // Trailing vocative: "pick a number bro" / "youre tweaking, bro!" -> "pick a number" / "youre tweaking!"
@@ -119,14 +121,24 @@ export function reusedBit(reply:string,incomingText:string,recent:readonly Store
  const mine=recent.filter(m=>m.role==='assistant'&&!m.text.startsWith('[sent')).slice(-4).map(m=>bitWords(m.text));
  const theirs=new Set([...recent.filter(m=>m.role==='user').slice(-3).map(m=>m.text),incomingText].flatMap(t=>[...bitWords(t)]));
  for(const word of bitWords(reply))if(!theirs.has(word)&&mine.filter(w=>w.has(word)).length>=2)return `You've already done the "${word}" bit; it's spent. Say something new, or just react.`;
- // Vocative filler tic ("bro", "man", "bruh", "dawg", "mate"): Nov 25 hit 31% "bro" across replies because 3-letter words bypassed bitWords.
+ // Vocative filler tic ("bro", "man", "bruh", "dawg", "mate", "gng"): Nov 25 hit 31% "bro" and 20x human "gng".
+ const recentMine=recent.filter(m=>m.role==='assistant'&&!m.text.startsWith('[')).slice(-TIC_RECENT_WINDOW).map(m=>m.text);
  const ticMatches=[...new Set([...reply.toLowerCase().matchAll(TIC_WORDS)].map(m=>m[1]!))];
- if(ticMatches.length){
-  const recentMine=recent.filter(m=>m.role==='assistant'&&!m.text.startsWith('[')).slice(-TIC_RECENT_WINDOW).map(m=>m.text);
+ if(ticMatches.length&&recentMine.length){
   for(const tic of ticMatches){
    const rx=new RegExp(`\\b${tic}\\b`,'i');
    if(!rx.test(incomingText)&&recentMine.some(t=>rx.test(t)))return `You already used "${tic}" in a recent reply; drop the filler and say it without "${tic}".`;
   }
+ }
+ // Trailing crutch ("... then", "... though", "... obviously", "... honestly", "... anyway"): Nov 25 logs showed 4.4x-26x human rates.
+ const crutch=TRAILING_CRUTCH.exec(reply.trim())?.[1]?.toLowerCase();
+ if(crutch&&recentMine.length&&!/\b(?:then|though|tho|obviously|honestly|anyway)\b/i.test(incomingText)){
+  const sameEnd=new RegExp(`\\b${crutch}[.!?…\\s]*$`,'i');
+  if(recentMine.slice(-3).some(t=>sameEnd.test(t.trim())))return `You just ended a recent reply with "${crutch}"; drop the trailing "${crutch}" and say it straight.`;
+ }
+ // Repeated "so [recap]" opener loop (Nov 25: 6 "so ... then" replies in 4 minutes).
+ if(/^so\s+/i.test(reply.trim())&&recentMine.slice(-3).filter(t=>/^so\s+/i.test(t.trim())).length>=2){
+  return 'You started several recent replies with "so ..."; stop recapping their line and react directly instead.';
  }
  // Three words in a row from one of her last two replies, even when they came from them: "notes on everyone is the easy
  // bit" and then "notes on everyone with no idea what to do with them" (Nov 20).

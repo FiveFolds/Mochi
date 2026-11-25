@@ -39,6 +39,8 @@ export function outgoingText(text: string): string {
     .replace(/<\s*\/?\s*(?:tool_call|function|parameter)\b[^>]*>/gi, '')
     // DeepSeek's own tool markup, printed instead of called ("<｜DSML｜ invoke name=\"end_turn\" />" reached a group, Nov 12).
     .replace(/<\s*\/?\s*[｜|]\s*DSML\s*[｜|][^>]*>/gi, '')
+    // Stray BBCode tags leaked by models on Discord/WhatsApp ("[i]aegis?[/i]", Nov 25).
+    .replace(/\[([biu])\]([^\]\n]{1,120})\[\/\1\]/gi, '$2')
     // Internal routine sentinels are control words, never a reply.
     .replace(/\b(?:NOTHING_TO_REPORT|UNAVAILABLE)\b/g, '')
     .replace(/[ \t]{2,}/g, ' ')

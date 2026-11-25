@@ -350,15 +350,19 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   // match instead of her earlier lines.
   const humanRegister = (() => {
     if (!chatTurn) return '';
-    const said = history.filter(m => m.role === 'user').map(m => m.text.replace(/^(?:\s*\[[^\]\n]{0,80}\]\s*)+/, '').trim())
-      .filter(t => t && !t.startsWith('[') && !/https?:\/\//i.test(t) && t.length <= 120).slice(-12);
+    const allUser = history.filter(m => m.role === 'user').map(m => m.text.replace(/^(?:\s*\[[^\]\n]{0,80}\]\s*)+/, '').trim())
+      .filter(t => t && !t.startsWith('[') && !t.startsWith('/') && !/https?:\/\//i.test(t) && t.length <= 120);
+    // Prefer natural peer-to-peer chat lines over bot commands/pings when sampling the group's real vibe.
+    const peer = allUser.filter(t => !namesHer(t, config.botName));
+    const said = (peer.length >= 3 ? peer : allUser).slice(-12);
     if (said.length < 3) return '';
     const lengths = said.map(t => t.split(/\s+/).length).sort((a, b) => a - b), median = lengths[Math.floor(lengths.length / 2)];
-    return `HOW PEOPLE HERE TEXT (the register to match, not your own earlier replies): about ${median} word${median === 1 ? '' : 's'} a message. Their latest: ${said.slice(-5).map(t => JSON.stringify(redactCredentials(t))).join(' · ')}. Chat the way they do: keep the conversation going, don't just react to the last line. Sound like a real person texting on Discord ("hell nah", "fuck no", "fuh nah", "its not loading", "cant see it"), not stiff movie-villain or debate-club lines. Talk to them, never describe their message back and comment on it, and no witty aphorisms or essay punchlines.${register ? ' ' + registerLine(register) : ''}`;
+    const where = incoming.transport === 'whatsapp' ? 'WhatsApp' : incoming.transport === 'discord' ? 'Discord' : 'chat';
+    return `HOW PEOPLE HERE TEXT (the register to match, not your own earlier replies): about ${median} word${median === 1 ? '' : 's'} a message. Their latest: ${said.slice(-5).map(t => JSON.stringify(redactCredentials(t))).join(' · ')}. Chat like a real friend on ${where}: laugh when stuff is funny (lol, lmao, 💀, 😭), use normal reactions (oh, wait, idk, fr, nah, wtf), ask back when curious, and drop ALL CAPS if genuinely shocked (LMAO, WHAT, WAIT). No "so [recap] then" summaries, no "X isnt Y its Z" antithesis, no forced similes, and no stiff movie-villain or debate-club lines.${register ? ' ' + registerLine(register) : ''}`;
   })();
   const moveNote = unopenedGif
     ? 'MOVE this turn: their GIF link did not load. Say so in 2-3 casual words ("its not loading", "cant see it", "broken link") or just "?" — never lecture or argue about it.'
-    : move ? moveLine(move, register?.emoji, Boolean(conversation?.delivery.image)) : '';
+    : move ? moveLine(move, register?.emoji, Boolean(conversation?.delivery.image), Boolean(conversation?.delivery.sticker)) : '';
   // You can be on a call and typing at the same time, and this turn had no idea. Without it a text "why did you switch
   // to spanish" reads as a fresh complaint with no context, and the call's own brain answers as if nothing was typed.
   const callNote = incoming.senderId && inLiveCall(incoming.senderId)
@@ -396,7 +400,8 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   const groupTurnRules = incoming.isGroup
     ? ` In a group, answer the message that was actually put to you: the sender named above, or the person a reply points at. If the owner asks you something directly, that comes before a guest's side chatter, even when the guest spoke last. Never answer a guest's remark in place of the owner's question.
 Never call yourself "she", "her" or your own name in third person: you are "i". "She couldn't whoop a fly" about yourself is wrong; "i couldn't" is right. If you meant a different person, name them.
-Before you contradict or demand something in a group, check your own last few messages in this window for it: on Nov 22 you posted a link and then asked the same link be sent to you thirty seconds later.`
+Before you contradict or demand something in a group, check your own last few messages in this window for it: on Nov 22 you posted a link and then asked the same link be sent to you thirty seconds later.
+If a recent message shows [Attachment not opened.], you did NOT see that picture or video: never guess or invent what is in it, and if people are just reacting to an unopened attachment without asking you, stay quiet (end_turn) instead of blurting "cant see it". Only say you can't see it if someone actually asks you about it.`
     : '';
   const turnAddressing = `Addressed to you: ${Boolean(incoming.addressed)}${incoming.followUp?' (not by name, but it came right after your last message in this group: if it reacts to what you said, continues the topic you were just talking about, or gives you a natural opening to chime in with the group, reply casually; if it is an unrelated side conversation between other people, end_turn and stay quiet)':''}${(incoming.exchangeStreak??0)>=3?` You have gone back and forth with ${incoming.sender} ${incoming.exchangeStreak} times in the last few minutes: a person lets it die. Unless this adds something genuinely new, end_turn (or mute_person if they will not stop).`:''}.${senderNote}${groupTurnRules}`;
   const turnInstructions = `${turnStyle}\n${turnAddressing}${config.replyReview.enabled?'\n'+replyLengthHint(incoming.text):''}${moodNote?'\n'+moodNote:''}${groupPace?'\n'+groupPace:''}${humanRegister?'\n'+humanRegister:''}${moveNote?'\n'+moveNote:''}${callNote?'\n'+callNote:''}${quickReply?'\n'+brevityHint(incoming.text):'\nRELAYING: when you pass on what a tool, worker, coding agent or web page said, give the gist in one short sentence of your own (two at most), the way a person would tell a friend ("it\'s basically an ai companion, runs on your computer and chats over discord"). No lists, file paths, stacks, ids or session names unless the owner asks for the full thing; offer more if it matters.'}`;

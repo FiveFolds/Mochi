@@ -249,4 +249,13 @@ test('bare GIF links stay casual (<=4 words) and stiff movie-villain / debate-cl
   assert.equal(stripRepeatedTic('pick a number bro', '40 gb ram', recent), 'pick a number');
   assert.equal(stripRepeatedTic('bro i never said yes', 'you promised', recent), 'i never said yes');
   assert.equal(stripRepeatedTic('bro is cooked', 'look at him', recent), 'bro is cooked', 'grammatical subject stays intact');
+  // Nov 25 realism audit: AI antithesis, generous tail, gng tic, trailing then/though/obviously crutches, and "so ..." opener loops.
+  assert.match(casualReplyIssue('five days is generous honestly', 'i have 5 days left on my trial')!, /aphorism/);
+  assert.match(casualReplyIssue('40x isnt an investment its a coin flip', 'look at this crazy leverage trade')!, /aphorism/);
+  const gngRecent = [{role: 'assistant' as const, text: 'do it then gng', at: 1}];
+  assert.match(reusedBit('you asked first gng', 'what are you talking about', gngRecent)!, /already used "gng"/);
+  assert.equal(stripRepeatedTic('you asked first gng', 'what are you talking about', gngRecent), 'you asked first');
+  const crutchRecent = [{role: 'assistant' as const, text: 'so indias beating you on points then', at: 1}, {role: 'assistant' as const, text: 'so youre an import then', at: 2}];
+  assert.match(reusedBit('lucas is down bad then', 'he lost 1k', crutchRecent)!, /ended a recent reply with "then"/);
+  assert.match(reusedBit('so you just get pinned', 'i train wrestling', crutchRecent)!, /started several recent replies with "so \.\.\."/);
 });
