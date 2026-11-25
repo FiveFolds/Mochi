@@ -2,7 +2,7 @@ import {FUTURE_SKEW_MS} from '../clock-skew.js';
 import {validateUpload} from '../file-upload.js';
 import {DeliveryRefusedError} from '../delivery-preflight.js';
 import {bindGroupControl,bindGroupUpload,bindLocalDM,type GroupUploadTarget} from '../local-dm-context.js';
-import {DISCORD_GROUP,Exchanges,FOLLOW_UP_MS,discordGroups,namesHer,replyLabel,talksAboutHer,type GroupStore} from '../whatsapp-groups.js';
+import {DISCORD_GROUP,Exchanges,FOLLOW_UP_MS,addressesHerVocatively,discordGroups,namesHer,namesOtherMember,replyLabel,talksAboutHer,type GroupStore} from '../whatsapp-groups.js';
 import {peopleStore} from '../people.js';
 import {redactCredentials} from '../credentials.js';
 import {cleanName,cleanText,guestText,noteHidden,plainTokens} from '../incoming-text.js';
@@ -186,13 +186,16 @@ export class DiscordSelfTransport implements Transport {
   if(!this.groups.has(chat))return;
   const attachments=Array.isArray(m.attachments)?m.attachments.slice(0,4):[];
   if(!text&&!attachments.length)return;
-  const addressed=m.mentioned===true||m.repliedToSelf===true||namesHer(text,config.botName);
-  // A reply to someone else, or an @mention of someone else, is their conversation, not an answer to her.
+  // A reply to someone else, or an @mention of someone else, is their conversation unless she is explicitly called vocatively.
   const toOthers=(m.reference===true&&m.repliedToSelf!==true)||m.mentionsOthers===true;
+  const addressed=m.mentioned===true||m.repliedToSelf===true||(toOthers?addressesHerVocatively(text,config.botName):namesHer(text,config.botName));
   // Within a few minutes of her last message a plain message may be an answer to her; the turn decides, silence is fine.
-  // ...from someone in an exchange with her, or someone her last message named (or called by the nickname she uses).
+  // Skip messages explicitly naming another group member (e.g. "what reasoning level is yours tray").
   const shown=typeof m.name==='string'?cleanName(m.name):'';
-  const followUp=!addressed&&!toOthers&&!talksAboutHer(text)&&Date.now()-(this.lastSpoke.get(chat)??0)<FOLLOW_UP_MS&&this.exchanges.continues(chat,author,[shown,peopleStore().get('discord:'+chat,`discord-guest:${author}`)?.nickname??''],text);
+  const groupPeople=peopleStore().inChat('discord:'+chat);
+  const myGuestId=`discord-guest:${author}`;
+  const otherNames=groupPeople.filter(p=>p.id!==myGuestId).flatMap(p=>[p.name,p.nickname]).filter(Boolean);
+  const followUp=!addressed&&!toOthers&&!talksAboutHer(text)&&!namesOtherMember(text,otherNames,config.botName)&&Date.now()-(this.lastSpoke.get(chat)??0)<FOLLOW_UP_MS&&this.exchanges.continues(chat,author,[shown,peopleStore().get('discord:'+chat,myGuestId)?.nickname??''],text);
   if(addressed||followUp)this.exchanges.joined(chat,author);
   if(!await this.claims.claim(channel,id)||!current())return;
   // Media only when she is asked; in joined groups both owner and guest voice notes transcribe when STT is enabled.

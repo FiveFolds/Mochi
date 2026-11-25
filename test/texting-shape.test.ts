@@ -284,4 +284,18 @@ test('two-clause commas and two short sentences split into back-to-back bubbles 
   // Inter-bubble typing delay stays within realistic human bounds.
   const gap = interBubbleDelay('the caramel one sells out first', 0.5);
   assert.ok(gap.pauseMs >= 200 && gap.pauseMs <= 600 && gap.typeMs >= 550 && gap.typeMs <= 1600, JSON.stringify(gap));
+  // Nov 25 live catches: expanded stiff clichés, trailing "huh" loop, third-person self-reference, and FallbackStyleError.
+  const {reusedBit, FallbackStyleError, chatTools} = await import('../src/chat-tools.js');
+  const {config} = await import('../src/config.js');
+  const bot = config.botName.split(/\s+/)[0] || 'Kamakura';
+  for (const cliché of ["that's what i thought", 'owning it is kind of my thing', 'would i now', 'bit dramatic for a chat']) {
+    assert.match(casualReplyIssue(cliché, 'whatever man')!, /stiff or scripted/, cliché);
+  }
+  assert.match(casualReplyIssue("she's right here", `what do you think about ${bot}`)!, /third person/);
+  assert.match(reusedBit("mute button's broken huh", 'failed so bad', [{role: 'assistant', text: 'down bad huh', at: 1}])!, /ended a recent reply with "huh"/);
+  const sent: string[] = [];
+  let fb: ((text: string, messages: never[], signal?: AbortSignal, retry?: boolean) => Promise<boolean>) | undefined;
+  const gm = {transport: 'discord', chatId: 'channel:1', id: 'f9', sender: 'owner', senderId: '6612253950', text: 'yes', isGroup: true, addressed: true, authenticatedOwner: true, timestamp: Date.now(), credentialEligible: false, learningEligible: false};
+  chatTools(gm as never, {} as never, {current: () => true, send: async (t: string) => {sent.push(t);}, react: async () => {}}, [], () => {}, () => {}, () => true, undefined, (deliver: never) => {fb = deliver;}, undefined, true);
+  await assert.rejects(fb!("bold of you to assume i wouldn't", [], undefined, true), FallbackStyleError);
 });

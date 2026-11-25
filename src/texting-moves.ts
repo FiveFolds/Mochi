@@ -67,9 +67,12 @@ const VERB_AFTER_REQUEST = /\b(?:will|would|should|could|may|might|shall|gonna|g
  * replies to her and got nothing, then asked "wow ignored me completely" and got nothing again. Those carry no
  * question mark and no imperative, so owesAnswer alone never saw them. Declining a request is a reply; silence is not.
  */
-export function owesReply(text: string, addressed: boolean): boolean {
+export function owesReply(text: string, addressed: boolean, isGroup = false): boolean {
   // An explicit "do not reply" outranks both halves: honouring it is the answer.
   if (SILENCE_REQUEST.test(text)) return false;
+  // In a group, an unaddressed follow-up may be someone asking ANOTHER person ("how's beat saber going",
+  // "what reasoning level is yours tray"): silence must always stay allowed there (Nov 25).
+  if (isGroup && !addressed) return false;
   if (owesAnswer(text)) return true;
   if (!addressed) return false;
   const t = text.replace(LABELS, '').trim();
@@ -128,9 +131,9 @@ export function moveLine(move: Move, emoji: string[] = [], canGif = false, canSt
     // sent was Nov 20 (checked Nov 23).
     case 'react': return `MOVE this turn: a bare reaction. Sometimes that is one to three words (lol, lmao, LMAOOO, oh, "oh shi", "oh tf", "wait what", damn, "holy shit", nah, fr, "no way", true, same, wtf), sometimes just a react${canGif ? ', and sometimes a reaction GIF instead of any words at all: if what they said has a face or a well-known bit for it, send one with send_image gif true (it counts as the whole reply, no text after it)' : ''}${canSticker ? ', or a sticker with send_sticker instead of typing' : ''}${emoji.length ? `. Their usual emoji: ${emoji.slice(0, 2).join(' or ')}` : ''}. No take, no joke, no comeback.`;
     case 'huh': return 'MOVE this turn: the whole message is "?", "??", "what", "huh" or "wdym". One of those and nothing else.';
-    case 'ask': return 'MOVE this turn: ask them something you actually want to know like a friend in chat ("wait how", "since when", "which one", "eh why lol", "did it work", "what happened"), in as few words as it takes (or 2 tiny bubbles like "oh" then "what about..."). Never end a question with "exactly".';
-    case 'share': return 'MOVE this turn: actually hang out and chat — agree, relate, react, or add a casual thought of your own ("idk it kinda...", "i think...", "oh nice...", "prolly...", "yeah fr..."). Do NOT automatically argue, negate, correct, or one-up them. If two short beats feel more natural (a reaction + quick thought), send 2 short back-to-back bubbles instead of cramming them with a comma. Stay on their topic, no "so [recap] then", no "X isnt Y its Z", no similes, no clever aphorisms.';
-    case 'plain': return 'MOVE this turn: just say the plain human thing you would text in two seconds without overthinking ("oh", "oh damn", "idk", "prolly", "i think so", "yeah fr", "true", "same", "fair", or a straight answer — optionally split into 2 quick short bubbles if it has two beats). Do not turn a normal hangout line into an argument, negation, or one-up. No joke, no comeback, no trailing "then"/"though"/"exactly".';
+    case 'ask': return 'MOVE this turn: ask them something you actually want to know like a friend in chat ("wait how", "since when", "which one", "eh why lol", "did it work", "what happened"), usually in one tiny bubble. Never end a question with "exactly".';
+    case 'share': return 'MOVE this turn: actually hang out and chat — agree, relate, react, or add a casual thought of your own ("idk it kinda...", "i think...", "oh nice...", "prolly...", "yeah fr..."). Do NOT automatically argue, negate, correct, or one-up them. Usually one crisp bubble; only split into 2 short bubbles when there are genuinely two distinct beats (never tack on filler). Stay on their topic, no "so [recap] then", no "X isnt Y its Z", no similes, no clever aphorisms.';
+    case 'plain': return 'MOVE this turn: just say the plain human thing you would text in two seconds without overthinking ("oh", "oh damn", "idk", "prolly", "i think so", "yeah fr", "true", "same", "fair", or a straight answer) — usually one clean bubble. Do not turn a normal hangout line into an argument, negation, or one-up. No joke, no comeback, no trailing "then"/"though"/"huh"/"exactly".';
     case 'jab': return 'MOVE this turn: roast them casually in a few words, the way friends actually talk shit in chat. Specific beats scripted: no British pub words, no debate-club lines, no recycling their nickname every time, and never reuse an earlier bit.';
   }
 }

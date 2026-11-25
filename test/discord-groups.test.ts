@@ -126,6 +126,30 @@ test('Discord groups: substantive replies from other guests right after she spea
   } finally { f.done(); }
 });
 
+test('Discord groups: talking about her to someone else or naming another member does not hijack their conversation', async () => {
+  const { addressesHerVocatively, namesOtherMember } = await import('../src/whatsapp-groups.js');
+  assert.equal(addressesHerVocatively(`${bot} do it`, bot), true);
+  assert.equal(addressesHerVocatively(`hey ${bot} check this`, bot), true);
+  assert.equal(addressesHerVocatively(`what do you think, ${bot}?`, bot), true);
+  assert.equal(addressesHerVocatively(`what reasoning are you using on ${bot}?`, bot), false);
+  assert.equal(addressesHerVocatively(`what are your thoughts on ${bot}`, bot), false);
+  assert.equal(addressesHerVocatively(`${bot} would do it`, bot), false);
+  assert.equal(namesOtherMember('what reasoning level is yours tray', ['makieify', 'tray', 'Marcos'], bot), true);
+  assert.equal(namesOtherMember('how is the shop going', ['makieify', 'tray', 'Marcos'], bot), false);
+  config.sandbox.allowed.add(owner); const f = fixture();
+  try {
+    f.groups.enable(chat, owner);
+    await f.tr.send(chat, 'hey');
+    // Replying to the owner while talking ABOUT her in third person -> NOT addressed and NOT follow-up!
+    await f.say(guest, `what reasoning are you using on ${bot}?`, { reference: true, repliedToId: a, repliedToName: 'Alice', referenceId: '900000000000000010', quoted: 'hi' });
+    // @mentioning another bot while asking ABOUT her -> NOT addressed!
+    await f.say(guest, `what are your thoughts on ${bot}`, { mentionsOthers: true });
+    // Quoting someone else while calling her vocatively at the start -> STILL addressed!
+    await f.say(a, `${bot} check this`, { reference: true, repliedToId: guest, repliedToName: 'Ann', referenceId: '900000000000000011', quoted: 'look' });
+    assert.deepEqual(f.received.slice(-3).map(m => [m.addressed, m.followUp ?? false]), [[false, false], [false, false], [true, false]]);
+  } finally { f.done(); }
+});
+
 test('Discord groups: owner with linked DM can schedule routines and follow-ups delivering to their DM; guests and forwards cannot', async () => {
   const { routineTools, followupTool } = await import('../src/worker.js');
   const { reminders } = await import('../src/brain.js');

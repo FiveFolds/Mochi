@@ -20,9 +20,26 @@ export function stripHistoryLabels(text: string): string {
   for (let i = 0; i < 6 && historyLabelLine.test(out); i++) out = out.replace(historyLabelLine, '');
   return out === text ? text : out.trimStart();
 }
+/** Strip stray unmatched closing brackets leaked by models mid-sentence (Nov 25: "thats kind of the problem] i'll watch"). */
+function stripStrayClosingBrackets(part: string): string {
+  if (!part.includes(']')) return part;
+  let depth = 0, out = '';
+  for (let i = 0; i < part.length; i++) {
+    const ch = part[i]!;
+    if (ch === '[') { depth++; out += ch; }
+    else if (ch === ']') {
+      if (depth > 0) { depth--; out += ch; }
+      else {
+        const before = out.at(-1) ?? '', after = part[i + 1] ?? '';
+        if (/[A-Za-z0-9]/.test(before) && /\s/.test(after)) out += '.';
+      }
+    } else out += ch;
+  }
+  return out;
+}
 export function outgoingText(text: string): string {
   // Terminal colour codes (fastfetch, ls --color) show as junk in a chat message.
-  return stripHistoryLabels(text.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '')).split(/(```[\s\S]*?```|`[^`\n]*`|https?:\/\/[^\s<>]+|\[[^\]\n]*\]\([^\s)]*\))/g).map((part, index) => index % 2 ? part : part
+  return stripHistoryLabels(text.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '')).split(/(```[\s\S]*?```|`[^`\n]*`|https?:\/\/[^\s<>]+|\[[^\]\n]*\]\([^\s)]*\))/g).map((part, index) => index % 2 ? part : stripStrayClosingBrackets(part
     .replace(/\uE200cite\uE202[^\uE201]*\uE201/g, '')
     .replace(/\bcite(?:turn\d+(?:search|news|fetch|view)\d+)+\b/g, '')
     // The clock and history stamps the model can echo even when it does not copy the whole label.
@@ -45,7 +62,7 @@ export function outgoingText(text: string): string {
     .replace(/\b(?:NOTHING_TO_REPORT|UNAVAILABLE)\b/g, '')
     .replace(/[ \t]{2,}/g, ' ')
     .replace(/[ \t]+([,.!?;:])/g, '$1')
-  ).join('').trim();
+  )).join('').trim();
 }
 /**
  * Casual chat is one human thought: keep the first sentence and drop an appended reaction,

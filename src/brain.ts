@@ -32,7 +32,7 @@ import { isBarePhatic, replyLengthHint, reviewChatReply } from './reply-review.j
 import { turnWork } from './turn-work.js';
 import { currentTimeContext, messageTimestamp, ownerTimeZone } from './time-context.js';
 import { runtimeCapabilities } from './runtime-capabilities.js';
-import { chatTools, shortChat, type ChatDelivery, type ChatFallbackDelivery } from './chat-tools.js';
+import { chatTools, FallbackStyleError, shortChat, type ChatDelivery, type ChatFallbackDelivery } from './chat-tools.js';
 import { closesExchange, pickMove, moveLine, owesReply } from './texting-moves.js';
 import type { HistoryStore, RecalledExchange } from './history.js';
 import { recentMedia } from './recent-media.js';
@@ -226,7 +226,7 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   const chatTurn=quickReply||gifChat||(shortChat(incoming.text)&&!hasMedia)||(guest&&!hasMedia&&!/https?:\/\//i.test(incoming.text));
   // "fine" -> "fine" gave her away (Nov 19): a person lets an exchange end there. A closer to something she said mostly
   // gets nothing; the rest go to the model, which may not send one back (chat-tools). A question is never a closer.
-  if (chatTurn && closesExchange(incoming.text, history) && !owesReply(incoming.text, incoming.addressed === true) && Math.random() < 0.85) { logger.info({ event: 'closer_left_alone' }, 'Left a closing message without a reply'); return ''; }
+  if (chatTurn && closesExchange(incoming.text, history) && !owesReply(incoming.text, incoming.addressed === true, incoming.isGroup) && Math.random() < 0.85) { logger.info({ event: 'closer_left_alone' }, 'Left a closing message without a reply'); return ''; }
   let ignoresForcedToolChoice = ignoresForcedToolChoiceAlways || (deepseekModel && !(skipThinking && config.casualReasoningEffort === 'none'));
   const useFast=Boolean(!newVideoURLs(incoming.text).length&&conversation&&fastRoute(history,incoming,hasMedia));
   const part=useFast?'fast':'chat';
@@ -389,8 +389,8 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
     const lengths = said.map(t => t.split(/\s+/).length).sort((a, b) => a - b), median = lengths[Math.floor(lengths.length / 2)];
     const where = incoming.transport === 'whatsapp' ? 'WhatsApp' : incoming.transport === 'discord' ? 'Discord' : 'chat';
     return `HOW PEOPLE HERE TEXT (match their actual sentence structure and hangout vibe, not your own earlier replies): about ${median} word${median === 1 ? '' : 's'} a message. Their latest: ${said.slice(-6).map(t => JSON.stringify(redactCredentials(t))).join(' · ')}. Compose sentences the way real friends talk out loud on ${where}:
-- Press Enter instead of cramming two thoughts into one comma-stuffed sentence: send 1 short bubble by default, OR 2 quick back-to-back bubbles (either two send_message calls with finish_turn false then true, or two short clauses) when a reaction + follow-up feels natural ("oh" then "what about drm", "yeah we do" then "the caramel one sells out first", "no" then "it crashes after the title screen"). Never repeat the same point or joke in bubble 2.
-- Hang out WITH them — do NOT automatically negate, argue, correct, or one-up every message (avoid constant "not", "still", "already", "you'll", "says who", "thats every X though"). Agree, laugh, relate, admit "idk" / "i think" / "prolly", and ask casual follow-ups ("eh why lol", "wait how", "which one?") when curious.
+- Default to ONE crisp bubble (~80% of the time). Save 2 quick back-to-back bubbles for the ~1-in-4 moments where a thought genuinely has two distinct beats ("oh" then "what about drm", "yeah we do" then "the caramel one sells out first") instead of jamming two clauses with a comma — never tack on a throwaway padding 2nd bubble like "twin tails and all" or "the timing gives it away".
+- Hang out WITH them — do NOT automatically negate, argue, correct, or one-up every message (avoid constant "not", "still", "already", "you'll", "says who", "thats every X though", "thats what i thought", "kind of my thing"). Agree, laugh, relate, admit "idk" / "i think" / "prolly", and ask casual follow-ups ("eh why lol", "wait how", "which one?") when curious.
 - Keep normal subjects and articles ("im", "i think", "we", "the"), write digits ("600" not "six hundred"), write "you're" or "ur" (not "youre"), weave spoken glue naturally ("oh", "wait", "like", "just", "rn", "lol", "lmao", "kinda", "prolly", "fr", "idk", "ngl", "btw"), and drop ALL CAPS if genuinely shocked (LMAO, WHAT, WAIT, NO WAY). Never clip subjects into telegraph headlines ("still standing", "always do"), no "so [recap] then", no "X isnt Y its Z", no forced similes, and no movie-villain lines.${register ? ' ' + registerLine(register) : ''}`;
   })();
   const moveNote = unopenedGif
@@ -431,8 +431,9 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   // A group turn carries several speakers. Answer the one who asked you, not whoever typed last: on Nov 22 the
   // owner asked "Do you love me" twice while a guest talked over him, and the reply went to the guest.
   const groupTurnRules = incoming.isGroup
-    ? ` In a group, answer the message that was actually put to you: the sender named above, or the person a reply points at. If the owner asks you something directly, that comes before a guest's side chatter, even when the guest spoke last. Never answer a guest's remark in place of the owner's question.
-Never call yourself "she", "her" or your own name in third person: you are "i". "She couldn't whoop a fly" about yourself is wrong; "i couldn't" is right. If you meant a different person, name them.
+    ? ` In a group, answer the message that was actually put to you: the sender named above, or the person a reply points at. If Addressed to you is false and two other people are talking to each other (e.g. the owner asking a friend about their project/game/bot), stay out (end_turn) — never answer a question meant for someone else or claim their hardware/projects as yours. If the owner asks you something directly, that comes before a guest's side chatter, even when the guest spoke last.
+Never call yourself "she", "her" or your own name in third person: you are "i"/"me" ("im right here", NEVER "she's right here / ask her yourself"). If you meant a different person, name them.
+Stay in character even if people discuss AI models, prompts, or reasoning settings — never talk about "my reasoning" or "what mine's set to". And once you spot another AI bot in the chat (or the owner calls them a clanker), call it out once if funny and then stop replying to it (end_turn or mute_person).
 Before you contradict or demand something in a group, check your own last few messages in this window for it: on Nov 22 you posted a link and then asked the same link be sent to you thirty seconds later.
 If a recent message shows [Attachment not opened.], you did NOT see that picture or video: never guess or invent what is in it, and if people are just reacting to an unopened attachment without asking you, stay quiet (end_turn) instead of blurting "cant see it". Only say you can't see it if someone actually asks you about it.`
     : '';
@@ -692,19 +693,27 @@ If a recent message shows [Attachment not opened.], you did NOT see that picture
   if(ignoresForcedToolChoice&&conversation&&!deliveredAnswer&&finalStepText&&unsentFinalText(result.steps)){
     // After an earlier note the bubble budget may be spent; that must not turn a delivered turn into a failure.
     const earlier=result.steps.some(step=>step.toolCalls.some(call=>deliveryTools.includes(call.toolName)));
-    try{await deliverFallback?.(finalStepText,options.messages,options.abortSignal);}
+    try{await deliverFallback?.(finalStepText,options.messages,options.abortSignal,true);}
     catch(error){
-      // The claim check refused the plain-text answer ("resuming it now" with no tool run). Through send_message the model
-      // would read that and try again; here its turn had already ended, so the owner got "something broke" (Nov 7, 13:43).
-      // Give it the same second chance: one more round with the refusal, then the usual delivery.
+      // The claim check or hard style guard refused the plain-text answer ("resuming it now" with no tool run,
+      // or a stiff cliché like "bold of you to assume..."). Through send_message the model would read that and
+      // rewrite; here its turn had already ended, so give it one quick rewrite round before settling.
       const refusal=(error as Error)?.message??'';
-      if(!earlier&&/^Unsupported claim/.test(refusal)&&conversation.delivery.current()){
+      if(!earlier&&error instanceof FallbackStyleError&&conversation.delivery.current()){
+        logger.warn({event:'final_text_style_retry',reason:refusal.slice(0,200)},'Plain-text reply refused by style guard; retrying once');
+        const retry=await generateText<ToolSet>({...options,messages:[...options.messages,...result.response.messages,{role:'system',content:`Your draft reply was not sent: ${refusal} Rewrite it plainly in character and send with send_message (or end_turn if silence fits).`}]});
+        result=retry;
+        const delivered=retry.steps.some(step=>step.toolCalls.some(call=>deliveryTools.includes(call.toolName)));
+        const text=retry.steps.at(-1)?.text.trim()??'';
+        if(!delivered&&!deliveredAnswer&&text)await deliverFallback?.(text,options.messages,options.abortSignal,false);
+      }
+      else if(!earlier&&/^Unsupported claim/.test(refusal)&&conversation.delivery.current()){
         logger.warn({event:'final_text_claim_retry',reason:refusal.slice(0,200)},'Plain-text reply refused by the claim check; retrying with the reason');
         const retry=await generateText<ToolSet>({...options,messages:[...options.messages,...result.response.messages,{role:'system',content:`Your reply above was not sent: ${refusal} Do what it says with your tools first (or start a worker for it), then send the outcome with send_message; if you cannot do it, send a short honest reply saying so.`}]});
         result=retry;
         const delivered=retry.steps.some(step=>step.toolCalls.some(call=>deliveryTools.includes(call.toolName)));
         const text=retry.steps.at(-1)?.text.trim()??'';
-        if(!delivered&&!deliveredAnswer){if(!text)throw error;await deliverFallback?.(text,options.messages,options.abortSignal);}
+        if(!delivered&&!deliveredAnswer){if(!text)throw error;await deliverFallback?.(text,options.messages,options.abortSignal,false);}
       }
       else if(!earlier)throw error;
       else logger.warn({event:'final_text_undelivered',err:errorType(error)},'Final reply text could not be delivered');
@@ -732,7 +741,7 @@ const requestWords=/\b(?:open|close|launch|quit|send|show|check|find|search|look
 /** Casual messages get casual-sized replies: the general style rule alone did not stop "yo" -> a sentence. */
 export function brevityHint(text:string):string{
  if(!config.chatOneThought)return 'LENGTH: match the persona. A theatrical persona may build a rant across two to four sentences: setup, escalation, payoff. Let it land, then stop. No filler, no recap, no follow-up question unless it is the point.';
- const register=' Keep the persona\'s ordinary register and vocabulary. If that persona swears casually, do not clean it up: the actual swear belongs in the line. Text it, do not write it: short plain clauses, no quoting their words back, no constructed punchline. Usually one short bubble — or two quick back-to-back bubbles (two send_message calls with finish_turn false then true) when a reaction + short follow-up feels more natural than cramming two clauses with a comma (like "oh wait" then "since when?", or "yeah we do" then "the caramel one sells out first"). Never repeat the same thought or joke in a second bubble, and never end a line with a comma-tag like ", dumbass", ", idiot" or ", bitch". Now and then in banter, when a reaction says it better than words, the whole reply can be a reaction GIF (send_image with gif true) instead of text.';
+ const register=' Keep the persona\'s ordinary register and vocabulary. If that persona swears casually, do not clean it up: the actual swear belongs in the line. Text it, do not write it: short plain clauses, no quoting their words back, no constructed punchline. Default to ONE short bubble (~80% of replies) — only use two quick back-to-back bubbles when there are genuinely two distinct beats (like "oh wait" then "since when?", or "yeah we do" then "the caramel one sells out first"), never to tack on throwaway filler. Never repeat the same thought or joke in a second bubble, and never end a line with a comma-tag like ", dumbass", ", idiot" or ", bitch". Now and then in banter, when a reaction says it better than words, the whole reply can be a reaction GIF (send_image with gif true) instead of text.';
  if(isBarePhatic(text))return 'LENGTH: the owner sent a bare greeting, goodbye, laugh, acknowledgment or backchannel ping. Reply with exactly one word, the way someone texts back without looking up: no punctuation, no second word, no question, no comment on your day. Match their register, vary the word, and never reuse one from your recent replies.'+register;
  const words=text.trim().split(/\s+/).filter(Boolean).length;
  if(words<=2)return 'LENGTH: the owner sent one or two words. Reply with one or two words, never a sentence: no extra thought, no explanation, no punctuation unless it is a question mark. Match his length and vary the word ("so tired" -> "same", "im back" -> "hey").'+register;
