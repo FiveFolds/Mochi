@@ -11,9 +11,11 @@ export function networkName(instance: string): string {
 }
 export const TAILSCALE_UDP_PORT = 41641;
 export function tailscaleUdpPort(user: string, allowedUsers: Iterable<string>): number {
+  const base = Number(process.env.SANDBOX_TAILSCALE_PORT || TAILSCALE_UDP_PORT);
+  if (!Number.isInteger(base) || base < 1024 || base > 65535) throw new Error('Invalid SANDBOX_TAILSCALE_PORT');
   const index = [...new Set(allowedUsers)].sort().indexOf(user);
-  if (index < 0 || TAILSCALE_UDP_PORT + index > 65535) throw new Error('No stable Tailscale UDP port is assigned to this sandbox owner');
-  return TAILSCALE_UDP_PORT + index;
+  if (index < 0 || base + index > 65535) throw new Error('No stable Tailscale UDP port is assigned to this sandbox owner');
+  return base + index;
 }
 export function deniedAddresses(): string[] {
   const addresses = (process.env.SANDBOX_DENIED_IPS || '').split(',').map(x => x.trim()).filter(Boolean);

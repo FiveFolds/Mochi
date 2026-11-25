@@ -367,6 +367,8 @@ export const CONFIG_SCHEMA_FIELDS: readonly ConfigFieldDescriptor[] = [
   f('providers', 'memoryProvider', 'Memory Provider', 'Long-term memory backend', 'enum', 'local', { options: ['local', 'hindsight'], envVar: 'MEMORY_PROVIDER', hotReloadable: true }),
   f('providers', 'hindsightApiUrl', 'Hindsight API URL', 'Hindsight memory server base URL', 'string', '', { envVar: 'HINDSIGHT_API_URL', validator: 'httpUrlOrEmpty', hotReloadable: true }),
   f('providers', 'hindsightBankId', 'Hindsight Bank Prefix', 'Base bank ID prefix for Hindsight memory isolation', 'string', 'mochi', { envVar: 'HINDSIGHT_BANK_ID', pattern: '^[a-zA-Z0-9._:-]{1,64}$', hotReloadable: true }),
+  f('providers', 'hindsightOwnerBankId', 'Hindsight Owner Bank ID', 'Optional exact Hindsight bank ID for owner DMs (e.g. owner)', 'string', '', { envVar: 'HINDSIGHT_OWNER_BANK_ID', pattern: '^(?:|[a-zA-Z0-9._:-]{1,64})$', hotReloadable: true }),
+  f('providers', 'hindsightShareGroups', 'Hindsight Share Groups', 'Allow group chats to recall/retain with the owner/shared Hindsight bank', 'boolean', false, { envVar: 'HINDSIGHT_SHARE_GROUPS', hotReloadable: true }),
   f('providers', 'hindsightTimeoutMs', 'Hindsight Timeout (ms)', 'Hindsight HTTP timeout ms', 'integer', 5000, { min: 1000, max: 30000, envVar: 'HINDSIGHT_TIMEOUT_MS', hotReloadable: true }),
   f('providers', 'hindsightRecallBudget', 'Hindsight Recall Budget', 'Hindsight recall effort budget', 'enum', 'low', { options: ['low', 'mid', 'high'], envVar: 'HINDSIGHT_RECALL_BUDGET', hotReloadable: true }),
   f('providers', 'hindsightRecallMaxTokens', 'Hindsight Recall Max Tokens', 'Maximum tokens returned by Hindsight recall', 'integer', 1024, { min: 128, max: 8192, envVar: 'HINDSIGHT_RECALL_MAX_TOKENS', hotReloadable: true }),
@@ -395,6 +397,7 @@ export const CONFIG_SCHEMA_FIELDS: readonly ConfigFieldDescriptor[] = [
   f('sandbox', 'networkName', 'Sandbox Network Name', 'Custom Docker bridge network name', 'string', '', { envVar: 'SANDBOX_NETWORK_NAME', hotReloadable: false, maxBytes: 128 }),
   f('sandbox', 'deniedIps', 'Denied IPs', 'Host/LAN IPs blocked from sandboxes', 'string[]', [], { envVar: 'SANDBOX_DENIED_IPS', hotReloadable: false }),
   f('sandbox', 'hostSshIp', 'Host SSH IP', 'Optional IPv4 for direct host SSH from sandbox', 'string', '', { envVar: 'SANDBOX_HOST_SSH_IP', validator: 'ipOrEmpty', hotReloadable: false }),
+  f('sandbox', 'tailscalePort', 'Sandbox Tailscale UDP Port', 'Base UDP port for sandbox egress Tailscale (default 41641)', 'integer', 41641, { min: 1024, max: 65535, envVar: 'SANDBOX_TAILSCALE_PORT', hotReloadable: false }),
 
   // === 6. memory ===
   f('memory', 'learningEnabled', 'Learning Enabled', 'Enable owner lesson learning and reflection', 'boolean', true, { envVar: 'ENABLE_LEARNING', hotReloadable: true }),
