@@ -45,3 +45,7 @@ Set `MEMORY_PROVIDER=hindsight` and `HINDSIGHT_API_URL` (for example `http://loc
 ## Optional Builder generation
 
 OpenAI remains the default. See [Builder setup and limitations](BUILDER.md) for per-role selectors and blank credential fields.
+
+## Optional Gemini Decisions fast triage
+
+When any Gemini key is configured (`GEMINI_DECISIONS_API_KEY`, `GEMINI_API_KEY`, `GEMINI_VIDEO_KEY`, or `GEMINI_LIVE_API_KEY`) and `GEMINI_DECISIONS_ENABLED` is not `false`, Kamakura uses Google's non-generative Decisions API (`gemini-decision-1` on `/v1beta/decisions`) for fast binary checks: group-intent verification (`ownerAskedFor`), supervisor completion triage (`worthTelling`), fast claim checks (`checkClaims`), and Stage-1 multimodal triage in worker report review (`reviewReport`, escalating flagged or uncertain reports to the generative supervisor). Optional overrides in `.env.advanced`: `GEMINI_DECISIONS_ENABLED`, `GEMINI_DECISIONS_BASE_URL`, `GEMINI_DECISIONS_API_KEY`, `GEMINI_DECISIONS_MODEL`, and `GEMINI_DECISIONS_TIMEOUT_MS`. Any network, config, or uncertainty fallback fails open to the existing generative path.

@@ -651,6 +651,11 @@ export const ENV_CATALOG: readonly EnvCatalogEntry[] = [
   entry('HINDSIGHT_RECALL_BUDGET', 'providers', 'Hindsight recall effort budget (low, mid, high)', { advanced: true, restartRequired: false, defaultValue: 'low' }),
   entry('HINDSIGHT_RECALL_MAX_TOKENS', 'providers', 'Hindsight recall max tokens (128..8192)', { advanced: true, restartRequired: false, defaultValue: '1024' }),
   entry('HINDSIGHT_AUTO_RETAIN', 'providers', 'Automatically retain turns in Hindsight', { advanced: true, restartRequired: false, defaultValue: 'true' }),
+  entry('GEMINI_DECISIONS_ENABLED', 'providers', 'Enable non-generative Gemini Decisions fast triage', { advanced: true, restartRequired: false, defaultValue: 'true' }),
+  entry('GEMINI_DECISIONS_BASE_URL', 'providers', 'Gemini Decisions HTTPS API origin', { advanced: true, restartRequired: false, defaultValue: 'https://generativelanguage.googleapis.com' }),
+  entry('GEMINI_DECISIONS_API_KEY', 'providers', 'Gemini Decisions API key (optional; falls back to GEMINI_* keys)', { isPassword: true, advanced: true, restartRequired: false }),
+  entry('GEMINI_DECISIONS_MODEL', 'models', 'Gemini Decisions model ID', { advanced: true, restartRequired: false, defaultValue: 'gemini-decision-1' }),
+  entry('GEMINI_DECISIONS_TIMEOUT_MS', 'providers', 'Gemini Decisions HTTP timeout ms (1000..30000)', { advanced: true, restartRequired: false, defaultValue: '8000' }),
 ];
 
 const CATALOG_MAP = new Map<string, EnvCatalogEntry>(

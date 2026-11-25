@@ -56,7 +56,7 @@ export function casualReplyIssue(reply:string,ownerText:string):string|undefined
  // A bare reaction GIF link (loaded or not): 2-4 words ("its not loading", "cant see it", "lmao", "tf is that"), never a debate sentence.
  if(bareGifLink(ownerText)&&mine.length>4)return `They just dropped a GIF link, you wrote ${mine.length} words. Keep it to 4 words or fewer ("its not loading", "cant see it", "lmao", "??").`;
  const bareText=theirs.join(' ');
- const isQuestion=/\?$|^(?:what|why|how|who|where|when|wdym|is|are|do|does|did|can|could|will|would)\b/i.test(bareText);
+ const isQuestion=/\?$|^(?:what'?s?|why'?s?|how'?s?|who'?s?|where'?s?|when'?s?|wdym|wym|hru|wyd|is|are|do|does|did|can|could|will|would)\b/i.test(bareText);
  // People in her groups reply in about 4-5 words for statements/banter; questions need slightly more room so real
  // answers aren't bounced into 3-word hallucinations (Nov 21: "Wdym" / "tell him" bounced into nonsense).
  const limit=isQuestion?Math.min(12,Math.max(6,theirs.length+4)):Math.min(8,Math.max(4,theirs.length+2));

@@ -50,17 +50,27 @@ export function textLike(text: string, keep = false, split = false): string {
 }
 
 /**
- * In a group a pause can't be a second message (one bubble a turn), and the people there just run the words on: they put
- * a comma in 5% of their messages and she put one in 33% (Nov 19), mostly a line and a tag ("then you cant come try
- * one, tragic") or a setup and a punchline ("bro what is this, homework?"). Lists and longer messages keep theirs.
+ * In a group a pause can't be a second message (one bubble a turn), and the people there drop commas on short
+ * opener/tag shapes ("bro what is this, homework?", "then you cant come try one, tragic"). Never strip a comma
+ * between two full multi-word clauses ("always do, caramel one sells out first" -> gibberish without it, Nov 25).
  */
+const GROUP_OPENER = /^(?:nah|yeah|yea|yep|nope|no|ok|okay|bet|god|bro|bruh|damn|fine|sure|wait|oh|lol|lmao|haha|well|so|ngl|tbh|honestly|man|girl|babe|right|shit|fuck|hell|look|listen|please|still|also|anyway|actually|fr)$/i;
+const GROUP_JOIN = /^(?:and|but|or|so|cause|cuz|because|which|who|that|if|when|though|tho|while|then|unless|not|just|even)\b/i;
 export function groupCommas(text: string): string {
   if (text.length > 120 || text.includes('\n') || /```|`|https?:\/\/|["“”]/.test(text)) return text;
   const parts = text.split(/\s*,\s+/);
   // A tiny line keeps it: "fine, tired" run together read "fine tired" (Nov 20).
   if (text.split(/\s+/).length <= 4) return text;
   if (parts.length >= 3 && parts.every(part => part.trim().split(/\s+/).length <= 3)) return text;
-  return text.replace(/(?<=[\p{L}\p{N}'’)])\s*,\s+(?=\S)/gu, ' ');
+  if (parts.length !== 2) return text;
+  const left = parts[0]!.trim(), right = parts[1]!.trim();
+  const lw = left.split(/\s+/).filter(Boolean), rw = right.split(/\s+/).filter(Boolean);
+  // Strip comma only for a 1-2 word trailing tag ("..., tragic", "..., homework?", "no clue, ask him"),
+  // a single discourse opener ("yeah, ..."), or a natural conjunction ("..., but ..."). Keep comma between two full clauses!
+  if (rw.length <= 2 || (lw.length === 1 && GROUP_OPENER.test(lw[0]!)) || GROUP_JOIN.test(right)) {
+    return `${left} ${right}`;
+  }
+  return text;
 }
 
 /**

@@ -203,6 +203,9 @@ test('a tiny line keeps its comma, a line is not run twice, and the plain-text f
   const {groupCommas} = await import('../src/texting.js');
   assert.equal(groupCommas('fine, tired'), 'fine, tired');
   assert.equal(groupCommas('then you cant come try one, tragic'), 'then you cant come try one tragic');
+  // Nov 25: never strip a comma between two full multi-word clauses ("always do, caramel one sells out first").
+  assert.equal(groupCommas('always do, caramel one sells out first'), 'always do, caramel one sells out first');
+  assert.equal(groupCommas('still standing, thanksgiving orders already piling up'), 'still standing, thanksgiving orders already piling up');
   const {reusedBit, chatTools} = await import('../src/chat-tools.js');
   const recent = [{role: 'user' as const, text: 'she still retains memories and notes on everyone tho', at: 1}, {role: 'assistant' as const, text: 'notes on everyone is the easy bit', at: 2}, {role: 'user' as const, text: 'well', at: 3}];
   assert.match(reusedBit('notes on everyone with no idea what to do with them', 'well', recent)!, /You just said "notes on everyone"/);

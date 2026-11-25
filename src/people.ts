@@ -242,7 +242,7 @@ export function selfContext(text: string, aboutHer: boolean, store = selfStorySt
   const asked = aboutHer && /\b(?:you|your|youre|you're|ur|u|yourself)\b/i.test(text);
   const picked = asked ? [...new Set([...hits, ...facts])].slice(0, 10) : hits.slice(0, 6);
   if (!picked.length) return '';
-  return `What you have said about your own life before. Stay consistent with it: if someone quotes one of these back, it was you. Don't bring it up unprompted.\n${picked.map(f => '- ' + f).join('\n')}`;
+  return `What you have said about your own life before. Stay consistent with it: if someone quotes one of these back, it was you. Don't bring it up unprompted, and always paraphrase naturally in casual spoken English — never copy a bullet verbatim.\n${picked.map(f => '- ' + f).join('\n')}`;
 }
 
 const COMMAND = /^\/people(?:\s+(.*))?$/i;
