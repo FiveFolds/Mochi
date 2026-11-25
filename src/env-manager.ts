@@ -643,6 +643,14 @@ export const ENV_CATALOG: readonly EnvCatalogEntry[] = [
   entry('ENABLE_PLUGINS', 'plugins', 'Enable in-repo plugin system', { advanced: true, restartRequired: true, defaultValue: 'false' }),
   entry('ENABLED_PLUGINS', 'plugins', 'Comma-separated plugin names to activate', { advanced: true, restartRequired: true }),
   entry('ANIME_DEFAULT_HOST', 'plugins', 'Default SSH host alias for anime plugin', { advanced: true, restartRequired: false }),
+  entry('MEMORY_PROVIDER', 'providers', 'Memory provider backend (local or hindsight)', { advanced: true, restartRequired: false, defaultValue: 'local' }),
+  entry('HINDSIGHT_API_URL', 'providers', 'Hindsight memory server base URL', { advanced: true, restartRequired: false }),
+  entry('HINDSIGHT_API_TOKEN', 'providers', 'Hindsight API bearer token', { isPassword: true, advanced: true, restartRequired: false }),
+  entry('HINDSIGHT_BANK_ID', 'providers', 'Hindsight memory bank prefix', { advanced: true, restartRequired: false, defaultValue: 'mochi' }),
+  entry('HINDSIGHT_TIMEOUT_MS', 'providers', 'Hindsight HTTP timeout ms (1000..30000)', { advanced: true, restartRequired: false, defaultValue: '5000' }),
+  entry('HINDSIGHT_RECALL_BUDGET', 'providers', 'Hindsight recall effort budget (low, mid, high)', { advanced: true, restartRequired: false, defaultValue: 'low' }),
+  entry('HINDSIGHT_RECALL_MAX_TOKENS', 'providers', 'Hindsight recall max tokens (128..8192)', { advanced: true, restartRequired: false, defaultValue: '1024' }),
+  entry('HINDSIGHT_AUTO_RETAIN', 'providers', 'Automatically retain turns in Hindsight', { advanced: true, restartRequired: false, defaultValue: 'true' }),
 ];
 
 const CATALOG_MAP = new Map<string, EnvCatalogEntry>(

@@ -12,6 +12,12 @@ import { HabitsStore } from '../habits.js';
 import { sqlite, rows as sqliteRows } from '../sqlite.js';
 import { hash, namespace } from '../keys.js';
 import { redactCredentials } from '../credentials.js';
+import {
+  bankIdForOwner,
+  createHindsightClient,
+  HindsightClient,
+  readHindsightSettings,
+} from '../hindsight.js';
 
 interface HindsightConfig {
   serverMode?: string;
@@ -31,30 +37,56 @@ function readHindsightConfig(): HindsightConfig {
   }
 }
 
-let hindsightCache: { at: number; value: Record<string, unknown> } | null = null;
+let hindsightCache: { key: string; at: number; value: Record<string, unknown> } | null = null;
 
-async function fetchHindsightStatus(): Promise<Record<string, unknown>> {
-  if (hindsightCache && Date.now() - hindsightCache.at < 15000) {
-    return hindsightCache.value;
+function resolveHindsightTarget(owner: string): {
+  providerActive: boolean;
+  serverMode: string;
+  apiUrl: string;
+  apiToken: string;
+  bankId: string;
+  timeoutMs: number;
+} {
+  const settings = readHindsightSettings();
+  if (settings.enabled) {
+    return {
+      providerActive: true,
+      serverMode: 'provider',
+      apiUrl: settings.apiUrl,
+      apiToken: settings.apiToken,
+      bankId: bankIdForOwner(owner, settings.bankId),
+      timeoutMs: settings.timeoutMs,
+    };
   }
   const cfg = readHindsightConfig();
-  const apiUrl = (process.env.HINDSIGHT_API_URL || cfg.apiUrl || '').replace(/\/$/, '');
-  const apiToken = process.env.HINDSIGHT_API_TOKEN || cfg.apiToken || '';
-  const bankId = cfg.bankId || 'coding-agent::Mochi';
-  if (!apiUrl) {
-    return { configured: false, connected: false, bankId, pages: [], documentCount: 0 };
+  return {
+    providerActive: false,
+    serverMode: cfg.serverMode || 'self-hosted',
+    apiUrl: (process.env.HINDSIGHT_API_URL || cfg.apiUrl || '').replace(/\/$/, ''),
+    apiToken: process.env.HINDSIGHT_API_TOKEN || cfg.apiToken || '',
+    bankId: cfg.bankId || 'coding-agent::Mochi',
+    timeoutMs: 2000,
+  };
+}
+
+async function fetchHindsightStatus(owner: string): Promise<Record<string, unknown>> {
+  const target = resolveHindsightTarget(owner);
+  const cacheKey = `${target.providerActive}:${target.apiUrl}:${target.bankId}`;
+  if (hindsightCache && hindsightCache.key === cacheKey && Date.now() - hindsightCache.at < 15000) {
+    return hindsightCache.value;
   }
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (apiToken) headers.Authorization = `Bearer ${apiToken}`;
+  const { apiUrl, apiToken, bankId, serverMode, providerActive, timeoutMs } = target;
+  if (!apiUrl) {
+    return { configured: false, connected: false, providerActive, bankId, pages: [], documentCount: 0 };
+  }
+  const client = new HindsightClient({ baseUrl: apiUrl, apiToken, timeoutMs: Math.min(timeoutMs, 3000) });
   try {
-    const bankBase = `${apiUrl}/v1/default/banks/${encodeURIComponent(bankId)}`;
-    const [treeRes, docsRes] = await Promise.all([
-      fetch(`${bankBase}/knowledge-base/tree`, { headers, signal: AbortSignal.timeout(2000) }).catch(() => null),
-      fetch(`${bankBase}/documents?limit=25`, { headers, signal: AbortSignal.timeout(2000) }).catch(() => null),
+    const [tree, docs] = await Promise.all([
+      client.knowledgeTree(bankId).catch(() => null),
+      client.listDocuments(bankId, 25).catch(() => null),
     ]);
     const pages: Array<{ id: string; name: string; folder?: string; description?: string; updatedAt?: string }> = [];
-    if (treeRes && treeRes.ok) {
-      const tree = (await treeRes.json().catch(() => ({}))) as { roots?: any[] };
+    if (tree) {
       const walk = (nodes: any[], folder?: string) => {
         for (const n of nodes || []) {
           if (!n || typeof n !== 'object') continue;
@@ -74,42 +106,31 @@ async function fetchHindsightStatus(): Promise<Record<string, unknown>> {
       };
       walk(tree.roots ?? []);
     }
-    let documentCount = 0;
-    let documents: Array<{ id: string; tags?: string[]; timestamp?: string }> = [];
-    if (docsRes && docsRes.ok) {
-      const d = (await docsRes.json().catch(() => ({}))) as { total?: number; items?: any[] };
-      documentCount = typeof d.total === 'number' ? d.total : Array.isArray(d.items) ? d.items.length : 0;
-      if (Array.isArray(d.items)) {
-        documents = d.items.slice(0, 25).map((it) => ({
-          id: String(it.id ?? ''),
-          tags: Array.isArray(it.tags) ? it.tags.map(String) : [],
-          timestamp: it.timestamp ? String(it.timestamp) : undefined,
-        }));
-      }
-    }
     const result = {
       configured: true,
-      connected: Boolean((treeRes && treeRes.ok) || (docsRes && docsRes.ok)),
-      serverMode: cfg.serverMode || 'self-hosted',
+      connected: Boolean(tree || docs),
+      providerActive,
+      serverMode,
       apiUrl,
       bankId,
       pages,
-      documentCount,
-      documents,
+      documentCount: docs?.total ?? 0,
+      documents: docs?.items ?? [],
     };
-    hindsightCache = { at: Date.now(), value: result };
+    hindsightCache = { key: cacheKey, at: Date.now(), value: result };
     return result;
   } catch (e) {
     const fallback = {
       configured: true,
       connected: false,
+      providerActive,
       apiUrl,
       bankId,
       pages: [],
       documentCount: 0,
       error: redactCredentials((e as Error).message || 'Hindsight unreachable'),
     };
-    hindsightCache = { at: Date.now(), value: fallback };
+    hindsightCache = { key: cacheKey, at: Date.now(), value: fallback };
     return fallback;
   }
 }
@@ -218,20 +239,48 @@ export const routes: RouteHandler = async (ctx: RouteContext) => {
     const pageMatch = /^\/api\/memories\/hindsight\/pages\/([^/]+)$/.exec(path);
     if (pageMatch && method === 'GET') {
       const pageId = decodeURIComponent(pageMatch[1]!);
-      const cfg = readHindsightConfig();
-      const apiUrl = (process.env.HINDSIGHT_API_URL || cfg.apiUrl || '').replace(/\/$/, '');
-      const apiToken = process.env.HINDSIGHT_API_TOKEN || cfg.apiToken || '';
-      const bankId = cfg.bankId || 'coding-agent::Mochi';
-      if (!apiUrl) throw new HttpError(404, 'Hindsight is not configured');
-      const headers: Record<string, string> = {};
-      if (apiToken) headers.Authorization = `Bearer ${apiToken}`;
-      const r = await fetch(
-        `${apiUrl}/v1/default/banks/${encodeURIComponent(bankId)}/knowledge-base/pages/${encodeURIComponent(pageId)}`,
-        { headers, signal: AbortSignal.timeout(5000) },
-      );
-      if (!r.ok) throw new HttpError(r.status, `Hindsight page fetch failed (${r.status})`);
-      const data = await r.json();
+      const target = resolveHindsightTarget(owner);
+      if (!target.apiUrl) throw new HttpError(404, 'Hindsight is not configured');
+      const client = new HindsightClient({ baseUrl: target.apiUrl, apiToken: target.apiToken, timeoutMs: target.timeoutMs });
+      const data = await client.knowledgePage(target.bankId, pageId);
       reply(200, data);
+      return true;
+    }
+
+    // POST /api/memories/hindsight/recall
+    if (path === '/api/memories/hindsight/recall' && method === 'POST') {
+      const settings = readHindsightSettings();
+      const target = resolveHindsightTarget(owner);
+      const client = createHindsightClient({ ...settings, apiUrl: target.apiUrl, apiToken: target.apiToken });
+      if (!client) throw new HttpError(404, 'Hindsight is not configured');
+      const body = await ctx.readJson();
+      const query = typeof body?.query === 'string' ? body.query.trim() : '';
+      if (!query || query.length > 1000) throw new HttpError(400, 'query (1-1000 chars) is required');
+      const budget = body?.budget === 'mid' || body?.budget === 'high' ? body.budget : settings.recallBudget;
+      const res = await client.recall(target.bankId, query, { budget, maxTokens: settings.recallMaxTokens });
+      reply(200, {
+        ok: true,
+        bankId: target.bankId,
+        results: res.results.map((r) => ({ ...r, text: redactCredentials(r.text) })),
+      });
+      return true;
+    }
+
+    // POST /api/memories/hindsight/retain
+    if (path === '/api/memories/hindsight/retain' && method === 'POST') {
+      const settings = readHindsightSettings();
+      const target = resolveHindsightTarget(owner);
+      const client = createHindsightClient({ ...settings, apiUrl: target.apiUrl, apiToken: target.apiToken });
+      if (!client) throw new HttpError(404, 'Hindsight is not configured');
+      const body = await ctx.readJson();
+      const content = typeof body?.content === 'string' ? body.content.trim() : '';
+      const context = typeof body?.context === 'string' ? body.context.trim().slice(0, 100) : 'web_ui';
+      if (!content || content.length > 4000) throw new HttpError(400, 'content (1-4000 chars) is required');
+      if (unsafeLesson(content)) throw new HttpError(400, 'Content rejected by safety or credential filter');
+      const clean = redactCredentials(content);
+      await client.retain(target.bankId, [{ content: clean, context }], { async: true });
+      hindsightCache = null;
+      reply(201, { ok: true, bankId: target.bankId });
       return true;
     }
 
@@ -239,6 +288,7 @@ export const routes: RouteHandler = async (ctx: RouteContext) => {
     if (path === '/api/memories' && method === 'GET') {
       const q = (ctx.url.searchParams.get('q') ?? '').trim().toLowerCase();
       const includeHindsight = ctx.url.searchParams.get('hindsight') !== 'false';
+      const settings = readHindsightSettings();
 
       const [facts, ownerLessons, webLessons, versions, procedures, habits, hindsight] = await Promise.all([
         readOwnerFacts(deps.dataDir, owner),
@@ -247,7 +297,7 @@ export const routes: RouteHandler = async (ctx: RouteContext) => {
         lessonsStore.versions(ownerLessonScope).catch(() => []),
         proceduresStore.list(owner).catch(() => []),
         habitsStore.list(owner).catch(() => []),
-        includeHindsight ? fetchHindsightStatus() : Promise.resolve({ configured: false }),
+        includeHindsight ? fetchHindsightStatus(owner) : Promise.resolve({ configured: false }),
       ]);
 
       const lessonMap = new Map<string, Lesson>();
@@ -266,6 +316,7 @@ export const routes: RouteHandler = async (ctx: RouteContext) => {
       reply(200, {
         owner,
         storageBackend: 'sqlite',
+        memoryProvider: settings.enabled ? 'hindsight' : 'local',
         counts: {
           facts: facts.length,
           lessons: allLessons.length,

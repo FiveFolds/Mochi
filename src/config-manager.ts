@@ -364,6 +364,13 @@ export const CONFIG_SCHEMA_FIELDS: readonly ConfigFieldDescriptor[] = [
   f('providers', 'webSearchTimeoutMs', 'Web Search Timeout (ms)', 'Web search HTTP timeout ms', 'integer', 15000, { min: 1000, max: 60000, envVar: 'WEB_SEARCH_TIMEOUT_MS', hotReloadable: true }),
   f('providers', 'webToolsBaseUrl', 'Web Tools Base URL', 'DeepSeek hosted web tools base URL', 'string', 'https://api.deepseek.com', { envVar: 'WEB_TOOLS_BASE_URL', validator: 'httpUrlOrEmpty', hotReloadable: true }),
   f('providers', 'webReadPageChars', 'Web Read Page Chars', 'Characters returned per web_read page', 'integer', 6000, { min: 1000, max: 20000, envVar: 'WEB_READ_PAGE_CHARS', hotReloadable: true }),
+  f('providers', 'memoryProvider', 'Memory Provider', 'Long-term memory backend', 'enum', 'local', { options: ['local', 'hindsight'], envVar: 'MEMORY_PROVIDER', hotReloadable: true }),
+  f('providers', 'hindsightApiUrl', 'Hindsight API URL', 'Hindsight memory server base URL', 'string', '', { envVar: 'HINDSIGHT_API_URL', validator: 'httpUrlOrEmpty', hotReloadable: true }),
+  f('providers', 'hindsightBankId', 'Hindsight Bank Prefix', 'Base bank ID prefix for Hindsight memory isolation', 'string', 'mochi', { envVar: 'HINDSIGHT_BANK_ID', pattern: '^[a-zA-Z0-9._:-]{1,64}$', hotReloadable: true }),
+  f('providers', 'hindsightTimeoutMs', 'Hindsight Timeout (ms)', 'Hindsight HTTP timeout ms', 'integer', 5000, { min: 1000, max: 30000, envVar: 'HINDSIGHT_TIMEOUT_MS', hotReloadable: true }),
+  f('providers', 'hindsightRecallBudget', 'Hindsight Recall Budget', 'Hindsight recall effort budget', 'enum', 'low', { options: ['low', 'mid', 'high'], envVar: 'HINDSIGHT_RECALL_BUDGET', hotReloadable: true }),
+  f('providers', 'hindsightRecallMaxTokens', 'Hindsight Recall Max Tokens', 'Maximum tokens returned by Hindsight recall', 'integer', 1024, { min: 128, max: 8192, envVar: 'HINDSIGHT_RECALL_MAX_TOKENS', hotReloadable: true }),
+  f('providers', 'hindsightAutoRetain', 'Hindsight Auto Retain', 'Automatically retain eligible conversation turns in Hindsight', 'boolean', true, { envVar: 'HINDSIGHT_AUTO_RETAIN', hotReloadable: true }),
 
   // === 5. sandbox ===
   f('sandbox', 'allowed', 'Allowed Owners', 'Authorized canonical owner IDs', 'string[]', [], { envVar: 'SANDBOX_ALLOWED_USERS', hotReloadable: false }),
