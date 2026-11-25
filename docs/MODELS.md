@@ -1,42 +1,34 @@
-# Model providers
+# Model Providers
 
-What Mochi is currently configured to use, and the switches that matter per provider.
+Mochi works with OpenAI and OpenAI-compatible providers (hosted APIs, aggregators, or local servers). Primary chat settings live in `.env`; per-role overrides live in `.env.advanced`.
 
-## Current: commandcode (DeepSeek chat, GLM workers)
+## Roles
 
-Every text role goes through one commandcode key:
-
-```
-OPENAI_BASE_URL=https://api.commandcode.ai/provider/v1
-OPENAI_API_STYLE=chat
-OPENAI_REASONING_EFFORT=low            # chat turns that are not casual quick replies
-CHAT_CASUAL_REASONING_EFFORT=none      # default; casual quick replies
-```
-
-| role | model | reasoning |
+| Role | Purpose | Where configured |
 |---|---|---|
-| chat | `deepseek/deepseek-v4.1-flash` | `low`; casual quick replies `none` |
-| quick worker | `z-ai/glm-5.3-flash` | `WORKER_QUICK_EFFORT=low` |
-| deep worker | `zai-org/GLM-5.3` | `OPENAI_WORKER_EFFORT=high` |
-| summary, learning, review, owner profile | `z-ai/glm-5.3-flash` | provider default |
-| claim check | `deepseek/deepseek-v4.1-flash` | provider default |
+| `chat` | Main conversation and tool coordination | `.env` (`OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_MODEL`) |
+| `worker-quick` | Fast background tasks and simple tool runs | `.env.advanced` (`OPENAI_WORKER_QUICK_MODEL`, `WORKER_QUICK_EFFORT`) |
+| `worker` | Deep background tasks, debugging, and multi-step work | `.env.advanced` (`OPENAI_WORKER_MODEL`, `OPENAI_WORKER_EFFORT`) |
+| `summary` / `learning` / `review` / `profile` / `claim_check` | Compaction, memory extraction, reply review, and checks | `.env.advanced` (inherits primary provider if unset) |
+| Speech-to-text / web search | Voice note transcription and web search | `.env` / `.env.advanced` (`OPENAI_TRANSCRIBE_*`, `OPENAI_WEB_*`) |
 
-All roles use `..._API_STYLE=chat`. Chat settings live in `.env`; everything else in
-`.env.advanced`. Speech-to-text still uses MiMo (`mimo-v2.5-asr` on `api.xiaomimimo.com`) with its
-own `OPENAI_TRANSCRIBE_API_KEY`, and web search uses commandcode's `gpt-5.6-luna`.
+For a single-provider setup, set `OPENAI_API_KEY`, `OPENAI_BASE_URL`, and `OPENAI_MODEL` in `.env` and leave role overrides unset or pointed at your preferred fast/capable models.
 
-### Tool choice
+## API Style & Reasoning
 
-`brain.ts` matches `deepseek` in the chat model name. A DeepSeek chat model that reasons answers in
-text instead of calling a forced tool, so those turns ask for `toolChoice: 'auto'` with the guarded
-fallback. A casual quick reply with `CHAT_CASUAL_REASONING_EFFORT=none` keeps the forced tool.
+- **`OPENAI_API_STYLE`**: `responses` (OpenAI Responses API) or `chat` (Chat Completions API). Most OpenAI-compatible third-party endpoints and local servers work best with `chat`.
+- **`OPENAI_REASONING_EFFORT`**: Controls reasoning effort (`none`, `minimal`, `low`, `medium`, `high`). For reasoning-capable models used in chat, `none` or `low` keeps replies fast and avoids excessive latency.
+- **`CHAT_CASUAL_REASONING_EFFORT`**: Separate reasoning effort used for casual quick replies (defaults to `none`).
 
-## Budgets
+## Tool Choice & Compatibility
 
-`budgetOptions` refuses a turn when `instructions + tool schemas + max output + 1024` does not fit
-the context limit. DeepSeek and GLM have large windows, so the limits are not the constraint:
+Some OpenAI-compatible models and providers do not support forced tool choice (`toolChoice: { type: 'tool', ... }`) or `verbosity` parameters. Mochi handles this automatically in `src/model-provider.ts` and `src/brain.ts` by falling back to `toolChoice: 'auto'` with guarded retries when needed.
 
-```
+## Context & Output Budgets
+
+Mochi checks that `instructions + tool schemas + max output + 1024` fits inside the configured context window before each call:
+
+```env
 CHAT_CONTEXT_TOKENS=256000
 WORKER_CONTEXT_TOKENS=256000
 MAX_OUTPUT_TOKENS=2048
@@ -44,45 +36,10 @@ WORKER_MAX_OUTPUT_TOKENS=16384
 REQUEST_TIMEOUT_MS=120000
 ```
 
-Measured fixed cost on this build: chat instructions ~6.6k (persona 4.1k, rules 0.9k,
-delegation 1.1k, safety/style 0.5k) plus **all** tool schemas — not just `chatTools`' four, but the
-work, learning, web, reminder, fact, plugin and worker tools spread in `brain.ts`, which push the
-total to roughly **23–24k**. Any chat limit at or below ~24k fails every turn; 40k is the floor
-that leaves real history room. The worker's fixed cost is ~24k on its own.
+- **Fixed prompt overhead:** System instructions plus all active tool schemas take roughly **23k–24k tokens** in chat and worker turns. Keep `CHAT_CONTEXT_TOKENS` and `WORKER_CONTEXT_TOKENS` well above that floor (40k+ minimum, 128k–256k recommended when supported).
+- **`ContextBudgetError`:** If a limit is too small, logs report `limit`, `reserve`, and `immutable` token counts so you can adjust the budget.
 
-`ContextBudgetError` reports `limit`, `reserve` and `immutable` in its message (log only), so the
-next tune is measured rather than guessed.
+## Local Models & Applying Changes
 
-## Previous: Xiaomi MiMo (hosted)
-
-Used briefly in November 2026. To return to it, point the base URLs at
-`https://api.xiaomimimo.com/v1` with `mimo-v2.6-flash` (chat, quick worker, summary, learning,
-review) and `mimo-v2.6-pro` (deep worker), all `..._API_STYLE=chat` — MiMo's Responses API
-mishandles multi-step tool calls. Use the 40k/52k context, 1024/4096 output and 240 s timeout
-budgets above the floor.
-
-### Reasoning off for chat
-
-MiMo thinks before answering by default. That is the single biggest chat cost and latency:
-
-| probe | reasoning on | reasoning off |
-|---|---|---|
-| tool-call ping | 26.9 s | 9.4 s |
-| small logic question | ~7 s / 338 output tokens | 1.9 s / 63 tokens, same answer |
-
-MiMo accepts `reasoning_effort` and values `none` zero out `reasoning_content`. `thinking: {type:
-disabled}` and `chat_template_kwargs` also silence the separate reasoning field but the model then
-just reasons inside `content`, so `OPENAI_REASONING_EFFORT=none` is the one to use. Mochi sends it
-through `providerOptions.openai.reasoningEffort`.
-
-`brain.ts` recognises `api.xiaomimimo.com` and always asks for `toolChoice: 'auto'` with the
-guarded fallback. Same workaround as GLM, DeepSeek and a local LFM model.
-
-## Fallbacks
-
-- **Local LFM3** (free, no key): see [LOCAL-MODEL.md](LOCAL-MODEL.md). Doubles as the zero-cost
-  fallback; point every `..._BASE_URL` back at `http://host.docker.internal:11435/v1`.
-- **Previous provider configs** are saved as `.env.model-bak-<timestamp>` and
-  `.env.advanced.model-bak-<timestamp>` before each switch. Restore **both** files: chat's model,
-  URL and key are in `.env`, so restoring only `.env.advanced` leaves chat on the old provider.
-- After editing either file, `docker compose up -d core` recreates the container with the new env.
+- **Local / self-hosted models:** See [LOCAL-MODEL.md](LOCAL-MODEL.md) for running an OpenAI-compatible local server (e.g. `http://host.docker.internal:11435/v1`).
+- **Applying `.env` / `.env.advanced` edits:** Recreate the container with `docker compose up -d core`.
