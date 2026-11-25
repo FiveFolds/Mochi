@@ -111,11 +111,8 @@ export function moveWeights(text: string, toHer = false): Record<Move, number> {
   // Tiny 1-2 word statement ("eh", "well", "important", "nothing"): never roll `share`, which asks for a multi-word
   // take and fights directly against the 4-word reply cap (Nov 20 screenshot: "eh" -> 15-word aphorism).
   if (wordCount <= 2) return {plain: 0.35, react: 0.3, huh: 0.2, jab: 0.15, ask: 0, share: 0};
-  // Anything else: keep the conversation going (her own thing, a question back), a jab, or a bare "??" or reaction. 23%
-  // of the people's replies in her groups are one word and 41% three or fewer; hers were 9% and 25% (Nov 19). Told to
-  // ask "in the fewest words", she still wrote "selective about what exactly" where "??" was the reply, so the bare
-  // one is its own move. What the owner didn't want (Nov 18) was a message describing her reaction, not a bare "??".
-  return {share: 0.25, ask: 0.17, huh: 0.1, jab: 0.18, plain: 0.12, react: 0.18};
+  // Anything else: keep the conversation going (her own thing, a question back, casual reaction), and save jabs for ~16%.
+  return {share: 0.26, ask: 0.18, huh: 0.06, jab: 0.16, plain: 0.14, react: 0.20};
 }
 
 export function pickMove(text: string, roll = Math.random(), toHer = false): Move {
@@ -129,11 +126,11 @@ export function moveLine(move: Move, emoji: string[] = [], canGif = false, canSt
     // A reaction is the one move that is often not words at all: people answer a funny line with a GIF or sticker instead of
     // typing. Told only about emoji and a three-word reply, she almost never reached for send_image; the last GIF she
     // sent was Nov 20 (checked Nov 23).
-    case 'react': return `MOVE this turn: a bare reaction. Sometimes that is one to three words (lol, lmao, LMAOOO, wtf, "wait what", "oh shi", nah, fr, "no way", ew), sometimes just a react${canGif ? ', and sometimes a reaction GIF instead of any words at all: if what they said has a face or a well-known bit for it, send one with send_image gif true (it counts as the whole reply, no text after it)' : ''}${canSticker ? ', or a sticker with send_sticker instead of typing' : ''}${emoji.length ? `. Their usual emoji: ${emoji.slice(0, 2).join(' or ')}` : ''}. No take, no joke, no comeback.`;
+    case 'react': return `MOVE this turn: a bare reaction. Sometimes that is one to three words (lol, lmao, LMAOOO, oh, "oh shi", "oh tf", "wait what", damn, "holy shit", nah, fr, "no way", true, same, wtf), sometimes just a react${canGif ? ', and sometimes a reaction GIF instead of any words at all: if what they said has a face or a well-known bit for it, send one with send_image gif true (it counts as the whole reply, no text after it)' : ''}${canSticker ? ', or a sticker with send_sticker instead of typing' : ''}${emoji.length ? `. Their usual emoji: ${emoji.slice(0, 2).join(' or ')}` : ''}. No take, no joke, no comeback.`;
     case 'huh': return 'MOVE this turn: the whole message is "?", "??", "what", "huh" or "wdym". One of those and nothing else.';
-    case 'ask': return 'MOVE this turn: ask them something you actually want to know like a friend in chat ("wait how", "since when", "which one", "wym"), in as few words as it takes. Never end a question with "exactly".';
-    case 'share': return 'MOVE this turn: chat, do not just pass a verdict on their line. Add something of your own about what they are talking about — a casual reaction, an offhand opinion, or a related thought, said the way you would actually text it out loud. Stay on their topic, never a random thing from your day. No "so [recap] then", no "X isnt Y its Z", no similes, no clever aphorisms. A few words.';
-    case 'plain': return 'MOVE this turn: just answer or say the plain human thing you would text in two seconds without overthinking ("oh", "idk", "prolly", "yeah fr", "nah", or a straight answer). No joke, no comeback, no clever angle, no trailing "then"/"though"/"exactly".';
+    case 'ask': return 'MOVE this turn: ask them something you actually want to know like a friend in chat ("wait how", "since when", "which one", "eh why lol", "did it work", "what happened"), in as few words as it takes (or 2 tiny bubbles like "oh" then "what about..."). Never end a question with "exactly".';
+    case 'share': return 'MOVE this turn: actually hang out and chat — agree, relate, react, or add a casual thought of your own ("idk it kinda...", "i think...", "oh nice...", "prolly...", "yeah fr..."). Do NOT automatically argue, negate, correct, or one-up them. If two short beats feel more natural (a reaction + quick thought), send 2 short back-to-back bubbles instead of cramming them with a comma. Stay on their topic, no "so [recap] then", no "X isnt Y its Z", no similes, no clever aphorisms.';
+    case 'plain': return 'MOVE this turn: just say the plain human thing you would text in two seconds without overthinking ("oh", "oh damn", "idk", "prolly", "i think so", "yeah fr", "true", "same", "fair", or a straight answer — optionally split into 2 quick short bubbles if it has two beats). Do not turn a normal hangout line into an argument, negation, or one-up. No joke, no comeback, no trailing "then"/"though"/"exactly".';
     case 'jab': return 'MOVE this turn: roast them casually in a few words, the way friends actually talk shit in chat. Specific beats scripted: no British pub words, no debate-club lines, no recycling their nickname every time, and never reuse an earlier bit.';
   }
 }

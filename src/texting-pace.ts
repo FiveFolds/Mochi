@@ -34,6 +34,17 @@ export function casualGroupDelay(
   return { readMs: Math.round(readMs), typeMs: Math.round(typeMs) };
 }
 
+/**
+ * Natural human beat + thumb-typing duration between Bubble 1 and Bubble 2 in a multi-message batch.
+ * Humans in her groups space consecutive bubbles by ~1-4s; keeping this at ~0.9-2.0s feels responsive and natural.
+ */
+export function interBubbleDelay(nextText: string, jitterRoll = Math.random()): { pauseMs: number; typeMs: number } {
+  const jitter = 0.8 + jitterRoll * 0.4; // 0.8x .. 1.2x
+  const pauseMs = Math.round(350 * jitter);
+  const typeMs = Math.min(1600, Math.max(550, Math.round((420 + nextText.trim().length * 26) * jitter)));
+  return { pauseMs, typeMs };
+}
+
 /** Sleep that resolves early on abort or when the turn is superseded, never leaking timers. */
 export function abortablePause(ms: number, current: () => boolean, signal?: AbortSignal): Promise<boolean> {
   if (ms <= 0) return Promise.resolve(current() && !signal?.aborted);

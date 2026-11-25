@@ -2,9 +2,9 @@ import {imageFinder,gifLinks,bareGifLink,openGifLink} from './image-search.js';
 import {ownedGroup} from './whatsapp-groups.js';
 import { measureSend, monotonicNow } from './latency.js';
 import {outgoingText,firstSentence} from './outgoing-text.js';
-import {textLike,bubbleParts,groupCommas} from './texting.js';
+import {textLike,bubbleParts,groupCommas,splitCasualThoughts} from './texting.js';
 import {closer,nothingToSay,owesAnswer,owesReply} from './texting-moves.js';
-import {abortablePause,casualGroupDelay} from './texting-pace.js';
+import {abortablePause,casualGroupDelay,interBubbleDelay} from './texting-pace.js';
 import {keepVerbatim,plainReport} from './report-style.js';
 import {stillGoing} from './turn-work.js';
 import {logger} from './logger.js';
@@ -59,8 +59,14 @@ export function casualReplyIssue(reply:string,ownerText:string):string|undefined
  const isQuestion=/\?$|^(?:what'?s?|why'?s?|how'?s?|who'?s?|where'?s?|when'?s?|wdym|wym|hru|wyd|is|are|do|does|did|can|could|will|would)\b/i.test(bareText);
  // People in her groups reply in about 4-5 words for statements/banter; questions need slightly more room so real
  // answers aren't bounced into 3-word hallucinations (Nov 21: "Wdym" / "tell him" bounced into nonsense).
+ // When a reply naturally splits into 2 short bubbles ("yeah we do" / "the caramel one sells out first"), check per bubble
+ // plus a modest combined ceiling so natural 2-bubble human batches aren't squashed into telegraphic fragments.
  const limit=isQuestion?Math.min(12,Math.max(6,theirs.length+4)):Math.min(8,Math.max(4,theirs.length+2));
- if(mine.length>limit)return `Too long for what they sent: they wrote ${theirs.length} words, you wrote ${mine.length}. Text back in ${limit} words or fewer: drop the explanation, the correction and the setup, keep the one thing you'd actually say (often one or two words, or a bare "?").`;
+ const splitParts=bubbleParts(splitCasualThoughts(reply.trim()));
+ const tooLong=splitParts.length===2
+  ?(splitParts.some(p=>p.split(/\s+/).filter(Boolean).length>limit)||mine.length>(isQuestion?16:13))
+  :mine.length>limit;
+ if(tooLong)return `Too long for what they sent: they wrote ${theirs.length} words, you wrote ${mine.length}. Text back in ${limit} words or fewer: drop the explanation, the correction and the setup, keep the one thing you'd actually say (often one or two words, or a bare "?").`;
  const word=(w:string)=>w.toLowerCase().replace(/[^\p{L}\p{N}']/gu,'');
  if(theirs.length>=3&&mine.length>=3&&word(mine[0]!)===word(theirs[0]!)&&word(mine[1]!)===word(theirs[1]!))return 'That reply is built out of their own words. Say your own thing instead of turning their message into a comeback.';
  if(describesBack(reply,theirs.join(' ')))return 'That describes their message back to them and then comments on it, like a narrator. Nobody says that out loud: say what you would actually say to them (react, ask, or call it) in your own words.';
@@ -231,7 +237,7 @@ export function imageNotAsked(latest:string,gif:boolean,recent:readonly StoredMe
  if(sentBefore)return 'Not sent: you used a picture or GIF a moment ago and nobody asked for another. Just reply in words, and never mention that a picture was not sent, blocked or rate limited.';
  return undefined;
 }
-const COLOUR=new Set('fuck fucking fucked shit shitty damn hell bitch dumbass idiot bastard asshole really still just like that this with what when then than them they have your youre dont cant even ever actually literally honestly whatever about because cause gonna'.split(' '));
+const COLOUR=new Set('fuck fucking fucked shit shitty damn hell bitch dumbass idiot bastard asshole really still just like that this with what when then than them they have your youre dont cant even ever actually literally honestly whatever about because cause gonna always maybe probably prolly kinda already never think know yeah okay wait thing stuff first second other another before after today tomorrow yesterday'.split(' '));
 /**
  * In casual chat a follow-up bubble about the same thing as one just sent is another go at the same line, not a second
  * thought ("mimo's efficient the way a bot lobby is", "mimo's a spreadsheet with a prompt box", "efficient at being a
@@ -259,7 +265,14 @@ export function chatTools(incoming:IncomingMessage, history:HistoryStore, delive
  const remember=(id:string)=>{known.add(id);while(known.size>256)known.delete(known.values().next().value!);};
  const check=(id?:string)=>{if(!delivery.current())throw new Error('Turn superseded');if(id&&!known.has(id))throw new Error('Reply target must be a known message in this chat');};
  const serial=<T>(fn:()=>Promise<T>):Promise<T>=>{const next=queue.then(fn);queue=next.then(()=>undefined,()=>undefined);return next;};
- const send=async(text:string,id?:string,voice=false,purpose?:string,messages:ModelMessage[]=[],signal?:AbortSignal,finishTurn?:boolean,canRewrite=true)=>serial(async()=>{check(id);signal?.throwIfAborted();if(bubbles>=config.maxReplyMessages)throw new Error('Message budget reached');if(!voice&&deliveredTexts.size>=1&&(incoming.isGroup?!(purpose==='answer'&&progressSent):casual&&purpose!=='answer'&&purpose!=='progress'))throw new Error(incoming.isGroup?'Already said this turn: in a group a reply is one message, and you sent it. The turn is over.':'Already said this turn: a casual reply is one message, and you sent it. The turn is over.');if(review&&!voice&&purpose!=='progress'){text=await review(text,messages,signal);check(id);signal?.throwIfAborted();}if(canRewrite&&!voice&&purpose!=='answer'&&purpose!=='progress'&&casualRejections<3){const issue=(casual?casualReplyIssue(text,incoming.text):undefined)??reusedBit(text,incoming.text,recent)??unbackedWorkClaim(text,workChecked);if(issue){casualRejections++;throw new Error(casualRejections>=2?`${issue} Keep it tiny or call end_turn.`:issue);}}if(canRewrite&&!voice&&purpose!=='progress'&&lengthRejections<1&&tooLongForChat(text,incoming.text)){lengthRejections++;throw new Error(`Too long for chat (${text.length} characters). Say it like a friend texting, in your own words: the gist in one or two short sentences, no lists, paths, stacks, ids or session names. Give the full version only if the owner asks for it.`);}if(verify&&!voice&&purpose!=='progress'&&claimRejections<1){const verdict=await verify(text,messages,signal);check(id);signal?.throwIfAborted();if(!verdict.ok){claimRejections++;throw new Error(`Unsupported claim in this bubble: ${verdict.reason??'check your tools first'}. Confirm it with recent_activity, worker_status or a worker, then send the supported wording.`);}}if(!canRewrite&&!voice&&purpose!=='answer'&&purpose!=='progress')text=stripRepeatedTic(text,incoming.text,recent);
+ const waitBetweenBubbles=async(nextText:string,id?:string,signal?:AbortSignal)=>{
+  const {pauseMs,typeMs}=interBubbleDelay(nextText);
+  if(!await abortablePause(pauseMs,()=>delivery.current(),signal)){check(id);signal?.throwIfAborted();}
+  const stopTyping=delivery.startTyping?.();
+  try{if(!await abortablePause(typeMs,()=>delivery.current(),signal)){check(id);signal?.throwIfAborted();}}finally{stopTyping?.();}
+  check(id);signal?.throwIfAborted();
+ };
+ const send=async(text:string,id?:string,voice=false,purpose?:string,messages:ModelMessage[]=[],signal?:AbortSignal,finishTurn?:boolean,canRewrite=true)=>serial(async()=>{check(id);signal?.throwIfAborted();if(bubbles>=config.maxReplyMessages)throw new Error('Message budget reached');const maxCasual=Math.min(config.maxReplyMessages,2);if(!voice&&deliveredTexts.size>=1&&purpose==='progress'&&!progressSent)throw new Error('Already said this turn: cannot send a progress update after a reply. The turn is over.');if(!voice&&bubbles>=maxCasual&&(incoming.isGroup?!(purpose==='answer'&&progressSent):casual&&purpose!=='answer'&&purpose!=='progress'))throw new Error(incoming.isGroup?'Already said this turn: keep group replies to one or two bubbles at most. The turn is over.':'Already said this turn: keep casual replies to one or two bubbles at most. The turn is over.');if(review&&!voice&&purpose!=='progress'){text=await review(text,messages,signal);check(id);signal?.throwIfAborted();}if(canRewrite&&!voice&&purpose!=='answer'&&purpose!=='progress'&&casualRejections<3){const issue=(casual?casualReplyIssue(text,incoming.text):undefined)??reusedBit(text,incoming.text,recent)??unbackedWorkClaim(text,workChecked);if(issue){casualRejections++;throw new Error(casualRejections>=2?`${issue} Keep it tiny or call end_turn.`:issue);}}if(canRewrite&&!voice&&purpose!=='progress'&&lengthRejections<1&&tooLongForChat(text,incoming.text)){lengthRejections++;throw new Error(`Too long for chat (${text.length} characters). Say it like a friend texting, in your own words: the gist in one or two short sentences, no lists, paths, stacks, ids or session names. Give the full version only if the owner asks for it.`);}if(verify&&!voice&&purpose!=='progress'&&claimRejections<1){const verdict=await verify(text,messages,signal);check(id);signal?.throwIfAborted();if(!verdict.ok){claimRejections++;throw new Error(`Unsupported claim in this bubble: ${verdict.reason??'check your tools first'}. Confirm it with recent_activity, worker_status or a worker, then send the supported wording.`);}}if(!canRewrite&&!voice&&purpose!=='answer'&&purpose!=='progress')text=stripRepeatedTic(text,incoming.text,recent);
 if(!canRewrite&&casual&&incoming.isGroup&&!voice&&purpose!=='answer'&&purpose!=='progress'){const issue=casualReplyIssue(text,incoming.text)??reusedBit(text,incoming.text,recent);if(issue){
    // A reply that would have been sent back is normally dropped in a casual group turn. Not when the message asked her
    // something: dropping it left 80 generated tokens and no answer at all (Nov 22, "alright just check my commits mate").
@@ -269,7 +282,7 @@ if(!canRewrite&&casual&&incoming.isGroup&&!voice&&purpose!=='answer'&&purpose!==
    if(!kept)return {sent:false,reason:issue};
    logger.info({event:'answer_delivered_despite_style',reason:issue.slice(0,120)},'Delivered the answer to a direct ask instead of dropping it');
    text=kept;
-  }}const cleanedBase=outgoingText(cleanHistoryReply(redactCredentials(text),incoming.text,recalled)).replace(/—/g,', ').trim();let cleaned=guestReply(incoming,(incoming.isGroup&&!voice&&purpose!=='progress'&&(casual||purpose!=='answer')?groupCommas:(t:string)=>t)(textLike((()=>{const base=!voice&&(casual||incoming.isGroup&&purpose!=='answer')?(cleanedBase.split(/\n+/).map(line=>line.trim()).find(Boolean)??cleanedBase):cleanedBase;return casual&&config.chatOneThought&&!voice&&purpose!=='answer'&&purpose!=='progress'?firstSentence(base):base;})(),voice||purpose==='answer',casual&&purpose!=='progress'&&!incoming.isGroup)));if(!cleaned)return {sent:false,reason:'No visible text remains after removing provider citations. Finish with end_turn.'};
+  }}const cleanedBase=outgoingText(cleanHistoryReply(redactCredentials(text),incoming.text,recalled)).replace(/—/g,', ').trim();const keepRaw=voice||purpose==='answer';const allowSplit=!voice&&purpose!=='progress'&&(casual||(incoming.isGroup&&purpose!=='answer'));const canBatch=allowSplit&&bubbles===0&&maxCasual>=2;const base=(()=>{if(!allowSplit)return cleanedBase;const lines=cleanedBase.split(/\n+/).map(line=>line.trim()).filter(Boolean);if(lines.length>=2){const maxLines=canBatch&&lines[0]!.length<=120&&lines[1]!.length<=120&&!/```|`/.test(cleanedBase)?2:1;return lines.slice(0,maxLines).join('\n');}const single=lines[0]??cleanedBase;if(casual&&config.chatOneThought){const split=canBatch?splitCasualThoughts(single):single;return split.includes('\n')?split:firstSentence(single);}return single;})();let cleaned=guestReply(incoming,(incoming.isGroup&&!voice&&purpose!=='progress'&&(casual||purpose!=='answer')?groupCommas:(t:string)=>t)(textLike(base,keepRaw,canBatch)));if(!cleaned)return {sent:false,reason:'No visible text remains after removing provider citations. Finish with end_turn.'};
  // Never any purpose, including a task answer: an internal result page stays out of chat.
  const linkLeak=voice?undefined:resultLinkLeak(cleaned);
  if(linkLeak)return {sent:false,reason:linkLeak};
@@ -283,26 +296,40 @@ if(!canRewrite&&casual&&incoming.isGroup&&!voice&&purpose!=='answer'&&purpose!==
  if(autoQuote)id=incoming.id;
  try{delivery.preflight?.(voice?"voice":"send",id);}catch(error){if(!autoQuote)throw error;id=undefined;delivery.preflight?.("send");}
  if(config.casualGroupDelay&&!voice){
-  if(incoming.isGroup&&casual&&bubbles===0&&purpose!=='answer'&&purpose!=='progress'){
-   const {readMs,typeMs}=casualGroupDelay(incoming.text,cleaned,monotonicNow()-turnStart);
+  if(bubbles>0&&purpose!=='progress'){
+   await waitBetweenBubbles(cleaned,id,signal);
+  }else if(incoming.isGroup&&casual&&bubbles===0&&purpose!=='answer'&&purpose!=='progress'){
+   const firstPart=bubbleParts(cleaned)[0]??cleaned;
+   const {readMs,typeMs}=casualGroupDelay(incoming.text,firstPart,monotonicNow()-turnStart);
    if(!await abortablePause(readMs,()=>delivery.current(),signal)){check(id);signal?.throwIfAborted();}
    const stopTyping=delivery.startTyping?.();
    try{if(!await abortablePause(typeMs,()=>delivery.current(),signal)){check(id);signal?.throwIfAborted();}}finally{stopTyping?.();}
    check(id);signal?.throwIfAborted();
   }else if(incoming.transport==='discord'){
    // On Discord, show the typing indicator only while genuinely typing the already-generated bubble, never while thinking or running workers.
-   const typeMs=Math.min(1400,Math.max(350,cleaned.length*18));
+   const firstPart=bubbleParts(cleaned)[0]??cleaned;
+   const typeMs=Math.min(1400,Math.max(350,firstPart.length*18));
    const stopTyping=delivery.startTyping?.();
    try{if(!await abortablePause(typeMs,()=>delivery.current(),signal)){check(id);signal?.throwIfAborted();}}finally{stopTyping?.();}
    check(id);signal?.throwIfAborted();
   }
  }
- bubbles++;deliveredTexts.add(cleaned);const priorBubbleKey=lastBubbleKey;lastBubbleKey=bubbleKey;const deliver=(quote?:string)=>measureSend(async()=>{if(voice)return delivery.voice!(cleaned,quote);const parts=bubbleParts(cleaned);for(const [index,part] of parts.entries())await delivery.send(parts.length>1?textLike(part,purpose==='answer'):part,index?undefined:quote);});
+ const parts=voice?[cleaned]:bubbleParts(cleaned);
+ const partCount=parts.length;
+ bubbles+=partCount;deliveredTexts.add(cleaned);for(const p of parts)deliveredTexts.add(p);const priorBubbleKey=lastBubbleKey;lastBubbleKey=bubbleKey;
+ const deliver=(quote?:string)=>measureSend(async()=>{
+  if(voice)return delivery.voice!(cleaned,quote);
+  for(const [index,part] of parts.entries()){
+   const rendered=parts.length>1?textLike(part,purpose==='answer'):part;
+   if(index>0&&config.casualGroupDelay)await waitBetweenBubbles(rendered,undefined,signal);
+   await delivery.send(rendered,index?undefined:quote);
+  }
+ });
  try{
   try{await deliver(id);}
   // The platform refused the quote itself (a deleted or unreachable message): nothing went out, so send it plain once.
   catch(error){if(!(autoQuote&&id&&error instanceof DeliveryRefusedError))throw error;await deliver(undefined);}
- }catch(error){if(error instanceof DeliveryPreflightError||error instanceof DeliveryRefusedError){bubbles--;deliveredTexts.delete(cleaned);lastBubbleKey=priorBubbleKey;}throw error;}if(purpose==='progress')progressSent=true;didSend(cleaned,purpose,finishTurn);return {sent:true};});
+ }catch(error){if(error instanceof DeliveryPreflightError||error instanceof DeliveryRefusedError){bubbles-=partCount;deliveredTexts.delete(cleaned);for(const p of parts)deliveredTexts.delete(p);lastBubbleKey=priorBubbleKey;}throw error;}if(purpose==='progress')progressSent=true;didSend(cleaned,purpose,finishTurn);return {sent:true};});
  // The fallback delivers final text that cannot be rewritten: no length bounce there. In a casual group turn a reply that
  // would have been sent back is not sent at all: "cause you said a thing and then had nothing behind it" came this way (Nov 20).
  onFallback?.((text,messages,signal)=>send(text,undefined,false,'chat',messages,signal,true,false).then(result=>result.sent));

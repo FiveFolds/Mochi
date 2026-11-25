@@ -262,3 +262,26 @@ test('bare GIF links stay casual (<=4 words) and stiff movie-villain / debate-cl
   assert.match(reusedBit('lucas is down bad then', 'he lost 1k', crutchRecent)!, /ended a recent reply with "then"/);
   assert.match(reusedBit('so you just get pinned', 'i train wrestling', crutchRecent)!, /started several recent replies with "so \.\.\."/);
 });
+
+test('two-clause commas and two short sentences split into back-to-back bubbles with inter-bubble pacing', async () => {
+  const {splitCasualThoughts, textLike, bubbleParts} = await import('../src/texting.js');
+  const {interBubbleDelay} = await import('../src/texting-pace.js');
+  const {casualReplyIssue} = await import('../src/chat-tools.js');
+  // Comma-separated independent clauses split cleanly into 2 bubbles.
+  assert.deepEqual(bubbleParts(textLike('always do, caramel one sells out first', false, true)), ['always do', 'caramel one sells out first']);
+  assert.deepEqual(bubbleParts(textLike('surviving lol, thanksgiving orders are already piling up', false, true)), ['surviving lol', 'thanksgiving orders are already piling up']);
+  // Two short sentences split cleanly into 2 bubbles instead of deleting the second sentence.
+  assert.deepEqual(bubbleParts(textLike('Yeah we do. The caramel one sells out first.', false, true)).map(p => textLike(p)), ['yeah we do', 'the caramel one sells out first']);
+  assert.deepEqual(bubbleParts(textLike('Oh wait? Since when?', false, true)).map(p => textLike(p)), ['oh wait?', 'since when?']);
+  // Single-word tags, lists, tiny lines, and conjunction joins stay one bubble.
+  assert.equal(splitCasualThoughts('bro what is this, homework?'), 'bro what is this, homework?');
+  assert.equal(splitCasualThoughts('fine, tired'), 'fine, tired');
+  assert.equal(splitCasualThoughts('cakes, tarts, croissants'), 'cakes, tarts, croissants');
+  assert.equal(splitCasualThoughts('if you want, i can redo it'), 'if you want i can redo it');
+  // A natural 2-bubble batch passes casualReplyIssue without getting bounced into telegraphic fragments.
+  assert.equal(casualReplyIssue('surviving lol, thanksgiving orders are already piling up', 'hows the shop'), undefined);
+  assert.equal(casualReplyIssue('yeah we do. the caramel one sells out first', 'do you guys do apple pie?'), undefined);
+  // Inter-bubble typing delay stays within realistic human bounds.
+  const gap = interBubbleDelay('the caramel one sells out first', 0.5);
+  assert.ok(gap.pauseMs >= 200 && gap.pauseMs <= 600 && gap.typeMs >= 550 && gap.typeMs <= 1600, JSON.stringify(gap));
+});

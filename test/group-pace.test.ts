@@ -37,13 +37,18 @@ test('past her share of a busy group she is told to sit back; at a fair share sh
   } finally {if (key === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = key; whatsappGroups().disable(group); await reminders.close(); sandboxes.stop();}
 });
 
-test('a group chat turn delivers one bubble; a second one is refused', async () => {
+test('a group chat turn allows up to two natural bubbles; a third one is refused', async () => {
   const key = process.env.OPENAI_API_KEY; process.env.OPENAI_API_KEY = 'test-key';
   config.sandbox.allowed.add(owner); whatsappGroups().enable(group, owner);
   try {
-    const r = await turn([], n => n === 1 ? reply([{name: 'send_message', args: {text: 'take your time', finish_turn: false}}]) : n === 2 ? reply([{name: 'send_message', args: {text: 'its only a photo', finish_turn: true}}]) : reply([{name: 'end_turn', args: {}}]), 'can you tell me what you think of arch linux');
-    // Without the group rule both went out ("take your time" then "its only a photo", Nov 18); the refused second bubble ends the turn.
-    assert.deepEqual(r.sent, ['take your time']);
+    const r = await turn([], n =>
+      n === 1 ? reply([{name: 'send_message', args: {text: 'take your time', finish_turn: false}}])
+      : n === 2 ? reply([{name: 'send_message', args: {text: 'its only a photo', finish_turn: false}}])
+      : n === 3 ? reply([{name: 'send_message', args: {text: 'also one more thing', finish_turn: true}}])
+      : reply([{name: 'end_turn', args: {}}]),
+      'can you tell me what you think of arch linux');
+    // Up to 2 bubbles flow naturally like human batching; a 3rd bubble is refused and ends the turn.
+    assert.deepEqual(r.sent, ['take your time', 'its only a photo']);
   } finally {if (key === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = key; whatsappGroups().disable(group); await reminders.close(); sandboxes.stop();}
 });
 
@@ -54,38 +59,45 @@ test('in a group a bubble marked progress cannot sneak a second line in; progres
   const tools = (() => chatTools(m, {} as never, {current: () => true, send: async (t: string) => {sent.push(t);}, react: async () => {}}, [], () => {}) as Record<string, {execute: (i: object, o: object) => Promise<unknown>}>);
   const a = tools();
   await a.send_message!.execute({text: 'she is one', purpose: 'chat', finish_turn: false}, {toolCallId: 't', messages: []});
-  await assert.rejects(a.send_message!.execute({text: 'thats just a fact', purpose: 'progress'}, {toolCallId: 't', messages: []}), /in a group a reply is one message/);
+  await assert.rejects(a.send_message!.execute({text: 'thats just a fact', purpose: 'progress'}, {toolCallId: 't', messages: []}), /Already said this turn/);
   const b = tools();
   await b.send_message!.execute({text: 'checking', purpose: 'progress'}, {toolCallId: 't', messages: []});
   await b.send_message!.execute({text: 'its up', purpose: 'answer'}, {toolCallId: 't', messages: []});
   assert.deepEqual(sent, ['she is one', 'checking', 'its up']);
 });
 
-// Nov 18: "obama too⏎drone strike energy" was one send that posted as two messages (setup, then punchline).
-test('a group chat bubble with a line break posts its first line only', async () => {
+// Two short lines send as two sequential bubbles like humans pressing Enter; a third line or follow-up is capped.
+test('a group chat bubble with two short lines posts as two sequential bubbles, capping at two', async () => {
   const {chatTools} = await import('../src/chat-tools.js');
   const sent: string[] = [];
-  const m: IncomingMessage = {transport: 'whatsapp', chatId: group, id: 'n1', sender: 'owner', senderId: owner, text: 'what about obama', isGroup: true, addressed: true, authenticatedOwner: true, timestamp: Date.now(), credentialEligible: false, learningEligible: false};
-  const tools = chatTools(m, {} as never, {current: () => true, send: async (t: string) => {sent.push(t);}, react: async () => {}}, [], () => {}) as Record<string, {execute: (i: object, o: object) => Promise<unknown>}>;
-  await tools.send_message!.execute({text: 'obama too\ndrone strike energy', purpose: 'chat'}, {toolCallId: 't', messages: []});
-  assert.deepEqual(sent, ['obama too']);
+  const m: IncomingMessage = {transport: 'whatsapp', chatId: group, id: 'n1', sender: 'owner', senderId: owner, text: 'hows the shop', isGroup: true, addressed: true, authenticatedOwner: true, timestamp: Date.now(), credentialEligible: false, learningEligible: false};
+  const tools = chatTools(m, {} as never, {current: () => true, send: async (t: string) => {sent.push(t);}, react: async () => {}}, [], () => {}, () => {}, () => true, undefined, undefined, undefined, true) as Record<string, {execute: (i: object, o: object) => Promise<unknown>}>;
+  await tools.send_message!.execute({text: 'surviving lol\nthanksgiving orders are piling up', purpose: 'chat'}, {toolCallId: 't', messages: []});
+  assert.deepEqual(sent, ['surviving lol', 'thanksgiving orders are piling up']);
+  // Having already sent 2 bubbles from the split, a follow-up send_message is blocked at the 2-bubble cap.
+  await assert.rejects(tools.send_message!.execute({text: 'extra bubble', purpose: 'chat'}, {toolCallId: 't2', messages: []}), /Already said this turn/);
+  // Three lines on a non-casual group bubble trim cleanly to the first two lines.
+  const sent2: string[] = [];
+  const tools2 = chatTools(m, {} as never, {current: () => true, send: async (t: string) => {sent2.push(t);}, react: async () => {}}, [], () => {}) as Record<string, {execute: (i: object, o: object) => Promise<unknown>}>;
+  await tools2.send_message!.execute({text: 'line one\nline two\nline three', purpose: 'chat'}, {toolCallId: 't3', messages: []});
+  assert.deepEqual(sent2, ['line one', 'line two']);
 });
 
-test('in a chat turn a reply labelled "answer" still posts one line', async () => {
+test('in a chat turn a two-line reply labelled "answer" splits cleanly into two short bubbles', async () => {
   const {chatTools} = await import('../src/chat-tools.js');
   const sent: string[] = [];
   const m: IncomingMessage = {transport: 'whatsapp', chatId: group, id: 'w1', sender: 'owner', senderId: owner, text: 'why', isGroup: true, addressed: true, authenticatedOwner: true, timestamp: Date.now(), credentialEligible: false, learningEligible: false};
   const tools = chatTools(m, {} as never, {current: () => true, send: async (t: string) => {sent.push(t);}, react: async () => {}}, [], () => {}, () => {}, () => true, undefined, undefined, undefined, true) as Record<string, {execute: (i: object, o: object) => Promise<unknown>}>;
   await tools.send_message!.execute({text: 'ask him\ni didnt do anything', purpose: 'answer'}, {toolCallId: 't', messages: []});
-  assert.deepEqual(sent, ['ask him']);
+  assert.deepEqual(sent, ['ask him', 'i didnt do anything']);
 });
 
-// The texting split turned "no clue, ask him" into two messages in a group, after every check had passed.
-test('in a group a comma does not become a second message', async () => {
+// Two independent clauses separated by a comma or period become two natural sequential bubbles in groups too.
+test('in a group two independent clauses split into two back-to-back bubbles like human texting', async () => {
   const {chatTools} = await import('../src/chat-tools.js');
   const sent: string[] = [];
-  const m: IncomingMessage = {transport: 'whatsapp', chatId: group, id: 'c1', sender: 'owner', senderId: owner, text: 'why', isGroup: true, addressed: true, authenticatedOwner: true, timestamp: Date.now(), credentialEligible: false, learningEligible: false};
+  const m: IncomingMessage = {transport: 'whatsapp', chatId: group, id: 'c1', sender: 'owner', senderId: owner, text: 'do you guys do apple pie?', isGroup: true, addressed: true, authenticatedOwner: true, timestamp: Date.now(), credentialEligible: false, learningEligible: false};
   const tools = chatTools(m, {} as never, {current: () => true, send: async (t: string) => {sent.push(t);}, react: async () => {}}, [], () => {}, () => {}, () => true, undefined, undefined, undefined, true) as Record<string, {execute: (i: object, o: object) => Promise<unknown>}>;
-  await tools.send_message!.execute({text: 'no clue, ask him', purpose: 'chat'}, {toolCallId: 't', messages: []});
-  assert.equal(sent.length, 1, JSON.stringify(sent));
+  await tools.send_message!.execute({text: 'always do, caramel one sells out first', purpose: 'chat'}, {toolCallId: 't', messages: []});
+  assert.deepEqual(sent, ['always do', 'caramel one sells out first']);
 });

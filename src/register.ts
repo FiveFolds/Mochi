@@ -5,7 +5,7 @@
 import type { HistoryLine } from './history-storage.js';
 
 const SLANG = new Set(`bro bruh vro gng twin fr frfr ngl lowkey lowk highkey istg ts tbh deadass ong bet lmao lmfao lol haha xd wtf wth tf wym wdym fym idk idc ik rn atp smh ofc bro- nah naw yall dawg cuh fam bestie bruv innit mate wahala abeg oya omo yea yeah yep dude cooked aura goat mid valid based crazy insane peak ahh hmm huh sus ight aight sheesh cap yk ion ima finna tryna bruhh broo damn shit shi fuck btw tho js nws obv tbf ig nvm mb imo oh wait prolly kinda omg dang dayum holy wanna gotta cuz`.split(' '));
-const FILLER = new Set('man yeah nah real honestly actually literally tragic pest babe mate bro gng tho though then anyway genuinely truly obviously dumbass exactly generous course bold bloke whole cope'.split(' '));
+const FILLER = new Set('man yeah nah real honestly actually literally tragic pest babe mate bro gng tho though then anyway genuinely truly obviously dumbass clown exactly generous course bold bloke whole cope still always youre'.split(' '));
 const LAUGH = /^(?:lol+|lmao+|lmfao+|haha+|hehe+|xd)$/i;
 const CAPS_WORD = /\b(?:LMAO+|LMFAO+|LOL+|WHAT+|WAIT+|BRO+|BRUH+|NAH+|YES+|NO|OMG|WTF|HOLY|FR|STOP|HELP|WILD|REAL|DEAD|SAME|COOKED|PEAK|NOOO+)\b/;
 // Real chat emoji, skipping standalone gender/skin-tone modifiers (♂ ♀ 🏻-🏿).
