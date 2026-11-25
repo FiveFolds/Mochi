@@ -42,6 +42,14 @@ function webSearchProvider(value: string): 'searxng' | 'deepseek' | 'commandcode
   if (value !== 'searxng' && value !== 'deepseek' && value !== 'commandcode') throw new Error('WEB_SEARCH_PROVIDER must be searxng, deepseek or commandcode');
   return value;
 }
+function memoryProvider(value: string): 'local' | 'hindsight' {
+  if (value !== 'local' && value !== 'hindsight') throw new Error('MEMORY_PROVIDER must be local or hindsight');
+  return value;
+}
+function hindsightBudget(value: string): 'low' | 'mid' | 'high' {
+  if (value !== 'low' && value !== 'mid' && value !== 'high') throw new Error('HINDSIGHT_RECALL_BUDGET must be low, mid or high');
+  return value;
+}
 export function endpoint(value: string, name: string): string {
   let url: URL;
   try { url = new URL(value); } catch { throw new Error(name + ' must be an HTTP(S) URL'); }
@@ -198,6 +206,16 @@ export const config = {
     baseUrl: endpoint(process.env.WEB_TOOLS_BASE_URL || 'https://api.deepseek.com', 'WEB_TOOLS_BASE_URL'),
     apiKey: process.env.WEB_TOOLS_API_KEY?.trim() ?? '',
     pageChars: number('WEB_READ_PAGE_CHARS', 6000, 1000, 20000),
+  },
+  memoryProvider: memoryProvider((process.env.MEMORY_PROVIDER || 'local').trim().toLowerCase()),
+  hindsight: {
+    apiUrl: process.env.HINDSIGHT_API_URL?.trim() ? endpoint(process.env.HINDSIGHT_API_URL.trim(), 'HINDSIGHT_API_URL') : '',
+    apiToken: process.env.HINDSIGHT_API_TOKEN?.trim() ?? '',
+    bankId: (process.env.HINDSIGHT_BANK_ID?.trim() || 'mochi').replace(/[^a-zA-Z0-9._:-]/g, '_'),
+    timeoutMs: number('HINDSIGHT_TIMEOUT_MS', 5000, 1000, 30000),
+    recallBudget: hindsightBudget((process.env.HINDSIGHT_RECALL_BUDGET || 'low').trim().toLowerCase()),
+    recallMaxTokens: number('HINDSIGHT_RECALL_MAX_TOKENS', 1024, 128, 8192),
+    autoRetain: flag('HINDSIGHT_AUTO_RETAIN', true),
   },
   localDevices: {
     enabled: flag('LOCAL_DEVICES_ENABLED'),
