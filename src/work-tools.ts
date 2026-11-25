@@ -33,6 +33,7 @@ export function canWork(incoming: IncomingMessage, authorized = (id: string) => 
   // A Discord group DM or server channel: the author's account resolved by the sidecar session.
   if(incoming.transport==='discord'&&incoming.isGroup)return Boolean(incoming.authenticatedOwner===true&&incoming.senderId&&config.sandbox.allowed.has(incoming.senderId)&&joinedDiscordGroup(incoming.chatId)&&authorized(incoming.senderId));
   if(incoming.transport==='discord')return Boolean((discordDMOwner(incoming)||internalVoiceOwner(incoming))&&incoming.senderId&&authorized(incoming.senderId));
+  if(incoming.transport==='web')return Boolean(incoming.authenticatedOwner && !incoming.isGroup && incoming.senderId && incoming.chatId===incoming.senderId && authorized(incoming.senderId));
   // An owner in a WhatsApp group they joined her to: identity from the authenticated socket, never a display name.
   if(incoming.transport==='whatsapp'&&incoming.isGroup)return Boolean(incoming.authenticatedOwner===true&&incoming.senderId&&config.sandbox.allowed.has(incoming.senderId)&&joinedGroup(incoming.chatId)&&authorized(incoming.senderId));
   return incoming.transport === 'telegram' && Boolean(incoming.senderId && (incoming.isGroup || incoming.chatId === incoming.senderId) && allowed(config.telegramAllowed, incoming.chatId) && authorized(incoming.senderId));

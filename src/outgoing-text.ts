@@ -28,7 +28,7 @@ export function outgoingText(text: string): string {
     // The clock and history stamps the model can echo even when it does not copy the whole label.
     .replace(bareStamp, '')
     .replace(partialLabel, '')
-    // Mochi labels history rows with "[message <id>, source chat <chat>, sender <sender>]". A model that
+    // History rows were labelled with "[message <id>, source chat <chat>, sender <sender>]". A model that
     // copies that plumbing into a reply must not send it, nor a bare transport/owner identifier.
     .replace(/\[\s*message\b[^\]]*\]/gi, '')
     .replace(/\b(?:discord-\d{15,}|whatsapp:\d{8,}(?:@[a-z.]+)?|telegram:\d{5,})\b/gi, '')

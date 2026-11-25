@@ -15,7 +15,7 @@ import {config} from './config.js';
 export type PAD = {v: number; a: number; d: number};
 export type MoodRow = {owner: string; v: number; a: number; d: number; updatedAt: number};
 
-// Nino's resting temperament: a touch pleased with herself, even energy, clearly in control (smug, dry).
+// Baseline resting temperament: a touch pleased with herself, even energy, clearly in control (smug, dry).
 export const BASELINE: PAD = {v: 0.12, a: 0, d: 0.3};
 const HALF_LIFE_MS = config.mood.halfLifeMs;
 // How much of this turn's emotion soaks into the lasting mood, and how strongly mood vs emotion weigh the shown feel.

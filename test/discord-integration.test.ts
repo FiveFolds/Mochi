@@ -18,7 +18,7 @@ import {think,reminders} from '../src/brain.js';
 import {prepareIncomingMedia} from '../src/media.js';
 import sharp from 'sharp';
 import type {IncomingMessage} from '../src/types.js';
-const user='123456789012345678',channel='223456789012345678',owner='7000000032';
+const user='123456789012345678',channel='223456789012345678',owner='1000001';
 const env={DISCORD_ENABLED:'true',DISCORD_BOT_TOKEN:'fixture-only',DISCORD_ALLOWED_USERS:user,DISCORD_OWNER_IDS:JSON.stringify({[user]:owner}),SANDBOX_ALLOWED_USERS:owner};
 function message(id='323456789012345678',extra:any={}){return {partial:false,guildId:null,system:false,webhookId:null,author:{id:user,bot:false},id,channelId:channel,createdTimestamp:Date.now(),content:'hello',attachments:new Map(),embeds:[],reference:null,...extra};}
 async function fixture(download?:any){
@@ -61,7 +61,7 @@ test('real send-as-tool delivery is explicit and bound to this DM; preflight/can
  await assert.rejects(f.tr.send('other','no'),/unavailable/);await assert.rejects(f.tr.send(channel,'x'.repeat(2001)),/2000/);
  f.tr.accepted.get(channel+':'+old.id).expires=0;await assert.rejects(f.tr.send(channel,'late',{replyTo:old.id}),/unavailable/);
  current=false;await assert.rejects(tools.send_message.execute!({text:'stale'},options) as Promise<any>,/superseded/);assert.equal(attempts,3);
- f.cfg.owners.set(user,'7000000031');config.sandbox.allowed.add('7000000031');await assert.rejects(f.tr.send(channel,'remapped'),/unavailable/);
+ f.cfg.owners.set(user,'1000002');config.sandbox.allowed.add('1000002');await assert.rejects(f.tr.send(channel,'remapped'),/unavailable/);
  }finally{await f.close();}
 });
 test('shared canonical facts/learning but own history/search/summary, no cross-owner or sandbox/local privileges',async()=>{
@@ -70,8 +70,8 @@ test('shared canonical facts/learning but own history/search/summary, no cross-o
  assert.equal(contextOwner(m),owner);assert.equal(ownerFactKey(m),ownerFactKey(tg));assert.equal(learningScope(m),learningScope(tg));
  assert.notEqual(summaryScope('chat','discord:'+channel,owner),summaryScope('chat','telegram:'+owner,owner));
  assert.equal(contextOwner({...m,authenticatedOwner:false}),undefined);assert.equal(contextOwner({...m,authenticatedAccountId:'unknown'}),undefined);
- assert.equal(contextOwner({...m,senderId:'7000000031'}),undefined);assert.equal(canWork(m),false);assert.deepEqual(workTools(m),{});
- const facts=new FactsStore(config.dataDir+'/discord-facts');await facts.update(ownerFactKey(m)!,owner,'I like green tea',false,m);assert.deepEqual(await facts.readUser(tg),['I like green tea']);assert.deepEqual(await facts.readUser({...m,senderId:'7000000031'}),[]);
+ assert.equal(contextOwner({...m,senderId:'1000002'}),undefined);assert.equal(canWork(m),false);assert.deepEqual(workTools(m),{});
+ const facts=new FactsStore(config.dataDir+'/discord-facts');await facts.update(ownerFactKey(m)!,owner,'I like green tea',false,m);assert.deepEqual(await facts.readUser(tg),['I like green tea']);assert.deepEqual(await facts.readUser({...m,senderId:'1000002'}),[]);
  for(const [key,id,text]of [['discord:'+channel,m.id,'discord only'],['telegram:'+owner,'42','telegram only'],['whatsapp:phone','opaque','whatsapp only']])await f.history.add(key!,{role:'user',senderId:owner,id,text:text!,at:1},key==='discord:'+channel?m:undefined);
  const lookup=await f.history.ownerLookup(m,{query:'',role:'user'});assert.deepEqual(lookup.messages.map(m=>m.text),['discord only']);
  const tools=chatTools(m,f.history,{current:()=>true,send:async()=>{},react:async()=>{}},[],()=>{});

@@ -20,7 +20,7 @@ try {
   await Promise.all(conversations.map(async (conversation,index) => {
     const recent = [];const replies = [];
     for (const [turn,text] of conversation.turns.entries()) {
-      const incoming = {transport:'telegram',chatId:'7000000031',senderId:'7000000031',sender:'owner',id:String(95000+index*100+turn),text,isGroup:false,addressed:true,timestamp:Date.now(),learningEligible:false,credentialEligible:true};
+      const incoming = {transport:'telegram',chatId:'1000002',senderId:'1000002',sender:'owner',id:String(95000+index*100+turn),text,isGroup:false,addressed:true,timestamp:Date.now(),learningEligible:false,credentialEligible:true};
       const sent = [];
       await think(recent,incoming,undefined,undefined,{history:store,delivery:{current:()=>true,send:async text=>{sent.push(text);},react:async()=>{}}});
       assert.ok(sent.join('').trim(),'substantive chat turn must receive captured delivery');

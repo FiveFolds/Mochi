@@ -6,7 +6,7 @@ Features: per-chat history, scoped memory facts, web search, images (JPEG/PNG/We
 
 ## Model configuration
 
-The example sets `OPENAI_MODEL=gpt-6-luna`; runtime requires an explicit main URL/key/model. `OPENAI_REASONING_EFFORT` defaults to `low` and accepts `none`, `low`, `medium`, `high`, `xhigh` or `max`. Invalid values stop startup. Responses calls pass the setting as `providerOptions.openai.reasoningEffort`; `store: false` remains enabled. Set these in `.env` and recreate the core container to apply changes. Higher effort can increase latency and token usage; short replies may need a larger `MAX_OUTPUT_TOKENS` budget to leave room for reasoning.
+The example sets `OPENAI_MODEL=gpt-5`; runtime requires an explicit main URL/key/model. `OPENAI_REASONING_EFFORT` defaults to `low` and accepts `none`, `low`, `medium`, `high`, `xhigh` or `max`. Invalid values stop startup. Responses calls pass the setting as `providerOptions.openai.reasoningEffort`; `store: false` remains enabled. Set these in `.env` and recreate the core container to apply changes. Higher effort can increase latency and token usage; short replies may need a larger `MAX_OUTPUT_TOKENS` budget to leave room for reasoning.
 
 `CHAT_MAX_STEPS=12` (range 2–30) bounds the chat's multi-step tool loop; `MAX_OUTPUT_TOKENS=2048` leaves room for reasoning as well as a brief final reply. These limits and the existing request timeout keep recovery bounded. The persona and per-step reminder favor verification, diagnosing failures and trying another appropriate tool rather than scenario-specific recipes. Shell, files, public fetch, web search and desktop vision remain generic; installation depends on actual runtime capabilities and owner authorization, not a prompt assertion that sudo exists.
 
@@ -30,12 +30,11 @@ On Windows, use WSL2 with Docker Desktop, the production host's setup. Install/u
 
 On Linux, install [Docker Engine](https://docs.docker.com/engine/install/) with the Compose plugin and start its service. Use a rootful local daemon; Docker access gives host-root authority. On Ubuntu/Debian, hard workspace provisioning also needs `python3`, `util-linux` and `e2fsprogs`. Use `sudo docker` if your account lacks socket access.
 
-Clone either repository, then work from its root.
+Clone the repository, then work from its root.
 
 ```sh
-git clone https://github.com/koboshcom/kamakura.git
+git clone https://git.yuk1n0w.dev/yuk1n0w/Mochi.git
 cd kamakura
-# Alternative clone URL https://git.operator.dev/operator/Mochi.git
 docker info
 docker compose version
 cp .env.example .env
@@ -251,7 +250,7 @@ Summaries retain at most the latest 4096 covered source identities, with a 1MiB 
 
 Authoritative instructions, per-step system reminders and the complete latest authenticated owner request are immutable. Worker original requests are no longer character-sliced. If these cannot fit, generation fails closed before a model call rather than silently losing credentials, approval or safety boundaries. Parent inbox messages remain untrusted context, never fresh permission.
 
-Text uses maintained `gpt-tokenizer` with explicit `o200k_base` BPE counting, including Unicode, code and tool JSON. Special-token-looking input is counted as ordinary text. JSON tool schemas, descriptions and provider tool arguments are counted too. The budget reserves the configured maximum output tokens, 1024 tokens for transport overhead, additional per-message/part/tool framing and 32768 tokens per image/file; binary/string file contents also reserve their length. These modality/framing allowances are deliberately conservative, not exact provider billing. The configured `gpt-6-luna` or an arbitrary endpoint may use an undocumented different encoding or modality accounting; this is an enforced local o200k-based budget, not a guarantee of its remote tokenizer or advertised context capacity. Set a smaller cap if that provider has a smaller window.
+Text uses maintained `gpt-tokenizer` with explicit `o200k_base` BPE counting, including Unicode, code and tool JSON. Special-token-looking input is counted as ordinary text. JSON tool schemas, descriptions and provider tool arguments are counted too. The budget reserves the configured maximum output tokens, 1024 tokens for transport overhead, additional per-message/part/tool framing and 32768 tokens per image/file; binary/string file contents also reserve their length. These modality/framing allowances are deliberately conservative, not exact provider billing. The configured `gpt-5` or an arbitrary endpoint may use an undocumented different encoding or modality accounting; this is an enforced local o200k-based budget, not a guarantee of its remote tokenizer or advertised context capacity. Set a smaller cap if that provider has a smaller window.
 
 ## Security
 
@@ -286,7 +285,7 @@ Supported runtime and Compose variables follow. Defaults match .env.example; bla
 | Variable | Template default | Purpose |
 | --- | --- | --- |
 | OPENAI_API_KEY | (blank) | Language-model provider credential; never commit .env. |
-| OPENAI_MODEL | gpt-6-luna | Main chat model. |
+| OPENAI_MODEL | gpt-5 | Main chat model. |
 | OPENAI_REASONING_EFFORT | low | Responses reasoning effort: none, low, medium, high, xhigh, max |
 | CHAT_MAX_STEPS | 12 | Chat max steps. |
 | CHAT_CONTEXT_TOKENS | 256000 | Chat context tokens. |
@@ -298,10 +297,10 @@ Supported runtime and Compose variables follow. Defaults match .env.example; bla
 | WORKER_MAX_CONCURRENT | 2 | Worker max concurrent. |
 | WORKER_MAX_PER_OWNER | 3 | Workers one owner may run at once. |
 | OPENAI_BASE_URL | https://api.openai.com/v1 | Responses URL prefix for main chat only. |
-| OPENAI_WORKER_MODEL | gpt-6-luna | Independent worker model. |
-| OPENAI_SUMMARY_MODEL | gpt-6-luna | Independent chat/worker compaction model. |
-| OPENAI_LEARNING_MODEL | gpt-6-luna | Independent learning observer model. |
-| OPENAI_REVIEW_MODEL | gpt-6-luna | Independent draft review model. |
+| OPENAI_WORKER_MODEL | gpt-5 | Independent worker model. |
+| OPENAI_SUMMARY_MODEL | gpt-5 | Independent chat/worker compaction model. |
+| OPENAI_LEARNING_MODEL | gpt-5 | Independent learning observer model. |
+| OPENAI_REVIEW_MODEL | gpt-5 | Independent draft review model. |
 
 ### Independent provider triplets
 
@@ -309,14 +308,14 @@ These are template values, not runtime fallbacks. Every used part needs all thre
 
 | Part | BASE_URL variable | API_KEY variable | MODEL variable | Template URL / model |
 | --- | --- | --- | --- | --- |
-| Chat | OPENAI_BASE_URL | OPENAI_API_KEY | OPENAI_MODEL | https://api.openai.com/v1 / gpt-6-luna |
+| Chat | OPENAI_BASE_URL | OPENAI_API_KEY | OPENAI_MODEL | https://api.openai.com/v1 / gpt-5 |
 | FAST | FAST_BASE_URL | FAST_API_KEY | FAST_MODEL | (blank) / (blank) |
-| Worker | OPENAI_WORKER_BASE_URL | OPENAI_WORKER_API_KEY | OPENAI_WORKER_MODEL | https://api.openai.com/v1 / gpt-6-luna |
-| Compaction | OPENAI_SUMMARY_BASE_URL | OPENAI_SUMMARY_API_KEY | OPENAI_SUMMARY_MODEL | https://api.openai.com/v1 / gpt-6-luna |
-| Learning | OPENAI_LEARNING_BASE_URL | OPENAI_LEARNING_API_KEY | OPENAI_LEARNING_MODEL | https://api.openai.com/v1 / gpt-6-luna |
-| Review | OPENAI_REVIEW_BASE_URL | OPENAI_REVIEW_API_KEY | OPENAI_REVIEW_MODEL | https://api.openai.com/v1 / gpt-6-luna |
+| Worker | OPENAI_WORKER_BASE_URL | OPENAI_WORKER_API_KEY | OPENAI_WORKER_MODEL | https://api.openai.com/v1 / gpt-5 |
+| Compaction | OPENAI_SUMMARY_BASE_URL | OPENAI_SUMMARY_API_KEY | OPENAI_SUMMARY_MODEL | https://api.openai.com/v1 / gpt-5 |
+| Learning | OPENAI_LEARNING_BASE_URL | OPENAI_LEARNING_API_KEY | OPENAI_LEARNING_MODEL | https://api.openai.com/v1 / gpt-5 |
+| Review | OPENAI_REVIEW_BASE_URL | OPENAI_REVIEW_API_KEY | OPENAI_REVIEW_MODEL | https://api.openai.com/v1 / gpt-5 |
 | Live voice | OPENAI_LIVE_BASE_URL | OPENAI_LIVE_API_KEY | OPENAI_LIVE_MODEL | https://api.openai.com/v1 / gpt-live-1 |
-| Voice backend | DISCORD_VOICE_BACKEND_BASE_URL | DISCORD_VOICE_BACKEND_API_KEY | DISCORD_VOICE_BACKEND_MODEL | https://api.openai.com/v1 / gpt-6-luna |
+| Voice backend | DISCORD_VOICE_BACKEND_BASE_URL | DISCORD_VOICE_BACKEND_API_KEY | DISCORD_VOICE_BACKEND_MODEL | https://api.openai.com/v1 / gpt-5 |
 | Embeddings | EMBEDDING_BASE_URL | EMBEDDING_API_KEY | EMBEDDING_MODEL | (blank) / (blank) |
 | Transcription | OPENAI_TRANSCRIBE_BASE_URL | OPENAI_TRANSCRIBE_API_KEY | OPENAI_TRANSCRIBE_MODEL | (blank) / gpt-transcribe |
 | TTS | SPEECH_TTS_BASE_URL | SPEECH_TTS_API_KEY | SPEECH_TTS_MODEL | (blank) / (blank) |

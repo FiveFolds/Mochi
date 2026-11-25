@@ -1,4 +1,4 @@
-module kobosh.com/kama
+module git.yuk1n0w.dev/yuk1n0w/Mochi/cli
 
 go 1.26.8
 

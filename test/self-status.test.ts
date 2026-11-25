@@ -7,7 +7,7 @@ import { startWorkers, stopWorkers, workerTool } from '../src/worker.js';
 import type { IncomingMessage } from '../src/types.js';
 
 test('self_status reports her work, schedule, health, models and usage for an authorized owner chat', async () => {
-  const owner = '7000000032', auth = sandboxes.authorized; sandboxes.authorized = () => true; config.telegramAllowed.add(owner);
+  const owner = '1000001', auth = sandboxes.authorized; sandboxes.authorized = () => true; config.telegramAllowed.add(owner);
   startWorkers(async () => {});
   try {
     const incoming: IncomingMessage = { transport: 'telegram', chatId: owner, senderId: owner, sender: 'owner', id: '1', text: 'what are you up to and is anything broken?', isGroup: false, timestamp: Date.now(), credentialEligible: true, learningEligible: false };

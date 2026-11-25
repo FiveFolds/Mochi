@@ -7,7 +7,7 @@ import type { HistoryStore } from '../src/history.js';
 import type { IncomingMessage, Transport } from '../src/types.js';
 
 const options = { toolCallId: 'silence-test', messages: [] };
-const incoming: IncomingMessage = { transport: 'telegram', chatId: '7000000032', senderId: '7000000032', sender: 'owner', id: '1', text: 'a personal update', timestamp: 1, isGroup: false };
+const incoming: IncomingMessage = { transport: 'telegram', chatId: '1000001', senderId: '1000001', sender: 'owner', id: '1', text: 'a personal update', timestamp: 1, isGroup: false };
 function fixture(message = incoming) {
   const sent: string[] = [], recorded: string[] = [], reactions: string[] = [];
   let active = true;

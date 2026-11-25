@@ -5,10 +5,10 @@ import {serviceTools} from '../src/plugins/services/index.js';
 import {restartService, type ServicesRuntime} from '../src/plugins/services/health.js';
 import type {IncomingMessage} from '../src/types.js';
 
-const TRUSTED = 'discord-guest:900000000000000002';
+const TRUSTED = 'discord-guest:333333333333333333';
 const config = parseServices({
   timeoutMs: 2000, cooldownMs: 60000,
-  services: [{id: 'forgejo', label: 'Forgejo', container: 'forgejo', restart: true, trustedGuests: ['900000000000000002']}],
+  services: [{id: 'forgejo', label: 'Forgejo', container: 'forgejo', restart: true, trustedGuests: ['333333333333333333']}],
 });
 
 const runtime = (): ServicesRuntime => ({
@@ -42,7 +42,7 @@ test('a display name or an unlisted service is never enough', async () => {
 });
 
 test('trustedGuests without restart:true is a config error, not a silent grant', () => {
-  assert.throws(() => parseServices({services: [{id: 'x', label: 'X', container: 'c', trustedGuests: ['900000000000000002']}]}), ServicesConfigError);
+  assert.throws(() => parseServices({services: [{id: 'x', label: 'X', container: 'c', trustedGuests: ['333333333333333333']}]}), ServicesConfigError);
 });
 
 test('a malformed trusted id is rejected', () => {

@@ -5,7 +5,7 @@ import {sandboxes} from '../src/sandbox.js';
 import {workTools} from '../src/work-tools.js';
 const options={toolCallId:'test',messages:[]};
 test('owner group credentials usable without broader authorization; unowned/injected key and persistent file writes blocked',async()=>{
- const owner='7000000032',group='-777';const authorize=sandboxes.authorized,run=sandboxes.run;config.telegramAllowed.add(group);
+ const owner='1000001',group='-777';const authorize=sandboxes.authorized,run=sandboxes.run;config.telegramAllowed.add(group);
  sandboxes.authorized=id=>id===owner;sandboxes.run=async()=>({output:'ok',exitCode:0,timedOut:false});
  const key='tskey-auth-ownerdummytest';const incoming={transport:'telegram' as const,chatId:group,senderId:owner,sender:'owner',id:'1',text:`use ${key}`,isGroup:true,timestamp:0,credentialEligible:true};
  try{

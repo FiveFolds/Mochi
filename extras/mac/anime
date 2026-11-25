@@ -4,7 +4,7 @@
 # without fzf menus or a terminal. Downloads run in the background with a log.
 set -u
 ANI="${ANIME_ANI_CLI:-$(command -v ani-cli || true)}"
-LIBRARY="${ANIME_LIBRARY:-/Volumes/Anime/Anime}"
+LIBRARY="${ANIME_LIBRARY:-$HOME/Movies/Anime}"
 LOGS="$HOME/Library/Logs/anime"
 JOBS="$LOGS/jobs"
 
@@ -17,7 +17,7 @@ anime: download anime with ani-cli, without menus
 
   anime get "<title>" --pick N --episodes RANGE (--series NAME --season N | --to DIR) [--dub] [--quality Q]
       Start a background download with ani-cli -d. RANGE is ani-cli's: "1-12", "5" or "1 3 5".
-      --series/--season file it under the library ($ANIME_LIBRARY, default /Volumes/Anime/Anime)
+      --series/--season file it under the library ($ANIME_LIBRARY, default ~/Movies/Anime)
       as "<Series>/Season N/Episode N.mp4"; --to uses any folder as-is. --quality is best|worst|1080|720...
       Prints the job id and log path, then returns at once.
 

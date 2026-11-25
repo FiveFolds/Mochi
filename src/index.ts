@@ -1,3 +1,8 @@
+import {debugWebConfig,DebugWebTransport} from './transports/web.js';
+import {profiles} from './profiles.js';
+import {skills} from './skills.js';
+import {mcpManager} from './mcp.js';
+import {webhooksManager} from './webhooks.js';
 import {startClockSkewWatch} from './clock-skew.js';
 import {registerChatTransports} from './other-chats.js';
 import {registerSentFileHistory} from './send-file.js';
@@ -28,6 +33,7 @@ import pLimit from 'p-limit';
 import {think,reminders,facts} from './brain.js';
 import {prepareIncomingMedia} from './media.js';
 import {config} from './config.js';
+import {bootstrapStoredConfig} from './config-manager.js';
 import {HistoryStore,isGroupChat} from './history.js';
 import {errorType,logger} from './logger.js';
 import {chatKey,type IncomingMessage,type Transport} from './types.js';
@@ -57,6 +63,7 @@ import {checkStorageDisk} from './storage-disk.js';
 import {ownerTimeZone} from './time-context.js';
 
 rmSync('/tmp/kamakura-ready',{force:true});
+bootstrapStoredConfig();
 const startupVoice=validateStartupProviders();
 assertPlugins();
 const history=new HistoryStore(config.dataDir,config.historyLimit,sessions);const limit=pLimit(config.concurrency),ownerLimit=pLimit(2);const transports=new Map<string,Transport>();
@@ -65,7 +72,7 @@ const pause=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
 // SQLite is canonical. Durable pending history permits degraded chat while claims stay fail closed.
 validateStorage();
 const recoverStorage=async()=>{await checkStorageDisk(config.dataDir);try{await Promise.all([history.recover(),mainVoiceBridge?.recover(),facts.ready(),lessons.ready(),reminders.ready()]);}catch(error){if(!isStorageUnavailable(error))throw error;logger.warn({err:errorType(error)},'Storage unavailable; bounded pending history only, reminders paused');}};
-await recoverStorage();const storageRetry=setInterval(()=>void recoverStorage().catch(error=>error instanceof EmbeddingUnavailable?logger.warn({err:errorType(error)},'History save waiting for the embedding service; retrying'):logger.error({err:errorType(error)},'Storage recovery blocked; operator intervention required')),15000);storageRetry.unref();
+await recoverStorage().catch(error=>{if(error instanceof EmbeddingUnavailable)logger.warn({err:errorType(error)},'History save waiting for the embedding service; retrying');else throw error;});const storageRetry=setInterval(()=>void recoverStorage().catch(error=>error instanceof EmbeddingUnavailable?logger.warn({err:errorType(error)},'History save waiting for the embedding service; retrying'):logger.error({err:errorType(error)},'Storage recovery blocked; operator intervention required')),15000);storageRetry.unref();
 const voiceEnabled=await speechAvailable();
 const recordIncoming=(message:IncomingMessage)=>history.add(chatKey(message),{role:'user',sender:message.sender,senderId:message.senderId,id:message.id,credentialEligible:message.credentialEligible===true,text:message.text,at:message.timestamp},message);
 const batches=new ReplyBatches(config.debounceMs,config.maxInputChars,async(message,current,markDelivered,hold)=>{
@@ -101,6 +108,9 @@ const batches=new ReplyBatches(config.debounceMs,config.maxInputChars,async(mess
  }finally{failure.close();stopTyping?.();}
 },message=>recordIncoming(message),error=>logger.error({err:errorType(error)},'reply failed'),undefined,Math.max(config.debounceMs,config.groupDebounceMs));
 registerTelegram(transports);
+const webConfig=debugWebConfig();
+// The quick tunnel is for the loopback-only debug flow. A tailnet bind can turn it off with DEBUG_WEBCHAT_TUNNEL=0.
+if(webConfig)transports.set('web',new DebugWebTransport(webConfig,{tunnelEnabled:process.env.DEBUG_WEBCHAT_TUNNEL!=='0',sessions,history,profiles,skills,mcp:mcpManager,webhooks:webhooksManager}));
 registerChatTransports(transports);
 registerSentFileHistory((key,owner,text)=>history.add(key,{role:'assistant',senderId:owner,text,at:Date.now()},undefined,isGroupChat(key)?undefined:{version:1,owner,channel:key.slice(0,key.indexOf(':')) as IncomingMessage['transport'],chat:key,author:owner}));
 startClockSkewWatch(config.provider.baseUrl);
@@ -158,7 +168,7 @@ const selfAudit=config.learning.enabled?startSelfAudit({owners:()=>[...config.le
 const stopPeople=startPeople({lines:(chat,from,limit)=>history.chatLines(chat,from,limit),count:(chat,from)=>history.countSince(chat,from),herLines:(from,limit)=>history.herLines(from,limit)});
 const stopProfiler=startProfiler({messages:(owner,from)=>history.ownerMessages(owner,from),work:owner=>activityLog.forOwner(owner),hasDevice:async owner=>!!localDevices&&(await localDevices.list(owner)).length>0});
 for(const job of interrupted){try{if(reminderAuthorized(job))await reminders.schedule(job.transport,job.chat,job.owner,interruptedNotice(job.request),Date.now()+30000);}catch(error){logger.warn({err:errorType(error)},'Interrupted task notice unavailable');}}
-const shutdown=async(code=0)=>{rmSync('/tmp/kamakura-ready',{force:true});clearInterval(storageRetry);await stopDiscordVoice();dangerousConfirmations.close();batches.stop();stopWorkers();stopLearning();stopProfiler();stopPeople();deviceWatch?.stop();selfHealing.stop();agentWatch?.stop();selfAudit?.stop();await pluginHooks.shutdown();reminders.stop();sandboxes.stop();desktopAccess?.close();groundingPages?.close();await stopLocalDevices();for(const transport of transports.values())await transport.stop().catch(()=>undefined);await reminders.close();await closeStorage();process.exit(code);};
+const shutdown=async(code=0)=>{rmSync('/tmp/kamakura-ready',{force:true});clearInterval(storageRetry);await stopDiscordVoice();dangerousConfirmations.close();batches.stop();stopWorkers();stopLearning();stopProfiler();stopPeople();deviceWatch?.stop();selfHealing.stop();agentWatch?.stop();selfAudit?.stop();await pluginHooks.shutdown();await mcpManager.shutdown().catch(()=>undefined);reminders.stop();sandboxes.stop();desktopAccess?.close();groundingPages?.close();await stopLocalDevices();for(const transport of transports.values())await transport.stop().catch(()=>undefined);await reminders.close();await closeStorage();process.exit(code);};
 process.once('SIGINT',()=>void shutdown());process.once('SIGTERM',()=>void shutdown());logger.info({transports:[...transports.keys()],model:config.model,voiceEnabled},config.botName + ' awake');
 
 // Readiness is set only after existing startup gates, without provider probes.

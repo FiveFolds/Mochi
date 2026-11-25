@@ -2,7 +2,7 @@
 
 Standard Linux Docker Compose installs can run `./update.sh` from any directory.
 A published seven-character tag or full commit can be selected with
-`./update.sh abcdef0`. CI publishes only `ghcr.io/koboshcom/kamakura:latest`
+`./update.sh abcdef0`. CI publishes only `git.yuk1n0w.dev/yuk1n0w/mochi:latest`
 and seven-character commit tags, for Linux amd64/arm64. Full commits resolve to
 that short tag and must match the image's full revision label.
 
@@ -56,9 +56,9 @@ The account needs Docker access, which confers host-level power. No watchtower.
 
 ## CLI
 
-`kamakura-cli update` selects the newest published GitHub prerelease.
-`kamakura-cli update abcdef0` chooses an explicit release, including a deliberate
-downgrade. `kamakura-cli version` prints the embedded full build revision.
+`kamakura update` selects the newest published GitHub prerelease.
+`kamakura update abcdef0` chooses an explicit release, including a deliberate
+downgrade. `kamakura version` prints the embedded full build revision.
 Legacy/manual builds without version metadata must select a tag explicitly.
 Stop the connector first; pairing/config/auth files are not changed.
 

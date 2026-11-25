@@ -9,7 +9,7 @@ const { config } = await import('../src/config.js');
 const { sandboxes } = await import('../src/sandbox.js');
 
 const respond = (message: Record<string, unknown>, finish: string) => new Response(JSON.stringify({ id: 'c', object: 'chat.completion', created: 1, model: 'm', choices: [{ index: 0, message: { role: 'assistant', content: '', ...message }, finish_reason: finish }], usage: { prompt_tokens: 10, completion_tokens: 10 } }), { status: 200, headers: { 'content-type': 'application/json' } });
-const incoming = { transport: 'whatsapp' as const, chatId: '900000000000000021@lid', senderId: 'owner-claim', sender: 'owner', id: 'w1', text: 'can you resume that session', isGroup: false, credentialEligible: true, timestamp: 0, learningEligible: false };
+const incoming = { transport: 'whatsapp' as const, chatId: '900000000000001@lid', senderId: 'owner-claim', sender: 'owner', id: 'w1', text: 'can you resume that session', isGroup: false, credentialEligible: true, timestamp: 0, learningEligible: false };
 
 // Nov 7, 13:43: the plain-text reply failed the claim check, the turn had already ended, and the owner got "something broke".
 test('a plain-text reply the claim check refuses gets one more round with the reason instead of failing the turn', async () => {

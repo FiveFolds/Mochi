@@ -2,7 +2,7 @@ import { logger, errorType } from './logger.js';
 
 /**
  * How far into the future a just-received message may be dated before it is dropped. Live messages are never really from
- * the future; they only look it when this machine's clock is behind. After the Mac slept, the OrbStack VM's clock was
+ * the future; they only look it when this machine's clock is behind. After the host slept, the VM's clock was
  * 16 minutes behind, every message looked future-dated, and she silently ignored all of them for 50 minutes (Nov 14).
  * Old messages (replays) are still refused by each transport's age limit.
  */

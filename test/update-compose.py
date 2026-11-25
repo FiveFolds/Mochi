@@ -16,7 +16,7 @@ repo=Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location("updater",repo/"deploy/update.py")
 u=importlib.util.module_from_spec(spec);spec.loader.exec_module(u)
 os.umask(0o077)
-project="kama-update-test-"+uuid.uuid4().hex[:10]
+project="kamakura-update-test-"+uuid.uuid4().hex[:10]
 root=Path(tempfile.mkdtemp(prefix=project+"-"))
 d=u.Docker()
 images=[]

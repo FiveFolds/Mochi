@@ -155,7 +155,7 @@ if __name__=='__main__':unittest.main()
 
 class GroupTests(unittest.IsolatedAsyncioTestCase):
     make, msg = TextTests.make, TextTests.msg
-    def gmsg(self, author=11, content='nino hi', channel=None, **kw):
+    def gmsg(self, author=11, content='kamakura hi', channel=None, **kw):
         m=self.msg(channel or Group(),author=SimpleNamespace(id=author,bot=False,display_name='Ann'),content=content,mentions=[])
         if kw.pop('bot_author',False):m.author.bot=True
         for k,v in kw.items():setattr(m,k,v)
@@ -168,19 +168,19 @@ class GroupTests(unittest.IsolatedAsyncioTestCase):
         await a.message(self.gmsg(11,'/join',id=56))
         self.assertEqual(a.write.call_args.args[0]['type'],'group_message');self.assertEqual(a.write.call_args.args[0]['owner'],'91')
         a.groups={'777777777777777777'}
-        await a.message(self.gmsg(99,'nino hi',id=57))
+        await a.message(self.gmsg(99,'kamakura hi',id=57))
         row=a.write.call_args.args[0]
         self.assertEqual((row['author'],row['owner'],row['name'],row['attachments']),('99',None,'Ann',[]))
-        friend=SimpleNamespace(id=22,display_name='Kai')
+        friend=SimpleNamespace(id=22,display_name='Bob')
         await a.message(self.gmsg(99,'yeah',id=62,reference=SimpleNamespace(message_id=5,resolved=SimpleNamespace(author=friend,content='anyone up?')),mentions=[SimpleNamespace(id=22)]))
         row=a.write.call_args.args[0]
-        self.assertEqual((row['repliedToId'],row['repliedToName'],row['repliedToSelf'],row['mentioned'],row['mentionsOthers']),('22','Kai',False,False,True))
+        self.assertEqual((row['repliedToId'],row['repliedToName'],row['repliedToSelf'],row['mentioned'],row['mentionsOthers']),('22','Bob',False,False,True))
         for m in [self.gmsg(99,id=58,bot_author=True),self.gmsg(99,id=59,webhook_id=1),self.gmsg(99,id=60,is_system=lambda:True),self.gmsg(33,id=61)]:
             await a.message(m)
         self.assertEqual(a.write.await_count,3,'bots, webhooks, system messages and her own echo are dropped')
     async def test_sends_only_to_joined_group_channels_without_pings(self):
         a=self.make();g=Group();a.groups={'777777777777777777'}
-        await a.message(self.gmsg(99,'nino',g))
+        await a.message(self.gmsg(99,'kamakura',g))
         m={'request':'f'*32,'type':'send','group':True,'channel':'777777777777777777','self':'33','text':'hey','replyTo':'55'}
         await a.command(m)
         g.send.assert_awaited_once();self.assertEqual(g.send.call_args.kwargs['allowed_mentions'],'none')
@@ -193,7 +193,7 @@ class GroupTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_unsend_deletes_only_her_own_newest_messages(self):
         a=self.make();g=Group();a.groups={'777777777777777777'}
-        await a.message(self.gmsg(99,'nino',g))
+        await a.message(self.gmsg(99,'kamakura',g))
         def row(author,content):return SimpleNamespace(author=SimpleNamespace(id=author),content=content,delete=AsyncMock())
         rows=[row(33,'third'),row(99,'a guest line'),row(33,'second thing'),row(33,'first thing'),row(11,'the owner')]
         async def history(limit=60):
@@ -209,7 +209,7 @@ class GroupTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_results_say_when_nothing_was_sent(self):
         a=self.make();g=Group();a.groups={'777777777777777777'}
-        await a.message(self.gmsg(99,'nino',g))
+        await a.message(self.gmsg(99,'kamakura',g))
         lines=[{'request':'1'*32,'type':'send','group':True,'channel':'777777777777777777','self':'33','text':'hi','replyTo':'404'},
                {'request':'2'*32,'type':'send','group':True,'channel':'777777777777777777','self':'33','text':'hi'}]
         g.send=AsyncMock(side_effect=[asyncio.TimeoutError()])
@@ -222,9 +222,9 @@ class GroupTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_clock_running_behind_does_not_drop_live_messages(self):
         from datetime import timedelta
         a=self.make();a.groups={'777777777777777777'}
-        await a.message(self.gmsg(99,'nino',Group(),created_at=datetime.now(timezone.utc)+timedelta(minutes=16),id=901))
+        await a.message(self.gmsg(99,'kamakura',Group(),created_at=datetime.now(timezone.utc)+timedelta(minutes=16),id=901))
         self.assertEqual(a.write.await_count,1,'16 minutes "in the future" is this clock being behind, not a replay')
-        await a.message(self.gmsg(99,'nino',Group(),created_at=datetime.now(timezone.utc)-timedelta(minutes=5),id=902))
+        await a.message(self.gmsg(99,'kamakura',Group(),created_at=datetime.now(timezone.utc)-timedelta(minutes=5),id=902))
         self.assertEqual(a.write.await_count,1,'an old message is still a replay')
 
 class EmbedTests(unittest.TestCase):

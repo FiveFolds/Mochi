@@ -29,7 +29,7 @@ import (
 var buildRevision = "unknown"
 var buildTimestamp = "0"
 
-const releaseRepo = "https://api.github.com/repos/koboshcom/kamakura"
+const releaseRepo = "https://git.yuk1n0w.dev/api/v1/repos/yuk1n0w/Mochi"
 const maxArchive = 32 << 20
 const maxBinary = 64 << 20
 
@@ -64,11 +64,8 @@ func trustedDownloadURL(u *url.URL) bool {
 	if u.Scheme != "https" || u.User != nil || u.Port() != "" {
 		return false
 	}
-	switch u.Hostname() {
-	case "github.com":
-		return strings.HasPrefix(u.Path, "/koboshcom/kamakura/releases/download/")
-	case "release-assets.githubusercontent.com", "objects.githubusercontent.com":
-		return true
+	if u.Hostname() == "git.yuk1n0w.dev" {
+		return strings.HasPrefix(u.Path, "/yuk1n0w/Mochi/releases/download/")
 	}
 	return false
 }
@@ -78,7 +75,7 @@ func (h releaseHTTP) get(ctx context.Context, raw string, limit int64, api bool)
 		return nil, errors.New("invalid release URL")
 	}
 	if api {
-		if u.Scheme != "https" || u.Host != "api.github.com" || u.User != nil || !strings.HasPrefix(u.Path, "/repos/koboshcom/kamakura/releases") {
+		if u.Scheme != "https" || u.Host != "git.yuk1n0w.dev" || u.User != nil || !strings.HasPrefix(u.Path, "/api/v1/repos/yuk1n0w/Mochi/releases") {
 			return nil, errors.New("untrusted release API")
 		}
 	} else if !trustedDownloadURL(u) {
@@ -88,7 +85,7 @@ func (h releaseHTTP) get(ctx context.Context, raw string, limit int64, api bool)
 	if e != nil {
 		return nil, e
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "kamakura-cli-updater")
 	r, e := h.client.Do(req)
 	if e != nil {
@@ -162,7 +159,7 @@ func assetURLs(r cliRelease, name string) (string, string, error) {
 			continue
 		}
 		u, e := url.Parse(a.URL)
-		prefix := "https://github.com/koboshcom/kamakura/releases/download/" + r.Tag + "/"
+		prefix := "https://git.yuk1n0w.dev/yuk1n0w/Mochi/releases/download/" + r.Tag + "/"
 		if e != nil || u.RawQuery != "" || u.Fragment != "" || a.URL != prefix+a.Name || a.Size <= 0 {
 			return "", "", errors.New("invalid same-release asset metadata")
 		}

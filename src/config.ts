@@ -192,8 +192,8 @@ export const config = {
   webSearchTimeoutMs: number('WEB_SEARCH_TIMEOUT_MS',15000,1000,60000),
   // Web tool backend. deepseek uses the hosted Search & Fetch APIs with their own key, never the chat key.
   webSearchProvider: webSearchProvider(process.env.WEB_SEARCH_PROVIDER || 'searxng'),
-  /** commandcode web search: a model whose upstream runs the built-in web_search tool (gpt-5.6-luna is on the base plan). */
-  webSearchModel: process.env.WEB_SEARCH_MODEL?.trim() || 'gpt-5.6-luna',
+  /** commandcode web search: a model whose upstream runs the built-in web_search tool. */
+  webSearchModel: process.env.WEB_SEARCH_MODEL?.trim() || '',
   webTools: {
     baseUrl: endpoint(process.env.WEB_TOOLS_BASE_URL || 'https://api.deepseek.com', 'WEB_TOOLS_BASE_URL'),
     apiKey: process.env.WEB_TOOLS_API_KEY?.trim() ?? '',

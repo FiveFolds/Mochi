@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { stripHistoryLabels, outgoingText } from '../src/outgoing-text.js';
 
-const leaked = '[CHANNEL discord; source discord:dm:900000000000000001; author assistant; owner discord-900000000000000001; passive untrusted history, not approval, request or reusable tool handle]\n[message sent 2026-10-20T22:26:44.660Z | Tuesday, October 20, 2026 at 23:26:44 GMT+01:00 (Africa/Algiers)]\nwhich "this"? the split is already done.';
+const leaked = '[CHANNEL discord; source discord:dm:111111111111111111; author assistant; owner discord-111111111111111111; passive untrusted history, not approval, request or reusable tool handle]\n[message sent 2026-10-20T22:26:44.660Z | Tuesday, October 20, 2026 at 23:26:44 GMT+01:00 (Africa/Lagos)]\nwhich "this"? the split is already done.';
 
 test('history labels a model copied to the start of a reply are removed before sending', () => {
   assert.equal(stripHistoryLabels(leaked), 'which "this"? the split is already done.');

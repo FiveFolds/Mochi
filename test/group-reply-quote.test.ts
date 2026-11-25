@@ -5,7 +5,7 @@ import type { IncomingMessage } from '../src/types.js';
 import type { StoredMessage } from '../src/history.js';
 
 const call = { toolCallId: 't', messages: [] };
-const msg = (over: Partial<IncomingMessage> = {}): IncomingMessage => ({ transport: 'discord', chatId: 'channel:1', id: '900000000000000016', senderId: 'discord-guest:9', sender: 'marcel (guest)', text: 'nino do you like rust', isGroup: true, timestamp: 0, ...over });
+const msg = (over: Partial<IncomingMessage> = {}): IncomingMessage => ({ transport: 'discord', chatId: 'channel:1', id: '1569459740189392900', senderId: 'discord-guest:9', sender: 'bob (guest)', text: 'kamakura do you like rust', isGroup: true, timestamp: 0, ...over });
 const row = (senderId: string | undefined, role: 'user' | 'assistant' = 'user'): StoredMessage => ({ role, senderId, text: 'x', at: 0, id: String(Math.random()) });
 
 test('a busy group gets a quoted reply; a one-to-one exchange or a DM does not', () => {
@@ -24,7 +24,7 @@ test('her first bubble quotes the message; her own reply_to wins; an expired quo
   const tools = chatTools(msg(), {} as never, delivery, busy, () => {}) as Record<string, { execute: (i: object, o: object) => Promise<unknown> }>;
   await tools.send_message!.execute({ text: 'no and youre done talking to me', purpose: 'chat', finish_turn: false }, call);
   // A group chat turn is one bubble now (Nov 18): the first one quotes, and nothing else follows it.
-  assert.deepEqual(sent, [['no and youre done talking to me', '900000000000000016']], 'the bubble quotes the message');
+  assert.deepEqual(sent, [['no and youre done talking to me', '1569459740189392900']], 'the bubble quotes the message');
   await assert.rejects(tools.send_message!.execute({ text: 'rust is fine i guess', purpose: 'answer' }, call), /in a group a reply is one message/);
   await assert.rejects(tools.send_message!.execute({ text: 'and another thing', purpose: 'chat' }, call), /in a group a reply is one message/);
   sent.length = 0; expired = true;

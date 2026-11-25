@@ -3,7 +3,7 @@ import {config} from './config.js';
 import {videoTitleGuidance} from './video-title-policy.js';
 export interface RuntimeCapabilities {
   toolNames: string[];
-  transport?: "telegram" | "whatsapp" | "discord";
+  transport?: "telegram" | "whatsapp" | "discord" | "web";
   isGroup: boolean;
   sandbox: { disk: number };
   desktopPublicBaseUrl: string;
@@ -43,15 +43,15 @@ export function runtimeCapabilities(runtime: RuntimeCapabilities): string {
   }
   const localActions=has('local_shell')||has('local_cua')||has('local_snapshot');
   lines.push(has('start_worker')
-    ? 'Background workers do all sandbox, desktop and computer work through start_worker; several can run at once, with status, follow-up messaging and cancellation tools. Kittens is a friendly name for workers, not a prohibited feature. Delegate every requested task immediately, with no intent message first. No strict no-kittens policy exists. Workers cannot recursively delegate.'+(localActions?' For quick actions on a paired owner computer, use the local_* tools directly; delegate long work to a worker.':'')
-    : 'Starting a background worker is not available in this turn. Report that actual limitation only; do not invent a general no-kittens policy.');
+    ? 'Background workers do all sandbox, desktop and computer work through start_worker; several can run at once, with status, follow-up messaging and cancellation tools. Delegate every requested task immediately, with no intent message first. Workers cannot recursively delegate.'+(localActions?' For quick actions on a paired owner computer, use the local_* tools directly; delegate long work to a worker.':'')
+    : 'Starting a background worker is not available in this turn. Report that actual limitation only.');
   if (has('schedule_routine') || has('schedule_followup')) {
     lines.push('Built-in scheduler is available in this turn (schedule_routine, list_routines, cancel_routine, schedule_followup) for recurring checks, watches and delayed follow-ups. ' + (runtime.isGroup ? 'When booked from a group, scheduled reports and alerts deliver privately to the owner\'s DM, never the group.' : 'Scheduled reports deliver to this private owner chat.') + ' Never claim you lack a scheduler or cron.');
   } else if (runtime.isGroup && has('start_worker')) {
     lines.push('You have a built-in scheduler (recurring routines, watches and follow-ups), but it needs the owner\'s private DM link (unavailable in this turn). Never claim you lack a scheduler or cron — tell the owner to ask you in DM to schedule it.');
   }
   lines.push(runtime.localDevices.enabled && runtime.localDevices.publicUrl && (has('start_worker')||localActions)
-    ? 'Optional kama CLI local-computer pairing is configured. Owners opt in via /pair and kama setup CODE (kama auth and kama start still work). '+(localActions?'This chat can run quick local actions through the listed local_* tools; workers handle longer work. ':'Only workers can use paired local devices in this turn. ')+'This is not evidence any device is paired, online or resumed. Exact local actions need trusted Telegram approval; startup is paused and owners can pause/revoke.'
+    ? 'Optional kamakura CLI local-computer pairing is configured. Owners opt in via /pair and kamakura setup CODE (kamakura auth and kamakura start still work). '+(localActions?'This chat can run quick local actions through the listed local_* tools; workers handle longer work. ':'Only workers can use paired local devices in this turn. ')+'This is not evidence any device is paired, online or resumed. Exact local actions need trusted Telegram approval; startup is paused and owners can pause/revoke.'
     : 'Do not promise local-computer control in this turn; distinguish the owner sandbox from optionally configured local-device access.');
   if (runtime.state?.pairedDevices) {
     const d = runtime.state.pairedDevices;

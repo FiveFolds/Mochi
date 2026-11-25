@@ -21,3 +21,21 @@ persona.local.md
 # Every persona version/backup holds the same private text. Untracked was not enough: a stray `git add -A` would
 # have committed it.
 persona-backups/
+
+# Generated/runtime state and test artifacts.
+token
+test-workspace/
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+coverage/
+.nyc_output/
+.venv/
+venv/
+playwright-report/
+test-results/
+.env.advanced
+

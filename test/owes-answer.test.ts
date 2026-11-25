@@ -11,7 +11,7 @@ test('a question is one she owes an answer to', () => {
   for (const text of [
     'now why', '????', '??', 'why', 'why not', 'what', 'and?',
     'what was the issue with it',
-    'how is owners server running right now',
+    'how is alices server running right now',
     'you did it?',
     'is the git up or down',
     'is it down',

@@ -40,7 +40,7 @@ const defaultRuntime = (timeoutMs: number): ServicesRuntime => {
   return {
     async probe(url, signal) {
       try {
-        const response = await fetch(url, {signal, redirect: 'manual', headers: {'user-agent': 'mochi-health/1.0'}});
+        const response = await fetch(url, {signal, redirect: 'manual', headers: {'user-agent': 'kamakura-health/1.0'}});
         // 5xx means the app answered but is broken; 4xx means it is up and asking for a login.
         return {ok: response.status < 500, status: response.status};
       } catch (error) {

@@ -1,0 +1,190 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - web-ui
+  pull_request:
+    branches:
+      - main
+      - web-ui
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Typecheck and test
+    # Default Forgejo act_runner label; a self-hosted runner label may be needed depending on your instance.
+    runs-on: docker
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Ensure Node 24
+        run: |
+          set -eu
+          if command -v node >/dev/null 2>&1 && node --version | grep -q '^v24\.'; then
+            echo "Using preinstalled Node $(node --version)"
+            exit 0
+          fi
+          case "$(uname -m)" in
+            x86_64) arch=x64 ;;
+            aarch64|arm64) arch=arm64 ;;
+            *) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+          esac
+          tmp="${RUNNER_TEMP:-/tmp}/node24"
+          mkdir -p "$tmp"
+          curl -fsSL https://nodejs.org/dist/latest-v24.x/SHASUMS256.txt -o "$tmp/SHASUMS256.txt"
+          tarball="$(awk -v suffix="-linux-${arch}.tar.gz" 'length($2) >= length(suffix) && substr($2, length($2) - length(suffix) + 1) == suffix { print $2; exit }' "$tmp/SHASUMS256.txt")"
+          test -n "$tarball"
+          curl -fsSL "https://nodejs.org/dist/latest-v24.x/${tarball}" -o "$tmp/${tarball}"
+          (cd "$tmp" && grep " ${tarball}$" SHASUMS256.txt | sha256sum -c -)
+          tar -xzf "$tmp/${tarball}" -C "$tmp"
+          node_dir="${tarball%.tar.gz}"
+          echo "${tmp}/${node_dir}/bin" >> "$GITHUB_PATH"
+          "${tmp}/${node_dir}/bin/node" --version
+      - name: Ensure ffmpeg
+        run: |
+          set -eu
+          if command -v ffmpeg >/dev/null 2>&1; then
+            exit 0
+          fi
+          apt-get update && apt-get install -y --no-install-recommends ffmpeg
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+        env:
+          STORAGE: sqlite
+          TMPDIR: ${{ runner.temp || '/tmp' }}
+          CI: 'true'
+
+  docker:
+    name: Docker build
+    # Default Forgejo act_runner label; a self-hosted runner label may be needed depending on your instance.
+    runs-on: docker
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Docker image
+        run: |
+          set -eu
+          if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
+            echo "Docker CLI or daemon is unavailable on this runner; skipping Docker build."
+            exit 0
+          fi
+          docker build --build-arg DISCORD_VOICE_BUILD=false -t kamakura:ci .
+
+  secrets:
+    name: Secrets scan
+    # Default Forgejo act_runner label; a self-hosted runner label may be needed depending on your instance.
+    runs-on: docker
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Run gitleaks
+        run: |
+          set -eu
+          tmp="${RUNNER_TEMP:-/tmp}/gitleaks"
+          mkdir -p "$tmp"
+          case "$(uname -m)" in
+            x86_64) tarball="gitleaks_8.30.1_linux_x64.tar.gz" ;;
+            aarch64|arm64) tarball="gitleaks_8.30.1_linux_arm64.tar.gz" ;;
+            *) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+          esac
+          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/${tarball}" -o "$tmp/${tarball}"
+          tar -xzf "$tmp/${tarball}" -C "$tmp"
+          chmod +x "$tmp/gitleaks"
+          "$tmp/gitleaks" version
+          "$tmp/gitleaks" git --config .gitleaks.toml --redact --no-banner
+
+  cli:
+    name: Go CLI
+    # Default Forgejo act_runner label; a self-hosted runner label may be needed depending on your instance.
+    runs-on: docker
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: cli
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ensure Go 1.26.8 and C toolchain
+        working-directory: .
+        run: |
+          set -eu
+          if ! command -v gcc >/dev/null 2>&1; then
+            apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev
+          fi
+          if command -v go >/dev/null 2>&1 && go version | grep -q 'go1\.26\.8 '; then
+            echo "Using preinstalled $(go version)"
+            exit 0
+          fi
+          case "$(uname -m)" in
+            x86_64) arch=amd64; expected_sha="d0f743b33e8d8945e6b1f432edd15785c70507121d6e2a723b21285eddf8b57b" ;;
+            aarch64|arm64) arch=arm64; expected_sha="211ffced9dcb9633a55eac6364816ec0ddd951389a740e88fa8b3337971bdda0" ;;
+            *) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+          esac
+          tmp="${RUNNER_TEMP:-/tmp}/go1.26.8"
+          mkdir -p "$tmp"
+          tarball="go1.26.8.linux-${arch}.tar.gz"
+          curl -fsSL "https://go.dev/dl/${tarball}" -o "$tmp/${tarball}"
+          printf '%s  %s\n' "$expected_sha" "$tmp/${tarball}" | sha256sum -c -
+          tar -xzf "$tmp/${tarball}" -C "$tmp"
+          echo "${tmp}/go/bin" >> "$GITHUB_PATH"
+          "${tmp}/go/bin/go" version
+      - run: go vet ./...
+      - run: go test -race ./...
+      - run: go build ./...
+
+  voice:
+    name: Voice sidecar tests
+    # Default Forgejo act_runner label; a self-hosted runner label may be needed depending on your instance.
+    runs-on: docker
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ensure Python (<=3.12), venv, and git
+        run: |
+          set -eu
+          if ! command -v git >/dev/null 2>&1; then
+            apt-get update && apt-get install -y --no-install-recommends git
+          fi
+          if command -v python3 >/dev/null 2>&1 && python3 -c "import sys; sys.exit(0 if (3,10) <= sys.version_info[:2] <= (3,12) else 1)"; then
+            if ! python3 -m venv --help >/dev/null 2>&1; then
+              apt-get update && apt-get install -y --no-install-recommends python3-venv
+            fi
+          else
+            apt-get update && apt-get install -y --no-install-recommends python3 python3-venv
+          fi
+      - name: Install voice sidecar environment
+        run: sh voice/install.sh "${RUNNER_TEMP:-/tmp}/voice-venv"
+      - name: Run voice unit tests
+        working-directory: voice
+        run: |
+          "${RUNNER_TEMP:-/tmp}/voice-venv/bin/python" -m unittest test_protocol test_latency test_gateway_watchdog test_text_dm -v
+
+  deploy:
+    name: Deploy script tests
+    # Default Forgejo act_runner label; a self-hosted runner label may be needed depending on your instance.
+    runs-on: docker
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ensure Python 3
+        run: |
+          set -eu
+          if command -v python3 >/dev/null 2>&1; then
+            exit 0
+          fi
+          apt-get update && apt-get install -y --no-install-recommends python3
+      - name: Run standalone deploy unit tests
+        run: |
+          set -eu
+          for f in deploy/test-clone-core-config.py deploy/test-egress-guard.py deploy/test-network.py deploy/test-provision.py deploy/test-remapped-storage.py; do
+            python3 "$f" -v
+          done

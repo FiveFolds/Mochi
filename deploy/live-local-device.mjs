@@ -1,5 +1,5 @@
 // Isolated real-core / real-CLI TLS fixture. Never reads production dotenv or pairs a host.
-// Run after npm run build: node deploy/live-local-device.mjs [path-to-kama-linux-amd64]
+// Run after npm run build: node deploy/live-local-device.mjs [path-to-kamakura-linux-amd64]
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -8,10 +8,10 @@ import { spawn, execFileSync } from 'node:child_process';
 import { createServer } from 'node:https';
 import { once } from 'node:events';
 
-const dir = await mkdtemp(join(tmpdir(), 'kama-real-core-'));
-const binary = resolve(process.argv[2] ?? '/home/operator/kama-cli-build/kama-linux-amd64');
-const owner = '7000000032', other = 'fixture-other-owner';
-const command = "printf 'isolated-kama-roundtrip'";
+const dir = await mkdtemp(join(tmpdir(), 'kamakura-real-core-'));
+const binary = resolve(process.argv[2] ?? './dist/kamakura-linux-amd64');
+const owner = '1000001', other = 'fixture-other-owner';
+const command = "printf 'isolated-kamakura-roundtrip'";
 const configHome = join(dir, 'config');
 process.env.DOTENV_CONFIG_PATH = '/dev/null';
 const { LocalDevices } = await import('../dist/local-devices.js');
@@ -44,7 +44,7 @@ async function until(check, label) {
 }
 try {
   // Ephemeral private test CA, trusted only by this connector's environment.
-  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', join(dir, 'tls.key'), '-out', join(dir, 'tls.crt'), '-days', '1', '-subj', '/CN=kama-fixture', '-addext', 'subjectAltName=IP:127.0.0.1', '-addext', 'basicConstraints=critical,CA:TRUE'], { stdio: 'ignore' });
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', join(dir, 'tls.key'), '-out', join(dir, 'tls.crt'), '-days', '1', '-subj', '/CN=kamakura-fixture', '-addext', 'subjectAltName=IP:127.0.0.1', '-addext', 'basicConstraints=critical,CA:TRUE'], { stdio: 'ignore' });
   const transport = core.createServer();
   tls = createServer({ key: await readFile(join(dir, 'tls.key')), cert: await readFile(join(dir, 'tls.crt')) }, (req, res) => transport.emit('request', req, res));
   tls.on('upgrade', (req, socket, head) => transport.emit('upgrade', req, socket, head));
@@ -53,10 +53,10 @@ try {
   const { code } = await core.issuePairCode(owner);
   await cli(['auth'], `${code}\n`);
   await assert.rejects(core.pair(code, 'replay', 'linux'), /expired or consumed/);
-  const config = JSON.parse(await readFile(join(configHome, 'kama/config.json'), 'utf8'));
+  const config = JSON.parse(await readFile(join(configHome, 'kamakura/config.json'), 'utf8'));
   assert.equal(config.ownerId, owner);
-  assert.equal((await stat(join(configHome, 'kama/config.json'))).mode & 0o777, 0o600);
-  assert.equal((await stat(join(configHome, 'kama'))).mode & 0o777, 0o700);
+  assert.equal((await stat(join(configHome, 'kamakura/config.json'))).mode & 0o777, 0o600);
+  assert.equal((await stat(join(configHome, 'kamakura'))).mode & 0o777, 0o700);
   assert(!JSON.stringify([...store.devices.values()]).includes(config.token));
   assert.equal((await core.list(other)).length, 0);
   await cli(['start']); started = true;
@@ -77,7 +77,7 @@ try {
   await until(async () => !(await core.list(owner))[0]?.paused, 'resume');
   await assert.rejects(core.execute(other, config.deviceId, 'shell', { command }), /unavailable/);
   const result = await core.execute(owner, config.deviceId, 'shell', { command });
-  assert.equal(result.output, 'isolated-kama-roundtrip'); assert.equal(result.exitCode, 0);
+  assert.equal(result.output, 'isolated-kamakura-roundtrip'); assert.equal(result.exitCode, 0);
   assert.equal(result.cancelled, false); assert.equal(approvalCount, 1);
   assert(!JSON.stringify(store.audits).includes(command));
   await cli(['pause']);
@@ -92,7 +92,7 @@ try {
   await assert.rejects(core.execute(owner, config.deviceId, 'shell', { command }), /unavailable/);
   await cli(['stop']); started = false;
   assert.match(await cli(['status']), /Stopped/);
-  console.log('PASS real LocalDevices + real kama CLI TLS pairing, paused start, exact single-use owner approval, harmless shell, pause, owner isolation, revoke disconnect and stop; isolated credentials cleaned.');
+  console.log('PASS real LocalDevices + real kamakura CLI TLS pairing, paused start, exact single-use owner approval, harmless shell, pause, owner isolation, revoke disconnect and stop; isolated credentials cleaned.');
 } finally {
   if (started) await cli(['stop']).catch(() => undefined);
   await core.close();

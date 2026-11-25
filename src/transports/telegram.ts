@@ -77,7 +77,7 @@ export class TelegramTransport implements Transport {
           if (command === 'pair') {
             if (localCommand[2]) { await ctx.reply('Use /pair without arguments.'); return; }
             const pairing = await localDevices.issuePairCode(owner);
-            await ctx.reply(`One-time local device pairing code\n${pairing.code}\nExpires ${new Date(pairing.expiresAt).toISOString()}\nRun kama auth on your own computer. Never enter this code into a website or send it to anyone.${config.localDevices.publicUrl ? `\nKAMAKURA_SERVER=${config.localDevices.publicUrl}` : '\nThe operator must configure the public WSS connector URL.'}`, { protect_content: true, link_preview_options: { is_disabled: true } });
+            await ctx.reply(`One-time local device pairing code\n${pairing.code}\nExpires ${new Date(pairing.expiresAt).toISOString()}\nRun kamakura auth on your own computer. Never enter this code into a website or send it to anyone.${config.localDevices.publicUrl ? `\nKAMAKURA_SERVER=${config.localDevices.publicUrl}` : '\nThe operator must configure the public WSS connector URL.'}`, { protect_content: true, link_preview_options: { is_disabled: true } });
           } else if (command === 'devices') {
             const devices = await localDevices.list(owner);
             await ctx.reply(devices.length ? devices.map(device => `${device.deviceId} ${device.name} ${device.connected ? 'connected' : 'offline'} ${device.paused ? 'paused' : 'ready'}`).join('\n') : 'No paired local devices.');

@@ -13,12 +13,12 @@ import {
 } from '../src/owner-profile.js';
 import type { IncomingMessage } from '../src/types.js';
 
-const tz = 'Africa/Algiers';
+const tz = 'Africa/Lagos';
 const at = (d: number, h: number, m = 0) => wallClock(2026, 10, d, h, m, tz);
 const store = () => new ProfileStore(join(mkdtempSync(join(tmpdir(), 'profile-')), 'p.json'));
 const reflection = (over: Partial<Reflection> = {}): Reflection => ({ summary: 'Runs a home media server and asks for anime downloads most evenings.', interests: [{ text: 'anime', evidence: 9 }, { text: 'one-off thing', evidence: 1 }], projects: [], preferences: [], recurring: [], openLoops: [], suggestions: [], ...over });
 const profile = (over: Partial<OwnerProfile> = {}): OwnerProfile => ({ owner: 'o', updatedAt: 0, through: 0, rhythm: { tz, quiet: [1, 5], busiest: [20], topDays: ['Sunday'], perDay: 20 }, suppressed: [], forgotten: [], acted: [], ...reflection(), ...over });
-const daily = { need: 'check the anime library for new episodes', when: 'most evenings', evidence: 6, readOnly: true, label: 'evening anime check', task: 'List new files in /Volumes/Anime since yesterday.', every: 'daily' as const, at: '19:00', announce: "you keep asking about new episodes, so i'll just check every evening. say stop if not." };
+const daily = { need: 'check the anime library for new episodes', when: 'most evenings', evidence: 6, readOnly: true, label: 'evening anime check', task: 'List new files in ~/Media/Anime since yesterday.', every: 'daily' as const, at: '19:00', announce: "you keep asking about new episodes, so i'll just check every evening. say stop if not." };
 
 test('rhythm comes from timestamps: quiet hours, busiest hours and days', () => {
   const times: number[] = [];
@@ -104,7 +104,7 @@ test('profile context is short, advisory and empty until something is learned', 
 });
 
 test('a reflection reads new messages, updates the profile and books its checks and one announcement', async () => {
-  const owner = '7000000032', chat = `telegram:${owner}`; config.telegramAllowed.add(owner); config.sandbox.allowed.add(owner);
+  const owner = '1000001', chat = `telegram:${owner}`; config.telegramAllowed.add(owner); config.sandbox.allowed.add(owner);
   const s = store(); const prompts: string[] = []; let n = 0;
   const messages = Array.from({ length: 40 }, (_, i) => ({ text: `any new episodes? ${i}`, at: at(10 + (i % 20), 20, i), chat }));
   try {
@@ -130,7 +130,7 @@ test('a reflection reads new messages, updates the profile and books its checks 
 });
 
 test('her own daily checks follow the owner when their rhythm shifts, and a sleep shift of hours asks about timezone', async () => {
-  const owner = '7000000032', chat = `telegram:${owner}`; config.telegramAllowed.add(owner); config.sandbox.allowed.add(owner);
+  const owner = '1000001', chat = `telegram:${owner}`; config.telegramAllowed.add(owner); config.sandbox.allowed.add(owner);
   // A fixed clock (tomorrow 14:00 in the owner's zone): built from Date.now() this test depended on the time of day it ran.
   const today = new Date(Date.now() + 86400000); const s = store(); const now = wallClock(today.getUTCFullYear(), today.getUTCMonth() + 1, today.getUTCDate(), 14, 0, tz);
   // Three weeks: asleep 01-05 and active 05-01 for 17 days, then up until 04 and asleep 04-10 for the last 4 days.
@@ -158,12 +158,12 @@ test('her own daily checks follow the owner when their rhythm shifts, and a slee
     const again = await retune(owner, { store: s, messages: async (_o, from) => messages.filter(m => m.at >= from) }, now + 1000);
     assert.equal(again!.asked, false, 'asked at most once a week');
     // The owner answers: routines keep their local time in the new zone.
-    const tools = profileTools({ transport: 'telegram', chatId: owner, senderId: owner, sender: 'owner', id: '5', text: "i'm in delhi now", isGroup: false, timestamp: now });
+    const tools = profileTools({ transport: 'telegram', chatId: owner, senderId: owner, sender: 'owner', id: '5', text: "i'm in tokyo now", isGroup: false, timestamp: now });
     await assert.rejects(Promise.resolve(tools.set_timezone!.execute!({ timezone: 'Mars/Olympus' }, { toolCallId: 't', messages: [] })), /Unknown timezone/);
-    const set = await tools.set_timezone!.execute!({ timezone: 'Asia/Kolkata' }, { toolCallId: 't', messages: [] }) as { routinesMoved: number };
+    const set = await tools.set_timezone!.execute!({ timezone: 'Asia/Tokyo' }, { toolCallId: 't', messages: [] }) as { routinesMoved: number };
     assert.equal(set.routinesMoved, 2);
-    assert.equal(config.time.ownerTimeZones[owner], 'Asia/Kolkata');
-    assert.equal((await reminders.list(owner, owner)).find(r => r.routine?.key === 'a1')!.routine!.tz, 'Asia/Kolkata');
+    assert.equal(config.time.ownerTimeZones[owner], 'Asia/Tokyo');
+    assert.equal((await reminders.list(owner, owner)).find(r => r.routine?.key === 'a1')!.routine!.tz, 'Asia/Tokyo');
   } finally { delete config.time.ownerTimeZones[owner]; await reminders.close(); }
 });
 
@@ -232,19 +232,19 @@ test('the work log says what a silent run really did, so she cannot claim a look
 test('observation results are never delivered, and a check that could not look stays silent without counting as quiet', async () => {
   const incoming = { transport: 'telegram' as const, chatId: '1', senderId: '1', sender: 'owner', id: '1', text: 'x', isGroup: false, timestamp: 0 };
   const settle = async (jobs: BackgroundJobs) => { for (let i = 0; i < 5; i++) { await jobs.drain(); await new Promise(r => setTimeout(r, 5)); } };
-  for (const [reply, options] of [['{"status":"ok","chats":[]}', 'capture'], ['UNAVAILABLE: kama is paused', 'quiet']] as const) {
+  for (const [reply, options] of [['{"status":"ok","chats":[]}', 'capture'], ['UNAVAILABLE: kamakura is paused', 'quiet']] as const) {
     const sent: string[] = [], calls: string[] = [];
     const jobs = new BackgroundJobs(async () => reply, async (_job, text) => { sent.push(text); }, () => true, { concurrency: 1, timeoutMs: 60000, autoContinue: 2, recover: async () => { calls.push('recover'); return undefined; } });
     jobs.start(incoming, 'look', options === 'capture' ? { capture: text => { calls.push('capture:' + text.length); } } : { quiet: true, onQuiet: () => { calls.push('quiet'); }, onUnavailable: reason => { calls.push('unavailable:' + reason); } });
     await settle(jobs);
     assert.deepEqual(sent, [], reply);
-    assert.deepEqual(calls, options === 'capture' ? ['capture:' + reply.length] : ['unavailable:kama is paused'], 'no retry, and not counted as a quiet run');
+    assert.deepEqual(calls, options === 'capture' ? ['capture:' + reply.length] : ['unavailable:kamakura is paused'], 'no retry, and not counted as a quiet run');
   }
   void QUIET_REPLY;
 });
 
 test('"stop looking at my whatsapp" stops the skim and keeps it stopped', async () => {
-  const owner = '7000000032'; config.telegramAllowed.add(owner); config.sandbox.allowed.add(owner);
+  const owner = '1000001'; config.telegramAllowed.add(owner); config.sandbox.allowed.add(owner);
   profileStore().put(profile({ owner }));
   try {
     await reminders.schedule('telegram', owner, owner, 'observe', Date.now() + 600000, { kind: 'task', depth: 1, tier: 'quick', routine: { key: 'skim1', label: OBSERVE_LABEL, every: 'daily', at: '09:00', tz, quiet: true, once: false, auto: true, observe: true } });
@@ -266,7 +266,7 @@ test('a computer left on that becomes unreachable is reported once per outage an
     now += 5 * 60000; await watch.tick();
     assert.equal(sent.length, 0, 'a short blip says nothing');
     now += 6 * 60000; await watch.tick(); now += 30 * 60000; await watch.tick();
-    assert.equal(sent.length, 1, 'once per outage'); assert.match(sent[0]!, /can't reach your computer since about 14:00.*kama status/);
+    assert.equal(sent.length, 1, 'once per outage'); assert.match(sent[0]!, /can't reach your computer since about 14:00.*kamakura status/);
     // A flapping computer (reconnects for a moment, drops again) must not re-arm the notice.
     connected = true; await watch.tick(); await offFor(20);
     assert.equal(sent.length, 1, 'a brief reconnect does not re-arm');
@@ -318,9 +318,9 @@ test('profile items fade after two weeks without new support; quiet today lasts 
 test('with two computers, one going offline is reported by name while the other stays up', async () => {
   const owner = 'two-macs'; profileStore().put(profile({ owner, rhythm: { tz, quiet: [1, 5], busiest: [], topDays: [], perDay: 0 } }));
   let air = true, now = at(30, 14); const sent: string[] = [];
-  const watch = startDeviceWatch({ owners: () => [owner], devices: async () => [{ deviceId: 'a', name: 'Homes-MacBook-Air.local', connected: true }, { deviceId: 'b', name: 'Owners-MacBook-Air.local', connected: air }], chatOf: async () => 'discord:dm:1', now: () => now, schedule: (async (_t: string, _c: string, _o: string, text: string) => { sent.push(text); return 1; }) as never }, 1e9);
+  const watch = startDeviceWatch({ owners: () => [owner], devices: async () => [{ deviceId: 'a', name: 'Secondary-Laptop.local', connected: true }, { deviceId: 'b', name: 'Owner-Laptop.local', connected: air }], chatOf: async () => 'discord:dm:1', now: () => now, schedule: (async (_t: string, _c: string, _o: string, text: string) => { sent.push(text); return 1; }) as never }, 1e9);
   try {
     await watch.tick(); now += 7 * 3600000; await watch.tick(); air = false; await watch.tick(); now += 11 * 60000; await watch.tick();
-    assert.equal(sent.length, 1); assert.match(sent[0]!, /can't reach Owners-MacBook-Air since/);
+    assert.equal(sent.length, 1); assert.match(sent[0]!, /can't reach Owner-Laptop since/);
   } finally { watch.stop(); }
 });

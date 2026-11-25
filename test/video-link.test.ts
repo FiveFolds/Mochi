@@ -8,7 +8,20 @@ const good={ok:true,frames:[frame],audio:null,seconds:5,transferBytes:5,start:0,
 test('video defaults bounded and env caps fail closed',()=>{assert.equal(limits.frames,2);for(const [k,v] of [['VIDEO_LINK_INITIAL_FRAMES','99'],['VIDEO_LINK_INITIAL_SECONDS','0'],['VIDEO_LINK_MAX_BYTES','999999999'],['VIDEO_LINK_TIMEOUT_SECONDS','NaN']])assert.throws(()=>videoLimits({[k!]:v}));});
 test('primary URL rejects credentials protocols control shell options ports',()=>{for(const url of ['file:///etc/passwd','ftp://example.com/x','https://a:b@example.com/x','https://example.com:22/x','https://example.com/\nx','--exec rm'])assert.throws(()=>publicVideoURL(url));assert.equal(publicVideoURL('https://example.com/watch?v=abc'),'https://example.com/watch?v=abc');});
 test('copy boundary accepts only capped generated artifacts',()=>{assert.equal(videoArtifacts(JSON.stringify(good),{...limits,start:0,processedCap:60}).frames.length,1);for(const change of [{frames:Array(9).fill(frame)},{frames:['Li4vZXRjL3Bhc3N3ZA==']},{audio:'Li4vZXRjL3Bhc3N3ZA=='},{seconds:100},{transferBytes:limits.bytes+1},{ok:false},{frames:['!']}])assert.throws(()=>videoArtifacts(JSON.stringify({...good,...change}),{...limits,start:0,processedCap:60}));});
-test('feature off and unbound Discord cannot obtain owner tool',()=>{const previous=process.env.VIDEO_LINK_ENABLED;process.env.VIDEO_LINK_ENABLED='true';try{assert.deepEqual(videoLinkTools({transport:'discord',senderId:'discord-900000000000000002',chatId:'bogus',sender:'x',id:'1',text:'inspect',isGroup:false,timestamp:0}),{});}finally{if(previous===undefined)delete process.env.VIDEO_LINK_ENABLED;else process.env.VIDEO_LINK_ENABLED=previous;}});
+test('feature off and unbound Discord cannot obtain owner tool',()=>{const previous=process.env.VIDEO_LINK_ENABLED;process.env.VIDEO_LINK_ENABLED='false';try{assert.deepEqual(videoLinkTools({transport:'telegram',senderId:'42',chatId:'42',sender:'x',id:'1',text:'inspect',isGroup:false,timestamp:0}),{});process.env.VIDEO_LINK_ENABLED='true';assert.deepEqual(videoLinkTools({transport:'discord',senderId:'discord-333333333333333333',chatId:'bogus',sender:'x',id:'1',text:'inspect',isGroup:false,timestamp:0}),{});}finally{if(previous===undefined)delete process.env.VIDEO_LINK_ENABLED;else process.env.VIDEO_LINK_ENABLED=previous;}});
+test('video inspection and vision frames work by default when env flags are unset',async()=>{
+ const {config}=await import('../src/config.js');const {sandboxes}=await import('../src/sandbox.js');
+ const env={enabled:process.env.VIDEO_LINK_ENABLED,vision:process.env.VISION_ENABLED};
+ const old=(sandboxes as any).inspectVideo;const allowed=config.sandbox.allowed.has('4141'),tg=config.telegramAllowed.has('4141');
+ delete process.env.VIDEO_LINK_ENABLED;delete process.env.VISION_ENABLED;config.sandbox.allowed.add('4141');config.telegramAllowed.add('4141');
+ (sandboxes as any).inspectVideo=async()=>({frames:[Buffer.from([255,216,1,255,217])],seconds:5,transferBytes:5,start:0,processedSeconds:5,duration:60});
+ try{
+  const t:any=videoLinkTools({transport:'telegram',chatId:'4141',senderId:'4141',id:'1',sender:'x',text:'inspect https://example.com/default-v',isGroup:false,timestamp:0});
+  assert.ok(t.inspect_video_url);
+  const result=await t.inspect_video_url.execute({url:'https://example.com/default-v'},{});
+  assert.equal(result.images.length,1);
+ }finally{(sandboxes as any).inspectVideo=old;if(!allowed)config.sandbox.allowed.delete('4141');if(!tg)config.telegramAllowed.delete('4141');for(const [k,v] of [['VIDEO_LINK_ENABLED',env.enabled],['VISION_ENABLED',env.vision]]){if(v===undefined)delete process.env[k!];else process.env[k!]=v;}}
+});
 test('unauthorized owner denied before box access',async()=>{const m=new SandboxManager({...({} as any),allowed:new Set(['42'])},{} as any);await assert.rejects(m.inspectVideo('43','https://example.com/x',limits),/not authorized/);});
 test('owner serial API uses direct argv and clean environment, no caller shell',async()=>{
  const s={allowed:new Set(['42']),commandMs:30000,maxOutput:10} as any;

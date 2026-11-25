@@ -17,7 +17,7 @@ export interface PluginHooks {
   onShutdown?: () => void | Promise<void>;
 }
 
-export interface MochiPlugin {
+export interface KamakuraPlugin {
   /** Registry name used in ENABLED_PLUGINS. Must match /^[a-z][a-z0-9-]{1,31}$/. */
   name: string;
   /** Informational version, e.g. "1.0.0". */
@@ -44,6 +44,6 @@ export interface MochiPlugin {
 }
 
 /** Identity helper: declares a plugin with a checked shape and a single normalization seam. */
-export function definePlugin(plugin: MochiPlugin): MochiPlugin {
+export function definePlugin(plugin: KamakuraPlugin): KamakuraPlugin {
   return plugin;
 }

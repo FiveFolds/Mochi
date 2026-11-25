@@ -21,13 +21,13 @@ const supportedPart = (part: { type: string; mediaType?: string }) => part.type 
 const omitted = (part: { type: string; mediaType?: string }) => ({ type: 'text' as const, text: `[a ${part.mediaType ?? 'file'} attachment was omitted: this model accepts images only]` });
 
 /**
- * Fits Mochi's prompts to Anthropic's Messages API (served by commandcode on /v1/messages):
- * - Only a leading system prompt is allowed. Mochi re-sends per-step instructions (with the time) as a
+ * Fits Kamakura's prompts to Anthropic's Messages API (served by commandcode on /v1/messages):
+ * - Only a leading system prompt is allowed. Kamakura re-sends per-step instructions (with the time) as a
  *   later system message, so those become a user-side note at the same position.
  * - Prompt caching is opt-in: mark the leading system prompt (which also covers the tool list) and the
  *   last conversation message, so each step of a turn re-reads the shared prefix from cache.
  * - Non-image file parts become a short text note instead of failing the whole request.
- * - The OpenAI reasoningEffort Mochi already sets per role becomes Anthropic's effort.
+ * - The OpenAI reasoningEffort Kamakura already sets per role becomes Anthropic's effort.
  * - Earlier steps' thinking blocks are left out: their signatures would no longer match.
  */
 export function anthropicPrompt(prompt: Prompt): Prompt {
