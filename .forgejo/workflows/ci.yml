@@ -125,16 +125,14 @@ jobs:
             exit 0
           fi
           case "$(uname -m)" in
-            x86_64) arch=amd64 ;;
-            aarch64|arm64) arch=arm64 ;;
+            x86_64) arch=amd64; expected_sha="d0f743b33e8d8945e6b1f432edd15785c70507121d6e2a723b21285eddf8b57b" ;;
+            aarch64|arm64) arch=arm64; expected_sha="211ffced9dcb9633a55eac6364816ec0ddd951389a740e88fa8b3337971bdda0" ;;
             *) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;;
           esac
           tmp="${RUNNER_TEMP:-/tmp}/go1.26.8"
           mkdir -p "$tmp"
           tarball="go1.26.8.linux-${arch}.tar.gz"
           curl -fsSL "https://go.dev/dl/${tarball}" -o "$tmp/${tarball}"
-          expected_sha="$(curl -fsSL "https://go.dev/dl/${tarball}.sha256" | tr -d '[:space:]')"
-          test -n "$expected_sha"
           printf '%s  %s\n' "$expected_sha" "$tmp/${tarball}" | sha256sum -c -
           tar -xzf "$tmp/${tarball}" -C "$tmp"
           echo "${tmp}/go/bin" >> "$GITHUB_PATH"
@@ -150,20 +148,18 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Ensure Python 3.12, venv, and git
+      - name: Ensure Python (<=3.12), venv, and git
         run: |
           set -eu
           if ! command -v git >/dev/null 2>&1; then
             apt-get update && apt-get install -y --no-install-recommends git
           fi
-          if ! command -v python3.12 >/dev/null 2>&1; then
-            apt-get update && apt-get install -y --no-install-recommends python3.12 python3.12-venv
-          fi
-          if ! python3 --version 2>/dev/null | grep -q '^Python 3\.12\.'; then
-            shim="${RUNNER_TEMP:-/tmp}/py312-bin"
-            mkdir -p "$shim"
-            ln -sf "$(command -v python3.12)" "$shim/python3"
-            echo "$shim" >> "$GITHUB_PATH"
+          if command -v python3 >/dev/null 2>&1 && python3 -c "import sys; sys.exit(0 if (3,10) <= sys.version_info[:2] <= (3,12) else 1)"; then
+            if ! python3 -m venv --help >/dev/null 2>&1; then
+              apt-get update && apt-get install -y --no-install-recommends python3-venv
+            fi
+          else
+            apt-get update && apt-get install -y --no-install-recommends python3 python3-venv
           fi
       - name: Install voice sidecar environment
         run: sh voice/install.sh "${RUNNER_TEMP:-/tmp}/voice-venv"
@@ -189,6 +185,6 @@ jobs:
       - name: Run standalone deploy unit tests
         run: |
           set -eu
-          for f in deploy/test-*.py; do
+          for f in deploy/test-clone-core-config.py deploy/test-egress-guard.py deploy/test-network.py deploy/test-provision.py deploy/test-remapped-storage.py; do
             python3 "$f" -v
           done

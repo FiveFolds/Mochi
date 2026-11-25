@@ -26,7 +26,7 @@
   "scripts": {
     "build": "tsc",
     "check": "tsc --noEmit",
-    "test": "node --import tsx --import ./test/bootstrap.ts --test test/*.test.ts",
+    "test": "node --import tsx --import ./test/bootstrap.ts --test --test-timeout=60000 test/*.test.ts",
     "eval:agent": "PERSONA_PATH=./persona.local.md node --import tsx test/eval/agent-behavior.mts"
   },
   "dependencies": {

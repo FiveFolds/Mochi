@@ -111,6 +111,6 @@ jobs:
       - name: Run standalone deploy unit tests
         run: |
           set -eu
-          for f in deploy/test-*.py; do
+          for f in deploy/test-clone-core-config.py deploy/test-egress-guard.py deploy/test-network.py deploy/test-provision.py deploy/test-remapped-storage.py; do
             python3 "$f" -v
           done
