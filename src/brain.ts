@@ -13,6 +13,7 @@ import { TURN_CONTEXT_MARKER } from './anthropic-model.js';
 import { cleanName, storedText } from './incoming-text.js';
 import { peopleContext, selfContext } from './people.js';
 import { chatRegister, registerLine } from './register.js';
+import { expressionNote, feelingOf, peopleExpressions } from './expression.js';
 import { stripHistoryLabels } from './outgoing-text.js';
 import { DeliveryRefusedError } from './delivery-preflight.js';
 import {sandboxes} from './sandbox.js';
@@ -355,7 +356,9 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   messages.push(factContext(chatFacts, [...new Set([...userFacts, ...ownFacts])]));
   if (hindsightMemories.length) messages.push(hindsightContext(hindsightMemories));
   // This chat turn's move, picked before the notes on people: a bare reaction or "??" gets none, or she elaborates.
-  const move = chatTurn ? pickMove(incoming.text, Math.random(), namesHer(incoming.text, config.botName) || /^\s*\[replying to you\]/.test(incoming.text)) : undefined;
+  // The feeling the line carries (shouting, laughing, good or bad news, a shock) picks the kind of reply (expression.ts).
+  const feeling = chatTurn && config.expressionNotes ? feelingOf(incoming.text) : undefined;
+  const move = chatTurn ? pickMove(incoming.text, Math.random(), namesHer(incoming.text, config.botName) || /^\s*\[replying to you\]/.test(incoming.text), feeling) : undefined;
   // Her read on the people this message is about: a user-role note, since it is built from what guests typed. On a chat
   // turn only half the time: shown it every turn, she worked a callback into nearly every reply (Nov 19 replay).
   const people = config.people.enabled && move !== 'react' && move !== 'huh' && (!move || Math.random() < 0.5) ? peopleContext(incoming, key, Boolean(contextOwner(incoming)) && !incoming.isGroup) : '';
@@ -396,6 +399,7 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   const moveNote = unopenedGif
     ? 'MOVE this turn: their GIF link did not load. Say so in 2-3 casual words ("its not loading", "cant see it", "broken link") or just "?" — never lecture or argue about it.'
     : move ? moveLine(move, register?.emoji, Boolean(conversation?.delivery.image), Boolean(conversation?.delivery.sticker)) : '';
+  const feelNote = feeling && conversation ? await peopleExpressions(() => conversation.history.peopleLines(Date.now() - 30 * 86400000, 6000)).then(e => expressionNote(feeling, e, incoming.id)).catch(() => '') : '';
   // You can be on a call and typing at the same time, and this turn had no idea. Without it a text "why did you switch
   // to spanish" reads as a fresh complaint with no context, and the call's own brain answers as if nothing was typed.
   const callNote = incoming.senderId && inLiveCall(incoming.senderId)
@@ -438,7 +442,7 @@ Before you contradict or demand something in a group, check your own last few me
 If a recent message shows [Attachment not opened.], you did NOT see that picture or video: never guess or invent what is in it, and if people are just reacting to an unopened attachment without asking you, stay quiet (end_turn) instead of blurting "cant see it". Only say you can't see it if someone actually asks you about it.`
     : '';
   const turnAddressing = `Addressed to you: ${Boolean(incoming.addressed)}${incoming.followUp?' (not by name, but it came right after your last message in this group: if it reacts to what you said, continues the topic you were just talking about, or gives you a natural opening to chime in with the group, reply casually; if it is an unrelated side conversation between other people, end_turn and stay quiet)':''}${(incoming.exchangeStreak??0)>=3?` You have gone back and forth with ${incoming.sender} ${incoming.exchangeStreak} times in the last few minutes: a person lets it die. Unless this adds something genuinely new, end_turn (or mute_person if they will not stop).`:''}.${senderNote}${groupTurnRules}`;
-  const turnInstructions = `${turnStyle}\n${turnAddressing}${config.replyReview.enabled?'\n'+replyLengthHint(incoming.text):''}${moodNote?'\n'+moodNote:''}${groupPace?'\n'+groupPace:''}${humanRegister?'\n'+humanRegister:''}${moveNote?'\n'+moveNote:''}${callNote?'\n'+callNote:''}${quickReply?'\n'+brevityHint(incoming.text):'\nRELAYING: when you pass on what a tool, worker, coding agent or web page said, give the gist in one short sentence of your own (two at most), the way a person would tell a friend ("it\'s basically an ai companion, runs on your computer and chats over discord"). No lists, file paths, stacks, ids or session names unless the owner asks for the full thing; offer more if it matters.'}`;
+  const turnInstructions = `${turnStyle}\n${turnAddressing}${config.replyReview.enabled?'\n'+replyLengthHint(incoming.text):''}${moodNote?'\n'+moodNote:''}${groupPace?'\n'+groupPace:''}${humanRegister?'\n'+humanRegister:''}${moveNote?'\n'+moveNote:''}${feelNote?'\n'+feelNote:''}${callNote?'\n'+callNote:''}${quickReply?'\n'+brevityHint(incoming.text):'\nRELAYING: when you pass on what a tool, worker, coding agent or web page said, give the gist in one short sentence of your own (two at most), the way a person would tell a friend ("it\'s basically an ai companion, runs on your computer and chats over discord"). No lists, file paths, stacks, ids or session names unless the owner asks for the full thing; offer more if it matters.'}`;
   // Quick things on the owner's paired computer run here, at chat speed; long work still goes to a worker.
   const generationWork:ToolSet={...chatWork(workTools(incoming,conversation?.signal)),...macTools};
   // A successful handoff answers a task request; the turn may end after a short note.

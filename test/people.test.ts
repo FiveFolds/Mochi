@@ -90,7 +90,7 @@ test('through a real group turn the note is a user message, never part of her in
   // The move decides whether she sees the notes (a bare "??" gets none): pin it to the first, a take of her own.
   const random = Math.random; Math.random = () => 0;
   try {
-    await think([], { transport: 'whatsapp', chatId: group, id: 'p1', sender: 'Bob (guest)', senderId: 'wa-guest:15550000000@s.whatsapp.net', text: 'kamakura my litellm box died again today', isGroup: true, addressed: true, authenticatedOwner: false, timestamp: Date.now(), credentialEligible: false, learningEligible: false }, undefined, undefined, { history: { add: async () => {}, sessionFor: async () => '' } as never, delivery: { current: () => true, send: async () => {}, react: async () => {} } });
+    await think([], { transport: 'whatsapp', chatId: group, id: 'p1', sender: 'Bob (guest)', senderId: 'wa-guest:15550000000@s.whatsapp.net', text: 'kamakura my litellm box is acting up again today', isGroup: true, addressed: true, authenticatedOwner: false, timestamp: Date.now(), credentialEligible: false, learningEligible: false }, undefined, undefined, { history: { add: async () => {}, sessionFor: async () => '' } as never, delivery: { current: () => true, send: async () => {}, react: async () => {} } });
     const str = (c: unknown) => typeof c === 'string' ? c : JSON.stringify(c);
     const all = bodies[0]!.messages;
     assert.ok(all.some(m => m.role === 'user' && str(m.content).includes('you call them "keyboard boy"')));

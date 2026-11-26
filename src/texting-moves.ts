@@ -4,6 +4,7 @@
  * real group messages, nearly every reply was a constructed quip even after the length checks). So the code picks this
  * turn's move from a human-like mix, shaped by what the message is, and she is told which one to make.
  */
+import { feelingMix, type Feeling } from './expression.js';
 export type Move = 'react' | 'huh' | 'ask' | 'plain' | 'jab' | 'share';
 const INSULT = /\b(?:stupid|dumb|idiot|retard(?:ed)?|clown|trash|bitch|shut up|stfu|useless|fuck you)\b/i;
 const QUESTION = /^(?:why|what|who|how|when|where|wdym|which|is|are|do|does|did|can|will|would|should|u|you)\b/i;
@@ -118,9 +119,9 @@ export function moveWeights(text: string, toHer = false): Record<Move, number> {
   return {share: 0.26, ask: 0.18, huh: 0.06, jab: 0.16, plain: 0.14, react: 0.20};
 }
 
-export function pickMove(text: string, roll = Math.random(), toHer = false): Move {
+export function pickMove(text: string, roll = Math.random(), toHer = false, feeling?: Feeling): Move {
   let left = roll;
-  for (const [move, weight] of Object.entries(moveWeights(text, toHer)) as [Move, number][]) {if ((left -= weight) < 0) return move;}
+  for (const [move, weight] of Object.entries(feeling ? feelingMix(feeling) : moveWeights(text, toHer)) as [Move, number][]) {if ((left -= weight) < 0) return move;}
   return 'react';
 }
 
