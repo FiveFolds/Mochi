@@ -16,9 +16,12 @@ import {voiceConfig} from '../src/discord-voice-config.js';
 import {BackgroundJobs} from '../src/jobs.js';
 const a='111111111111111111',b='222222222222222222',self='333333333333333333',owner='91',other='92',channel='444444444444444444';
 const env={DISCORD_ENABLED:'false',DISCORD_SELF_DM_ENABLED:'true',DISCORD_VOICE_ENABLED:'true',DISCORD_ALLOWED_USERS:a+','+b,DISCORD_OWNER_IDS:JSON.stringify({[a]:owner,[b]:other}),DISCORD_VOICE_OWNER_IDS:JSON.stringify({[a]:owner,[b]:other}),SANDBOX_ALLOWED_USERS:owner+','+other};
-test('self config rejects bot mode and mismatched owners, no bot token needed',()=>{
+test('self config rejects bot mode and mismatched owners, allows voice-optional self DM',()=>{
  const cfg=discordConfig(env);assert.equal(cfg.self,true);assert.equal(cfg.token,'');assert.equal(cfg.owners.get(a),owner);
- for(const patch of [{DISCORD_ENABLED:'true'},{DISCORD_VOICE_ENABLED:'false'},{DISCORD_VOICE_OWNER_IDS:'{}'},{DISCORD_OWNER_IDS:JSON.stringify({[a]:other,[b]:owner})}])assert.throws(()=>discordConfig({...env,...patch}));
+ const textOnly=discordConfig({...env,DISCORD_VOICE_ENABLED:'false'});assert.equal(textOnly.self,true);assert.equal(textOnly.enabled,true);
+ const vCfg=voiceConfig({DISCORD_SELF_DM_ENABLED:'true',DISCORD_VOICE_ENABLED:'false',DISCORD_VOICE_SELF_ID:self,DISCORD_VOICE_USER_TOKEN:'user-tok',DISCORD_ALLOWED_USERS:a,DISCORD_OWNER_IDS:JSON.stringify({[a]:owner}),SANDBOX_ALLOWED_USERS:owner});
+ assert.equal(vCfg.enabled,true);assert.equal(vCfg.voiceEnabled,false);assert.equal(vCfg.owners.get(a),owner);
+ for(const patch of [{DISCORD_ENABLED:'true'},{DISCORD_VOICE_OWNER_IDS:'{}'},{DISCORD_OWNER_IDS:JSON.stringify({[a]:other,[b]:owner})}])assert.throws(()=>discordConfig({...env,...patch}));
 });
 test('private DM capability cannot be forged/cloned or cross-routed; worker completion stays private',async()=>{
  config.sandbox.allowed.add(owner);let active=true;

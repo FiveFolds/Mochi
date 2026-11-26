@@ -210,3 +210,25 @@ test('a thumb answers a local device approval, and an unrelated one answers noth
   assert.equal(await control.handleReaction(shrug, undefined), false, 'an unrelated emoji does not answer an approval');
  } finally { config.sandbox.allowed.delete(owner); }
 });
+
+test('group background task /approve and /deny work even when local devices are disabled', async () => {
+ const { bindGroupControl, bindGroupUpload } = await import('../src/local-dm-context.js');
+ config.sandbox.allowed.add(owner);
+ const control = new LocalDMControl(), dmSent: string[] = [];
+ const groupMsg: IncomingMessage = { transport: 'discord', chatId: 'channel:123', id: 'g1', sender: 'owner', senderId: owner, authenticatedOwner: true, isGroup: true, text: 'ssh test', timestamp: Date.now() };
+ bindGroupUpload(groupMsg, () => true, async () => ({ receipt: 'ok' }));
+ bindGroupControl(groupMsg, { chat: 'dm:u1', transport: 'discord', account: 'u1', send: async t => { dmSent.push(t); }, upload: async () => ({ receipt: 'ok' }) });
+ try {
+  const pending = control.requestTask(groupMsg, 'ssh debianmakeify ls', 5000);
+  await wait();
+  assert.equal(dmSent.length, 1);
+  const replyOut: string[] = [];
+  const handled = await control.handle(trusted('/approve', 'discord', () => true, replyOut), undefined);
+  assert.equal(handled, true);
+  assert.equal(await pending, true);
+  assert.equal(replyOut.at(-1), 'Approved, starting it now.');
+  const pairOut: string[] = [];
+  await control.handle(trusted('/pair', 'discord', () => true, pairOut), undefined);
+  assert.equal(pairOut.at(-1), 'Local devices are not enabled.');
+ } finally { config.sandbox.allowed.delete(owner); }
+});
