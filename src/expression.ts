@@ -8,7 +8,7 @@
 import type { HistoryLine } from './history-storage.js';
 import type { Move } from './texting-moves.js';
 
-export type Feeling = 'shouting' | 'funny' | 'good' | 'bad' | 'shock';
+export type Feeling = 'shouting' | 'funny' | 'good' | 'bad' | 'shock' | 'shared' | 'flirt' | 'teased';
 type Pool = 'surprise' | 'hype' | 'funny' | 'sad';
 
 const LABELS = /^(?:\s*\[[^\]\n]{0,80}\]\s*)+/;
@@ -16,13 +16,25 @@ const EMOJI = /\p{Extended_Pictographic}/u;
 const letters = (t: string) => t.replace(/[^A-Za-z]/g, '');
 const shouted = (t: string) => letters(t).length >= 4 && letters(t) === letters(t).toUpperCase();
 
-/** The feeling a line carries, when it plainly carries one; most lines carry none. */
-export function feelingOf(text: string): Feeling | undefined {
+// What people actually send her, which the first version missed (1 of 29 replies on Nov 26-27 had a feeling): "kiss
+// me", "do you love me", "Nino hop in with me into the shower", "Nino mommy", "That dog your twin, then".
+const FLIRT = /\b(?:kiss me|kiss you|do you love me|love you|luv (?:u|you)|marry me|be my (?:gf|girlfriend|wife|wifey|valentine)|date me|go out with me|hop in|come here|cuddle|hold me|miss(?:ed)? (?:u|you)|mommy|wifey|babe|baby|honey|(?:i'?m|im) (?:butt ass )?naked|sexy|(?:you'?re|youre|ur|you) (?:so )?(?:cute|hot|pretty|fine|gorgeous))\b/i;
+const TEASE = /\b(?:twin|ugly|slow|dumb|weird|cringe|mid|broke|short|fat|old|lame|nerd|loser|simp|npc|liar|lying|scared|wrong|delulu|dramatic|annoying|sus|clanker|bot)\b|\b(?:than you|like you|your (?:mom|face|ass))\b/i;
+const YOU = /\b(?:you|your|you'?re|youre|ur|u)\b/i;
+
+/**
+ * The feeling a line carries, when it plainly carries one; most lines carry none. Flirting and teasing count only when
+ * aimed at her; shared is a link or picture shown to get a reaction (chat-tools.ts sharedToReact).
+ */
+export function feelingOf(text: string, to: { toHer?: boolean; shared?: boolean } = {}): Feeling | undefined {
   const t = text.replace(LABELS, '').trim();
+  if (to.shared && !/\b(?:died|dead|passed away|rip)\b/i.test(t)) return 'shared';
   if (!t || /https?:\/\//.test(t)) return;
   if (/\b(?:died|dead|passed away|broke (?:my|his|her)|broken|lost my|failed|got (?:fired|banned|dumped)|rejected|sick|hurts?|crying|depressed|lonely|hate my life|cant sleep|can't sleep|rip\b)/i.test(t)) return 'bad';
   if (/\b(?:lmao+|lmfao+|lol+|ha(?:ha)+h?|xd+|im dead|i'm dead)\b|💀|😭|☠/i.test(t) && !/\?\s*$/.test(t)) return 'funny';
   if (shouted(t)) return 'shouting';
+  if (to.toHer && FLIRT.test(t)) return 'flirt';
+  if (to.toHer && !/\?/.test(t) && t.split(/\s+/).length <= 8 && YOU.test(t) && TEASE.test(t)) return 'teased';
   if (/\b(?:i got (?:the|a|my|in)|got the job|i passed|passed (?:my|the)|we won|i won|it works|it worked|finally (?:got|did|done|works?)|just (?:got|bought)|got accepted|hired|my birthday)\b/i.test(t)) return 'good';
   if (/\b(?:guess what|you won'?t believe|no way|holy (?:shit|fuck|moly)|they (?:released|leaked|dropped|announced)|bro what|wait what)\b/i.test(t)) return 'shock';
 }
@@ -35,6 +47,12 @@ const MIX: Record<Feeling, Record<Move, number>> = {
   funny: { react: 0.6, plain: 0.15, jab: 0.15, share: 0.1, ask: 0, huh: 0 },
   shock: { react: 0.45, huh: 0.3, ask: 0.15, plain: 0.1, jab: 0, share: 0 },
   shouting: { react: 0.5, huh: 0.15, plain: 0.15, jab: 0.2, share: 0, ask: 0 },
+  // Shown something: people laugh or swear at it ("what the fuck😭", "💀", "Real"); nobody summarises it.
+  shared: { react: 0.6, jab: 0.15, huh: 0.1, plain: 0.1, ask: 0.05, share: 0 },
+  // Flirted with: flustered or bossy, in the bit ("yeah dummy / unfortunately for me", "come closer and say that again").
+  flirt: { react: 0.4, jab: 0.35, plain: 0.2, huh: 0.05, ask: 0, share: 0 },
+  // Teased: hit back, about them ("That dog your twin, then" got "you literally described half this group tbf").
+  teased: { jab: 0.65, huh: 0.1, react: 0.15, plain: 0.1, ask: 0, share: 0 },
 };
 export const feelingMix = (feeling: Feeling): Record<Move, number> => MIX[feeling];
 
@@ -83,10 +101,19 @@ export async function peopleExpressions(lines: () => Promise<HistoryLine[]>, now
   return cache.expressions;
 }
 
-const POOLS: Record<Feeling, Pool[]> = { bad: ['sad'], good: ['hype', 'surprise'], funny: ['funny'], shock: ['surprise'], shouting: ['surprise', 'hype', 'funny'] };
+const POOLS: Record<Feeling, Pool[]> = { bad: ['sad'], good: ['hype', 'surprise'], funny: ['funny'], shock: ['surprise'], shouting: ['surprise', 'hype', 'funny'], shared: ['funny', 'surprise'], flirt: ['surprise'], teased: [] };
 const WHAT: Record<Feeling, string> = {
   bad: 'bad news for them', good: 'good news for them', funny: 'them laughing at something', shock: 'something surprising', shouting: 'them shouting',
+  shared: 'them showing you something to get a reaction', flirt: 'them flirting with you', teased: 'them teasing you',
 };
+// How to take it, past the shared line: the three that are about her are not "feel it too".
+const TAKE: Partial<Record<Feeling, string>> = {
+  shared: 'React to it the way people here would, not a comment on it: never describe, explain or quote what is in it.',
+  flirt: 'Play it like yourself: flustered, bossy or a grudging yes, a few words, and stay in the bit ("WHAT", "ew??", "shut up 😭", "you wish", "yeah dummy", "unfortunately"). Not a calm no, not a reason, not a question back.',
+  teased: 'Hit back at them, about them, in a few words. Do not explain or defend yourself, and no generic line that could go to anyone.',
+};
+/** A stable number in [0, 1) for a message, so a replay rolls the same and no extra Math.random() shifts later picks. */
+export const messageRoll = (messageId: string) => hash(messageId + '#') / 4294967296;
 const hash = (s: string) => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; };
 
 /**
@@ -102,5 +129,6 @@ export function expressionNote(feeling: Feeling, expressions: Expressions, messa
   const picks = [...new Set(Array.from({ length: Math.min(4, pool.length) }, (_, i) => pool[(start + i * 3) % pool.length]!))];
   const how = picks.length ? ` The way people here show it: ${picks.map(p => `"${p}"`).join(', ')}.` : '';
   const care = feeling === 'bad' ? ' Be on their side: no jab, no take, no joke at their expense.' : '';
-  return `FEEL IT: this is ${WHAT[feeling]}. React like a friend who feels it too, not a flat comment on it; caps, stretched letters ("nooo", "yesss") and emoji are how people text a feeling.${how}${care} One of those, or your own version, not a list.`;
+  const take = TAKE[feeling] ?? 'React like a friend who feels it too, not a flat comment on it; caps, stretched letters ("nooo", "yesss") and emoji are how people text a feeling.';
+  return `FEEL IT: this is ${WHAT[feeling]}. ${take}${how}${care}${how ? ' One of those, or your own version, not a list.' : ''}`;
 }

@@ -49,3 +49,7 @@ test('supervisor bookkeeping copied from history is never sent', () => {
   assert.equal(outgoingText("yeah i know, thats kind of the problem] i'll watch you two flail instead"), "yeah i know, thats kind of the problem. i'll watch you two flail instead");
   assert.equal(outgoingText('`arr[0]` and [keep me] stay'), '`arr[0]` and [keep me] stay');
 });
+test('a whole message in quotes goes out without them; a quote inside one stays',()=>{
+ assert.equal(outgoingText('"the shower\'s not big enough for me and your ego"'),"the shower's not big enough for me and your ego");
+ assert.equal(outgoingText('she said "hi" to me'),'she said "hi" to me');
+});

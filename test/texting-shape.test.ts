@@ -299,3 +299,55 @@ test('two-clause commas and two short sentences split into back-to-back bubbles 
   chatTools(gm as never, {} as never, {current: () => true, send: async (t: string) => {sent.push(t);}, react: async () => {}}, [], () => {}, () => {}, () => true, undefined, (deliver: never) => {fb = deliver;}, undefined, true);
   await assert.rejects(fb!("bold of you to assume i wouldn't", [], undefined, true), FallbackStyleError);
 });
+
+// Nov 26-27: "yo" -> "yo", "wsg" -> "sup", "idk" -> "same", "i'm bored asf" -> "nah same", then three questions in a row
+// about a visa, and a laugh followed by what was in the screenshot.
+test('she does not hand their line back, interview them, or explain the joke after laughing', async () => {
+  const {casualReplyIssue, mirrorsThem, interviews} = await import('../src/chat-tools.js');
+  const line = (role: string, text: string) => ({role, text, at: 1}) as never;
+  assert.match(mirrorsThem('yo', 'yo', [line('assistant', "what's up")])!, /already said hi/);
+  assert.match(mirrorsThem('bored', 'bored', [])!, /their own line/);
+  assert.match(mirrorsThem('sup', 'wsg', [line('assistant', "what's up"), line('assistant', 'yo')])!, /already said hi/);
+  assert.match(mirrorsThem('same', 'idk', [])!, /mirrors/);
+  assert.match(mirrorsThem('nah same', "i'm bored asf", [line('assistant', 'same')])!, /mirrors/);
+  assert.equal(mirrorsThem('what', 'yo', [line('assistant', "what's up")]), undefined, 'answering a poke is fine');
+  assert.equal(mirrorsThem('hey', 'hey', []), undefined, 'a first hello gets one back');
+  assert.equal(mirrorsThem('fine??', 'fine', []), undefined, 'a challenge is not a copy');
+  const asked = [line('assistant', 'legal where, canada?'), line('user', 'Nigeria 😭'), line('assistant', "wait you're not even legal in nigeria yet??")];
+  assert.match(interviews('since when did the visa lapse', asked)!, /interview/);
+  assert.equal(interviews('so youre a fugitive now 😭', asked), undefined);
+  assert.equal(interviews('since when', [line('assistant', 'which one?'), line('assistant', 'lmao')]), undefined, 'one question is not an interview');
+  assert.match(casualReplyIssue('lmaoo "that profile you got white" is such a wild opener 💀', 'i found that 😭')!, /laughed and then explained/);
+  assert.match(casualReplyIssue('"the shower\'s not big enough for me and your ego"', 'Nino hop in with me into the shower')!, /quotes what they said/);
+  assert.equal(casualReplyIssue('he said "go to bed" lol', 'what exactly did he say'), undefined, 'asked for the words, she can quote them');
+  assert.match(casualReplyIssue('no way you actually found that one', 'i found that 😭', {move: 'react'})!, /bare reaction/);
+  for (const ok of ['LMAOOO', '😭', 'lmao of course you did']) assert.equal(casualReplyIssue(ok, 'i found that 😭', {move: 'react'}), undefined, ok);
+});
+
+test('a video, post or picture shown in a group is chat; a request about one is not', async () => {
+  const {sharedToReact} = await import('../src/chat-tools.js');
+  assert.ok(sharedToReact('[replying to you] https://youtu.be/V6almbQ3DPw?si=ca1UEmHIIdFy1eqe', 0, true, true));
+  assert.ok(!sharedToReact('[replying to you] https://youtu.be/V6almbQ3DPw', 0, true, false), 'a video she cannot watch is not something she saw');
+  assert.ok(!sharedToReact('https://www.reddit.com/r/x/comments/y', 0, true, true), 'a post she does not open either');
+  assert.ok(sharedToReact('i found that 😭', 1, true));
+  assert.ok(sharedToReact('[replying to you] [sticker]', 1, true));
+  for (const [text, images, group] of [['summarize this https://youtu.be/V6almbQ3DPw', 0, true], ['what is this https://youtu.be/x', 0, true], ['https://github.com/pystardust/ani-cli', 0, true], ['they revamped the YouTube UI [Attachment not opened.]', 0, true], ['i found that 😭', 1, false], ['can you check this', 1, true], ['lol', 0, true]] as [string, number, boolean][])
+    assert.equal(sharedToReact(text, images, group, true), false, text);
+});
+
+// Since Nov 25 28% of her turns were two bubbles, nearly all a reaction and then a punchline.
+test('right after a two-bubble turn she sends one, keeping the question when the second part is one', async () => {
+  const {doubledRecently, onePart, chatTools} = await import('../src/chat-tools.js');
+  const line = (role: string, text: string) => ({role, text, at: 1}) as never;
+  const doubled = [line('user', 'do you love me'), line('assistant', 'yeah dummy'), line('assistant', 'unfortunately for me'), line('user', 'kiss me')];
+  assert.ok(doubledRecently(doubled));
+  assert.ok(!doubledRecently([line('user', 'a'), line('assistant', 'b'), line('user', 'c'), line('assistant', 'd')]));
+  assert.ok(!doubledRecently([line('user', 'a'), line('assistant', 'b'), line('assistant', '[sent a sticker]')]), 'a sticker is not a bubble');
+  assert.equal(onePart('true\nniche feature nobody would build'), 'true');
+  assert.equal(onePart('oh\nwhat about drm?'), 'what about drm?');
+  const sent: string[] = [];
+  const m = {transport: 'whatsapp', chatId: '120363000000000015@g.us', id: 'd1', sender: 'Ann (guest)', senderId: 'wa-guest:1@s.whatsapp.net', text: 'kiss me', isGroup: true, addressed: true, authenticatedOwner: false, timestamp: Date.now(), credentialEligible: false, learningEligible: false};
+  const tools = chatTools(m as never, {} as never, {current: () => true, send: async (t: string) => {sent.push(t);}, react: async () => {}}, doubled, () => {}, () => {}, () => true, undefined, undefined, undefined, true) as Record<string, {execute: (i: object, o: object) => Promise<unknown>}>;
+  await tools.send_message!.execute({text: 'ew, go brush your teeth', purpose: 'chat'}, {toolCallId: 't', messages: []});
+  assert.deepEqual(sent, ['ew'], 'one bubble, not "ew" and then the punchline');
+});

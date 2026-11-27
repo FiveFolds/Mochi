@@ -125,16 +125,23 @@ export function pickMove(text: string, roll = Math.random(), toHer = false, feel
   return 'react';
 }
 
-export function moveLine(move: Move, emoji: string[] = [], canGif = false, canSticker = false): string {
+export function moveLine(move: Move, emoji: string[] = [], canGif = false, canSticker = false, emojiOnly = false): string {
+  // 29% of the emoji people send in her chats are a message on their own ("💀", "😭"); hers were 5 of 68, and none
+  // since Nov 26. Some reactions are just that.
+  if (move === 'react' && emojiOnly) return `MOVE this turn: the whole message is an emoji or two and nothing else (${(emoji.length ? emoji : ['😭', '💀']).slice(0, 3).join(' or ')}). People here send that on its own all the time.`;
   switch (move) {
     // A reaction is the one move that is often not words at all: people answer a funny line with a GIF or sticker instead of
     // typing. Told only about emoji and a three-word reply, she almost never reached for send_image; the last GIF she
     // sent was Nov 20 (checked Nov 23).
-    case 'react': return `MOVE this turn: a bare reaction. Sometimes that is one to three words (lol, lmao, LMAOOO, oh, "oh shi", "oh tf", "wait what", damn, "holy shit", nah, fr, "no way", true, same, wtf), sometimes just a react${canGif ? ', and sometimes a reaction GIF instead of any words at all: if what they said has a face or a well-known bit for it, send one with send_image gif true (it counts as the whole reply, no text after it)' : ''}${canSticker ? ', or a sticker with send_sticker instead of typing' : ''}${emoji.length ? `. Their usual emoji: ${emoji.slice(0, 2).join(' or ')}` : ''}. No take, no joke, no comeback.`;
+    case 'react': return `MOVE this turn: a bare reaction. Sometimes that is one to three words (lol, lmao, LMAOOO, oh, "oh shi", "oh tf", "wait what", damn, "holy shit", nah, fr, "no way", wtf, ew), sometimes just a react${canGif ? ', and sometimes a reaction GIF instead of any words at all: if what they said has a face or a well-known bit for it, send one with send_image gif true (it counts as the whole reply, no text after it)' : ''}${canSticker ? ', or a sticker with send_sticker instead of typing' : ''}${emoji.length ? `. Their usual emoji: ${emoji.slice(0, 2).join(' or ')}` : ''}. No take, no joke, no comeback.`;
     case 'huh': return 'MOVE this turn: the whole message is "?", "??", "what", "huh" or "wdym". One of those and nothing else.';
     case 'ask': return 'MOVE this turn: ask them something you actually want to know like a friend in chat ("wait how", "since when", "which one", "eh why lol", "did it work", "what happened"), usually in one tiny bubble. Never end a question with "exactly".';
-    case 'share': return 'MOVE this turn: actually hang out and chat — agree, relate, react, or add a casual thought of your own ("idk it kinda...", "i think...", "oh nice...", "prolly...", "yeah fr..."). Do NOT automatically argue, negate, correct, or one-up them. Usually one crisp bubble; only split into 2 short bubbles when there are genuinely two distinct beats (never tack on filler). Stay on their topic, no "so [recap] then", no "X isnt Y its Z", no similes, no clever aphorisms.';
-    case 'plain': return 'MOVE this turn: just say the plain human thing you would text in two seconds without overthinking ("oh", "oh damn", "idk", "prolly", "i think so", "yeah fr", "true", "same", "fair", or a straight answer) — usually one clean bubble. Do not turn a normal hangout line into an argument, negation, or one-up. No joke, no comeback, no trailing "then"/"though"/"huh"/"exactly".';
-    case 'jab': return 'MOVE this turn: roast them casually in a few words, the way friends actually talk shit in chat. Specific beats scripted: no British pub words, no debate-club lines, no recycling their nickname every time, and never reuse an earlier bit.';
+    // Nov 25 this said "agree, relate ... do NOT argue, negate or one-up them", and she turned into a commentator who
+    // agreed and asked: "nah same", "true / niche feature nobody'd bother building natively", three questions in a row
+    // about a visa. On Nov 22, before it, she played the bit ("come closer and say that again", "youre cooked") and the
+    // owner asked "WHY ARE YOU SO HUMAN". The tics that made her contrarian stay banned on their own (STIFF_LINE).
+    case 'share': return 'MOVE this turn: be in the conversation, not a commentator on it. If there is a bit going (they tease you, flirt, dare you, brag), play it: answer in character and push it back at them. Otherwise add your own thing: a take, what you would do, a side you pick ("i think...", "nah id...", "prolly..."). Never describe or sum up what they said or sent, no "so [recap] then", no "X isnt Y its Z", no similes, no clever aphorisms. One bubble.';
+    case 'plain': return 'MOVE this turn: just say the plain thing you would text in two seconds without overthinking ("oh", "oh damn", "idk", "prolly", "i think so", "yeah fr", "nah", or a straight answer), one bubble. No joke, no comeback, no trailing "then"/"though"/"huh"/"exactly".';
+    case 'jab': return 'MOVE this turn: roast them casually in a few words, about them (something they did or said here), the way friends actually talk shit in chat. Specific beats scripted: no British pub words, no debate-club lines, no recycling their nickname every time, and never reuse an earlier bit.';
   }
 }

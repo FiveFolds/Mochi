@@ -13,7 +13,7 @@ import { TURN_CONTEXT_MARKER } from './anthropic-model.js';
 import { cleanName, storedText } from './incoming-text.js';
 import { peopleContext, selfContext } from './people.js';
 import { chatRegister, registerLine } from './register.js';
-import { expressionNote, feelingOf, peopleExpressions } from './expression.js';
+import { expressionNote, feelingOf, messageRoll, peopleExpressions } from './expression.js';
 import { stripHistoryLabels } from './outgoing-text.js';
 import { DeliveryRefusedError } from './delivery-preflight.js';
 import {sandboxes} from './sandbox.js';
@@ -33,7 +33,7 @@ import { isBarePhatic, replyLengthHint, reviewChatReply } from './reply-review.j
 import { turnWork } from './turn-work.js';
 import { currentTimeContext, messageTimestamp, ownerTimeZone } from './time-context.js';
 import { runtimeCapabilities } from './runtime-capabilities.js';
-import { chatTools, FallbackStyleError, shortChat, type ChatDelivery, type ChatFallbackDelivery } from './chat-tools.js';
+import { chatTools, FallbackStyleError, sharedToReact, shortChat, type ChatDelivery, type ChatFallbackDelivery } from './chat-tools.js';
 import { closesExchange, pickMove, moveLine, owesReply } from './texting-moves.js';
 import type { HistoryStore, RecalledExchange } from './history.js';
 import { recentMedia } from './recent-media.js';
@@ -224,7 +224,10 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   const skipThinking=quickReply&&(!incoming.isGroup||isBarePhatic(incoming.text));
   // Chat for the reply checks and texting hints: quickReply, a short plain message with a word like "why" (which
   // quickReply treats as a request), a bare reaction GIF link, or any plain guest message (guests have no work tools anyway).
-  const chatTurn=quickReply||gifChat||(shortChat(incoming.text)&&!hasMedia)||(guest&&!hasMedia&&!/https?:\/\//i.test(incoming.text));
+  // A video, post or picture shown in a group for a reaction is chat too (chat-tools.ts sharedToReact).
+  const shared=sharedToReact(incoming.text,media?.images.length??0,incoming.isGroup,canWork(incoming));
+  const chatTurn=quickReply||gifChat||(shortChat(incoming.text)&&!hasMedia)||(guest&&!hasMedia&&!/https?:\/\//i.test(incoming.text))||shared;
+  const toHer=namesHer(incoming.text,config.botName)||/^\s*\[replying to you\]/.test(incoming.text);
   // "fine" -> "fine" gave her away (Nov 19): a person lets an exchange end there. A closer to something she said mostly
   // gets nothing; the rest go to the model, which may not send one back (chat-tools). A question is never a closer.
   if (chatTurn && closesExchange(incoming.text, history) && !owesReply(incoming.text, incoming.addressed === true, incoming.isGroup) && Math.random() < 0.85) { logger.info({ event: 'closer_left_alone' }, 'Left a closing message without a reply'); return ''; }
@@ -247,7 +250,7 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   let deliverFallback:ChatFallbackDelivery|undefined;
   const sentTexts:string[]=[];
   const historyQuestion=Boolean(conversation&&!guest&&asksAboutHistory(incoming.text));
-  const messaging=conversation?chatTools(incoming,conversation.history,conversation.delivery,history,(text,purpose,finishTurn)=>{sentIntent=true;work.sent(text,purpose);casual.delivered(purpose,finishTurn);if(purpose!=='progress'){deliveredAnswer=true;if(text.trim())sentTexts.push(text.trim());}},()=>{searchedHistory=true;work.attempted();},()=>work.canEnd(),config.replyReview.enabled?(text,messages,signal)=>reviewChatReply(text,incoming.text,messages,signal):undefined,deliver=>{deliverFallback=deliver;},config.claimCheck.enabled?checkClaims:undefined,chatTurn,()=>{checkedWork=true;}):{};
+  const messaging=conversation?chatTools(incoming,conversation.history,conversation.delivery,history,(text,purpose,finishTurn)=>{sentIntent=true;work.sent(text,purpose);casual.delivered(purpose,finishTurn);if(purpose!=='progress'){deliveredAnswer=true;if(text.trim())sentTexts.push(text.trim());}},()=>{searchedHistory=true;work.attempted();},()=>work.canEnd(),config.replyReview.enabled?(text,messages,signal)=>reviewChatReply(text,incoming.text,messages,signal):undefined,deliver=>{deliverFallback=deliver;},config.claimCheck.enabled?checkClaims:undefined,chatTurn,()=>{checkedWork=true;},()=>({move})):{};
   const availableWorkers = workerTool(incoming,()=>{checkedWork=true;});
   // Whenever this chat can start a worker, chat coordinates and workers execute; chat never runs commands itself.
   const delegating = Object.hasOwn(availableWorkers,'start_worker');
@@ -357,8 +360,8 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   if (hindsightMemories.length) messages.push(hindsightContext(hindsightMemories));
   // This chat turn's move, picked before the notes on people: a bare reaction or "??" gets none, or she elaborates.
   // The feeling the line carries (shouting, laughing, good or bad news, a shock) picks the kind of reply (expression.ts).
-  const feeling = chatTurn && config.expressionNotes ? feelingOf(incoming.text) : undefined;
-  const move = chatTurn ? pickMove(incoming.text, Math.random(), namesHer(incoming.text, config.botName) || /^\s*\[replying to you\]/.test(incoming.text), feeling) : undefined;
+  const feeling = chatTurn && config.expressionNotes ? feelingOf(incoming.text, { toHer, shared }) : undefined;
+  const move = chatTurn ? pickMove(incoming.text, Math.random(), toHer, feeling) : undefined;
   // Her read on the people this message is about: a user-role note, since it is built from what guests typed. On a chat
   // turn only half the time: shown it every turn, she worked a callback into nearly every reply (Nov 19 replay).
   const people = config.people.enabled && move !== 'react' && move !== 'huh' && (!move || Math.random() < 0.5) ? peopleContext(incoming, key, Boolean(contextOwner(incoming)) && !incoming.isGroup) : '';
@@ -392,13 +395,15 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
     const lengths = said.map(t => t.split(/\s+/).length).sort((a, b) => a - b), median = lengths[Math.floor(lengths.length / 2)];
     const where = incoming.transport === 'whatsapp' ? 'WhatsApp' : incoming.transport === 'discord' ? 'Discord' : 'chat';
     return `HOW PEOPLE HERE TEXT (match their actual sentence structure and hangout vibe, not your own earlier replies): about ${median} word${median === 1 ? '' : 's'} a message. Their latest: ${said.slice(-6).map(t => JSON.stringify(redactCredentials(t))).join(' · ')}. Compose sentences the way real friends talk out loud on ${where}:
-- Default to ONE crisp bubble (~80% of the time). Save 2 quick back-to-back bubbles for the ~1-in-4 moments where a thought genuinely has two distinct beats ("oh" then "what about drm", "yeah we do" then "the caramel one sells out first") instead of jamming two clauses with a comma — never tack on a throwaway padding 2nd bubble like "twin tails and all" or "the timing gives it away".
-- Hang out WITH them — do NOT automatically negate, argue, correct, or one-up every message (avoid constant "not", "still", "already", "you'll", "says who", "thats every X though", "thats what i thought", "kind of my thing"). Agree, laugh, relate, admit "idk" / "i think" / "prolly", and ask casual follow-ups ("eh why lol", "wait how", "which one?") when curious.
+- Default to ONE bubble. A second one only to keep going with the same thought (more of the story, a second laugh), never a punchline, verdict or order tacked on after a reaction ("true" then "niche feature nobody'd bother building natively", "cool" then "still not squeezing in there with you").
+- Be IN the conversation, not commenting on it. When someone teases, flirts or dares you, play the bit and push it back at them, about them, in a few words; when you get caught out, laugh it off instead of explaining yourself. Never copy their line back ("yo" -> "yo", "idk" -> "same"), never interview them (one question, then react or say your own thing), and never describe or quote back what they said or sent. Keep your edge without arguing facts: no "says who", "thats every X though", "thats what i thought", "kind of my thing".
 - Keep normal subjects and articles ("im", "i think", "we", "the"), write digits ("600" not "six hundred"), write "you're" or "ur" (not "youre"), weave spoken glue naturally ("oh", "wait", "like", "just", "rn", "lol", "lmao", "kinda", "prolly", "fr", "idk", "ngl", "btw"), and drop ALL CAPS if genuinely shocked (LMAO, WHAT, WAIT, NO WAY). Never clip subjects into telegraph headlines ("still standing", "always do"), no "so [recap] then", no "X isnt Y its Z", no forced similes, and no movie-villain lines.${register ? ' ' + registerLine(register) : ''}`;
   })();
+  // A fifth of reactions are only an emoji, rolled from the message ID so the move picks above stay seeded.
+  const emojiOnly = move === 'react' && feeling !== 'bad' && messageRoll(incoming.id) < 0.2;
   const moveNote = unopenedGif
     ? 'MOVE this turn: their GIF link did not load. Say so in 2-3 casual words ("its not loading", "cant see it", "broken link") or just "?" — never lecture or argue about it.'
-    : move ? moveLine(move, register?.emoji, Boolean(conversation?.delivery.image), Boolean(conversation?.delivery.sticker)) : '';
+    : move ? moveLine(move, emojiOnly && feeling === 'flirt' ? ['😳', '🙄', '😭'] : register?.emoji, Boolean(conversation?.delivery.image), Boolean(conversation?.delivery.sticker), emojiOnly) : '';
   const feelNote = feeling && conversation ? await peopleExpressions(() => conversation.history.peopleLines(Date.now() - 30 * 86400000, 6000)).then(e => expressionNote(feeling, e, incoming.id)).catch(() => '') : '';
   // You can be on a call and typing at the same time, and this turn had no idea. Without it a text "why did you switch
   // to spanish" reads as a fresh complaint with no context, and the call's own brain answers as if nothing was typed.
@@ -754,7 +759,7 @@ export function brevityHint(text:string):string{
  const register=' Keep the persona\'s ordinary register and vocabulary. If that persona swears casually, do not clean it up: the actual swear belongs in the line. Text it, do not write it: short plain clauses, no quoting their words back, no constructed punchline. Default to ONE short bubble (~80% of replies) — only use two quick back-to-back bubbles when there are genuinely two distinct beats (like "oh wait" then "since when?", or "yeah we do" then "the caramel one sells out first"), never to tack on throwaway filler. Never repeat the same thought or joke in a second bubble, and never end a line with a comma-tag like ", dumbass", ", idiot" or ", bitch". Now and then in banter, when a reaction says it better than words, the whole reply can be a reaction GIF (send_image with gif true) instead of text.';
  if(isBarePhatic(text))return 'LENGTH: the owner sent a bare greeting, goodbye, laugh, acknowledgment or backchannel ping. Reply with exactly one word, the way someone texts back without looking up: no punctuation, no second word, no question, no comment on your day. Match their register, vary the word, and never reuse one from your recent replies.'+register;
  const words=text.trim().split(/\s+/).filter(Boolean).length;
- if(words<=2)return 'LENGTH: the owner sent one or two words. Reply with one or two words, never a sentence: no extra thought, no explanation, no punctuation unless it is a question mark. Match his length and vary the word ("so tired" -> "same", "im back" -> "hey").'+register;
+ if(words<=2)return 'LENGTH: the owner sent one or two words. Reply with one or two words, never a sentence: no extra thought, no explanation, no punctuation unless it is a question mark. Match his length and vary the word ("so tired" -> "nap", "im back" -> "hey").'+register;
  if(words<=3)return 'LENGTH: the owner sent a tiny casual message. Reply with one to three words, the way you would text back: an answer, a laugh, a question back or a jab, whatever you\'d actually text ("hru" -> "sleep deprived", "what" -> "nothing, forget it", "guess what" -> "what"). These only show the length and tone: vary the wording. Never a second sentence or a comment on your own day.'+register;
  return `LENGTH: casual message of ${words} words. About as long as theirs, one or two short clauses. Text back like you're in the conversation (answer it, ask something back, carry the thread, share your own thing), not a verdict on what they said. No appended consolation or advice, and no correcting them or showing what you know unless they asked. Stop when the thought ends.`+register;
 }

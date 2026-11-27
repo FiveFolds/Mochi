@@ -67,3 +67,21 @@ test('through a real group turn a line with a feeling gets the note; a plain one
     assert.doesNotMatch(bodies.at(-1)!, /FEEL IT/);
   } finally { globalThis.fetch = original; if (key === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = key; whatsappGroups().disable(group); await reminders.close(); sandboxes.stop(); }
 });
+
+// Nov 26-27 the first version read a feeling into 1 of 29 replies: what people send her is flirting, teasing and things
+// to look at, not news.
+test('flirting and teasing aimed at her, and things shown to her, carry a feeling of their own', () => {
+  const her = {toHer: true};
+  for (const t of ['kiss me', 'do you love me', 'Nino hop in with me into the shower', 'Nino mommy', '[replying to you] Im butt ass naked']) assert.equal(feelingOf(t, her), 'flirt', t);
+  assert.equal(feelingOf('kiss me'), undefined, 'said to someone else it is not hers to answer');
+  assert.equal(feelingOf('[replying to you] That dog your twin, then', her), 'teased');
+  assert.equal(feelingOf('you there', her), undefined, 'a "you" alone is not a tease');
+  assert.equal(feelingOf('[replying to you] [sticker]', {shared: true}), 'shared');
+  assert.equal(feelingOf('rip my cat died', {shared: true}), 'bad', 'a picture with bad news is still bad news');
+  for (const f of ['shared', 'flirt', 'teased'] as const) assert.ok(Math.abs(Object.values(feelingMix(f)).reduce((a, b) => a + b, 0) - 1) < 1e-9, f);
+  assert.equal(feelingMix('teased').share + feelingMix('shared').share, 0);
+  const e = {surprise: ['WHAT', 'wait'], hype: [], funny: ['💀', '😭'], sad: []};
+  assert.match(expressionNote('shared', e, 'm1'), /never describe, explain or quote/);
+  assert.match(expressionNote('flirt', e, 'm2'), /flustered, bossy or a grudging yes/);
+  assert.doesNotMatch(expressionNote('teased', e, 'm3'), /not a list/, 'no examples, no "one of those"');
+});

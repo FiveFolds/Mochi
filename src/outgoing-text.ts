@@ -62,8 +62,10 @@ export function outgoingText(text: string): string {
     .replace(/\b(?:NOTHING_TO_REPORT|UNAVAILABLE)\b/g, '')
     .replace(/[ \t]{2,}/g, ' ')
     .replace(/[ \t]+([,.!?;:])/g, '$1')
-  )).join('').trim();
+  )).join('').trim().replace(WHOLE_QUOTED, '$1');
 }
+/** A whole message in quotes, as if reading out a line: '"the shower's not big enough for me and your ego"' (Nov 27). */
+const WHOLE_QUOTED = /^["“]([^"“”\n]+)["”]$/u;
 /**
  * Casual chat is one human thought: keep the first sentence and drop an appended reaction,
  * consolation or follow-up such as "fuck, let it go. barely worth the rage."
