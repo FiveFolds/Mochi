@@ -10,6 +10,11 @@ export type DMReact=(messageId:string,emoji:string)=>Promise<void>;
 /** The two thumbs that answer an approval message; the owner's own words still work too. */
 export const APPROVE_REACTIONS=new Set(['👍','✅','☑️','✔️','thumbsup','white_check_mark']);
 export const DENY_REACTIONS=new Set(['👎','❌','⛔','🛑','✖️','thumbsdown','x','cross_mark']);
+// WhatsApp sends the thumb with the owner's skin tone ("👍🏻") and emoji with or without the variation selector.
+const bareEmoji=(emoji:string)=>emoji.trim().toLowerCase().replace(/[\u{1F3FB}-\u{1F3FF}\uFE0F]/gu,'');
+const APPROVE_BARE=new Set([...APPROVE_REACTIONS].map(bareEmoji)),DENY_BARE=new Set([...DENY_REACTIONS].map(bareEmoji));
+/** A reaction as an answer to an approval request: true allows, false stops it, undefined is not an answer. */
+export function approvalAnswer(emoji:string):boolean|undefined{const e=bareEmoji(emoji);return APPROVE_BARE.has(e)?true:DENY_BARE.has(e)?false:undefined;}
 type Scope={commandEligible:boolean;owner:string;chat:string;transport:string;account?:string;current:()=>boolean;send:DMSend;react?:DMReact;original:string;id:string;at:number;upload?:FileUpload;groupTargets?:GroupUploadTarget};
 const scopes=new WeakMap<IncomingMessage,Scope>();
 const consumed=new WeakSet<Scope>();

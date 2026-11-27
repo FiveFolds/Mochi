@@ -1,6 +1,6 @@
 import type {IncomingMessage} from './types.js';
 import type {LocalDevices,ApprovalNotice} from './local-devices.js';
-import {APPROVE_REACTIONS,DENY_REACTIONS,consumeLocalCommand,groupControl,localDMScope,type DMReact} from './local-dm-context.js';
+import {approvalAnswer,consumeLocalCommand,groupControl,localDMScope,type DMReact} from './local-dm-context.js';
 import {outgoingText} from './outgoing-text.js';
 import {config} from './config.js';
 import {randomUUID} from 'node:crypto';
@@ -80,8 +80,7 @@ export class LocalDMControl {
   */
  async handleReaction(message:IncomingMessage,devices:LocalDevices|undefined):Promise<boolean>{
   const key=message.reactionKey;if(!key)return false;
-  const emoji=key.emoji.trim().toLowerCase();
-  const allow=APPROVE_REACTIONS.has(emoji)?true:DENY_REACTIONS.has(emoji)?false:undefined;
+  const allow=approvalAnswer(key.emoji);
   if(allow===undefined)return false;
   const s=localDMScope(message);if(!s)return false;
   const task=[...this.tasks].find(([,t])=>t.messageId===key.messageId&&t.expires>Date.now()&&t.owner===s.owner&&t.transport===s.transport);

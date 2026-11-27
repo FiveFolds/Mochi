@@ -108,6 +108,11 @@ test('WhatsApp arbitrary explicitly allowlisted owners; adapter rejects quote/fo
  }
  const count=got.length;await tr.receive({key:{remoteJid:'15551234567@s.whatsapp.net',id:clean!.id},messageTimestamp:Date.now()/1000,message:{conversation:'/pair'}},tr.socket);assert.equal(got.length,count);
  await send({conversation:'/pair'},{key:{remoteJid:'1@g.us',id:randomUUID()}});assert.equal(got.length,count);
+ // The owner's thumb on one of her messages comes through as an approval answer in their DM, never as chat.
+ const thumb=await send({reactionMessage:{key:{remoteJid:'15551234567@s.whatsapp.net',fromMe:true,id:'her-request'},text:'👍🏻'}});
+ assert.deepEqual(thumb!.reactionKey,{messageId:'her-request',emoji:'👍🏻'});assert.equal(thumb!.text,'[reaction]');assert.equal(localDMOwner(thumb!),owner);
+ const afterThumb=got.length;await send({reactionMessage:{key:{remoteJid:'15551234567@s.whatsapp.net',fromMe:true,id:'her-request'},text:''}});assert.equal(got.length,afterThumb,'a removed reaction answers nothing');
+ await tr.receive({key:{remoteJid:'15551234567@s.whatsapp.net',id:thumb!.id},messageTimestamp:Date.now()/1000,message:{reactionMessage:{key:{id:'her-request'},text:'👍'}}},tr.socket);assert.equal(got.length,afterThumb,'a replayed reaction is dropped');
  tr.localGeneration++;assert.equal(localDMOwner(clean!),undefined);
  }finally{config.sandbox.allowed.delete(owner);}
 });

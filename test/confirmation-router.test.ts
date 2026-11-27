@@ -66,6 +66,23 @@ test('a thumb on her own approval message answers it; the other thumb cancels',a
   c.close();
  }finally{config.sandbox.allowed.delete(owner)}
 });
+// WhatsApp: she cannot offer the thumbs herself, so the owner's own 👍 (with their skin tone) on the request answers it.
+test('on WhatsApp the owner\'s own thumb on the request answers it, with no thumbs offered by her',async()=>{
+ config.sandbox.allowed.add(owner);
+ try{
+  const c=new DangerousConfirmations(5000),out:string[]=[];
+  const request={transport:'whatsapp',chatId:'15551234567@s.whatsapp.net',senderId:owner,sender:owner,authenticatedOwner:true,isGroup:false,text:'task',id:randomUUID(),timestamp:Date.now()} as IncomingMessage;
+  bindLocalDM(request,()=>true,async s=>{out.push(s);return {id:'wa-approval'};});
+  let allowed=0;const p=c.require(request,'run_command',{command:'rm -rf /work/c'}).then(()=>{allowed++});
+  await tick();
+  assert.match(out[0]!,/react to this message: 👍 allows/);
+  const thumb={transport:'whatsapp',chatId:'15551234567@s.whatsapp.net',senderId:owner,sender:owner,authenticatedOwner:true,isGroup:false,text:'[reaction]',id:randomUUID(),timestamp:Date.now(),reactionKey:{messageId:'wa-approval',emoji:'👍🏻'}} as IncomingMessage;
+  bindLocalDM(thumb,()=>true,async s=>{out.push(s);return {};});
+  assert.equal(await handleConfirmation(thumb,undefined,c,new LocalDMControl()),true);
+  await p;assert.equal(allowed,1);assert.match(out.at(-1)!,/Approved/);
+  c.close();
+ }finally{config.sandbox.allowed.delete(owner)}
+});
 test('expired, stale session, quoted/forwarded, replay and argument mutation never execute',async()=>{
  config.sandbox.allowed.add(owner);
  try{for(const mode of ['expire','stale','mutate','quote','forward'] as const){

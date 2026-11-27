@@ -1,5 +1,5 @@
 import {randomUUID,createHash} from 'node:crypto';
-import {localDMScope,consumeLocalCommand,groupControl,approvalRoute,APPROVE_REACTIONS,DENY_REACTIONS,type DMSend,type DMReact} from './local-dm-context.js';
+import {localDMScope,consumeLocalCommand,groupControl,approvalRoute,approvalAnswer,type DMSend,type DMReact} from './local-dm-context.js';
 import {outgoingText} from './outgoing-text.js';
 import {exactLocalActionPreview} from './local-devices.js';
 import {logger,errorType} from './logger.js';
@@ -7,8 +7,6 @@ import type {IncomingMessage} from './types.js';
 /** Where a pending external-action approval goes, and what may answer it. */
 type Route={owner:string;chat:string;transport:string;account?:string;send:DMSend;react?:DMReact;current:()=>boolean;fromGroup:boolean};
 type Pending={expires:number;owner:string;chat:string;transport:string;account?:string;fromGroup:boolean;current:()=>boolean;messageId?:string;done:(error?:Error)=>void};
-/** The thumbs she offers on her own approval message; the owner's own words still work too. */
-const ALLOW=APPROVE_REACTIONS,DENY=DENY_REACTIONS;
 export class DangerousConfirmations {
  private pending=new Map<string,Pending>();
  constructor(private ttlMs=600000){}
@@ -50,8 +48,10 @@ export class DangerousConfirmations {
    const offer=(sent:void|{id?:string})=>{
     const messageId=sent&&typeof sent==='object'&&typeof sent.id==='string'?sent.id:undefined;
     logger.info({event:'confirmation_delivery',react:Boolean(route.react),id:Boolean(messageId),fromGroup:route.fromGroup,transport:route.transport},'Approval request delivered');
-    if(!messageId||!route.react)return;
+    if(!messageId)return;
+    // Remembered even where she cannot offer the thumbs herself (WhatsApp): the owner's own 👍 on it still answers.
     const open=this.pending.get(id);if(open)open.messageId=messageId;
+    if(!route.react)return;
     const react=(emoji:string)=>Promise.resolve().then(()=>route.react!(messageId,emoji)).catch(error=>{logger.warn({event:'confirmation_thumb_failed',emoji,err:errorType(error)},'Could not offer a thumb');});
     return Promise.all([react('👍'),react('👎')]);
    };
@@ -74,7 +74,7 @@ export class DangerousConfirmations {
   */
  async handleReaction(message:IncomingMessage):Promise<boolean>{
   const key=message.reactionKey;if(!key)return false;
-  const allow=ALLOW.has(key.emoji.trim().toLowerCase())?true:DENY.has(key.emoji.trim().toLowerCase())?false:undefined;
+  const allow=approvalAnswer(key.emoji);
   if(allow===undefined)return false;
   const s=localDMScope(message);if(!s)return false;
   const hit=[...this.pending].find(([,p])=>p.messageId===key.messageId&&p.expires>Date.now()&&this.matches(p,s)&&p.current());

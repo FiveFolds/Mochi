@@ -259,6 +259,22 @@ export class WhatsAppTransport implements Transport {
       timestamp > Date.now() + FUTURE_SKEW_MS
     )
       return;
+    // The owner's reaction to one of her messages answers an approval request she sent here. She offers no thumbs of
+    // her own on WhatsApp; the owner reacts 👍 or 👎 to the request. It never reaches the chat model as a message.
+    const reaction = msg.message.reactionMessage;
+    if (reaction) {
+      const target = reaction.key?.id, emoji = reaction.text ?? "";
+      if (!target || !emoji || emoji.length > 32) return;
+      if (!(await this.store.claim(pn + ":" + msg.key.id)) || !current()) return;
+      const generation = this.localGeneration;
+      const active = () => !this.stopped && this.localGeneration === generation && this.cfg.owners.get(pn) === owner && config.sandbox.allowed.has(owner);
+      if (!active()) return;
+      this.destinations.set(remote, pn);
+      const answer: IncomingMessage = { transport: "whatsapp", chatId: remote, id: msg.key.id, sender: owner, senderId: owner, isGroup: false, addressed: true, authenticatedOwner: true, timestamp, text: "[reaction]", credentialEligible: false, learningEligible: false, reactionKey: { messageId: target, emoji } };
+      bindLocalDM(answer, active, async t => { if (!active()) throw new Error("DM unavailable"); return this.send(remote, t); }, async file => { if (!active()) throw new Error("DM unavailable"); return this.uploadFile(remote, file); });
+      this.onMessage?.(answer);
+      return;
+    }
     const m = withSticker(msg.message); // No wrapper unwrapping: view-once, ephemeral and edits are deferred.
     // A sticker in a DM she is in is a sticker she now owns, whether or not she was asked to look at it.
     if (msg.message.stickerMessage) this.collectSticker(() => current(), msg.message.stickerMessage as proto.Message.IImageMessage);
@@ -361,7 +377,7 @@ export class WhatsAppTransport implements Transport {
     // A photo or video the owner sends without a caption is theirs too: "[video]" then "cut the first 29 seconds" merged
     // into a batch without their scope, so the box never got the video (Nov 9). Forwarded media still is not.
     const ownTyped=(Boolean(text)||Boolean(attachment))&&!context?.isForwarded&&!context?.forwardingScore&&(!context?.quotedMessage||quotedHer);
-    if(ownTyped&&!/^\s*>/m.test(text)&&routineContextInfo(m.messageContextInfo)&&active())bindLocalDM(incoming,active,async text=>{if(!active())throw new Error("DM unavailable");await this.send(remote,text);},async file=>{if(!active())throw new Error("DM unavailable");return this.uploadFile(remote,file);});
+    if(ownTyped&&!/^\s*>/m.test(text)&&routineContextInfo(m.messageContextInfo)&&active())bindLocalDM(incoming,active,async text=>{if(!active())throw new Error("DM unavailable");return this.send(remote,text);},async file=>{if(!active())throw new Error("DM unavailable");return this.uploadFile(remote,file);});
     this.onMessage?.(incoming);
   }
   /** The bot's own identities in a group: its phone JID and its LID, both normalised. */
@@ -469,7 +485,7 @@ export class WhatsAppTransport implements Transport {
         if (!dm && pn) { dm = jidNormalizedUser(participant); this.destinations.set(dm, pn); }
         if (dm && this.ownerChat(dm, owner)) {
           const chat = dm, live = () => this.connected && !this.stopped && this.ownerChat(chat, owner);
-          bindGroupControl(incoming, { chat, transport: "whatsapp", send: async t => { if (!live()) throw new Error("DM unavailable"); await this.send(chat, t); }, upload: async f => { if (!live()) throw new Error("DM unavailable"); return this.uploadFile(chat, f); } });
+          bindGroupControl(incoming, { chat, transport: "whatsapp", send: async t => { if (!live()) throw new Error("DM unavailable"); return this.send(chat, t); }, upload: async f => { if (!live()) throw new Error("DM unavailable"); return this.uploadFile(chat, f); } });
         }
       }
     }
@@ -521,7 +537,7 @@ export class WhatsAppTransport implements Transport {
     const generation = this.localGeneration;
     const active = () => !this.stopped && this.localGeneration === generation && this.ownerChat(chat, owner);
     const message: IncomingMessage = { transport: "whatsapp", chatId: chat, id, senderId: owner, sender: "owner", text, isGroup: false, addressed: true, authenticatedOwner: true, credentialEligible: false, learningEligible: false, timestamp: Date.now() };
-    bindLocalDM(message, active, async t => { if (!active()) throw new Error("DM unavailable"); await this.send(chat, t); }, async file => { if (!active()) throw new Error("DM unavailable"); return this.uploadFile(chat, file); });
+    bindLocalDM(message, active, async t => { if (!active()) throw new Error("DM unavailable"); return this.send(chat, t); }, async file => { if (!active()) throw new Error("DM unavailable"); return this.uploadFile(chat, file); });
     return message;
   }
   async send(chat: string, text: string, options?: { replyTo?: string }) {
@@ -536,14 +552,18 @@ export class WhatsAppTransport implements Transport {
       { length: Math.ceil(text.length / 3500) },
       (_, i) => text.slice(i * 3500, (i + 1) * 3500),
     );
+    let last: string | undefined;
     for (const chunk of chunks) {
       const socket = this.destination(chat);
       const messageId = await this.outboundId(chat, socket);
       if (socket !== this.destination(chat)) throw new Error("WhatsApp destination unavailable");
       await socket.sendMessage(chat, { text: chunk }, { ...(quoted ? { quoted } : {}), messageId });
       this.sentMine(chat, messageId, chunk);
+      last = messageId;
     }
     if (GROUP_JID.test(chat)) { this.lastSpoke.set(chat, Date.now()); this.exchanges.spoke(chat, text); }
+    // The sent ID lets an approval request be answered by the owner's 👍 on it.
+    return last ? { id: last } : undefined;
   }
   private quote(chat: string, id?: string) {
     if (!id) return;
