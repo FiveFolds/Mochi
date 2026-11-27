@@ -16,11 +16,26 @@ const CONTRACTIONS: Record<string, string> = { "i'm": 'im', "don't": 'dont', "ca
  * clauses separated by a comma) into a newline pair so `bubbleParts` delivers them as two back-to-back messages,
  * the way humans press Enter instead of cramming two thoughts into one punctuated sentence.
  */
+const MID_EMOJI = /^([^\p{Extended_Pictographic}]*[\p{L}\p{N}][^\p{Extended_Pictographic}]*?)\s*(\p{Extended_Pictographic}[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200D\uFE0F]*)\s+([^\p{Extended_Pictographic}]*[\p{L}\p{N}].*)$/u;
+const REACTION_LEAD = /^(?:l+m+f*a+o+|lo+l+|(?:ha){2,}h?|pf+t+|bro+ (?:what|wtf|huh)|wh?a+t+\b|wa+i+t+\b|wtf|omg|oh my god|no way|holy|wo+a+h+|who+a+|ayo+)/i;
+/**
+ * A bubble that is a reaction rather than a thought: a laugh, a shout, "bro WHAT??", an emoji. People send these on
+ * their own before the line ("bro WHAT??", "😭🙏🏻", then "you couldn't handle all of this anyway"), so a reaction
+ * may take a bubble of its own even when a reply is otherwise held to one.
+ */
+export function reactionBubble(text: string): boolean {
+  const t = text.trim(), letters = t.replace(/[^A-Za-z]/g, '');
+  return Boolean(t) && (REACTION_LEAD.test(t) || !/[\p{L}\p{N}]/u.test(t) || letters.length >= 3 && letters === letters.toUpperCase() && t.split(/\s+/).length <= 4);
+}
 const CLAUSE_JOIN = /^(?:and|but|or|so|cause|cuz|because|which|who|that|if|when|though|tho|while|then|unless|not|just|even)\b/i;
 const SUBORDINATE_LEAD = /^(?:if|when|since|unless|once|after|before|while|as)\b/i;
 export function splitCasualThoughts(text: string): string {
   if (text.length > 130 || text.includes('\n') || /```|`|https?:\/\/|["“”]/.test(text)) return text;
   const wc = (part: string) => part.trim().split(/\s+/).filter(Boolean).length;
+  // 0) An emoji in the middle ends the bubble: "LMAO relax 😭 it's 9am" is "LMAO relax 😭" and then "it's 9am" (the
+  // owner, Nov 27). One at the start or the end stays where it is.
+  const mid = MID_EMOJI.exec(text);
+  if (mid) return `${mid[1]!.trim()} ${mid[2]}\n${mid[3]!.trim()}`;
   // 1) Two short sentences separated by `. `, `? `, or `! ` ("yeah we do. the caramel one sells out first", "oh wait? since when?").
   // Skip ellipses ("wait... what") and numbered lists ("1. foo").
   if (!/^\d+[.)]\s/.test(text) && !/\.\./.test(text)) {

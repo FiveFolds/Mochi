@@ -360,7 +360,8 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   if (hindsightMemories.length) messages.push(hindsightContext(hindsightMemories));
   // This chat turn's move, picked before the notes on people: a bare reaction or "??" gets none, or she elaborates.
   // The feeling the line carries (shouting, laughing, good or bad news, a shock) picks the kind of reply (expression.ts).
-  const feeling = chatTurn && config.expressionNotes ? feelingOf(incoming.text, { toHer, shared }) : undefined;
+  // "nino" then "do you love me" is said to her even though the second line does not name her.
+  const feeling = chatTurn && config.expressionNotes ? feelingOf(incoming.text, { toHer: toHer || incoming.addressed === true, shared }) : undefined;
   const move = chatTurn ? pickMove(incoming.text, Math.random(), toHer, feeling) : undefined;
   // Her read on the people this message is about: a user-role note, since it is built from what guests typed. On a chat
   // turn only half the time: shown it every turn, she worked a callback into nearly every reply (Nov 19 replay).
@@ -404,7 +405,9 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   const moveNote = unopenedGif
     ? 'MOVE this turn: their GIF link did not load. Say so in 2-3 casual words ("its not loading", "cant see it", "broken link") or just "?" — never lecture or argue about it.'
     : move ? moveLine(move, emojiOnly && feeling === 'flirt' ? ['😳', '🙄', '😭'] : register?.emoji, Boolean(conversation?.delivery.image), Boolean(conversation?.delivery.sticker), emojiOnly) : '';
-  const feelNote = feeling && conversation ? await peopleExpressions(() => conversation.history.peopleLines(Date.now() - 30 * 86400000, 6000)).then(e => expressionNote(feeling, e, incoming.id)).catch(() => '') : '';
+  // Half the time something catches her off guard, the reaction goes first and her line after it.
+  const leadIn = (feeling === 'flirt' || feeling === 'shock' || feeling === 'shouting') && move !== 'react' && move !== 'huh' && messageRoll(incoming.id + '#lead') < 0.5;
+  const feelNote = feeling && conversation ? await peopleExpressions(() => conversation.history.peopleLines(Date.now() - 30 * 86400000, 6000)).then(e => expressionNote(feeling, e, incoming.id, leadIn)).catch(() => '') : '';
   // You can be on a call and typing at the same time, and this turn had no idea. Without it a text "why did you switch
   // to spanish" reads as a fresh complaint with no context, and the call's own brain answers as if nothing was typed.
   const callNote = incoming.senderId && inLiveCall(incoming.senderId)

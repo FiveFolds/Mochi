@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import type { HistoryLine } from '../src/history-storage.js';
 
 process.env.OPENAI_MODEL = 'deepseek/deepseek-v4.1-flash'; process.env.OPENAI_API_STYLE = 'chat';
-const { feelingOf, feelingMix, expressionsOf, expressionNote } = await import('../src/expression.js');
+const { feelingOf, feelingMix, expressionsOf, expressionNote, messageRoll } = await import('../src/expression.js');
 const { pickMove } = await import('../src/texting-moves.js');
 
 // Nov 26: "YOU TRAITOR" -> "i said what i said, your graph doesn't lie"; "hurts so bad" -> "sounds like a fun wednesday night".
@@ -72,7 +72,7 @@ test('through a real group turn a line with a feeling gets the note; a plain one
 // to look at, not news.
 test('flirting and teasing aimed at her, and things shown to her, carry a feeling of their own', () => {
   const her = {toHer: true};
-  for (const t of ['kiss me', 'do you love me', 'Nino hop in with me into the shower', 'Nino mommy', '[replying to you] Im butt ass naked']) assert.equal(feelingOf(t, her), 'flirt', t);
+  for (const t of ['kiss me', 'do you love me', 'Nino hop in with me into the shower', 'nino hop into the shower with me', 'Nino mommy', '[replying to you] Im butt ass naked']) assert.equal(feelingOf(t, her), 'flirt', t);
   assert.equal(feelingOf('kiss me'), undefined, 'said to someone else it is not hers to answer');
   assert.equal(feelingOf('[replying to you] That dog your twin, then', her), 'teased');
   assert.equal(feelingOf('you there', her), undefined, 'a "you" alone is not a tease');
@@ -84,4 +84,15 @@ test('flirting and teasing aimed at her, and things shown to her, carry a feelin
   assert.match(expressionNote('shared', e, 'm1'), /never describe, explain or quote/);
   assert.match(expressionNote('flirt', e, 'm2'), /flustered, bossy or a grudging yes/);
   assert.doesNotMatch(expressionNote('teased', e, 'm3'), /not a list/, 'no examples, no "one of those"');
+});
+
+test('caught off guard, the note can ask for the reaction first and the line after it', () => {
+  const e = {surprise: ['WHAT'], hype: [], funny: [], sad: []};
+  assert.match(expressionNote('flirt', e, 'm1', true), /reaction first as its own message.*last message/);
+  assert.doesNotMatch(expressionNote('flirt', e, 'm1'), /reaction first/);
+});
+
+test('the per-message roll spreads short and long IDs alike', () => {
+  const short = Array.from({ length: 200 }, (_, i) => 'r' + i), long = Array.from({ length: 2000 }, (_, i) => String(1575766743048130651n + BigInt(i * 7919)));
+  for (const ids of [short, long]) { const low = ids.filter(id => messageRoll(id) < 0.2).length / ids.length; assert.ok(low > 0.12 && low < 0.28, String(low)); }
 });

@@ -18,7 +18,7 @@ const shouted = (t: string) => letters(t).length >= 4 && letters(t) === letters(
 
 // What people actually send her, which the first version missed (1 of 29 replies on Nov 26-27 had a feeling): "kiss
 // me", "do you love me", "Nino hop in with me into the shower", "Nino mommy", "That dog your twin, then".
-const FLIRT = /\b(?:kiss me|kiss you|do you love me|love you|luv (?:u|you)|marry me|be my (?:gf|girlfriend|wife|wifey|valentine)|date me|go out with me|hop in|come here|cuddle|hold me|miss(?:ed)? (?:u|you)|mommy|wifey|babe|baby|honey|(?:i'?m|im) (?:butt ass )?naked|sexy|(?:you'?re|youre|ur|you) (?:so )?(?:cute|hot|pretty|fine|gorgeous))\b/i;
+const FLIRT = /\b(?:kiss me|kiss you|do you love me|love you|luv (?:u|you)|marry me|be my (?:gf|girlfriend|wife|wifey|valentine)|date me|go out with me|hop in(?:to)?|come here|cuddle|hold me|miss(?:ed)? (?:u|you)|mommy|wifey|babe|baby|honey|(?:i'?m|im) (?:butt ass )?naked|sexy|(?:you'?re|youre|ur|you) (?:so )?(?:cute|hot|pretty|fine|gorgeous))\b/i;
 const TEASE = /\b(?:twin|ugly|slow|dumb|weird|cringe|mid|broke|short|fat|old|lame|nerd|loser|simp|npc|liar|lying|scared|wrong|delulu|dramatic|annoying|sus|clanker|bot)\b|\b(?:than you|like you|your (?:mom|face|ass))\b/i;
 const YOU = /\b(?:you|your|you'?re|youre|ur|u)\b/i;
 
@@ -109,18 +109,26 @@ const WHAT: Record<Feeling, string> = {
 // How to take it, past the shared line: the three that are about her are not "feel it too".
 const TAKE: Partial<Record<Feeling, string>> = {
   shared: 'React to it the way people here would, not a comment on it: never describe, explain or quote what is in it.',
-  flirt: 'Play it like yourself: flustered, bossy or a grudging yes, a few words, and stay in the bit ("WHAT", "ew??", "shut up 😭", "you wish", "yeah dummy", "unfortunately"). Not a calm no, not a reason, not a question back.',
+  flirt: 'Play it like yourself: flustered, bossy or a grudging yes, a few words, and stay in the bit. Not a calm no, not a reason, not a question back.',
   teased: 'Hit back at them, about them, in a few words. Do not explain or defend yourself, and no generic line that could go to anyone.',
 };
+// Shown the same few, she sent "shut up" in 10 of 39 replayed flirt replies; a few of these, rotated per message.
+const FLIRT_WAYS = ['WHAT', 'bro WHAT??', 'ew??', 'excuse me??', 'shut up 😭', 'you wish', 'absolutely not', 'be so for real', 'yeah dummy', 'unfortunately', '😳'];
 /** A stable number in [0, 1) for a message, so a replay rolls the same and no extra Math.random() shifts later picks. */
-export const messageRoll = (messageId: string) => hash(messageId + '#') / 4294967296;
+export const messageRoll = (messageId: string) => {
+  // FNV-1a with a murmur finish: the plain hash above barely moves on short IDs, so every one rolled near 0.
+  let h = 2166136261;
+  for (const c of messageId) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b); h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+};
 const hash = (s: string) => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; };
 
 /**
  * The note for a turn that carries a feeling: what it is and a few of the people's own ways of showing it, rotated by
  * the message so replays line up and she doesn't fixate on one ("WAIT WHAT" every time).
  */
-export function expressionNote(feeling: Feeling, expressions: Expressions, messageId: string): string {
+export function expressionNote(feeling: Feeling, expressions: Expressions, messageId: string, leadIn = false): string {
   const all = POOLS[feeling].flatMap(p => expressions[p]);
   // Shouted at, she matches the energy: their caps forms ("WHAT", "HOLY SHIII", "LMAO"), not a calm "yeah".
   const loud = all.filter(p => shouted(p) || (EMOJI.test(p) && !letters(p)));
@@ -129,6 +137,10 @@ export function expressionNote(feeling: Feeling, expressions: Expressions, messa
   const picks = [...new Set(Array.from({ length: Math.min(4, pool.length) }, (_, i) => pool[(start + i * 3) % pool.length]!))];
   const how = picks.length ? ` The way people here show it: ${picks.map(p => `"${p}"`).join(', ')}.` : '';
   const care = feeling === 'bad' ? ' Be on their side: no jab, no take, no joke at their expense.' : '';
-  const take = TAKE[feeling] ?? 'React like a friend who feels it too, not a flat comment on it; caps, stretched letters ("nooo", "yesss") and emoji are how people text a feeling.';
-  return `FEEL IT: this is ${WHAT[feeling]}. ${take}${how}${care}${how ? ' One of those, or your own version, not a list.' : ''}`;
+  const ways = feeling === 'flirt' ? ` (${Array.from({ length: 4 }, (_, i) => FLIRT_WAYS[(Math.floor(messageRoll(messageId + '#ways') * FLIRT_WAYS.length) + i * 3) % FLIRT_WAYS.length]).map(w => `"${w}"`).join(', ')})` : '';
+  const take = TAKE[feeling] ? TAKE[feeling]!.replace('stay in the bit.', `stay in the bit${ways}.`) : 'React like a friend who feels it too, not a flat comment on it; caps, stretched letters ("nooo", "yesss") and emoji are how people text a feeling.';
+  // Caught off guard, people send the reaction first and the line after it: "nino hop into the shower with me" ->
+  // "bro WHAT??", "😭🙏🏻", "you couldn't handle all of this anyway" (the owner, Nov 27).
+  const first = leadIn ? ' This time send the reaction first as its own message (a shout, then an emoji on its own if you like), then your actual line as the last message, each on its own line.' : '';
+  return `FEEL IT: this is ${WHAT[feeling]}. ${take}${how}${care}${how ? ' One of those, or your own version, not a list.' : ''}${first}`;
 }

@@ -351,3 +351,27 @@ test('right after a two-bubble turn she sends one, keeping the question when the
   await tools.send_message!.execute({text: 'ew, go brush your teeth', purpose: 'chat'}, {toolCallId: 't', messages: []});
   assert.deepEqual(sent, ['ew'], 'one bubble, not "ew" and then the punchline');
 });
+
+// The owner, Nov 27: "nino hop into the shower with me" should get "bro WHAT??", "😭🙏🏻", then "you couldn't handle all
+// of this anyway"; and "LMAO relax 😭 it's 9am" is two messages, "it's 9am" on its own.
+test('a reaction goes out on its own before the line, and an emoji mid-line ends the bubble', async () => {
+  const {splitCasualThoughts, reactionBubble} = await import('../src/texting.js');
+  const {chatTools} = await import('../src/chat-tools.js');
+  assert.equal(splitCasualThoughts("LMAO relax 😭 it's 9am"), "LMAO relax 😭\nit's 9am");
+  for (const t of ["where'd that come from 💀", '😭 bro']) assert.equal(splitCasualThoughts(t), t, 'an emoji at either end stays');
+  for (const t of ['bro WHAT??', '😭🙏🏻', 'LMAO relax 😭', 'WOAH WOAH WOAH']) assert.ok(reactionBubble(t), t);
+  for (const t of ['true', 'cool', 'nah get lost 😭', 'you wish']) assert.ok(!reactionBubble(t), t);
+  const line = (role: string, text: string) => ({role, text, at: 1}) as never;
+  // She just sent two bubbles, so an ordinary second bubble would be held back; a reaction first is not.
+  const doubled = [line('user', 'hey nino'), line('assistant', 'hey'), line('assistant', 'whats up'), line('user', 'x')];
+  const turn = async (text: string, reply: string) => {
+    const sent: string[] = [];
+    const m = {transport: 'discord', chatId: 'channel:77', id: 'h' + text.length, sender: 'Ann (guest)', senderId: 'discord-guest:1', text, isGroup: true, addressed: true, authenticatedOwner: false, timestamp: Date.now(), credentialEligible: false, learningEligible: false};
+    const tools = chatTools(m as never, {} as never, {current: () => true, send: async (t: string) => {sent.push(t);}, react: async () => {}}, doubled, () => {}, () => {}, () => true, undefined, undefined, undefined, true) as Record<string, {execute: (i: object, o: object) => Promise<unknown>}>;
+    await tools.send_message!.execute({text: reply, purpose: 'chat'}, {toolCallId: 't', messages: []});
+    return sent;
+  };
+  assert.deepEqual(await turn('nino hop into the shower with me', "bro WHAT??\n😭🙏🏻\nyou couldn't handle all of this anyway"), ['bro WHAT??', '😭🙏🏻', "you couldn't handle all of this anyway"]);
+  assert.deepEqual(await turn('WOAH WOAH WOAH', "LMAO relax 😭 it's 9am"), ['LMAO relax 😭', "it's 9am"]);
+  assert.deepEqual(await turn('would be useful but not really', 'true\nniche feature nobody would build'), ['true'], 'a verdict and a punchline still get one');
+});
