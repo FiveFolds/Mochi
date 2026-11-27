@@ -28,7 +28,8 @@ import { reminders } from './reminder-store.js';
 import { DeferDelivery, type Reminder } from './reminders.js';
 import { lessonTools, lessonsContext } from './self-improve.js';
 import { AUTO_RETIRE, awakeAt, inQuietHours, captureObservation, noteRoutineResult, recordProactive, observeTask, unavailableNotice, profileContext, profileStore, profileTools, retiredRoutine, suppressPattern } from './owner-profile.js';
-import { MAX_ROUTINES, MIN_INTERVAL_MINUTES, QUIET_REPLY, WEEKDAYS, describeRoutine, nextRun, parseAt, routineTask, type Routine } from './routines.js';
+import { MAX_ROUTINES, MIN_INTERVAL_MINUTES, QUIET_REPLY, WEEKDAYS, alreadyConfirmed, describeRoutine, nextRun, parseAt, routineTask, type Routine } from './routines.js';
+import type { HistoryLine } from './history-storage.js';
 import type { Transport } from './types.js';
 import type { ModelMessage, StepResult, ToolSet } from 'ai';
 import { collectEvidence, decideContinuation, reviewReport, worthTelling, type Review } from './supervisor.js';
@@ -446,16 +447,17 @@ export function routineTools(incoming: IncomingMessage): ToolSet {
         minutes: z.number().int().min(MIN_INTERVAL_MINUTES).max(10080).optional().describe('For interval.'),
         notify: z.enum(['always', 'only_when_needed']).default('always'),
         stop_after_first_report: z.boolean().default(false),
+        only_if_not_confirmed: z.boolean().default(false).describe('For a second nudge after an earlier reminder ("check later if I actually took my pills"): skip the run when the owner already said it is done in this chat in the last hour.'),
         tier: z.enum(['quick', 'deep']).default('quick'),
       }),
-      execute: async ({ task, label, every, at, weekday, minutes, notify, stop_after_first_report, tier }) => {
+      execute: async ({ task, label, every, at, weekday, minutes, notify, stop_after_first_report, only_if_not_confirmed, tier }) => {
         const target = resolveTarget();
         if (every !== 'interval' && !parseAt(at)) throw new Error('daily and weekly routines need at, e.g. "09:00"');
         if (every === 'weekly' && !weekday) throw new Error('weekly routines need a weekday');
         if (every === 'interval' && !minutes) throw new Error('interval routines need minutes');
         const keys = new Set((await routineRuns(target.chatId, owner)).map(r => r.routine!.key));
         if (keys.size >= MAX_ROUTINES) throw new Error(`This owner already has ${keys.size} routines; cancel one first`);
-        const routine: Routine = { key: randomUUID(), label, every, ...(at ? { at } : {}), ...(weekday ? { weekday: WEEKDAYS.indexOf(weekday) } : {}), ...(minutes ? { minutes } : {}), tz: ownerTimeZone(owner, config.time), quiet: notify === 'only_when_needed', once: stop_after_first_report };
+        const routine: Routine = { key: randomUUID(), label, every, ...(at ? { at } : {}), ...(weekday ? { weekday: WEEKDAYS.indexOf(weekday) } : {}), ...(minutes ? { minutes } : {}), tz: ownerTimeZone(owner, config.time), quiet: notify === 'only_when_needed', once: stop_after_first_report, ...(only_if_not_confirmed ? { unlessConfirmed: true } : {}) };
         const due = nextRun(routine, Date.now());
         await reminders.schedule(target.transport, target.chatId, owner, task, due, { kind: 'task', depth: 1, tier, routine });
         return { routine: routine.key, label, schedule: describeRoutine(routine), firstRun: messageTimestamp(due, routine.tz), ...(target.viaGroupDM ? { deliversTo: 'owner DM' } : {}) };
@@ -488,13 +490,13 @@ export const followupTask = (task: string) => `${task}\n\nIf one of the earlier 
  * Fire a due follow-up: start its worker under an adapter-minted owner message. No start notice: the
  * owner was told it would check back, and the result is the message.
  */
-export async function fireFollowup(item: Pick<Reminder, 'id' | 'chat' | 'owner' | 'text' | 'depth' | 'tier'> & Partial<Pick<Reminder, 'transport' | 'routine' | 'due'>>, transport: Pick<Transport, 'scheduledOwnerMessage'>): Promise<void> {
+export async function fireFollowup(item: Pick<Reminder, 'id' | 'chat' | 'owner' | 'text' | 'depth' | 'tier'> & Partial<Pick<Reminder, 'transport' | 'routine' | 'due'>>, transport: Pick<Transport, 'scheduledOwnerMessage'>, chatLines?: ChatLines): Promise<void> {
   // A check-back she promised that comes due while the owner sleeps waits until they are usually up (routines: below).
   const rhythm = profileStore().get(item.owner)?.rhythm, now = Date.now();
   if (!item.routine && rhythm && inQuietHours(item.owner, now)) throw new DeferDelivery(Math.min(12 * 3600000, Math.max(15 * 60000, awakeAt(rhythm, now) - now)), false);
   const message = transport.scheduledOwnerMessage?.(item.chat, item.owner, `[Scheduled ${item.routine ? 'routine' : 'follow-up'} #${item.id} from earlier in this chat; not a new owner message]\n${item.text}`, 'followup:' + item.id);
   if (!message) throw new DeferDelivery();
-  if (item.routine) { await fireRoutine({ ...item, routine: item.routine, transport: item.transport ?? message.transport }, message); return; }
+  if (item.routine) { await fireRoutine({ ...item, routine: item.routine, transport: item.transport ?? message.transport }, message, chatLines); return; }
   if (jobs?.runningIn(message.transport, message.chatId) && Date.now() - (item.due ?? Date.now()) < FOLLOWUP_MAX_WAIT_MS) throw new DeferDelivery(FOLLOWUP_WAIT_MS, false);
   startFollowup(message, followupTask(item.text), item.depth ?? 1, item.tier ?? 'quick', { quiet: true });
 }
@@ -507,7 +509,10 @@ async function routineRuns(chat: string, owner: string, key?: string): Promise<R
  * booked, so a deferred or crashed start never leaves two copies. No start notice: the result is the
  * message, and a quiet routine with nothing to say sends nothing at all.
  */
-async function fireRoutine(item: Pick<Reminder, 'id' | 'chat' | 'owner' | 'text' | 'tier' | 'transport'> & { due?: number; routine: Routine }, message: IncomingMessage): Promise<void> {
+/** The chat's recent lines, oldest first (history.chatLines), for a routine that depends on what was said. */
+export type ChatLines = (chat: string, from: number) => Promise<HistoryLine[]>;
+const CONFIRM_WINDOW_MS = 60 * 60000;
+async function fireRoutine(item: Pick<Reminder, 'id' | 'chat' | 'owner' | 'text' | 'tier' | 'transport'> & { due?: number; routine: Routine }, message: IncomingMessage, chatLines?: ChatLines): Promise<void> {
   const { routine } = item;
   // A self-made check that keeps finding nothing stops costing worker runs.
   if (routine.auto && !routine.until && !routine.observe && retiredRoutine(item.owner, routine)) { logger.info({ event: 'owner_routine_retired', quietRuns: AUTO_RETIRE }, 'Self-made check found nothing for a while; stopped'); return; }
@@ -519,6 +524,10 @@ async function fireRoutine(item: Pick<Reminder, 'id' | 'chat' | 'owner' | 'text'
     try { await reminders.schedule(item.transport, item.chat, item.owner, item.text, awake, { kind: 'task', depth: 1, tier: item.tier ?? 'quick', routine }); } catch (error) { logger.warn({ event: 'routine_reschedule_failed', err: errorType(error) }, 'Routine next run could not be booked'); }
     return;
   }
+  // A second nudge the owner already answered stays unsent; the next one is still booked below.
+  const since = Date.now() - CONFIRM_WINDOW_MS;
+  const confirmed = routine.unlessConfirmed && chatLines ? alreadyConfirmed(await chatLines(`${item.transport}:${item.chat}`, since).catch(() => []), `${routine.label} ${item.text}`, since) : false;
+  if (confirmed) logger.info({ event: 'routine_skipped_confirmed', routine: routine.key }, 'Owner already confirmed; second nudge not sent');
   const track = routine.auto ? (quiet: boolean) => noteRoutineResult(item.owner, routine.key, quiet) : undefined;
   const onReported = async () => {
     track?.(false);
@@ -526,7 +535,8 @@ async function fireRoutine(item: Pick<Reminder, 'id' | 'chat' | 'owner' | 'text'
     if (routine.once) for (const run of await routineRuns(item.chat, item.owner, routine.key)) await reminders.cancel(item.chat, item.owner, run.id);
   };
   const onUnavailable = (reason: string) => unavailableNotice(item.owner, item.transport, item.chat, routine.label, reason);
-  if (routine.observe) startFollowup(message, observeTask(profileStore().get(item.owner)), 1, 'quick', { capture: async text => { const seen = captureObservation(item.owner, text); if (seen.unavailable) await onUnavailable(seen.unavailable); return seen.summary; }, onUnavailable });
+  if (confirmed) { /* nothing to send this time */ }
+  else if (routine.observe) startFollowup(message, observeTask(profileStore().get(item.owner)), 1, 'quick', { capture: async text => { const seen = captureObservation(item.owner, text); if (seen.unavailable) await onUnavailable(seen.unavailable); return seen.summary; }, onUnavailable });
   else startFollowup(message, routineTask(item.text, routine), 1, item.tier ?? 'quick', { quiet: routine.quiet, onReported, onUnavailable, ...(track ? { onQuiet: () => track(true) } : {}), ...(routine.quiet ? { worthTelling: (text: string) => worthTelling({ label: routine.label, task: item.text, report: text, told: toldRecently(item.owner) }) } : {}) });
   // Watches on unfinished work check less often as time passes.
   const following = routine.backoff ? { ...routine, minutes: Math.min(720, (routine.minutes ?? 60) * 2) } : routine;

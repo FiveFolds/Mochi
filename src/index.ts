@@ -151,7 +151,7 @@ reminders.start(async item=>{if(!reminderAuthorized(item))throw new Error('Remin
  // A follow-up starts a worker; the worker reports the result.
  // Her scheduled and unprompted messages join the owner's shared history, so a reply to them has context.
  const key=`${item.transport}:${item.chat}`,owned={version:1 as const,owner:item.owner,channel:item.transport as IncomingMessage['transport'],chat:key,author:item.owner};
- if(item.kind==='task'){await fireFollowup(item,transport);return;}
+ if(item.kind==='task'){await fireFollowup(item,transport,(chat,from)=>history.chatLines(chat,from,200));return;}
  await transport.send(item.chat,item.text);try{await history.add(key,{role:'assistant',senderId:item.owner,text:item.text,at:Date.now()},undefined,owned);}catch(error){logger.error({err:errorType(error),reminderId:item.id},'Reminder sent; history persistence unavailable');}},reminderAuthorized);
 // Durable, authorized, retried delivery; Discord waits for the sidecar to restore the owner DM.
 const deviceWatch=localDevices?startDeviceWatch({owners:()=>[...config.sandbox.allowed].filter(id=>ownerId(id)),devices:owner=>localDevices!.list(owner),chatOf:async owner=>(await history.ownerMessages(owner,Date.now()-21*86400000,600)).at(-1)?.chat}):undefined;

@@ -50,3 +50,19 @@ test('a quiet run with nothing to say sends nothing; a real result is sent and e
   jobs.start(incoming(), 'normal'); await settle(jobs);
   assert.deepEqual(sent, [QUIET_REPLY]);
 });
+
+// Nov 27: the 22:00 pills reminder got "done" at 22:02, and the 22:20 second nudge asked anyway.
+test('a second nudge knows when the owner already confirmed, and goes out whenever that is unclear', async () => {
+  const { alreadyConfirmed } = await import('../src/routines.js');
+  const subject = 'pill double check Send the owner one short, casual message: the second nudge about his night pills. Ask whether he actually took them.';
+  const at = (minute: number) => Date.UTC(2026, 10, 27, 21, minute);
+  const line = (role: string, text: string, minute: number) => ({ role, text, at: at(minute) });
+  const reminder = line('assistant', "pills reminder: go take your night meds rn, cutoff is 10:30 and it's already 10 💀", 0);
+  assert.ok(alreadyConfirmed([reminder, line('user', 'done', 2), line('assistant', 'night', 2)], subject, at(-40)));
+  assert.ok(alreadyConfirmed([reminder, line('user', 'Done took it Ty', 5)], subject, at(-40)));
+  assert.ok(!alreadyConfirmed([reminder, line('user', 'fym night its 10pm', 3)], subject, at(-40)), 'talking is not confirming');
+  assert.ok(!alreadyConfirmed([reminder, line('user', 'not yet', 3)], subject, at(-40)));
+  assert.ok(!alreadyConfirmed([reminder], subject, at(-40)), 'no answer: nudge');
+  assert.ok(!alreadyConfirmed([line('user', 'done', -10), reminder], subject, at(-40)), 'a "done" before the reminder is about something else');
+  assert.ok(!alreadyConfirmed([line('assistant', 'the download finished', -5), line('user', 'done', -4)], subject, at(-40)), 'a "done" after another topic does not count');
+});
