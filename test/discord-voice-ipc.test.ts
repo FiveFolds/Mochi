@@ -211,6 +211,23 @@ test('xAI local clean closure permits sequential calls without claiming provider
   assert.equal(f.counts().creates,2);
  }finally{await f.cleanup();}
 });
+// Nov 27: the Gemini socket did not open within 10 seconds, the sidecar gave up and ended the call, and the uncertain
+// finalization left every later call declined until a restart. Nothing opened, so nothing could be billed.
+test('a provider that never opened ends clean and the next call is answered',async()=>{
+ const f=await fixture(async()=>'answer','gemini'),read=inbox(f.peer);
+ try{
+  await f.hello();
+  const identity={...f.identity,call:'a'.repeat(32)};f.send({...identity,type:'begin'});
+  f.send({...identity,call:'e'.repeat(32),type:'begin'});await read('declined');
+  const failed=f.providers.at(-1)!;
+  f.send({...identity,type:'end'});failed.events.emit('error',new Error('GEMINI_VOICE_CONNECTION'));failed.events.emit('close');
+  f.send({...identity,type:'clean',ok:true});
+  assert.equal((await read('complete')).finalized,true,'the sidecar is told there is nothing pending, so it does not cool off either');
+  await startCall(f,'b'.repeat(32),read);
+  assert.equal(f.counts().creates,2,'the second call opened a provider instead of being declined');
+ }finally{await f.cleanup();}
+});
+
 test('Gemini local clean closure permits a second call instead of declining it as unfinalized',async()=>{
  const f=await fixture(async()=>'answer','gemini'),read=inbox(f.peer);
  try{

@@ -116,12 +116,16 @@ export async function startDiscordVoice(cfg:VoiceConfig=voiceConfig(),dependenci
       ()=>{
        logger.info({event:'discord_voice_session_end',reason:s.stopReason,callerDiscordId:key.user,attempt,finalized:s.finalized},'Voice local stop reason');report();
        noteCallEnded(key.owner!);
-       if(!s.finalized){if(!closesLocally(cfg)||!live.locallyClosed)unconfirmed=true;logger.warn({event:'discord_voice_finalization_unknown',observedSeconds:s.seconds},'Voice disconnected; provider billing finalization unconfirmed');}
+       // A provider socket that never opened has no session to bill or finalize. On Nov 27 one Gemini handshake that
+       // did not open within 10 seconds left this flag set, and every later call was declined until a restart.
+       const neverOpened=counts.providerOpens===0;
+       if(!s.finalized&&neverOpened)logger.info({event:'discord_voice_provider_never_opened'},'Voice provider never opened; nothing to finalize');
+       else if(!s.finalized){if(!closesLocally(cfg)||!live.locallyClosed)unconfirmed=true;logger.warn({event:'discord_voice_finalization_unknown',observedSeconds:s.seconds},'Voice disconnected; provider billing finalization unconfirmed');}
        if(identity!==key)return;
        if(!s.backendClean){unconfirmed=true;logger.warn({event:'discord_voice_backend_cleanup_unknown'},'Voice backend cleanup unconfirmed; further paid calls blocked');}
        dependencies.bridge?.end(key.call!);
        if(cfg.bridge?.transcript)void dependencies.bridge?.recover().catch(()=>logger.error({event:'discord_voice_transcript_recovery_pending'},'Voice transcript retained for recovery'));
-       finished=true;confirmed=s.finalized&&!unconfirmed;reusable=closesLocally(cfg)&&live.locallyClosed===true&&s.backendClean&&!unconfirmed;session=undefined;complete();
+       finished=true;confirmed=(s.finalized||neverOpened)&&!unconfirmed;reusable=closesLocally(cfg)&&(live.locallyClosed===true||neverOpened)&&s.backendClean&&!unconfirmed;session=undefined;complete();
       },hooks);
      live.socket.on('open',()=>{counts.providerOpens++;report();noteCallActive(key.owner!);s.start();});
      live.on('event',e=>{
