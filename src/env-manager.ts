@@ -492,7 +492,7 @@ export const ENV_CATALOG: readonly EnvCatalogEntry[] = [
   entry('STT_URL', 'providers', 'Voice-note STT base URL', { advanced: true, restartRequired: false }),
   entry('STT_KEY', 'providers', 'Voice-note STT API key', { isPassword: true, advanced: true, restartRequired: false }),
   entry('STT_MODEL', 'models', 'Voice-note STT model ID', { advanced: true, restartRequired: false, defaultValue: 'Systran/faster-distil-whisper-large-v3' }),
-  entry('STT_API_STYLE', 'providers', 'Voice-note STT API style (transcriptions or chat)', { advanced: true, restartRequired: false }),
+  entry('STT_API_STYLE', 'providers', 'Voice-note STT API style (transcriptions, chat or gemini)', { advanced: true, restartRequired: false }),
   entry('OPENAI_TRANSCRIBE_MODEL', 'models', 'Video audio transcription model', { advanced: true, restartRequired: false }),
   entry('OPENAI_TRANSCRIBE_API_STYLE', 'providers', 'Video audio transcription API style', { advanced: true, restartRequired: false }),
   entry('OPENAI_TRANSCRIBE_BASE_URL', 'providers', 'Video audio transcription base URL', { advanced: true, restartRequired: false }),
@@ -1662,11 +1662,13 @@ export class EnvManager {
           };
         }
 
-        const modelsUrl = baseUrl.endsWith('/v1') ? `${baseUrl}/models` : `${baseUrl}/v1/models`;
+        // Native Gemini lists models under /v1beta with its own key header, never a bearer token.
+        const gemini = style?.trim() === 'gemini';
+        const modelsUrl = gemini ? `${baseUrl.replace(/\/v1(?:beta)?$/, '')}/v1beta/models` : baseUrl.endsWith('/v1') ? `${baseUrl}/models` : `${baseUrl}/v1/models`;
         return await this.probeEndpoint(
           normalizedProvider,
           modelsUrl,
-          { Authorization: `Bearer ${apiKey}` },
+          gemini ? { 'x-goog-api-key': apiKey } : { Authorization: `Bearer ${apiKey}` },
           boundedTimeoutMs,
           rawSecrets,
         );

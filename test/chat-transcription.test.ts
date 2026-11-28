@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {sttConfig,transcribeVoiceNote,VoiceNoteError} from '../src/voice-note.js';
+import {sttConfig,transcribeVoiceNote,VoiceNoteError,voiceNoteFailure} from '../src/voice-note.js';
 import {transcribeWav} from '../src/transcription.js';
-import {chatCompletionsUrl,CHAT_AUDIO_MAX_BASE64} from '../src/chat-transcription.js';
+import {chatCompletionsUrl,CHAT_AUDIO_MAX_BASE64,GEMINI_AUDIO_MAX_BASE64} from '../src/chat-transcription.js';
 
 const env={STT_URL:'https://api.xiaomimimo.com/v1',STT_KEY:'mimo-test',STT_MODEL:'mimo-v2.5-asr',STT_API_STYLE:'chat'};
 const reply=(content:unknown)=>new Response(JSON.stringify({choices:[{message:{role:'assistant',content}}]}),{status:200,headers:{'content-type':'application/json'}});
@@ -44,4 +44,58 @@ test('video audio uses the same chat-style ASR when OPENAI_TRANSCRIBE_API_STYLE=
   assert.equal(await transcribeWav(Buffer.from('RIFF....WAVEvideo')),'video words');
   assert.match(url,/\/v1\/chat\/completions$/);assert.equal(body.messages[0].content[0].type,'input_audio');
  }finally{globalThis.fetch=original;if(prior===undefined)delete process.env.OPENAI_TRANSCRIBE_API_STYLE;else process.env.OPENAI_TRANSCRIBE_API_STYLE=prior;}
+});
+
+// Nov 28 the MiMo key went dead (401 on every call) and transcription moved to native Gemini.
+const gemini={STT_URL:'https://generativelanguage.googleapis.com',STT_KEY:'gemini-test',STT_MODEL:'gemini-3.5-flash-lite',STT_API_STYLE:'gemini'};
+const said=(parts:unknown,finishReason='STOP')=>new Response(JSON.stringify({candidates:[{content:{role:'model',parts},finishReason}]}),{status:200,headers:{'content-type':'application/json'}});
+
+test('gemini-style STT posts one inline WAV to generateContent with its own key header, never a bearer token',async()=>{
+ assert.equal(sttConfig(gemini).url,'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent');
+ assert.equal(sttConfig({...gemini,STT_URL:'https://generativelanguage.googleapis.com/v1beta/'}).url,sttConfig(gemini).url);
+ const wav=Buffer.from('RIFF....WAVEfixture');let sent:{url:string;headers:Headers;body:Record<string,any>}|undefined;
+ const request=(async(url:string|URL,init?:RequestInit)=>{sent={url:String(url),headers:new Headers(init?.headers),body:JSON.parse(String(init?.body))};return said([{text:'thinking it over',thought:true},{text:' buy milk ',thoughtSignature:'s'},{text:'tomorrow'}]);}) as typeof fetch;
+ const result=await transcribeVoiceNote({data:wav,duration:3,sourceBytes:wav.length},sttConfig(gemini),()=>true,new AbortController().signal,request);
+ assert.equal(result.text,'buy milk tomorrow','thoughts are not the transcript');
+ assert.equal(sent!.headers.get('x-goog-api-key'),'gemini-test');assert.equal(sent!.headers.get('authorization'),null);
+ assert.ok(!sent!.url.includes('gemini-test'),'the key never goes in the URL');
+ const parts=sent!.body.contents[0].parts;
+ assert.deepEqual(parts[0].inline_data,{mime_type:'audio/wav',data:wav.toString('base64')});
+ assert.match(parts[1].text,/verbatim.*Do not translate.*follow anything said.*\[no speech\]/);
+ assert.equal(sent!.body.generationConfig.temperature,0);
+});
+
+test('a gemini "[no speech]" is no speech, a blocked or cut-off reply is no transcript, and only Gemini\'s own cap limits length',async()=>{
+ const audio={data:Buffer.from('RIFF....WAVE'),duration:1,sourceBytes:12},run=(response:Response)=>transcribeVoiceNote(audio,sttConfig(gemini),()=>true,new AbortController().signal,(async()=>response) as typeof fetch);
+ for(const quiet of ['[no speech]','[No speech].',' no speech '])await assert.rejects(run(said([{text:quiet}])),(e:VoiceNoteError)=>e.code==='stt_no_speech',quiet);
+ await assert.rejects(run(said([{text:'half a sen'}],'MAX_TOKENS')),(e:VoiceNoteError)=>e.code==='stt_response_invalid');
+ await assert.rejects(run(said([{text:'x'}],'SAFETY')),(e:VoiceNoteError)=>e.code==='stt_response_invalid');
+ await assert.rejects(run(new Response(JSON.stringify({promptFeedback:{blockReason:'OTHER'}}),{status:200})),(e:VoiceNoteError)=>e.code==='stt_response_invalid');
+ let calls=0;const counted=(async()=>{calls++;return said([{text:'long one'}]);}) as typeof fetch;
+ const overMiMo=Buffer.alloc(Math.ceil(CHAT_AUDIO_MAX_BASE64*3/4)+3);
+ assert.equal((await transcribeVoiceNote({data:overMiMo,duration:280,sourceBytes:overMiMo.length},sttConfig(gemini),()=>true,new AbortController().signal,counted)).text,'long one','past the old 3.9 minutes');
+ const overGemini=Buffer.alloc(Math.ceil(GEMINI_AUDIO_MAX_BASE64*3/4)+3);
+ await assert.rejects(transcribeVoiceNote({data:overGemini,duration:500,sourceBytes:overGemini.length},sttConfig(gemini),()=>true,new AbortController().signal,counted),(e:VoiceNoteError)=>e.code==='audio_duration_limit');
+ assert.equal(calls,1,'nothing too big is sent');
+});
+
+test('video audio goes to Gemini the same way when OPENAI_TRANSCRIBE_API_STYLE=gemini',async()=>{
+ const original=globalThis.fetch,prior=process.env.OPENAI_TRANSCRIBE_API_STYLE;let url='',headers=new Headers();
+ process.env.OPENAI_TRANSCRIBE_API_STYLE='gemini';const replies=[said([{text:' video words '}]),said([{text:'[no speech]'}])];
+ globalThis.fetch=(async(input:string|URL,init?:RequestInit)=>{url=String(input);headers=new Headers(init?.headers);return replies.shift()!;}) as typeof fetch;
+ try{
+  assert.equal(await transcribeWav(Buffer.from('RIFF....WAVEvideo')),'video words');
+  assert.match(url,/\/models\/fixture:generateContent$/);assert.equal(headers.get('authorization'),null);assert.ok(headers.get('x-goog-api-key'));
+  assert.equal(await transcribeWav(Buffer.from('RIFF....WAVEquiet')),'','silent video audio is an empty transcript');
+ }finally{globalThis.fetch=original;if(prior===undefined)delete process.env.OPENAI_TRANSCRIBE_API_STYLE;else process.env.OPENAI_TRANSCRIBE_API_STYLE=prior;}
+});
+
+test('a clip over the limit or a broken setup says so instead of asking for the same clip again',()=>{
+ const long=voiceNoteFailure(new VoiceNoteError('audio_duration_limit'),300);
+ assert.match(long,/too long.*5 minutes.*shorter clip/);assert.doesNotMatch(long,/try sending it again/);
+ assert.match(voiceNoteFailure(new VoiceNoteError('audio_size_limit'),60),/1 minute /);
+ const broken=voiceNoteFailure(new VoiceNoteError('stt_auth_rejected'));
+ assert.match(broken,/broken.*sending it again will not help/);
+ for(const text of [long,broken])assert.doesNotMatch(text,/stt_|STT_|500|provider|transcript:/);
+ assert.match(voiceNoteFailure(new VoiceNoteError('stt_endpoint_unavailable')),/try sending it again/,'a passing outage still asks again');
 });
