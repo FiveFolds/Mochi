@@ -2,7 +2,7 @@ import {currentOriginDestination} from './destination-policy.js';
 import {randomBytes} from 'node:crypto';
 import {tool,type ToolSet} from 'ai';
 import {z} from 'zod';
-import {localDMScope,localUploadUntil,uploadScope} from './local-dm-context.js';
+import {localDMScope,localUploadUntil,originText,uploadScope} from './local-dm-context.js';
 import {sandboxes} from './sandbox.js';
 import {transferStore} from './transfer-store.js';
 import {transferPath} from './workspace-bytes.js';
@@ -35,7 +35,7 @@ export function namedGroups(text:string,titles:readonly string[]):string[]{
  return titles.filter(title=>{const name=words(title).replace(/^ the /,' ');return name.trim().length>=3&&said.includes(name);});
 }
 export async function executionArtifacts(m:IncomingMessage,started:number){
- const scope=localDMScope(m);if(!scope||Date.now()-scope.at>120000||m.text!==scope.original)return [];
+ const scope=localDMScope(m);if(!scope||Date.now()-scope.at>120000||!originText(m,scope))return [];
  for(const [key,value] of artifacts)if(value.expires<=Date.now()||value.used)artifacts.delete(key);
  if(artifacts.size>=128)return [];
  const paths=await sandboxes.changedWorkspaceFiles(scope.owner,started);
@@ -64,7 +64,7 @@ export async function consumeArtifact(m:IncomingMessage,handle:string,expectedPa
 export function sendFileTools(m:IncomingMessage,signal?:AbortSignal):ToolSet{
  const scope=uploadScope(m);if(!scope?.upload)return {};
  const sentTo=new Set<string>();let askedWhere=false;
- const check=()=>{signal?.throwIfAborted();currentOriginDestination(m);if(uploadScope(m)!==scope||m.text!==scope.original||m.id!==scope.id||Date.now()>(localUploadUntil(m)??scope.at+120000))throw new Error('Current owner origin DM expired');};
+ const check=()=>{signal?.throwIfAborted();currentOriginDestination(m);if(uploadScope(m)!==scope||!originText(m,scope)||m.id!==scope.id||Date.now()>(localUploadUntil(m)??scope.at+120000))throw new Error('Current owner origin DM expired');};
  return {send_file:tool({description:'Upload one nonsecret regular file from your owner sandbox /work workspace to THIS authenticated immutable origin chat only (the owner DM, or the group where the owner asked). No host access; never claim file sending is unsupported. With group, a DM request may target another joined Discord group the owner enabled; otherwise upload to the origin chat. Never use their computer, their Discord window, local_cua/local_shell, a browser or their account to upload a file. Existing media cap or 8 MiB, whichever smaller. Symlinks, nested mounts, secret-like names and recognizable credentials are denied. This current-owner DM delivery does not need generic external-send confirmation. Delivery failures and ambiguous SDK acknowledgements must NOT be retried automatically. For a learned followup use ONLY the current successful execution artifact_handle, never a historical path or substituted file. Handles expire after two minutes and are bound to this exact owner DM turn.',inputSchema:z.object({
   // Models fill unused fields with "" or null: treat those as left out rather than failing the call.
   path:z.preprocess(blankAsMissing,z.string().min(1).max(240).optional()).describe('The file in /work to send, e.g. reel_audio.mp3 or /work/out/report.pdf. Use this for files you made.'),
@@ -78,7 +78,7 @@ export function sendFileTools(m:IncomingMessage,signal?:AbortSignal):ToolSet{
   const target=group?scope.groupTargets?.(group):undefined;
   if(group&&!target)throw new Error(`Unknown or unauthorized group "${group}". The groups you can send to from here: ${scope.groupTargets?.titles?.().join(', ')||'none'}. Files cannot go to WhatsApp or Telegram chats from here`);
   // A group the owner named and this call left out: asked once, so a second call without it still sends here.
-  const missed=group||m.isGroup||askedWhere?[]:namedGroups(scope.original,scope.groupTargets?.titles?.()??[]).filter(title=>!sentTo.has(scope.groupTargets?.(title)?.chat??title));
+  const missed=group||m.isGroup||askedWhere?[]:namedGroups(m.text,scope.groupTargets?.titles?.()??[]).filter(title=>!sentTo.has(scope.groupTargets?.(title)?.chat??title));
   if(missed.length){askedWhere=true;throw new Error(`The owner asked for this in ${missed.join(' and ')}, but this call sends it to their DM. Call send_file again with group "${missed[0]}"${missed.length>1?', then once for each other group':''}. Only if they also want it in this DM, call again without group`);}
   const upload=target?.upload??scope.upload;
   if(!upload)throw new Error('File upload unavailable');

@@ -82,9 +82,20 @@ export function localDMOwner(message:IncomingMessage){return localDMScope(messag
 export function copyLocalDM(source:IncomingMessage,copy:IncomingMessage){
  const s=localDMScope(source);if(s){scopes.set(copy,s);if(!localDMScope(copy))scopes.delete(copy);}
  const g=groupUploadScope(source);if(g){groupUploads.set(copy,g);if(!groupUploadScope(copy))groupUploads.delete(copy);}
+ const merged=mergedTexts.get(source);if(merged!==undefined&&copy.text===merged)mergedTexts.set(copy,merged);
  return copy;
 }
-export function removeLocalDM(message:IncomingMessage){scopes.delete(message);groupUploads.delete(message);groupControls.delete(message);}
+export function removeLocalDM(message:IncomingMessage){scopes.delete(message);groupUploads.delete(message);groupControls.delete(message);mergedTexts.delete(message);}
+/**
+ * The batcher's merge of the owner's own consecutive messages is still their request. Nov 28 "<link>" then "Dowbload and
+ * send to china" was merged, and every send_file from the turn and its worker threw: the text was checked against the
+ * last message only. Only the batcher marks a merge it kept the scopes for; local commands and confirmations still take
+ * the exact single message.
+ */
+const mergedTexts=new WeakMap<IncomingMessage,string>();
+export function trustMergedText(message:IncomingMessage){if(localDMScope(message)||groupUploadScope(message))mergedTexts.set(message,message.text);}
+/** The message is the one its scope was minted for, or the batcher's merge of the owner's messages that ends with it. */
+export function originText(message:IncomingMessage,scope:{original:string}){return message.text===scope.original||mergedTexts.get(message)===message.text&&message.text.endsWith(scope.original);}
 const uploadDeadlines=new WeakMap<IncomingMessage,number>();
 /**
  * A background worker's own copy of the owner's message may upload files to that same owner DM until the worker's

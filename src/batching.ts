@@ -1,5 +1,5 @@
 import { ownedGroup } from './whatsapp-groups.js';
-import {copyGroupControl,localDMOwner,removeLocalDM,uploadScope} from './local-dm-context.js';
+import {copyGroupControl,localDMOwner,removeLocalDM,trustMergedText,uploadScope} from './local-dm-context.js';
 import {traceTurn,contentHash} from './turn-trace.js';
 import {copyDiscordDM} from './discord-dm-context.js';
 import { measureTurn, monotonicNow } from './latency.js';
@@ -72,7 +72,7 @@ export class ReplyBatches {
           addressed: Boolean(message.addressed || existing.last.addressed),
           credentialEligible: message.credentialEligible === true && existing.last.credentialEligible === true,
           learningEligible: message.learningEligible === true && existing.last.learningEligible === true });
-        if(!localTrusted&&!groupTrusted)removeLocalDM(message);else copyGroupControl(source,message,previous);
+        if(!localTrusted&&!groupTrusted)removeLocalDM(message);else {copyGroupControl(source,message,previous);trustMergedText(message);}
       }
       existing.last = message;
       existing.revision++;

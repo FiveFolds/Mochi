@@ -1,4 +1,4 @@
-import {localDMScope,localUploadUntil,uploadScope} from './local-dm-context.js';
+import {localDMScope,localUploadUntil,originText,uploadScope} from './local-dm-context.js';
 import {dangerousConfirmations} from './dangerous-confirmations.js';
 import {transferStore} from './transfer-store.js';
 import type {IncomingMessage} from './types.js';
@@ -31,6 +31,6 @@ export async function destinationPolicy(m:IncomingMessage,action:string,args:unk
 }
 export function currentOriginDestination(m:IncomingMessage){
  const scope=uploadScope(m);
- if(!scope?.upload||m.id!==scope.id||m.text!==scope.original||Date.now()>(localUploadUntil(m)??scope.at+120000))throw new Error('Current origin DM unavailable');
+ if(!scope?.upload||m.id!==scope.id||!originText(m,scope)||Date.now()>(localUploadUntil(m)??scope.at+120000))throw new Error('Current origin DM unavailable');
  return scope;
 }

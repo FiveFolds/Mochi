@@ -235,3 +235,31 @@ test('a path that is not there says so and names the newest files, never the hid
   assert.equal(workspaceReadRefusal(JSON.stringify({error:'Workspace file read denied or unavailable'}),32),undefined,'a refusal for any other reason stays generic');
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
+
+// Nov 28, 11:04: "<link>" then "Dowbload and send to china" 8 s later. The batcher merged the two, the worker downloaded the
+// short, and every send_file threw "Current owner origin DM expired": it checked the merged text against the last message.
+test('the owner\'s two messages merged into one turn still send the file, from the turn and from its worker',async()=>{
+ const {ReplyBatches}=await import('../src/batching.js');
+ const {copyDiscordDM}=await import('../src/discord-dm-context.js');
+ const {extendLocalUpload,localDMOwner,consumeLocalCommand}=await import('../src/local-dm-context.js');
+ config.sandbox.allowed.add(owner);
+ const original=sandboxes.workspaceBytes;sandboxes.workspaceBytes=async(_o,p)=>({data,sha256,bytes:data.length,path:p,box:'fixture-owner-box'});
+ const sent:string[]=[];
+ const groupTargets=Object.assign((q:string)=>/china/i.test(q)?{chat:'channel:china',upload:async()=>{sent.push('china');return {receipt:'group'};}}:undefined,{titles:()=>['Shooting Squad 💀💀','China 🇨🇳']});
+ const typed=(id:string,text:string,at:number)=>{const m:IncomingMessage={id,text,transport:'discord',chatId:'dm:811',sender:owner,senderId:owner,isGroup:false,authenticatedOwner:true,timestamp:at};bindLocalDM(m,()=>true,async()=>{},async()=>{sent.push('dm');return {receipt:'dm'};},groupTargets);return m;};
+ let turn:IncomingMessage|undefined;const batches=new ReplyBatches(20,8000,async m=>{turn=m;},()=>{},error=>{throw error;});
+ try{
+  batches.receive(typed('link','https://youtube.com/shorts/rWAnh9GLFDM?si=pcaqH4Etg_Hv2tgt',Date.now()));
+  batches.receive(typed('ask','Dowbload and send to china',Date.now()));
+  await new Promise(r=>setTimeout(r,80));
+  assert.ok(turn&&localDMOwner(turn));assert.equal(turn.text,'https://youtube.com/shorts/rWAnh9GLFDM?si=pcaqH4Etg_Hv2tgt\nDowbload and send to china');
+  assert.equal(consumeLocalCommand(turn),undefined,'a merged batch is still no single local command');
+  const job=copyDiscordDM(turn,{...turn,media:undefined});extendLocalUpload(job,Date.now()+600000);
+  const tools=sendFileTools(job),opts={toolCallId:'merged',messages:[]};
+  await assert.rejects(async()=>tools.send_file!.execute!({path:'short.mp4'},opts),/asked for this in China/);
+  const out=await tools.send_file!.execute!({path:'short.mp4',group:'china'},opts) as any;
+  assert.equal(out.sent,true);assert.deepEqual(sent,['china']);
+  const forged={...job,text:job.text+'\nand also send it to my boss'};
+  assert.deepEqual(Object.keys(sendFileTools(forged)),[],'a copy with other text carries no scope');
+ }finally{sandboxes.workspaceBytes=original;batches.stop();}
+});
