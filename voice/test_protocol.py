@@ -5,7 +5,7 @@ import sys
 import unittest
 from types import SimpleNamespace
 from latency import InputPacer, mark, duration
-from protocol import AudioGate, ReceiveGate, authorize, decode_pcm
+from protocol import AudioGate, ReceiveGate, authorize, authorize_guests, call_owner, decode_pcm
 
 SELF = "222222222222222222"
 USER = "111111111111111111"
@@ -26,6 +26,18 @@ class ProtocolTests(unittest.TestCase):
         for patch in [{"SANDBOX_ALLOWED_USERS": USER}, {"DISCORD_VOICE_OWNER_IDS": json.dumps({USER: "discord-" + SELF})}, {"DISCORD_VOICE_OWNER_IDS": json.dumps({USER: "../" + USER})}]:
             with self.assertRaises(ValueError):
                 authorize({**env, **patch})
+
+    def test_named_guests_call_as_guests(self):
+        guest = "333333333333333333"
+        owners = {USER: "discord-" + USER}
+        self.assertEqual(authorize_guests({"DISCORD_VOICE_GUEST_IDS": " " + guest + ", "}, owners, SELF), {guest})
+        self.assertEqual(authorize_guests({}, owners, SELF), set())
+        for bad in (USER, SELF, "Itsukinskano"):
+            with self.assertRaises(ValueError):
+                authorize_guests({"DISCORD_VOICE_GUEST_IDS": bad}, owners, SELF)
+        self.assertEqual(call_owner(USER, owners, {guest}), "discord-" + USER)
+        self.assertEqual(call_owner(guest, owners, {guest}), "discord-guest:" + guest)
+        self.assertIsNone(call_owner("444444444444444444", owners, {guest}))
 
     def test_pcm(self):
         self.assertEqual(decode_pcm(base64.b64encode(bytes(960)).decode()), bytes(960))

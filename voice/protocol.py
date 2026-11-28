@@ -27,6 +27,19 @@ def authorize(env):
             raise ValueError("Invalid owner mapping")
     return owners, self_id
 
+def authorize_guests(env, owners, self_id):
+    """Named people the owner lets call her for voice only: never an owner, never herself."""
+    guests = set(filter(None, (g.strip() for g in env.get("DISCORD_VOICE_GUEST_IDS", "").split(","))))
+    if any(not snowflake(g) or g == self_id or g in owners for g in guests):
+        raise ValueError("Invalid guest list")
+    return guests
+
+def call_owner(user, owners, guests):
+    """The identity a call runs under: the owner's mapping, a guest's own id that no owner check accepts, or None."""
+    if user in owners:
+        return owners[user]
+    return "discord-guest:" + user if user in guests else None
+
 def decode_pcm(value):
     if not isinstance(value, str) or len(value) != 1280:
         raise ValueError("Invalid frame")

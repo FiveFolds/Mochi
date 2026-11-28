@@ -442,6 +442,7 @@ export const CONFIG_SCHEMA_FIELDS: readonly ConfigFieldDescriptor[] = [
   f('voice', 'maxSeconds', 'Voice Max Seconds', 'Max voice call duration seconds', 'integer', 300, { min: 10, max: 300, envVar: 'DISCORD_VOICE_MAX_SECONDS', hotReloadable: false }),
   f('voice', 'selfId', 'Discord Voice Self ID', 'Discord self-account snowflake for voice/DM', 'string', '', { envVar: 'DISCORD_VOICE_SELF_ID', pattern: '^(?:|[1-9]\\d{16,19})$', hotReloadable: false }),
   f('voice', 'allowedUsers', 'Voice Allowed Users', 'Caller Discord snowflakes', 'string[]', [], { envVar: 'DISCORD_VOICE_ALLOWED_USERS', hotReloadable: false }),
+  f('voice', 'guestIds', 'Voice Guest Callers', 'Discord snowflakes of non-owners she picks up for voice only: no tools, owner context or transcript', 'string[]', [], { envVar: 'DISCORD_VOICE_GUEST_IDS', hotReloadable: false }),
   f('voice', 'ownerIds', 'Voice Owner Mappings', 'Map of voice caller snowflake to canonical owner ID', 'record', {}, { envVar: 'DISCORD_VOICE_OWNER_IDS', hotReloadable: false }),
   f('voice', 'contextEnabled', 'Voice Context Bridge', 'Inject owner chat context into voice sessions', 'boolean', false, { envVar: 'DISCORD_VOICE_CONTEXT_ENABLED', hotReloadable: false }),
   f('voice', 'mainAgentEnabled', 'Voice Main Agent Bridge', 'Allow voice delegation to main agent', 'boolean', false, { envVar: 'DISCORD_VOICE_MAIN_AGENT_ENABLED', hotReloadable: false }),

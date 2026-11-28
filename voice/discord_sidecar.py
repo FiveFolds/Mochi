@@ -20,7 +20,7 @@ import contextvars
 from handshake_trace import bounded_connect, traced_voice_class, STEPS
 
 from latency import InputPacer, mark, duration
-from protocol import AudioGate, ReceiveGate, authorize, decode_pcm, LINE
+from protocol import AudioGate, ReceiveGate, authorize, authorize_guests, call_owner, decode_pcm, LINE
 from gateway_watchdog import Watchdog, DOWN_AFTER
 
 # How long a failed cleanup keeps new calls out. Long enough for the library to drop a stale voice client, short
@@ -116,6 +116,7 @@ async def main():
     if not voice_enabled and not self_dm_enabled:
         return
     owners, self_id = authorize(os.environ)
+    guests = authorize_guests(os.environ, owners, self_id) if voice_enabled else set()
     path, secret = os.environ["DISCORD_VOICE_IPC_PATH"], os.environ["DISCORD_VOICE_IPC_TOKEN"]
     for name, mode in ((os.path.dirname(path), 0o700), (path, 0o600)):
         info = os.lstat(name)
@@ -507,7 +508,7 @@ async def main():
             recipient = call.channel.recipient
             if not recipient:
                 return "missing_recipient"
-            if str(recipient.id) not in owners:
+            if call_owner(str(recipient.id), owners, guests) is None:
                 return "allowlist_miss"
             if ringing:
                 if not call.initiator:
@@ -552,7 +553,7 @@ async def main():
             if gate != "valid":
                 return
             user = str(call.channel.recipient.id)
-            identity = {"call": secrets.token_hex(16), "user": user, "owner": owners[user], "self": self_id, "channel": str(call.channel.id)}
+            identity = {"call": secrets.token_hex(16), "user": user, "owner": call_owner(user, owners, guests), "self": self_id, "channel": str(call.channel.id)}
             s = self.active = {"identity": identity, "call": call, "gate": AudioGate(), "input": queue.Queue(maxsize=8), "failed": threading.Event(), "voice": None, "diagnostic_id": diagnostic_attempt.get(), "departed": asyncio.Event()}
             s["metric_origin"] = time.perf_counter()
             s["counts"] = dict.fromkeys(("rtp_packets", "native_media", "decrypt_errors", "transport_decode_errors", "NoValidCryptorFound", "NoDecryptorForUser", "UnencryptedWhenPassthroughDisabled", "sink_packets", "receive_dropped", "opus_decoded", "pcm_queued", "speech_frames", "ipc_frames", "ipc_speech_frames"), 0)

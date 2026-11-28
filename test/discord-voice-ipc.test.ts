@@ -12,9 +12,9 @@ import type {VoiceLive} from '../src/discord-voice-provider.js';
 import {voiceConfig} from '../src/discord-voice-config.js';
 import {startDiscordVoice,safeVoiceDiagnostic,type VoiceDependencies} from '../src/discord-voice-service.js';
 const self='222222222222222222',user='111111111111111111',channel='333333333333333333';
-async function fixture(backend?: (prompt:string,signal:AbortSignal)=>Promise<string>,provider:'gpt-live'|'xai'|'gemini'='gpt-live',extra:Partial<VoiceDependencies>={}){
+async function fixture(backend?: (prompt:string,signal:AbortSignal)=>Promise<string>,provider:'gpt-live'|'xai'|'gemini'='gpt-live',extra:Partial<VoiceDependencies>={},moreEnv:NodeJS.ProcessEnv={}){
  const parent=await mkdtemp(join(tmpdir(),'voice-offline-')),directory=join(parent,'ipc');
- const cfg=voiceConfig({DISCORD_VOICE_PROVIDER:provider,XAI_VOICE_API_KEY:'offline-xai',GEMINI_LIVE_API_KEY:'offline-gemini',DISCORD_VOICE_ENABLED:'true',DISCORD_VOICE_SELF_ID:self,DISCORD_VOICE_USER_TOKEN:'fake-discord',OPENAI_LIVE_BASE_URL:'https://api.openai.com/v1',OPENAI_LIVE_MODEL:'gpt-live-1',DISCORD_VOICE_BACKEND_BASE_URL:'https://backend.example.test/v1',DISCORD_VOICE_BACKEND_API_KEY:'offline-backend',DISCORD_VOICE_BACKEND_MODEL:'backend-model',OPENAI_LIVE_API_KEY:'fake-model',SANDBOX_ALLOWED_USERS:'1',DISCORD_VOICE_ALLOWED_USERS:user,DISCORD_VOICE_OWNER_IDS:JSON.stringify({[user]:'1'}),DISCORD_VOICE_IPC_DIR:directory});
+ const cfg=voiceConfig({DISCORD_VOICE_PROVIDER:provider,XAI_VOICE_API_KEY:'offline-xai',GEMINI_LIVE_API_KEY:'offline-gemini',DISCORD_VOICE_ENABLED:'true',DISCORD_VOICE_SELF_ID:self,DISCORD_VOICE_USER_TOKEN:'fake-discord',OPENAI_LIVE_BASE_URL:'https://api.openai.com/v1',OPENAI_LIVE_MODEL:'gpt-live-1',DISCORD_VOICE_BACKEND_BASE_URL:'https://backend.example.test/v1',DISCORD_VOICE_BACKEND_API_KEY:'offline-backend',DISCORD_VOICE_BACKEND_MODEL:'backend-model',OPENAI_LIVE_API_KEY:'fake-model',SANDBOX_ALLOWED_USERS:'1',DISCORD_VOICE_ALLOWED_USERS:user,DISCORD_VOICE_OWNER_IDS:JSON.stringify({[user]:'1'}),DISCORD_VOICE_IPC_DIR:directory,...moreEnv});
  let env:NodeJS.ProcessEnv={},creates=0,kills=0;
  const child=new EventEmitter() as ChildProcess;child.exitCode=null;Object.assign(child,{stdout:new PassThrough()});child.kill=()=>{kills++;child.exitCode=0;child.emit('exit',0);return true;};
  const providers:Array<{events:EventEmitter;socket:EventEmitter;sent:unknown[];live:VoiceLive}>=[];
@@ -320,4 +320,43 @@ test('an ordinary early sidecar crash still does not restart core',async()=>{
  const exits:{ready:boolean}[]=[];const f=await fixture(undefined,'gpt-live',{onUnexpectedExit:i=>{exits.push(i);}});
  await f.hello();f.child.emit('exit',1,null);await delay(20);
  assert.deepEqual(exits.map(e=>e.ready),[false]);await f.cleanup();
+});
+
+// Nov 28: Itsukinskano, a friend from one of the owner's groups, rang three times and was dropped as allowlist_miss.
+const guest='555555555555555555';
+test('a named guest gets a call with the guest prompt and none of the owner bridge',async()=>{
+ const prompts:string[]=[];let hooked=0,ended=0,recovered=0;
+ const bridge={hooks:()=>{hooked++;return {};},end:()=>{ended++;},recover:async()=>{recovered++;}} as unknown as VoiceDependencies['bridge'];
+ const f=await fixture(async p=>{prompts.push(p);return 'answer';},'gpt-live',{bridge},{DISCORD_VOICE_GUEST_IDS:guest}),read=inbox(f.peer);
+ try{
+  assert.equal(f.env.DISCORD_VOICE_GUEST_IDS,guest);
+  await f.hello();
+  const identity={...f.identity,user:guest,owner:'discord-guest:'+guest,call:'c'.repeat(32)};f.send({...identity,type:'begin'});
+  f.send({...identity,call:'e'.repeat(32),type:'begin'});await read('declined');
+  const provider=f.providers.at(-1)!;provider.socket.emit('open');provider.events.emit('event',{type:'session.started'});await read('ready');
+  const start=provider.sent.find(e=>(e as {type?:string}).type==='session.start') as {session:{instructions:string}};
+  assert.match(start.session.instructions,/not with the owner/);assert.match(start.session.instructions,/no tools/);
+  assert.doesNotMatch(start.session.instructions,/offline test|main agent/,'never the owner\'s instructions or delegation note');
+  provider.events.emit('event',{type:'session.input_transcript.delta',event_id:'g1',delta:'check my messages for me',start_ms:0,end_ms:1});
+  provider.events.emit('event',{type:'session.delegation.created',offset_ms:1,delegation:{id:'d1',target:'client'}});
+  await delay(20);
+  assert.ok(provider.sent.some(e=>(e as {type?:string;content?:string}).type==='session.commentary.append'&&/guest call with no tools/.test((e as {content:string}).content)));
+  assert.equal(prompts.length,0,'no backend or main agent runs for a guest');
+  f.send({...identity,type:'end'});provider.events.emit('event',{type:'session.closed'});f.send({...identity,type:'clean',ok:true});
+  assert.equal((await read('complete')).finalized,true);
+  assert.deepEqual({hooked,ended,recovered},{hooked:0,ended:0,recovered:0},'no owner context, main agent or transcript');
+  await startCall(f,'d'.repeat(32),read);assert.equal(hooked,1,'the owner still calls with the bridge');
+ }finally{await f.cleanup();}
+});
+test('a guest cannot pass as an owner, an owner cannot pass as a guest, and nobody unnamed gets in',async()=>{
+ for(const patch of [{user:guest,owner:'1'},{user:guest,owner:'discord-'+guest},{user:'444444444444444444',owner:'discord-guest:444444444444444444'},{owner:'discord-guest:'+user}]){
+  const f=await fixture(undefined,'gpt-live',{},{DISCORD_VOICE_GUEST_IDS:guest});try{await f.hello();const close=f.closed();f.send({...f.identity,...patch,type:'begin'});await close;assert.equal(f.counts().creates,0,JSON.stringify(patch));}finally{await f.cleanup();}
+ }
+ const f=await fixture();try{await f.hello();const close=f.closed();f.send({...f.identity,user:guest,owner:'discord-guest:'+guest,type:'begin'});await close;assert.equal(f.counts().creates,0,'not named, not answered');}finally{await f.cleanup();}
+});
+test('the guest list takes only other people\'s Discord ids',()=>{
+ const env={DISCORD_VOICE_ENABLED:'true',DISCORD_VOICE_SELF_ID:self,DISCORD_VOICE_USER_TOKEN:'fake-discord',OPENAI_LIVE_BASE_URL:'https://api.openai.com/v1',OPENAI_LIVE_MODEL:'gpt-live-1',OPENAI_LIVE_API_KEY:'fake-model',DISCORD_VOICE_BACKEND_BASE_URL:'https://backend.example.test/v1',DISCORD_VOICE_BACKEND_API_KEY:'offline-backend',DISCORD_VOICE_BACKEND_MODEL:'backend-model',SANDBOX_ALLOWED_USERS:'1',DISCORD_VOICE_ALLOWED_USERS:user,DISCORD_VOICE_OWNER_IDS:JSON.stringify({[user]:'1'}),DISCORD_VOICE_IPC_DIR:'/tmp/voice-guest-config'};
+ assert.deepEqual([...voiceConfig({...env,DISCORD_VOICE_GUEST_IDS:` ${guest}, 666666666666666666 `}).guests],[guest,'666666666666666666']);
+ assert.equal(voiceConfig(env).guests.size,0);
+ for(const bad of [user,self,'Itsukinskano','12345'])assert.throws(()=>voiceConfig({...env,DISCORD_VOICE_GUEST_IDS:bad}),/Invalid voice guest list/,bad);
 });

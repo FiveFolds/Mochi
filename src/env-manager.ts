@@ -519,6 +519,7 @@ export const ENV_CATALOG: readonly EnvCatalogEntry[] = [
   entry('DISCORD_VOICE_SELF_ID', 'voice', 'Discord self-account snowflake for voice/DM', { advanced: true, restartRequired: true }),
   entry('DISCORD_VOICE_USER_TOKEN', 'voice', 'Discord user-account token for voice/self-DM', { isPassword: true, advanced: true, restartRequired: true }),
   entry('DISCORD_VOICE_ALLOWED_USERS', 'voice', 'Comma-separated Discord caller snowflakes', { advanced: true, restartRequired: true }),
+  entry('DISCORD_VOICE_GUEST_IDS', 'voice', 'Comma-separated Discord snowflakes of non-owners she picks up for voice only', { advanced: true, restartRequired: true }),
   entry('DISCORD_VOICE_OWNER_IDS', 'voice', 'JSON map of voice caller snowflake to owner ID', { advanced: true, restartRequired: true, defaultValue: '{}' }),
   entry('DISCORD_VOICE_PYTHON', 'voice', 'Python binary path for voice sidecar', { advanced: true, restartRequired: true, defaultValue: '/app/voice-venv/bin/python' }),
   entry('DISCORD_VOICE_IPC_DIR', 'voice', 'Private IPC directory for voice/self-DM', { advanced: true, restartRequired: true, defaultValue: '/tmp/kamakura-discord-voice' }),
