@@ -19,7 +19,7 @@ export async function transcribeWav(audio: Buffer, client?: OpenAI): Promise<str
     const settings = transcriptionSettings(), gemini = style === 'gemini';
     const response = await providerFetch(gemini ? geminiGenerateUrl(settings.baseUrl, settings.model) : chatCompletionsUrl(settings.baseUrl), { method: 'POST', headers: gemini ? { 'x-goog-api-key': settings.apiKey, 'Content-Type': 'application/json' } : { Authorization: 'Bearer ' + settings.apiKey, 'Content-Type': 'application/json' }, body: gemini ? geminiTranscriptionBody(audio) : chatTranscriptionBody(settings.model, audio), signal: AbortSignal.timeout(config.mediaTimeoutMs) });
     if (!response.ok) { await response.body?.cancel(); throw new Error('Transcription request failed'); }
-    const parsed: unknown = await response.json(), text = gemini ? geminiTranscriptionText(parsed) : chatTranscriptionText(parsed);
+    const parsed: unknown = await response.json(), text = gemini ? geminiTranscriptionText(parsed)?.text : chatTranscriptionText(parsed);
     if (text === undefined) throw new Error('Transcription returned invalid text');
     return text.trim().slice(0, 16000);
   }

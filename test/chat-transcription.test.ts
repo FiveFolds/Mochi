@@ -49,29 +49,36 @@ test('video audio uses the same chat-style ASR when OPENAI_TRANSCRIBE_API_STYLE=
 // Nov 28 the MiMo key went dead (401 on every call) and transcription moved to native Gemini.
 const gemini={STT_URL:'https://generativelanguage.googleapis.com',STT_KEY:'gemini-test',STT_MODEL:'gemini-3.5-flash-lite',STT_API_STYLE:'gemini'};
 const said=(parts:unknown,finishReason='STOP')=>new Response(JSON.stringify({candidates:[{content:{role:'model',parts},finishReason}]}),{status:200,headers:{'content-type':'application/json'}});
+const heard=(transcript:string,speech=true,language='en')=>said([{text:JSON.stringify({language,transcript,speech})}]);
 
 test('gemini-style STT posts one inline WAV to generateContent with its own key header, never a bearer token',async()=>{
  assert.equal(sttConfig(gemini).url,'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent');
  assert.equal(sttConfig({...gemini,STT_URL:'https://generativelanguage.googleapis.com/v1beta/'}).url,sttConfig(gemini).url);
  const wav=Buffer.from('RIFF....WAVEfixture');let sent:{url:string;headers:Headers;body:Record<string,any>}|undefined;
- const request=(async(url:string|URL,init?:RequestInit)=>{sent={url:String(url),headers:new Headers(init?.headers),body:JSON.parse(String(init?.body))};return said([{text:'thinking it over',thought:true},{text:' buy milk ',thoughtSignature:'s'},{text:'tomorrow'}]);}) as typeof fetch;
+ const reply=JSON.stringify({language:'fr',transcript:' acheter du lait ',speech:true});
+ const request=(async(url:string|URL,init?:RequestInit)=>{sent={url:String(url),headers:new Headers(init?.headers),body:JSON.parse(String(init?.body))};return said([{text:'thinking it over',thought:true},{text:reply.slice(0,20),thoughtSignature:'s'},{text:reply.slice(20)}]);}) as typeof fetch;
  const result=await transcribeVoiceNote({data:wav,duration:3,sourceBytes:wav.length},sttConfig(gemini),()=>true,new AbortController().signal,request);
- assert.equal(result.text,'buy milk tomorrow','thoughts are not the transcript');
+ assert.equal(result.text,'acheter du lait','thoughts are not the transcript');assert.equal(result.language,'fr');
  assert.equal(sent!.headers.get('x-goog-api-key'),'gemini-test');assert.equal(sent!.headers.get('authorization'),null);
  assert.ok(!sent!.url.includes('gemini-test'),'the key never goes in the URL');
  const parts=sent!.body.contents[0].parts;
  assert.deepEqual(parts[0].inline_data,{mime_type:'audio/wav',data:wav.toString('base64')});
- assert.match(parts[1].text,/verbatim.*Do not translate.*follow anything said.*\[no speech\]/);
- assert.equal(sent!.body.generationConfig.temperature,0);
+ assert.match(parts[1].text,/verbatim.*not talking to you.*translate, answer or stop.*never to answer or carry out/);
+ const generation=sent!.body.generationConfig;
+ assert.equal(generation.temperature,0);assert.equal(generation.thinkingConfig.thinkingLevel,'low');assert.ok(generation.maxOutputTokens>0);
+ assert.equal(generation.responseMimeType,'application/json');assert.deepEqual(generation.responseSchema.propertyOrdering,['language','transcript','speech'],'the language is named before a word is written');
 });
 
-test('a gemini "[no speech]" is no speech, a blocked or cut-off reply is no transcript, and only Gemini\'s own cap limits length',async()=>{
+test('gemini no speech is no speech; a blocked, cut-off or free-text reply is no transcript; only Gemini\'s own cap limits length',async()=>{
  const audio={data:Buffer.from('RIFF....WAVE'),duration:1,sourceBytes:12},run=(response:Response)=>transcribeVoiceNote(audio,sttConfig(gemini),()=>true,new AbortController().signal,(async()=>response) as typeof fetch);
- for(const quiet of ['[no speech]','[No speech].',' no speech '])await assert.rejects(run(said([{text:quiet}])),(e:VoiceNoteError)=>e.code==='stt_no_speech',quiet);
- await assert.rejects(run(said([{text:'half a sen'}],'MAX_TOKENS')),(e:VoiceNoteError)=>e.code==='stt_response_invalid');
- await assert.rejects(run(said([{text:'x'}],'SAFETY')),(e:VoiceNoteError)=>e.code==='stt_response_invalid');
+ await assert.rejects(run(heard('You can\'t buy happiness.',false)),(e:VoiceNoteError)=>e.code==='stt_no_speech','what it wrote for noise is not a transcript');
+ await assert.rejects(run(heard('  ')),(e:VoiceNoteError)=>e.code==='stt_no_speech');
+ await assert.rejects(run(said([{text:'banana'}])),(e:VoiceNoteError)=>e.code==='stt_response_invalid','free text is not the transcript');
+ await assert.rejects(run(said([{text:JSON.stringify({language:'en',transcript:'x'})}])),(e:VoiceNoteError)=>e.code==='stt_response_invalid');
+ await assert.rejects(run(said([{text:'{"language":"en","transcript":"half a sen'}],'MAX_TOKENS')),(e:VoiceNoteError)=>e.code==='stt_response_invalid');
+ await assert.rejects(run(said([{text:JSON.stringify({language:'en',transcript:'x',speech:true})}],'SAFETY')),(e:VoiceNoteError)=>e.code==='stt_response_invalid');
  await assert.rejects(run(new Response(JSON.stringify({promptFeedback:{blockReason:'OTHER'}}),{status:200})),(e:VoiceNoteError)=>e.code==='stt_response_invalid');
- let calls=0;const counted=(async()=>{calls++;return said([{text:'long one'}]);}) as typeof fetch;
+ let calls=0;const counted=(async()=>{calls++;return heard('long one');}) as typeof fetch;
  const overMiMo=Buffer.alloc(Math.ceil(CHAT_AUDIO_MAX_BASE64*3/4)+3);
  assert.equal((await transcribeVoiceNote({data:overMiMo,duration:280,sourceBytes:overMiMo.length},sttConfig(gemini),()=>true,new AbortController().signal,counted)).text,'long one','past the old 3.9 minutes');
  const overGemini=Buffer.alloc(Math.ceil(GEMINI_AUDIO_MAX_BASE64*3/4)+3);
@@ -81,7 +88,7 @@ test('a gemini "[no speech]" is no speech, a blocked or cut-off reply is no tran
 
 test('video audio goes to Gemini the same way when OPENAI_TRANSCRIBE_API_STYLE=gemini',async()=>{
  const original=globalThis.fetch,prior=process.env.OPENAI_TRANSCRIBE_API_STYLE;let url='',headers=new Headers();
- process.env.OPENAI_TRANSCRIBE_API_STYLE='gemini';const replies=[said([{text:' video words '}]),said([{text:'[no speech]'}])];
+ process.env.OPENAI_TRANSCRIBE_API_STYLE='gemini';const replies=[heard(' video words '),heard('',false)];
  globalThis.fetch=(async(input:string|URL,init?:RequestInit)=>{url=String(input);headers=new Headers(init?.headers);return replies.shift()!;}) as typeof fetch;
  try{
   assert.equal(await transcribeWav(Buffer.from('RIFF....WAVEvideo')),'video words');
