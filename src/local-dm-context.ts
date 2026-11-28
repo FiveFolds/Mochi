@@ -2,7 +2,8 @@ import {FUTURE_SKEW_MS} from './clock-skew.js';
 import type {IncomingMessage} from './types.js';
 import {config} from './config.js';
 export type FileUpload=(file:{data:Buffer;filename:string})=>Promise<{receipt:string}>;
-export type GroupUploadTarget=(target:string)=>{chat:string;upload:FileUpload}|undefined;
+/** A joined group by name or id; titles lists the joined groups' names, so a send can tell which one the owner named. */
+export type GroupUploadTarget=((target:string)=>{chat:string;upload:FileUpload}|undefined)&{titles?:()=>string[]};
 /** A DM send reports the message id when the transport has one, so core can react to what it just sent. */
 export type DMSend=(text:string)=>Promise<void|{id?:string}>;
 /** React to a message core sent to this DM (an approval request offering thumbs up/down). */

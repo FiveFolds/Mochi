@@ -8,6 +8,7 @@
  */
 export const historyLabels = String.raw`CHANNEL [^\]\n]*|message sent [^\]\n]*|Voice call [^\]\n]*|replying to [^\]\n]*|sent an? (?:GIF|picture|file):[^\]\n]*|you deleted [^\]\n]*|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z[^\]\n]*|(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)[^\]\n]{0,80}(?:GMT|UTC)[^\]\n]*|TRUSTED CURRENT CLOCK[^\n]*`;
 const historyLabelLine = new RegExp(String.raw`^\s*\[(?:${historyLabels})\][ \t]*\n?`);
+const copiedLabelLine = new RegExp(String.raw`^\s*\[(?!sent an? (?:GIF|picture|file):)(?:${historyLabels})\][ \t]*\n?`);
 /** A whole clock/history stamp, bracketed or bare: ISO stamp, optional " | <long date> (<zone>)", or a long date alone. */
 const bareStamp = new RegExp(
   String.raw`(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),? (?:January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2},? \d{4} at \d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)?\s*(?:GMT|UTC)[+-]\d{2}:\d{2}(?:\s*\([A-Za-z_]+/[A-Za-z_+-]+\))?|(?:\s*\[\s*)?(?:\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)(?:\s*\|\s*[^\n]*?(?:\([A-Za-z_]+/[A-Za-z_+-]+\)))?|TRUSTED CURRENT CLOCK[^\n]*|(?:GMT|UTC)[+-]\d{2}:\d{2}(?:\s*\([A-Za-z_]+/[A-Za-z_+-]+\))?`,
@@ -15,9 +16,14 @@ const bareStamp = new RegExp(
 );
 /** A half-copied label: "[message sent" with no closing bracket, or a bare "message sent <date>" run. */
 const partialLabel = /\[\s*(?:message sent|CHANNEL|Voice call|replying to|sent an? (?:GIF|picture|file)|you deleted)\b[^\n]*$|\bmessage sent\s+(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)[^\n]*/giu;
-export function stripHistoryLabels(text: string): string {
+/**
+ * keepSent leaves her "[sent a file: x]" rows alone: they are her memory of what she sent, and rendering history through
+ * this emptied every one of them, so on Nov 28 she guessed the name of a file she had sent five minutes before.
+ */
+export function stripHistoryLabels(text: string, keepSent = false): string {
+  const line = keepSent ? copiedLabelLine : historyLabelLine;
   let out = text;
-  for (let i = 0; i < 6 && historyLabelLine.test(out); i++) out = out.replace(historyLabelLine, '');
+  for (let i = 0; i < 6 && line.test(out); i++) out = out.replace(line, '');
   return out === text ? text : out.trimStart();
 }
 /** Strip stray unmatched closing brackets leaked by models mid-sentence (Nov 25: "thats kind of the problem] i'll watch"). */

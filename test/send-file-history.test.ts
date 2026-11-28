@@ -26,7 +26,7 @@ test('a file sent from the DM into a group is remembered in that group, and an o
   const d:IncomingMessage={...m,id:'history-dm-2',text:'send it here'};
   bindLocalDM(d,()=>true,async()=>{},async()=>({receipt:'dm'}));
   assert.equal((await sendFileTools(d).send_file!.execute!({path:'out/report.pdf'},{toolCallId:'h2',messages:[]}) as any).sent,true);
-  assert.deepEqual(recorded.at(-1),{key:'discord:dm:811',owner,text:'[sent a file: report.pdf]'});
+  assert.deepEqual(recorded.at(-1),{key:'discord:dm:811',owner,text:'[sent a file: out/report.pdf]'});
   // The row is memory, not something to say: a reply copying its format loses the label.
   assert.equal(stripHistoryLabels('[sent a file: report.pdf]\nthere you go'),'there you go');
   // Memory is best effort: a failing history write never turns a delivered file into a failure.
@@ -36,3 +36,4 @@ test('a file sent from the DM into a group is remembered in that group, and an o
   assert.equal((await sendFileTools(e).send_file!.execute!({path:'again.txt'},{toolCallId:'h3',messages:[]}) as any).sent,true);
  }finally{sandboxes.workspaceBytes=original;}
 });
+

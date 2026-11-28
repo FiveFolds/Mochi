@@ -369,7 +369,8 @@ print(json.dumps(files))
       const container=await this.fastContainer(userId);const info=await container.inspect();
       if(info.Config.Labels?.['kamakura.owner']!==userId)throw new Error('Workspace owner mismatch');
       const result=await this.execute(container,'',Math.ceil(cap/3)*4+2048,['python3','-I','-c',workspaceReadPython,path,String(cap)],30000);
-      if(result.exitCode!==0||result.timedOut||result.truncated)throw new Error((!result.timedOut&&workspaceReadRefusal(result.output,cap))||'Workspace file read failed');
+      if(result.timedOut)throw new Error('Reading the file timed out while the sandbox was busy. Try send_file once more; do not start a worker for it');
+      if(result.exitCode!==0||result.truncated)throw new Error(workspaceReadRefusal(result.output,cap)||'Workspace file read failed');
       return decodeWorkspaceBytes(result.output,path,info.Id,cap);
     });
   }

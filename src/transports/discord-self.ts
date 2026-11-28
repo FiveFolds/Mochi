@@ -151,13 +151,13 @@ export class DiscordSelfTransport implements Transport {
   return partial.length===1?partial[0]:undefined;
  }
  private groupTargetsFor(active:()=>boolean):GroupUploadTarget{
-  return query=>{
+  return Object.assign((query:string)=>{
    if(!active())return undefined;
    const chat=this.resolveGroupChat(query);
    if(!chat||!this.groups.has(chat))return undefined;
    const usable=()=>active()&&this.groups.has(chat);
-   return {chat,upload:async file=>{if(!usable())throw new Error('Group unavailable');return this.uploadFile(chat,file);}};
-  };
+   return {chat,upload:async (file:{data:Buffer;filename:string})=>{if(!usable())throw new Error('Group unavailable');return this.uploadFile(chat,file);}};
+  },{titles:()=>active()?this.groups.list().filter(chat=>DISCORD_GROUP.test(chat)).flatMap(chat=>this.titles.get(chat)??[]):[]});
  }
  /**
   * A message in a group DM or server channel. Anyone there may chat with her once an owner sent /join; only the owner's

@@ -299,7 +299,7 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
     const shortWhen=when.replace(/^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), /,'').replace(/ at /, ' ');
     return markContextSource({
       role: item.sourceChat&&item.sourceChat!==key?'user':item.role,
-      content: historyLabel(item)+(item.voiceCall?`[Voice call ${item.voiceCall}, timeline ${item.voiceStartMs}-${item.voiceEndMs} ms. ${item.voiceCoverage}]\n`:'')+`[${shortWhen}] ` + (item.role === 'user' ? `${item.sourceChat&&item.sourceChat!==key?`[${item.sourceChat}] `:''}${cleanName(item.sender ?? '') || 'someone'}: ${redactCredentials(storedText(item.text, item.senderId))}` : redactCredentials(stripHistoryLabels(item.text))),
+      content: historyLabel(item)+(item.voiceCall?`[Voice call ${item.voiceCall}, timeline ${item.voiceStartMs}-${item.voiceEndMs} ms. ${item.voiceCoverage}]\n`:'')+`[${shortWhen}] ` + (item.role === 'user' ? `${item.sourceChat&&item.sourceChat!==key?`[${item.sourceChat}] `:''}${cleanName(item.sender ?? '') || 'someone'}: ${redactCredentials(storedText(item.text, item.senderId))}` : redactCredentials(stripHistoryLabels(item.text,true))),
     },identity+':'+occurrence);
   });
   const attachments = recentMedia.get(key, owner, history);

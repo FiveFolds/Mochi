@@ -25,6 +25,15 @@ export function sentImageType(data:Uint8Array):string|undefined{
  if(String.fromCharCode(...b.subarray(0,4))==='GIF8')return 'image/gif';
 }
 type SendResult={sent:boolean;bytes:number;receipt:string;to?:string;image?:{mediaType:string;data:string}};
+const words=(text:string)=>` ${text.toLowerCase().replace(/https?:\/\/\S+/g,' ').replace(/[^\p{L}\p{N}]+/gu,' ').trim()} `;
+/**
+ * The joined groups the owner's message names. "download and send this in shooting squad" went to the owner's DM on Nov 19,
+ * 21 and 28: the worker left group out every time, then reported it as sent to the group.
+ */
+export function namedGroups(text:string,titles:readonly string[]):string[]{
+ const said=words(text);
+ return titles.filter(title=>{const name=words(title).replace(/^ the /,' ');return name.trim().length>=3&&said.includes(name);});
+}
 export async function executionArtifacts(m:IncomingMessage,started:number){
  const scope=localDMScope(m);if(!scope||Date.now()-scope.at>120000||m.text!==scope.original)return [];
  for(const [key,value] of artifacts)if(value.expires<=Date.now()||value.used)artifacts.delete(key);
@@ -54,17 +63,23 @@ export async function consumeArtifact(m:IncomingMessage,handle:string,expectedPa
 }
 export function sendFileTools(m:IncomingMessage,signal?:AbortSignal):ToolSet{
  const scope=uploadScope(m);if(!scope?.upload)return {};
+ const sentTo=new Set<string>();let askedWhere=false;
  const check=()=>{signal?.throwIfAborted();currentOriginDestination(m);if(uploadScope(m)!==scope||m.text!==scope.original||m.id!==scope.id||Date.now()>(localUploadUntil(m)??scope.at+120000))throw new Error('Current owner origin DM expired');};
  return {send_file:tool({description:'Upload one nonsecret regular file from your owner sandbox /work workspace to THIS authenticated immutable origin chat only (the owner DM, or the group where the owner asked). No host access; never claim file sending is unsupported. With group, a DM request may target another joined Discord group the owner enabled; otherwise upload to the origin chat. Never use their computer, their Discord window, local_cua/local_shell, a browser or their account to upload a file. Existing media cap or 8 MiB, whichever smaller. Symlinks, nested mounts, secret-like names and recognizable credentials are denied. This current-owner DM delivery does not need generic external-send confirmation. Delivery failures and ambiguous SDK acknowledgements must NOT be retried automatically. For a learned followup use ONLY the current successful execution artifact_handle, never a historical path or substituted file. Handles expire after two minutes and are bound to this exact owner DM turn.',inputSchema:z.object({
   // Models fill unused fields with "" or null: treat those as left out rather than failing the call.
   path:z.preprocess(blankAsMissing,z.string().min(1).max(240).optional()).describe('The file in /work to send, e.g. reel_audio.mp3 or /work/out/report.pdf. Use this for files you made.'),
   artifact_handle:z.preprocess(blankAsMissing,z.string().regex(/^[a-f0-9]{48}$/).optional()).describe('Leave this out. Only for a handle a learned follow-up tool just returned in this turn.'),
-  group:z.preprocess(blankAsMissing,z.string().trim().min(1).max(120).optional()).describe('Optional joined Discord group name or chat id for a DM request; only a group she has joined and the owner enabled. Leave empty for the origin chat.'),
+  group:z.preprocess(blankAsMissing,z.string().trim().min(1).max(120).optional()).describe('From a DM: the joined Discord group the owner asked for ("send it in shooting squad" -> "shooting squad"), by name or chat id; only a group she has joined and the owner enabled. Leave empty to send it in this chat.'),
  }).strict(),execute:async({path,artifact_handle,group})=>{
   check();if(!!path===!!artifact_handle)throw new Error('Choose exactly one path or fresh artifact handle');
   if(group&&m.isGroup)throw new Error('Group target is only available from a DM');
+  // On WhatsApp and Telegram there are no group targets: "the tool says you haven't joined that group" (Nov 20) was this.
+  if(group&&!scope.groupTargets)throw new Error('From this chat a file only goes here. Sending one into a group works from the owner\'s Discord DM, or when they ask inside that group');
   const target=group?scope.groupTargets?.(group):undefined;
-  if(group&&!target)throw new Error('Unknown or unauthorized group; use a group she has joined');
+  if(group&&!target)throw new Error(`Unknown or unauthorized group "${group}". The groups you can send to from here: ${scope.groupTargets?.titles?.().join(', ')||'none'}. Files cannot go to WhatsApp or Telegram chats from here`);
+  // A group the owner named and this call left out: asked once, so a second call without it still sends here.
+  const missed=group||m.isGroup||askedWhere?[]:namedGroups(scope.original,scope.groupTargets?.titles?.()??[]).filter(title=>!sentTo.has(scope.groupTargets?.(title)?.chat??title));
+  if(missed.length){askedWhere=true;throw new Error(`The owner asked for this in ${missed.join(' and ')}, but this call sends it to their DM. Call send_file again with group "${missed[0]}"${missed.length>1?', then once for each other group':''}. Only if they also want it in this DM, call again without group`);}
   const upload=target?.upload??scope.upload;
   if(!upload)throw new Error('File upload unavailable');
   const destination=target?.chat??scope.chat;
@@ -75,12 +90,14 @@ export function sendFileTools(m:IncomingMessage,signal?:AbortSignal):ToolSet{
   if(!await transferStore.claim(scope.owner,['send_file',m.transport,destination,scope.account,m.id,file.box,file.path,file.sha256]))throw new Error('File upload already attempted, do not retry');
   check();const sent=await upload({data:file.data,filename:file.path.split('/').at(-1)!});check();
   if(!sent?.receipt)throw new Error('File upload unconfirmed, do not retry');
-  await recordSentFile?.(`${m.transport}:${destination}`,scope.owner,`[sent a file: ${file.path.split('/').at(-1)!}]`).catch(()=>{});
+  sentTo.add(destination);
+  // The path as in /work, so "send that one to the group too" can name it.
+  await recordSentFile?.(`${m.transport}:${destination}`,scope.owner,`[sent a file: ${file.path}]`).catch(()=>{});
   // Whoever sends a picture sees it, so it never describes what it sent from someone else's report.
   const mediaType=file.bytes<=3*1024*1024?sentImageType(file.data):undefined;
   // Where it went, in her words: a worker reported "sent to the team group, though the result doesn't confirm the group
   // name" (Nov 19) because the result never said.
-  const to=group?`the ${group} group`:m.isGroup?'this group':'this chat';
+  const to=group?`the ${group} group`:m.isGroup?'this group':'the owner\'s DM (this chat), not a group';
   return {sent:true,bytes:file.bytes,receipt:sent.receipt,to,...(mediaType?{image:{mediaType,data:Buffer.from(file.data).toString('base64')}}:{})} satisfies SendResult;
  },toModelOutput:({output}:{output:SendResult})=>({type:'content' as const,value:[
   // The receipt stays in the result for the checks that read it; she only needs to know it landed, or she quotes the hash.

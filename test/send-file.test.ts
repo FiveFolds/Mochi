@@ -7,9 +7,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {config} from '../src/config.js';
 import {bindGroupUpload,bindLocalDM} from '../src/local-dm-context.js';
-import {sendFileTools,executionArtifacts} from '../src/send-file.js';
+import {sendFileTools,executionArtifacts,namedGroups} from '../src/send-file.js';
 import {sandboxes} from '../src/sandbox.js';
-import {transferPath,decodeWorkspaceBytes,workspaceReadPython} from '../src/workspace-bytes.js';
+import {transferPath,decodeWorkspaceBytes,workspaceReadPython,workspaceReadRefusal} from '../src/workspace-bytes.js';
 import {createHash} from 'node:crypto';
 import {TelegramTransport} from '../src/transports/telegram.js';
 import {WhatsAppTransport} from '../src/transports/whatsapp.js';
@@ -182,4 +182,56 @@ test('send_file ignores blank fields models fill in, and file-name errors say wh
   const out=await tool.execute!(input as never,{toolCallId:'blank',messages:[]}) as {sent:boolean};
   assert.equal(out.sent,true);assert.equal(sends,1);
  }finally{sandboxes.workspaceBytes=prior;}
+});
+
+// Nov 19, 21 and 28: "download and send this in shooting squad" went to the owner's DM every time, reported as sent to the group.
+test('a group the owner named is where the file goes: a call that leaves it out is sent back once',async()=>{
+ const titles=['Shooting Squad 💀💀','China 🇨🇳','hjfjfjf','The BETTER Quintessential Quintuplets'];
+ assert.deepEqual(namedGroups('nino download and send this in shooting squad https://www.youtube.com/shorts/OoIwpi7RR2s',titles),['Shooting Squad 💀💀']);
+ assert.deepEqual(namedGroups('send it to china and shooting squad',titles),['Shooting Squad 💀💀','China 🇨🇳']);
+ assert.deepEqual(namedGroups('send me the better quintessential quintuplets clip',titles),['The BETTER Quintessential Quintuplets']);
+ assert.deepEqual(namedGroups('send me that file https://example.com/china/x.mp4',titles),[],'a word inside a link names nothing');
+ assert.deepEqual(namedGroups('send it here',titles),[]);
+ config.sandbox.allowed.add(owner);
+ const original=sandboxes.workspaceBytes;sandboxes.workspaceBytes=async(_o,p)=>({data,sha256,bytes:data.length,path:p,box:'fixture-owner-box'});
+ try{
+  const sent:string[]=[];
+  const chats:Record<string,string>={'shooting squad':'channel:1296534823661469706','Shooting Squad 💀💀':'channel:1296534823661469706'};
+  const groupTargets=Object.assign((q:string)=>chats[q]?{chat:chats[q]!,upload:async()=>{sent.push('squad');return {receipt:'group'};}}:undefined,{titles:()=>titles});
+  const m:IncomingMessage={id:'nov28-short',text:'nino download and send this in shooting squad https://www.youtube.com/shorts/OoIwpi7RR2s',transport:'discord',chatId:'dm:811',sender:owner,senderId:owner,isGroup:false,authenticatedOwner:true,timestamp:Date.now()};
+  bindLocalDM(m,()=>true,async()=>{},async()=>{sent.push('dm');return {receipt:'dm'};},groupTargets);
+  const tools=sendFileTools(m),opts={toolCallId:'nov28',messages:[]};
+  await assert.rejects(async()=>tools.send_file!.execute!({path:'yt_short_16s_small.mp4'},opts),/asked for this in Shooting Squad 💀💀.*group "Shooting Squad 💀💀"/);
+  assert.deepEqual(sent,[],'nothing went to the DM');
+  const out=await tools.send_file!.execute!({path:'yt_short_16s_small.mp4',group:'shooting squad'},opts) as any;
+  assert.equal(out.to,'the shooting squad group');assert.deepEqual(sent,['squad']);
+  const again=sendFileTools(m);
+  await assert.rejects(async()=>again.send_file!.execute!({path:'other.mp4'},opts),/asked for this in Shooting Squad/);
+  const here=await again.send_file!.execute!({path:'other.mp4'},opts) as any;
+  assert.match(here.to,/DM.*not a group/,'asked once; a second call without group sends it here');assert.deepEqual(sent,['squad','dm']);
+ }finally{sandboxes.workspaceBytes=original;}
+});
+
+// Nov 20, from WhatsApp: "the tool says you haven't joined that group".
+test('without group targets, a group send says files only go to this chat; an unknown group lists the real ones',async()=>{
+ config.sandbox.allowed.add(owner);
+ const wa:IncomingMessage={id:'wa-dm-group',text:'send this on discord in china',transport:'whatsapp',chatId:'213967486111775@lid',sender:owner,senderId:owner,isGroup:false,authenticatedOwner:true,timestamp:Date.now()};
+ bindLocalDM(wa,()=>true,async()=>{},async()=>({receipt:'dm'}));
+ await assert.rejects(async()=>sendFileTools(wa).send_file!.execute!({path:'song.mp4',group:'china'},{toolCallId:'wa',messages:[]}),/only goes here/);
+ const dm:IncomingMessage={...wa,id:'dc-dm-group',transport:'discord',chatId:'dm:811',text:'send it to the gc'};
+ bindLocalDM(dm,()=>true,async()=>{},async()=>({receipt:'dm'}),Object.assign(()=>undefined,{titles:()=>['China 🇨🇳']}));
+ await assert.rejects(async()=>sendFileTools(dm).send_file!.execute!({path:'song.mp4',group:'chna'},{toolCallId:'dc',messages:[]}),/Unknown or unauthorized group "chna".*China 🇨🇳/);
+});
+
+test('a path that is not there says so and names the newest files, never the hidden ones',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'workspace-missing-'));try{
+  mkdirSync(join(dir,'inbox'));writeFileSync(join(dir,'old.mp4'),'a');writeFileSync(join(dir,'inbox','photo.png'),'b');writeFileSync(join(dir,'.secret'),'c');writeFileSync(join(dir,'big.mp4'),Buffer.alloc(64));
+  const script=workspaceReadPython.replace("os.open('/work'","os.open("+JSON.stringify(dir)).replace("open('/proc/self/mountinfo').read().splitlines()","[]");
+  const r=spawnSync('python3',['-I','-c',script,'OoIwpi7RR2s.mp4','32'],{encoding:'utf8',timeout:3000});
+  assert.notEqual(r.status,0);
+  const why=workspaceReadRefusal(r.stdout,32)!;
+  assert.match(why,/no file at that path/);assert.match(why,/old\.mp4/);assert.match(why,/inbox\/photo\.png/);assert.match(why,/big\.mp4 \(0\.0 MB, too big to send\)/);
+  assert.doesNotMatch(why,/secret/);
+  assert.equal(workspaceReadRefusal(JSON.stringify({error:'Workspace file read denied or unavailable'}),32),undefined,'a refusal for any other reason stays generic');
+ }finally{rmSync(dir,{recursive:true,force:true});}
 });
