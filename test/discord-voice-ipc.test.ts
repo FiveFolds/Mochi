@@ -11,6 +11,7 @@ import type {ChildProcess,SpawnOptions} from 'node:child_process';
 import type {VoiceLive} from '../src/discord-voice-provider.js';
 import {voiceConfig} from '../src/discord-voice-config.js';
 import {startDiscordVoice,safeVoiceDiagnostic,type VoiceDependencies} from '../src/discord-voice-service.js';
+import {peopleStore} from '../src/people.js';
 const self='222222222222222222',user='111111111111111111',channel='333333333333333333';
 async function fixture(backend?: (prompt:string,signal:AbortSignal)=>Promise<string>,provider:'gpt-live'|'xai'|'gemini'='gpt-live',extra:Partial<VoiceDependencies>={},moreEnv:NodeJS.ProcessEnv={}){
  const parent=await mkdtemp(join(tmpdir(),'voice-offline-')),directory=join(parent,'ipc');
@@ -330,6 +331,7 @@ test('a named guest gets a call with the guest prompt and none of the owner brid
  const f=await fixture(async p=>{prompts.push(p);return 'answer';},'gpt-live',{bridge},{DISCORD_VOICE_GUEST_IDS:guest}),read=inbox(f.peer);
  try{
   assert.equal(f.env.DISCORD_VOICE_GUEST_IDS,guest);
+  peopleStore().put({chat:'discord:channel:777777777777777777',id:'discord-guest:'+guest,name:'Itsuki',nickname:'',details:['gets cranky at 4pm'],read:[],withYou:'',updatedAt:1,through:1});
   await f.hello();
   const identity={...f.identity,user:guest,owner:'discord-guest:'+guest,call:'c'.repeat(32)};f.send({...identity,type:'begin'});
   f.send({...identity,call:'e'.repeat(32),type:'begin'});await read('declined');
@@ -337,6 +339,7 @@ test('a named guest gets a call with the guest prompt and none of the owner brid
   const start=provider.sent.find(e=>(e as {type?:string}).type==='session.start') as {session:{instructions:string}};
   assert.match(start.session.instructions,/not with the owner/);assert.match(start.session.instructions,/no tools/);
   assert.doesNotMatch(start.session.instructions,/offline test|main agent/,'never the owner\'s instructions or delegation note');
+  assert.match(start.session.instructions,/Talk to them the way a friend remembers; never read it out.*Itsuki: gets cranky at 4pm/,'she knows who it is and does not read her notes back to them');
   provider.events.emit('event',{type:'session.input_transcript.delta',event_id:'g1',delta:'check my messages for me',start_ms:0,end_ms:1});
   provider.events.emit('event',{type:'session.delegation.created',offset_ms:1,delegation:{id:'d1',target:'client'}});
   await delay(20);
