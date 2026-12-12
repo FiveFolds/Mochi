@@ -538,7 +538,13 @@ print(json.dumps(files))
     const guard = await this.docker.getContainer(mode.slice('container:'.length)).inspect();
     if (quick && !guard.State.Running) throw new Error('Desktop guard needs a full check');
     const ip = guard.NetworkSettings.Networks?.[sandboxNetwork(this.settings.instance).name]?.IPAddress;
-    const password = info.Config.Env?.find(value => value.startsWith('KAMAKURA_DESKTOP_PASSWORD='))?.split('=')[1];
+    // Docker normally guarantees k=v, but an entry without "=" (or an empty name) must not be
+    // parsed as a credential: skip it and keep values that themselves contain "=".
+    let password: string | undefined;
+    for (const entry of info.Config.Env ?? []) {
+      const eq = entry.indexOf('=');
+      if (eq > 0 && entry.slice(0, eq) === 'KAMAKURA_DESKTOP_PASSWORD') { password = entry.slice(eq + 1); break; }
+    }
     if (!ip || !/^\d+\.\d+\.\d+\.\d+$/.test(ip) || !password || !/^[a-f0-9]{64}$/.test(password)) throw new Error('Desktop network or authentication unavailable');
     return { url: `http://${ip}:6080`, authorization: `Basic ${Buffer.from(`kamakura:${password}`).toString('base64')}`, containerId: info.Id };
   }

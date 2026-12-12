@@ -7,7 +7,11 @@ test('strict Instagram canonical identity drops share tracking only on supported
   for(const query of ['', '?rpxt=private&vrfl=private&igsh=private&si=private','#fragment'])
    assert.equal(normalizeVideoURL('https://'+host+'/'+kind+'/Ab_c-D123'+query),canonical);
  }
- for(const input of ['https://name:pass@instagram.com/p/abc/','https://instagram.com:444/p/abc/','https://instagram.com/redirect?url=x','https://instagram.com/p/a/extra','https://instagram.com/reels/abc','https://instagram.com/p/%61bc/','https://instagram.com/p/x/../abc/','https://instagram.com\\evil/p/abc/'])assert.throws(()=>instagramPostURI(input),input);
+ for(const input of ['https://name:pass@instagram.com/p/abc/','https://instagram.com:444/p/abc/','https://instagram.com/redirect?url=x','https://instagram.com/p/a/extra','https://instagram.com/p/%61bc/','https://instagram.com/p/x/../abc/','https://instagram.com\\evil/p/abc/'])assert.throws(()=>instagramPostURI(input),input);
+ // The plural share route is the same reel, not a different post; dropping it lost shared links.
+ assert.equal(instagramPostURI('https://instagram.com/reels/Ab_c-D123'),'https://www.instagram.com/reel/Ab_c-D123/');
+ assert.equal(normalizeVideoURL('https://www.instagram.com/reels/Ab_c-D123/?igsh=share&vrfl=private'),'https://www.instagram.com/reel/Ab_c-D123/');
+ assert.deepEqual(newVideoURLs('see https://www.instagram.com/reels/Ab_c-D123/?igsh=x'),['https://www.instagram.com/reel/Ab_c-D123/']);
  for(const host of ['instagram.com.evil','evilinstagram.com','instagram.com.'])assert.equal(instagramPostURI('https://'+host+'/p/abc/'),undefined);
  assert.equal(normalizeVideoURL('https://cdn.example/a.mp4?si=signed&vrfl=needed'),'https://cdn.example/a.mp4?si=signed&vrfl=needed');
  assert.deepEqual(newVideoURLs('see https://www.instagram.com/reel/abc/?vrfl=x'),['https://www.instagram.com/reel/abc/']);
