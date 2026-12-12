@@ -7,8 +7,17 @@ import { chatKey, type IncomingMessage } from './types.js';
 
 import {contextOwner,ownerFactKey} from './owner-context.js';
 
+/** Whether this exact context may save owner facts; mounting and the server-side check must agree. */
+export function canRememberFacts(incoming:IncomingMessage):boolean{
+ if(!incoming.senderId||incoming.media?.length||incoming.replyContext)return false;
+ // The Web UI is a local authenticated owner DM, not an unverified forward: it has no platform learning flag.
+ if(incoming.transport==='web')return incoming.authenticatedOwner===true&&!incoming.isGroup&&incoming.chatId===incoming.senderId&&contextOwner(incoming)===incoming.senderId;
+ if(incoming.learningEligible!==true)return false;
+ if(incoming.transport==='telegram')return !incoming.isGroup||config.sandbox.allowed.has(incoming.senderId);
+ return (incoming.transport==='whatsapp'||incoming.transport==='discord')&&Boolean(contextOwner(incoming));
+}
 export function factConfirmation(chat:string,user:string|undefined,fact:string,incoming?:IncomingMessage,remove=false) {
- if(!incoming||!((incoming.transport==='telegram'&&(!incoming.isGroup||config.sandbox.allowed.has(incoming.senderId??'')))||((incoming.transport==='whatsapp'||incoming.transport==='discord')&&contextOwner(incoming)))||!incoming.senderId||incoming.learningEligible!==true||incoming.media?.length||incoming.replyContext||(chatKey(incoming)!==chat&&ownerFactKey(incoming)!==chat)||(user!==undefined&&user!==incoming.senderId))throw new Error('Facts require current direct sender confirmation');
+ if(!incoming||!canRememberFacts(incoming)||(chatKey(incoming)!==chat&&ownerFactKey(incoming)!==chat)||(user!==undefined&&user!==incoming.senderId))throw new Error('Facts require current direct sender confirmation');
  if(!remove&&(!supportedExcerpt(incoming.text,fact)||unsafeLesson(fact)))throw new Error('Fact must be a safe exact excerpt of the current direct sender statement');
  return {owner:incoming.senderId,message:incoming.id,at:incoming.timestamp,excerpt:fact};
 }

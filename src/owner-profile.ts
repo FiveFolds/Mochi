@@ -568,9 +568,11 @@ export function profileTools(incoming: IncomingMessage): ToolSet {
         if (!store.get(owner)) store.put(emptyProfile(owner, ownerTimeZone(owner, config.time)));
         // "Stop looking at my WhatsApp" shares no words with the skim's label, so it is matched by meaning here.
         const aboutChats = stop_doing && /\b(?:chats?|whatsapp|messages|texts|groups?|skim|looking|reading)\b/i.test(text);
-        if (stop_doing) suppressPattern(store, owner, text);
-        if (aboutChats) suppressPattern(store, owner, OBSERVE_LABEL);
-        else store.update(owner, p => {
+        // Stopping something she does must only suppress it: it never forgets the matching interests, projects or facts.
+        if (stop_doing) {
+          suppressPattern(store, owner, text);
+          if (aboutChats) suppressPattern(store, owner, OBSERVE_LABEL);
+        } else store.update(owner, p => {
           p.forgotten = [...p.forgotten, clean(text)].slice(-40);
           for (const k of ['interests', 'projects', 'preferences'] as const) p[k] = p[k].filter(i => !samePattern(i.text, text));
           p.recurring = p.recurring.filter(r => !samePattern(r.need, text));
