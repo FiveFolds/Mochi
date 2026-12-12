@@ -32,7 +32,7 @@ class CuaDriver:
 
     def _invoke(self, name, args):
         with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
-            result = subprocess.run(['cua-driver', 'call', name, '--socket', CUA_SOCKET],
+            result = subprocess.run(['/opt/cua-driver/cua-driver', 'call', name, '--socket', CUA_SOCKET],
                                     input=json.dumps(args).encode(), stdout=out, stderr=err, timeout=30)
             out.seek(0)
             data = out.read(MAX_RESPONSE + 1)

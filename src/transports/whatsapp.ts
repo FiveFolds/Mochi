@@ -647,7 +647,10 @@ export class WhatsAppTransport implements Transport {
       try {
         try {
           socket?.end(undefined);
-          await this.queue;
+          let timer: NodeJS.Timeout | undefined;
+          try {
+            await Promise.race([this.queue, new Promise<void>(resolve => { timer = setTimeout(resolve, 5000); })]);
+          } finally { clearTimeout(timer); }
         } finally {
           await auth?.close();
         }

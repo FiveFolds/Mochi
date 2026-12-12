@@ -30,7 +30,10 @@ class Docker:
         self.env["PATH"] = "/usr/local/bin:/usr/bin:/bin"
     def run(self, args, seconds=60):
         try:
-            p = subprocess.run(["docker", "--host", "unix:///var/run/docker.sock", *args],
+            docker = shutil.which("docker", path=self.env["PATH"])
+            if docker is None:
+                raise FileNotFoundError("docker")
+            p = subprocess.run([docker, "--host", "unix:///var/run/docker.sock", *args],
                 env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 timeout=seconds, check=False)
         except (OSError, subprocess.TimeoutExpired):

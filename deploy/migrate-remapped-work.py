@@ -49,7 +49,7 @@ def main():
         raise SystemExit('Root required')
     for user in USERS:
         name = 'kamakura-default-u' + user
-        result = subprocess.run(['docker', 'inspect', '-f', '{{.State.Running}}', name], capture_output=True, text=True, check=True)
+        result = subprocess.run(['/usr/bin/docker', 'inspect', '-f', '{{.State.Running}}', name], capture_output=True, text=True, check=True)
         if result.stdout.strip() != 'false':
             raise SystemExit(f'{name} still running; pause core and stop owners first')
     for user in USERS:
@@ -60,9 +60,9 @@ def main():
             raise SystemExit(f'{target} is not empty; refusing overwrite')
         before = manifest(source)
         with tempfile.TemporaryFile() as archive:
-            subprocess.run(['tar', '--acls', '--xattrs', '-cpf', '-', '-C', str(source), '.'], stdout=archive, check=True)
+            subprocess.run(['/usr/bin/tar', '--acls', '--xattrs', '-cpf', '-', '-C', str(source), '.'], stdout=archive, check=True)
             archive.seek(0)
-            subprocess.run(['tar', '--acls', '--xattrs', '-xpf', '-', '-C', str(target)], stdin=archive, check=True)
+            subprocess.run(['/usr/bin/tar', '--acls', '--xattrs', '-xpf', '-', '-C', str(target)], stdin=archive, check=True)
         # lchown never follows user symlinks. Preserve each original UID/GID.
         for folder, dirs, files in os.walk(target, followlinks=False):
             for name in dirs + files:

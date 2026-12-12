@@ -7,11 +7,16 @@ from pathlib import Path
 import re
 import stat
 import subprocess
+import shutil
 
 DEFAULT_MANIFEST = '/etc/kamakura/remapped-storage.json'
 
 def run(*args):
-    return subprocess.check_output(args, text=True).strip()
+    fixed_path = '/usr/sbin:/sbin:/usr/bin:/bin'
+    executable = shutil.which(args[0], path=fixed_path)
+    if not executable:
+        raise FileNotFoundError(args[0])
+    return subprocess.check_output([executable, *args[1:]], env={**os.environ, 'PATH': fixed_path}, text=True).strip()
 
 def safe_path(value):
     p = Path(value)

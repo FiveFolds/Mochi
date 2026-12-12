@@ -45,3 +45,12 @@ test('supervisor bookkeeping copied from history is never sent', () => {
   assert.equal(outgoingText('[the worker hit its 80-step limit after 80 steps; the supervisor is continuing it (1 of 2)] still going'), 'still going');
   assert.equal(outgoingText('see [the docs](https://example.com) [stopped at the limit]'), 'see [the docs](https://example.com) [stopped at the limit]');
 });
+
+test('long spacing and sentence punctuation complete promptly', () => {
+  const spaces = ' '.repeat(24000);
+  const punctuation = '!'.repeat(24000);
+  const start = performance.now();
+  assert.equal(outgoingText(spaces + 'hello'), 'hello');
+  assert.equal(firstSentence('hello' + punctuation), 'hello' + punctuation);
+  assert.ok(performance.now() - start < 50);
+});

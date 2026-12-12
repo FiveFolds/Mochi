@@ -7,6 +7,7 @@ import json
 import math
 import os
 import resource
+import shutil
 import signal
 import socket
 import stat
@@ -393,7 +394,10 @@ def command(argv, data, deadline, cap=65536, capture=False):
     if remaining<=0: raise LimitError('timeout')
     import threading
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
-        p=subprocess.Popen(argv,stdin=subprocess.PIPE,stdout=out,stderr=err,start_new_session=False)
+        executable = shutil.which(argv[0], path='/usr/bin:/bin')
+        if not executable:
+            raise FileNotFoundError(argv[0])
+        p=subprocess.Popen([executable, *argv[1:]],stdin=subprocess.PIPE,stdout=out,stderr=err,start_new_session=False)
         stop=threading.Event();overflow=[]
         def monitor():
             while not stop.wait(.01):
