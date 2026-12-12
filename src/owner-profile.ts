@@ -112,7 +112,9 @@ const words = (text: string) => new Set(text.toLowerCase().replace(/[^a-z0-9 ]/g
 export function samePattern(a: string, b: string): boolean {
   const x = words(a), y = words(b); if (!x.size || !y.size) return false;
   let common = 0; for (const w of x) if (y.has(w)) common++;
-  return common / Math.min(x.size, y.size) >= 0.6;
+  const minSize = Math.min(x.size, y.size), maxSize = Math.max(x.size, y.size);
+  if (minSize === 1 && maxSize > 3) return false;
+  return common / minSize >= 0.6;
 }
 const keyOf = (kind: string, text: string) => kind + ':' + [...words(text)].sort().join(' ').slice(0, 160);
 const clean = (text: string) => redactCredentials(text).replace(/\s+/g, ' ').trim();
@@ -367,22 +369,27 @@ export async function retune(owner: string, deps: Pick<ProfilerDeps, 'store' | '
   deps.store.update(owner, x => { x.rhythm = rhythm; x.lastTuned = now; });
   const moved: string[] = [];
   if (rhythm.quiet) {
-    const runs = (await reminders.list(id, owner).catch(() => [])).filter(r => r.kind === 'task' && r.routine?.auto && r.routine.every !== 'interval');
+    const runs = (await reminders.list(id, owner).catch(() => [])).filter(r => r.state === 'pending' && r.kind === 'task' && r.routine?.auto && r.routine.every !== 'interval');
     for (const run of runs) {
+      if (run.due <= now + 5000) continue; // Do not cancel imminent runs
       const routine = run.routine!, at = parseAt(routine.at); if (!at) continue;
       // Checks booked before anchors existed take their offset from the rhythm they were made in.
       const anchor = routine.anchor ?? (at.h - (p.rhythm.quiet ?? rhythm.quiet)[1] + 24) % 24;
       const want = (rhythm.quiet[1] + anchor) % 24;
       if (routine.anchor === undefined) {
         const next: Routine = { ...routine, anchor };
-        await reminders.cancel(id, owner, run.id);
-        await reminders.schedule(transport, id, owner, run.text, run.due, { kind: 'task', depth: 1, tier: run.tier ?? 'quick', routine: next });
+        if (!(await reminders.cancel(id, owner, run.id))) continue;
+        await reminders.schedule(transport, id, owner, run.text, Math.max(run.due, now + 5000), { kind: 'task', depth: 1, tier: run.tier ?? 'quick', routine: next });
         if (Math.abs(circular(at.h, want)) < 2) continue;
         run.routine = next;
       }
       if (Math.abs(circular(at.h, want)) < 2) continue;
       const next: Routine = { ...routine, anchor, at: `${String(want).padStart(2, '0')}:${String(at.mi).padStart(2, '0')}`, tz };
-      for (const r of (await reminders.list(id, owner)).filter(r => r.routine?.key === routine.key)) await reminders.cancel(id, owner, r.id);
+      const matching = (await reminders.list(id, owner)).filter(r => r.routine?.key === routine.key);
+      if (matching.some(r => r.state === 'sending')) continue;
+      let cancelledAny = false;
+      for (const r of matching) if (await reminders.cancel(id, owner, r.id)) cancelledAny = true;
+      if (!cancelledAny) continue;
       await reminders.schedule(transport, id, owner, run.text, nextRun(next, now), { kind: 'task', depth: 1, tier: run.tier ?? 'quick', routine: next });
       moved.push(`${routine.label}: ${routine.at} -> ${next.at}`);
     }
@@ -529,9 +536,9 @@ export function profileTools(incoming: IncomingMessage): ToolSet {
         // Every routine in this chat keeps its local time in the new zone ("9am" stays 9am where they are now).
         let moved = 0;
         for (const r of await reminders.list(incoming.chatId, owner)) {
-          if (r.kind !== 'task' || !r.routine || r.routine.tz === timezone) continue;
+          if (r.state !== 'pending' || r.kind !== 'task' || !r.routine || r.routine.tz === timezone) continue;
           const routine: Routine = { ...r.routine, tz: timezone };
-          await reminders.cancel(incoming.chatId, owner, r.id);
+          if (!(await reminders.cancel(incoming.chatId, owner, r.id))) continue;
           await reminders.schedule(incoming.transport, incoming.chatId, owner, r.text, nextRun(routine, Date.now()), { kind: 'task', depth: 1, tier: r.tier ?? 'quick', routine }); moved++;
         }
         return { timezone, routinesMoved: moved };
@@ -542,9 +549,12 @@ export function profileTools(incoming: IncomingMessage): ToolSet {
       inputSchema: z.object({}),
       execute: async () => {
         const runs = (await reminders.list(incoming.chatId, owner)).filter(r => r.kind === 'task' && r.routine?.observe);
-        const skim = runs[0];
+        if (runs.some(r => r.state === 'sending')) return { started: false, reason: 'daily chat skim is already running right now' };
+        const skim = runs.find(r => r.state === 'pending');
         if (!skim) return { started: false, reason: 'no daily chat skim is set up (it needs a paired computer, and it may have been turned off)' };
-        for (const r of runs) await reminders.cancel(incoming.chatId, owner, r.id);
+        let cancelledAny = false;
+        for (const r of runs) if (await reminders.cancel(incoming.chatId, owner, r.id)) cancelledAny = true;
+        if (!cancelledAny) return { started: false, reason: 'daily chat skim is already in flight' };
         await reminders.schedule(incoming.transport, incoming.chatId, owner, skim.text, Date.now() + 20000, { kind: 'task', depth: 1, tier: 'quick', routine: skim.routine! });
         return { started: true, note: 'runs in about 20 seconds in the background; the daily slot continues after it' };
       },
@@ -576,7 +586,7 @@ export function profileTools(incoming: IncomingMessage): ToolSet {
           p.forgotten = [...p.forgotten, clean(text)].slice(-40);
           for (const k of ['interests', 'projects', 'preferences'] as const) p[k] = p[k].filter(i => !samePattern(i.text, text));
           p.recurring = p.recurring.filter(r => !samePattern(r.need, text));
-          if (samePattern(p.summary, text)) p.summary = '';
+          if (words(text).size >= 3 && samePattern(p.summary, text)) p.summary = '';
         });
         let stopped = 0;
         if (stop_doing) for (const r of await reminders.list(incoming.chatId, owner)) if (r.kind === 'task' && r.routine?.auto && ((aboutChats && r.routine.observe) || samePattern(r.routine.label, text) || samePattern(r.text, text))) { await reminders.cancel(incoming.chatId, owner, r.id); stopped++; }

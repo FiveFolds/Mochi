@@ -90,7 +90,9 @@ export async function reflect(owner: string, messages: StoredMessage[], evidence
   const raw = await generate(reflectionPrompt(messages, selfLessons().list(owner), mode === 'audit' ? 160 : 16), mode);
   const start = raw.indexOf('{'), end = raw.lastIndexOf('}');
   if (start < 0 || end < start) return [];
-  const parsed = verdict.safeParse(JSON.parse(raw.slice(start, end + 1)));
+  let rawObj: unknown;
+  try { rawObj = JSON.parse(raw.slice(start, end + 1)); } catch { return []; }
+  const parsed = verdict.safeParse(rawObj);
   if (!parsed.success) return [];
   const found = [...(parsed.data.lesson ? [parsed.data.lesson] : []), ...(parsed.data.lessons ?? [])].slice(0, 2);
   const saved = found.map(l => selfLessons().add(owner, { ...l, evidence })).filter((l): l is SelfLesson => !!l);
@@ -165,8 +167,8 @@ export function startSelfAudit(deps: { owners: () => string[]; conversation: (ow
         if (now - since < 22 * 3600000) continue;
         const messages = await deps.conversation(owner, Math.max(since, now - 26 * 3600000));
         if (messages.length < 10) continue;
-        markAudit(owner, now);
         const kept = await reflect(owner, messages, 'daily self-review', deps.generate ?? defaultGenerate, 'audit');
+        markAudit(owner, now);
         logger.info({ event: 'self_audit_done', lessons: kept.length, messages: messages.length }, 'Daily self-review finished');
       } catch (error) { logger.warn({ event: 'self_audit_failed', ...errorDetail(error) }, 'Daily self-review failed'); }
     }
