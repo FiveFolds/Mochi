@@ -2213,7 +2213,8 @@ export class ConfigManager {
 
       applied.push(field.path);
 
-      let requiresRestart = !field.hotReloadable;
+      const hasBinding = Boolean(RUNTIME_BINDINGS[field.path]);
+      let requiresRestart = !field.hotReloadable || (field.category !== 'dashboard' && !hasBinding);
 
       if (field.path === 'models.chatModel') {
         const prevFamily = modelFamily(typeof prevVal === 'string' ? prevVal : '');
@@ -2229,6 +2230,8 @@ export class ConfigManager {
 
       if (this.runtimeConfig && !requiresRestart) {
         this.applyToRuntimeConfig(field.path, nextVal);
+      } else if (this.runtimeConfig && field.envVar) {
+        this.mirrorFieldToProcessEnv(field, nextVal);
       }
     }
 
@@ -2304,7 +2307,16 @@ export class ConfigManager {
 
       const binding = RUNTIME_BINDINGS[field.path];
       if (!binding) {
-        skipped.push(field.path);
+        if (field.envVar) {
+          this.mirrorFieldToProcessEnv(field, persistedVal);
+          applied.push(field.path);
+          this.bootLogger.info(
+            { field: field.path, source: 'override', envVar: field.envVar },
+            `Applied config override ${field.path} via ${field.envVar}`,
+          );
+        } else {
+          skipped.push(field.path);
+        }
         continue;
       }
 

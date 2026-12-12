@@ -10,6 +10,7 @@ import { LocalDevices } from '../src/local-devices.js';
 import { FactsStore } from '../src/facts.js';
 import { sqlite } from '../src/sqlite.js';
 import { hash, namespace } from '../src/keys.js';
+import { ConfigManager } from '../src/config-manager.js';
 
 test('FIND-037 & FIND-038: malformed/oversized /api/auth/login, /api/sessions 413, and WS maxPayload', async () => {
   const dir = join(tmpdir(), 'mochi-wave1-sec-' + randomUUID());
@@ -174,6 +175,38 @@ test('FIND-002, FIND-005 & FIND-011: pairing singleton, provider SSRF/key guard,
   } finally {
     if (prevAllowPrivate !== undefined) process.env.ALLOW_PRIVATE_PROVIDER_URLS = prevAllowPrivate;
     await transport.stop();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('FIND-075: unbound ConfigManager fields report restartRequired and mirror envVar on update & boot', async () => {
+  const dir = join(tmpdir(), 'mochi-find075-' + randomUUID());
+  await fs.mkdir(dir, { recursive: true });
+  const fakeRt = { discord: { self: false } } as any;
+  const mgr = new ConfigManager({ dataDir: dir, runtimeConfig: fakeRt });
+  const schema = mgr.getSchema();
+  const target = schema.fields.find((f) => f.path === 'channels.discordSelfDmEnabled');
+  assert(target && target.envVar, 'Expected channels.discordSelfDmEnabled config field with envVar');
+  const envVar = target.envVar;
+  const prevEnv = process.env[envVar];
+  try {
+    const nextVal = !(target.defaultValue === true);
+    const [seg0, seg1] = target.path.split('.');
+    assert(seg0 && seg1, 'Expected two-segment field path');
+    const res = await mgr.updateConfig({ [seg0]: { [seg1]: nextVal } });
+    assert.equal(res.applied.includes(target.path), true);
+    assert.equal(res.restartRequired.includes(target.path), true);
+    assert.equal(process.env[envVar], String(nextVal));
+
+    // Boot-time applyPersistedOverrides must also mirror the persisted value
+    delete process.env[envVar];
+    const mgr2 = new ConfigManager({ dataDir: dir, runtimeConfig: fakeRt });
+    const boot = mgr2.applyPersistedOverrides();
+    assert.equal(boot.applied.includes(target.path), true);
+    assert.equal(process.env[envVar], String(nextVal));
+  } finally {
+    if (prevEnv === undefined) delete process.env[envVar];
+    else process.env[envVar] = prevEnv;
     await fs.rm(dir, { recursive: true, force: true });
   }
 });

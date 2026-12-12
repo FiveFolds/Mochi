@@ -406,10 +406,9 @@ export async function render(root, ctx) {
       );
 
       const providerListEl = h('div', {
-        class: 'setup-provider-list',
+        class: 'setup-provider-scroll',
         role: 'radiogroup',
         'aria-label': 'Select AI provider',
-        style: 'display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px;max-height:240px;overflow-y:auto;padding:4px 2px;margin:10px 0 12px',
       });
 
       function renderProviderList() {
@@ -438,8 +437,7 @@ export async function render(root, ctx) {
                 type: 'button',
                 role: 'radio',
                 'aria-checked': active ? 'true' : 'false',
-                class: `dp-card setup-provider-card${active ? ' active' : ''}`,
-                style: `text-align:left;cursor:pointer;padding:10px 12px;margin:0;border:1px solid ${active ? 'var(--accent, #0A84FF)' : 'var(--border, rgba(255,255,255,0.1))'}`,
+                class: `setup-provider-card${active ? ' active' : ''}`,
                 onclick: () => {
                   state.providerPreset = p.id;
                   state.selectedEndpointId = p.endpoints?.[0]?.id || '';
@@ -622,14 +620,30 @@ export async function render(root, ctx) {
         oninput: (e) => { state.embeddingModel = e.target.value; },
       });
 
-      body.append(
-        h('div', { class: 'dp-field' }, h('span', { class: 'dp-field-label', text: 'Provider Preset' }), presetRow),
+      const providerPane = h('div', { class: 'setup-provider-pane' }, searchInput, catRow, providerListEl);
+
+      const detailPane = h(
+        'div',
+        { class: 'setup-detail-pane' },
+        h(
+          'div',
+          { class: 'setup-provider-header' },
+          h('div', null,
+            h('strong', { style: 'font-size:15px', text: selectedProvider?.name || 'Custom Provider' }),
+            h('p', { class: 'dp-muted', style: 'margin:2px 0 0;font-size:12px', text: selectedProvider?.description || 'Configure your AI endpoint and default model.' }),
+          ),
+          pillBadge(
+            selectedProvider?.isLocal ? 'Local' : state.apiStyle === 'anthropic' ? 'Anthropic' : state.apiStyle === 'chat' ? 'Chat API' : 'Responses',
+            'ok',
+          ),
+        ),
+        ...(endpointRow ? [endpointRow] : []),
         h('div', { class: 'dp-grid-2' },
           h('label', { class: 'dp-field' }, h('span', { class: 'dp-field-label', text: 'Base URL (OPENAI_BASE_URL)' }), urlInput),
           h('label', { class: 'dp-field' }, h('span', { class: 'dp-field-label', text: 'Wire API Style' }), styleSelect),
         ),
         h('div', { class: 'dp-field' },
-          h('span', { class: 'dp-field-label', text: 'API Key (OPENAI_API_KEY)' }),
+          h('span', { class: 'dp-field-label', text: selectedProvider?.requiresKey === false ? 'API Key (Optional for Local)' : 'API Key (OPENAI_API_KEY)' }),
           h('div', { class: 'dp-row', style: 'margin:0' }, keyInput, toggleKeyBtn, testBtn),
           probeNote,
         ),
@@ -637,7 +651,12 @@ export async function render(root, ctx) {
           h('label', { class: 'dp-field' }, h('span', { class: 'dp-field-label', text: 'Default Chat Model (OPENAI_MODEL)' }), modelInput),
           h('label', { class: 'dp-field' }, h('span', { class: 'dp-field-label', text: 'Reasoning Effort' }), effortSelect),
         ),
+        ...(suggestedRow ? [h('div', { class: 'dp-field' }, h('span', { class: 'dp-field-label', text: 'Suggested Models' }), suggestedRow)] : []),
         modelChips,
+      );
+
+      body.append(
+        h('div', { class: 'setup-split-grid' }, providerPane, detailPane),
         h('div', { class: 'dp-card' },
           h('div', { class: 'dp-row dp-between', style: 'margin:0 0 8px' },
             h('strong', { text: 'Memory Embeddings (Optional)' }),

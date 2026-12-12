@@ -75,12 +75,14 @@ export async function render(root, ctx) {
         h(
           'header',
           { class: 'dp-card-header' },
-          h('h2', { class: 'dp-card-title', text: c.label || id }),
+          h('h2', { class: 'dp-card-title', text: c.label || c.name || id }),
           h(
             'div',
             { class: 'dp-row', style: 'margin:0;gap:6px' },
             pillBadge(c.configured ? 'Configured' : 'Unconfigured', c.configured ? 'ok' : 'neutral'),
-            c.running !== undefined ? pillBadge(c.running ? 'Running' : 'Stopped', c.running ? 'ok' : 'warn') : null,
+            (c.running !== undefined || c.active !== undefined)
+              ? pillBadge((c.running ?? c.active) ? 'Active' : 'Stopped', (c.running ?? c.active) ? 'ok' : 'warn')
+              : null,
           ),
         ),
         c.description ? h('p', { class: 'dp-muted', text: c.description }) : null,
@@ -96,7 +98,12 @@ export async function render(root, ctx) {
             return;
           }
           const d = r.data || {};
-          ctx.toast(d.ok === false ? `${id}: ${d.error || 'test failed'}` : `${id}: test ok`, d.ok === false ? 'error' : 'success');
+          ctx.toast(
+            d.ok === false
+              ? `${id}: ${d.error || d.message || 'test failed'}`
+              : `${id}: ${d.message || 'test ok'}`,
+            d.ok === false ? 'error' : 'success',
+          );
         }),
         inputs.size ? button('Save', save, { primary: true }) : null,
       ),

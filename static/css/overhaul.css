@@ -1,0 +1,253 @@
+/* ==========================================================================
+   Mochi Refined Obsidian & Porcelain — Full Web UI Overhaul Layer
+   Concentric radii · tabular-nums · hairline elevation · snappy micro-motion
+   ========================================================================== */
+
+:root {
+  --mochi-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --mochi-radius-xs: 6px;
+  --mochi-radius-sm: 10px;
+  --mochi-radius-md: 14px;
+  --mochi-radius-lg: 18px;
+  --mochi-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05), 0 1px 1px rgba(15, 23, 42, 0.03);
+  --mochi-shadow-md: 0 8px 24px -6px rgba(15, 23, 42, 0.08), 0 2px 6px rgba(15, 23, 42, 0.04);
+  --mochi-ring: 0 0 0 3px rgba(10, 132, 255, 0.22);
+}
+
+html.dark {
+  --background: #09090B;
+  --surface: #111114;
+  --surface-container-lowest: #0B0B0E;
+  --surface-container-low: #0E0E12;
+  --surface-container: #141418;
+  --surface-container-high: #1C1C22;
+  --surface-container-highest: #25252D;
+  --outline-variant: rgba(255, 255, 255, 0.09);
+  --outline: rgba(255, 255, 255, 0.16);
+  --border: rgba(255, 255, 255, 0.09);
+  --border2: rgba(255, 255, 255, 0.16);
+  --primary: #0A84FF;
+  --accent: #0A84FF;
+  --mochi-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  --mochi-shadow-md: 0 12px 32px -8px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+/* ── Optical Typography & Tabular Numerals ── */
+h1, h2, h3, .dp-title, .dp-card-title, .login-title {
+  text-wrap: balance;
+  letter-spacing: -0.02em;
+}
+
+.dp-metric-val,
+.sidebar-count-badge,
+.sidebar-version-badge,
+.dp-mono,
+table td,
+.dp-bar-label {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Refined Cards & Concentric Radii ── */
+.dp-card,
+.dp-metric-tile,
+.setup-page-card,
+.login-card {
+  border-radius: var(--mochi-radius-md);
+  border: 1px solid var(--border);
+  box-shadow: var(--mochi-shadow-sm);
+  transition: border-color 180ms var(--mochi-ease), box-shadow 180ms var(--mochi-ease), transform 180ms var(--mochi-ease);
+}
+
+.dp-card:hover {
+  border-color: var(--border2);
+}
+
+.dp-input,
+.dp-search-input,
+.login-input,
+.dp-btn,
+button.dp-cat-pill {
+  border-radius: var(--mochi-radius-sm);
+  transition: border-color 150ms var(--mochi-ease), background-color 150ms var(--mochi-ease), box-shadow 150ms var(--mochi-ease), color 150ms var(--mochi-ease);
+}
+
+.dp-input:focus,
+.dp-search-input:focus,
+.login-input:focus,
+#messageInput:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--mochi-ring);
+}
+
+/* ── Sidebar Navigation Polish ── */
+.sidebar {
+  border-right: 1px solid var(--border);
+}
+
+.dash-nav-link {
+  border-radius: var(--mochi-radius-sm);
+  transition: background-color 140ms var(--mochi-ease), color 140ms var(--mochi-ease);
+}
+
+.dash-nav-link.active {
+  background: var(--accent-bg);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* ── Split-Pane 37-Provider Setup & Provider Hub ── */
+.setup-page-shell.dp-body-narrow {
+  max-width: 1080px;
+}
+
+.setup-split-grid {
+  display: grid;
+  grid-template-columns: minmax(280px, 1.15fr) minmax(300px, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 860px) {
+  .setup-split-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.setup-provider-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.setup-provider-scroll {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 8px;
+  max-height: 360px;
+  overflow-y: auto;
+  padding: 2px;
+}
+
+.setup-provider-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: left;
+  cursor: pointer;
+  padding: 11px 12px;
+  margin: 0;
+  border-radius: var(--mochi-radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  transition: border-color 150ms var(--mochi-ease), background-color 150ms var(--mochi-ease), box-shadow 150ms var(--mochi-ease);
+}
+
+.setup-provider-card:hover {
+  border-color: var(--border2);
+  background: var(--surface-container-high);
+}
+
+.setup-provider-card.active {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.setup-detail-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: var(--mochi-radius-md);
+  background: var(--surface-container-low);
+  border: 1px solid var(--border);
+}
+
+.setup-provider-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+/* ── Quick Provider Switcher Banner (API Keys Page) ── */
+.keys-provider-hub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  margin-bottom: 16px;
+  border-radius: var(--mochi-radius-md);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--mochi-shadow-sm);
+}
+
+/* ── Plugin Store & Creator Polish ── */
+.plugins-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  gap: 14px;
+}
+
+.plugin-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 16px;
+}
+
+.plugin-creator-split {
+  display: grid;
+  grid-template-columns: minmax(320px, 1fr) minmax(320px, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 900px) {
+  .plugin-creator-split {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ── Chat Welcome & Slash-Command Hints ── */
+.chat-slash-hints {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-container-low);
+}
+
+.chat-slash-chip {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color 140ms var(--mochi-ease), background-color 140ms var(--mochi-ease);
+}
+
+.chat-slash-chip:hover {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+  color: var(--accent);
+}
+
+/* ── Reduced Motion Compliance ── */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

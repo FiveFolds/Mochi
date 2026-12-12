@@ -1275,7 +1275,15 @@ function withProfileQuery(path) {
     ? switcher.value
     : (selectedProfileId || (switcher && switcher.value) || 'default');
   if (!prof || prof === 'default') return path;
-  if (path === '/api/config' || path.startsWith('/api/config?') || path === '/api/env' || path.startsWith('/api/env?')) {
+  const basePath = path.split('?')[0];
+  const profileScoped =
+    basePath === '/api/config' ||
+    basePath === '/api/config/raw' ||
+    basePath === '/api/config/reset' ||
+    basePath === '/api/env' ||
+    basePath === '/api/providers/models' ||
+    basePath === '/api/providers/model';
+  if (profileScoped) {
     if (path.includes('profile=')) return path;
     return path + (path.includes('?') ? '&' : '?') + `profile=${encodeURIComponent(prof)}`;
   }

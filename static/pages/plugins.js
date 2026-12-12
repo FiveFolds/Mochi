@@ -11,6 +11,8 @@ import { h, clear, pageHeader, button, pillBadge, field, act, emptyBox } from '.
 
 export async function render(root, ctx) {
   let activeTab = 'installed';
+  let storeCategory = 'all';
+  let storeSearch = '';
   let data = { enabledPlugins: [], installed: [], store: [] };
   let generatedCode = '';
 
@@ -71,7 +73,7 @@ export async function render(root, ctx) {
       content.append(emptyBox('No plugins found.'));
       return;
     }
-    const grid = h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px' });
+    const grid = h('div', { class: 'plugins-grid' });
     for (const p of data.installed) {
       const badges = [
         pillBadge(p.builtin ? 'Built-in' : 'Custom', p.builtin ? 'info' : 'ok'),
@@ -125,18 +127,18 @@ export async function render(root, ctx) {
       grid.append(
         h(
           'div',
-          { class: 'dp-card' },
-          h('div', { class: 'dp-row dp-between', style: 'margin:0 0 6px;gap:8px' },
+          { class: 'plugin-card' },
+          h('div', { class: 'dp-row dp-between', style: 'margin:0 0 6px;gap:8px;align-items:flex-start' },
             h('div', null,
               h('strong', { text: p.displayName || p.name }),
               h('span', { class: 'dp-mono dp-muted', style: 'font-size:11.5px;margin-left:8px', text: `${p.name} v${p.version}` }),
             ),
-            h('div', { class: 'dp-row', style: 'margin:0;gap:4px;flex-wrap:wrap' }, ...badges),
+            h('div', { class: 'dp-row', style: 'margin:0;gap:4px;flex-wrap:wrap;justify-content:flex-end' }, ...badges),
           ),
-          h('p', { class: 'dp-muted', style: 'font-size:12.5px;margin:4px 0 8px;line-height:1.4', text: p.description || '' }),
+          h('p', { class: 'dp-muted', style: 'font-size:12.5px;margin:4px 0 8px;line-height:1.45', text: p.description || '' }),
           h('div', { class: 'dp-mono dp-muted', style: 'font-size:11.5px', text: `Permissions: ${(p.permissions || []).join(', ')}${p.guestTools?.length ? ` · Guest tools: ${p.guestTools.join(', ')}` : ''}` }),
           ...(missingNote ? [missingNote] : []),
-          h('div', { class: 'dp-row', style: 'margin-top:10px;gap:6px' }, ...actions),
+          h('div', { class: 'dp-row', style: 'margin-top:auto;padding-top:10px;gap:6px' }, ...actions),
         ),
       );
     }
@@ -144,36 +146,91 @@ export async function render(root, ctx) {
   }
 
   function renderStore() {
-    const grid = h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px' });
-    for (const tpl of data.store) {
-      grid.append(
-        h(
-          'div',
-          { class: 'dp-card' },
-          h('div', { class: 'dp-row dp-between', style: 'margin:0 0 6px' },
-            h('strong', { text: tpl.displayName }),
-            pillBadge(tpl.installed ? 'Installed' : tpl.category, tpl.installed ? 'ok' : 'info'),
-          ),
-          h('p', { class: 'dp-muted', style: 'font-size:12.5px;margin:4px 0 8px', text: tpl.description }),
-          h('div', { class: 'dp-mono dp-muted', style: 'font-size:11.5px', text: `Tools: ${(tpl.tools || []).map((t) => t.name).join(', ') || 'none'}` }),
-          h('div', { class: 'dp-row', style: 'margin-top:10px' },
-            button(tpl.installed ? 'Re-scaffold' : 'Install Template', async () => {
-              const res = await act(
-                ctx,
-                ctx.api('/api/plugins/create', { method: 'POST', body: { template: tpl.name } }),
-                `Scaffolded plugin "${tpl.name}"`,
-              );
-              if (res.ok) {
-                generatedCode = res.data?.plugin?.code || '';
-                activeTab = 'installed';
-                await load();
-              }
-            }, { primary: !tpl.installed, size: 'sm' }),
-          ),
-        ),
-      );
+    const categories = ['all', ...Array.from(new Set(data.store.map((t) => (t.category || 'custom').toLowerCase())))];
+    const searchInput = h('input', {
+      type: 'search',
+      class: 'dp-input',
+      style: 'max-width:300px',
+      placeholder: 'Search plugin templates…',
+      value: storeSearch,
+      oninput: (e) => {
+        storeSearch = e.target.value;
+        renderStoreGrid();
+      },
+    });
+    const catRow = h('div', { class: 'dp-row', style: 'gap:6px;flex-wrap:wrap;margin:0' });
+    const gridHost = h('div');
+
+    function renderCategoryPills() {
+      clear(catRow);
+      for (const cat of categories) {
+        const label = cat === 'all' ? 'All' : cat.charAt(0).toUpperCase() + cat.slice(1);
+        catRow.append(
+          h('button', {
+            type: 'button',
+            class: `dp-cat-pill${storeCategory === cat ? ' active' : ''}`,
+            text: label,
+            onclick: () => {
+              storeCategory = cat;
+              renderCategoryPills();
+              renderStoreGrid();
+            },
+          }),
+        );
+      }
     }
-    content.append(grid);
+
+    function renderStoreGrid() {
+      clear(gridHost);
+      const q = storeSearch.trim().toLowerCase();
+      const filtered = data.store.filter((tpl) => {
+        const cat = (tpl.category || 'custom').toLowerCase();
+        if (storeCategory !== 'all' && cat !== storeCategory) return false;
+        if (!q) return true;
+        return `${tpl.name} ${tpl.displayName} ${tpl.description} ${cat}`.toLowerCase().includes(q);
+      });
+      if (!filtered.length) {
+        gridHost.append(emptyBox('No templates match your filter.'));
+        return;
+      }
+      const grid = h('div', { class: 'plugins-grid' });
+      for (const tpl of filtered) {
+        grid.append(
+          h(
+            'div',
+            { class: 'plugin-card' },
+            h('div', { class: 'dp-row dp-between', style: 'margin:0 0 6px;gap:8px;align-items:flex-start' },
+              h('strong', { text: tpl.displayName }),
+              pillBadge(tpl.installed ? 'Installed' : tpl.category, tpl.installed ? 'ok' : 'info'),
+            ),
+            h('p', { class: 'dp-muted', style: 'font-size:12.5px;margin:4px 0 8px;line-height:1.45', text: tpl.description }),
+            h('div', { class: 'dp-mono dp-muted', style: 'font-size:11.5px', text: `Tools: ${(tpl.tools || []).map((t) => t.name).join(', ') || 'none'}` }),
+            h('div', { class: 'dp-row', style: 'margin-top:auto;padding-top:10px' },
+              button(tpl.installed ? 'Re-scaffold' : 'Install Template', async () => {
+                const res = await act(
+                  ctx,
+                  ctx.api('/api/plugins/create', { method: 'POST', body: { template: tpl.name } }),
+                  `Scaffolded plugin "${tpl.name}"`,
+                );
+                if (res.ok) {
+                  generatedCode = res.data?.plugin?.code || '';
+                  activeTab = 'installed';
+                  await load();
+                }
+              }, { primary: !tpl.installed, size: 'sm' }),
+            ),
+          ),
+        );
+      }
+      gridHost.append(grid);
+    }
+
+    renderCategoryPills();
+    renderStoreGrid();
+    content.append(
+      h('div', { class: 'dp-row dp-between', style: 'margin:0 0 12px;gap:10px;flex-wrap:wrap' }, catRow, searchInput),
+      gridHost,
+    );
   }
 
   function renderCreator() {
@@ -188,7 +245,11 @@ export async function render(root, ctx) {
     const permContext = h('input', { type: 'checkbox' });
     const permHooks = h('input', { type: 'checkbox' });
 
-    const codeOut = h('pre', { class: 'dp-code-block', style: 'margin-top:12px;max-height:280px;overflow:auto;font-size:12px', text: generatedCode || '// Generated TypeScript plugin code will appear here after creation.' });
+    const codeOut = h('pre', {
+      class: 'dp-code-block',
+      style: 'margin:0;min-height:320px;max-height:540px;overflow:auto;font-size:12px;line-height:1.5',
+      text: generatedCode || '// Generated TypeScript plugin code will appear here after creation.\n// Includes strict PluginManifest, Zod schema, and security-scanned tool handler.',
+    });
 
     const onSubmit = async (e) => {
       e.preventDefault();
@@ -224,25 +285,45 @@ export async function render(root, ctx) {
       }
     };
 
-    content.append(
-      h(
-        'form',
-        { class: 'dp-card dp-form', onsubmit: onSubmit },
-        h('h3', { class: 'dp-card-title', style: 'margin:0 0 12px', text: 'Create a New Mochi Plugin' }),
-        h('div', { class: 'dp-grid-2' }, field('Plugin Slug', nameInput), field('Display Name', displayInput)),
-        field('Description', descInput),
-        h('div', { class: 'dp-grid-2' }, field('Primary Tool Name', toolNameInput), field('Tool Description', toolDescInput)),
-        field('Required Env Keys (optional, comma-separated)', requiresInput),
-        h('div', { class: 'dp-row', style: 'gap:16px;margin:8px 0 12px;flex-wrap:wrap' },
-          h('label', { class: 'dp-inline' }, permTools, h('span', { text: 'tools' })),
-          h('label', { class: 'dp-inline' }, permContext, h('span', { text: 'context' })),
-          h('label', { class: 'dp-inline' }, permHooks, h('span', { text: 'hooks' })),
-          h('label', { class: 'dp-inline' }, workerOnlyCb, h('span', { text: 'Worker-only (sandbox safe)' })),
-        ),
-        h('div', { class: 'dp-row' }, button('Generate & Save Plugin', () => {}, { primary: true, type: 'submit' })),
-        codeOut,
+    const formPanel = h(
+      'form',
+      { class: 'dp-card dp-form', onsubmit: onSubmit },
+      h('h3', { class: 'dp-card-title', style: 'margin:0 0 12px', text: 'Create a New Mochi Plugin' }),
+      h('div', { class: 'dp-grid-2' }, field('Plugin Slug', nameInput), field('Display Name', displayInput)),
+      field('Description', descInput),
+      h('div', { class: 'dp-grid-2' }, field('Primary Tool Name', toolNameInput), field('Tool Description', toolDescInput)),
+      field('Required Env Keys (optional, comma-separated)', requiresInput),
+      h('div', { class: 'dp-row', style: 'gap:16px;margin:8px 0 12px;flex-wrap:wrap' },
+        h('label', { class: 'dp-inline' }, permTools, h('span', { text: 'tools' })),
+        h('label', { class: 'dp-inline' }, permContext, h('span', { text: 'context' })),
+        h('label', { class: 'dp-inline' }, permHooks, h('span', { text: 'hooks' })),
+        h('label', { class: 'dp-inline' }, workerOnlyCb, h('span', { text: 'Worker-only (sandbox safe)' })),
       ),
+      h('div', { class: 'dp-row' }, button('Generate & Save Plugin', () => {}, { primary: true, type: 'submit' })),
     );
+
+    const previewPanel = h(
+      'div',
+      { class: 'dp-card' },
+      h('div', { class: 'dp-row dp-between', style: 'margin:0 0 10px' },
+        h('h3', { class: 'dp-card-title', style: 'margin:0', text: 'Generated TypeScript Output' }),
+        button('Copy TS', async () => {
+          if (!generatedCode) {
+            ctx.toast('Generate a plugin first', 'info');
+            return;
+          }
+          try {
+            await navigator.clipboard.writeText(generatedCode);
+            ctx.toast('Copied generated TypeScript', 'success');
+          } catch {
+            ctx.toast('Clipboard unavailable', 'error');
+          }
+        }, { size: 'sm' }),
+      ),
+      codeOut,
+    );
+
+    content.append(h('div', { class: 'plugin-creator-split' }, formPanel, previewPanel));
   }
 
   function draw() {

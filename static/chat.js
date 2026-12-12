@@ -34,8 +34,12 @@ const SLASH_COMMANDS = [
   { cmd: '/memories edit F1 ', desc: 'Rewrite a stored fact or lesson by reference ID' },
   { cmd: '/memories forget F1', desc: 'Remove a stored fact or lesson by reference ID' },
   { cmd: '/new', desc: 'Start a fresh conversation session' },
+  { cmd: '/resume', desc: 'Resume a previous conversation session' },
+  { cmd: '/confirm', desc: 'Confirm a pending action approval' },
   { cmd: '/sessions', desc: 'List available chat sessions' },
   { cmd: '/sandbox', desc: 'Open Sandbox Control dashboard' },
+  { cmd: '/plugins', desc: 'Open Plugins & Store dashboard' },
+  { cmd: '/setup', desc: 'Open Setup Wizard' },
   { cmd: '/clear', desc: 'Clear current conversation view' },
 ];
 
@@ -127,6 +131,36 @@ export function initChat(options = {}) {
     });
   }
 
+  // Inline quick slash-command hint bar inside composer
+  const composerWrap = document.getElementById('composerWrap');
+  if (composerWrap && messageInput && !document.getElementById('chatSlashHints')) {
+    const hintsBar = document.createElement('div');
+    hintsBar.id = 'chatSlashHints';
+    hintsBar.className = 'chat-slash-hints';
+    hintsBar.setAttribute('aria-label', 'Quick slash commands');
+    const quickCmds = [
+      { cmd: '/new', title: 'Start a fresh session' },
+      { cmd: '/resume', title: 'Resume a previous session' },
+      { cmd: '/memories', title: 'List stored memories' },
+      { cmd: '/confirm', title: 'Approve a pending action' },
+    ];
+    for (const q of quickCmds) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'chat-slash-chip';
+      chip.title = q.title;
+      chip.textContent = q.cmd;
+      chip.addEventListener('click', () => {
+        messageInput.value = q.cmd;
+        messageInput.focus();
+        updateSendButtonState();
+        updateSlashMenu(q.cmd);
+      });
+      hintsBar.appendChild(chip);
+    }
+    composerWrap.insertBefore(hintsBar, chatForm || composerWrap.firstChild);
+  }
+
   // Autoscroll tracking on container
   if (messagesContainer) {
     messagesContainer.addEventListener('scroll', handleMessagesScroll, { passive: true });
@@ -210,6 +244,16 @@ function handleFormSubmit(e) {
   if (text === '/sandbox') {
     input.value = '';
     window.location.hash = '#sandbox';
+    return;
+  }
+  if (text === '/plugins') {
+    input.value = '';
+    window.location.hash = '#plugins';
+    return;
+  }
+  if (text === '/setup') {
+    input.value = '';
+    window.location.hash = '#setup';
     return;
   }
 

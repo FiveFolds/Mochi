@@ -51,11 +51,15 @@ export async function render(root, ctx) {
     f.style.minWidth = '160px';
   });
 
-  wrap.append(toolbar, addSlot, body);
+  const providerHub = h('div', { class: 'keys-provider-hub' });
+  wrap.append(providerHub, toolbar, addSlot, body);
   root.append(
     pageHeader(
-      'API Keys',
-      'Audited .env credentials, provider keys, and runtime secrets (values masked at rest)',
+      'Providers & API Keys',
+      'Switch between 37+ AI providers or manage audited .env credentials (values masked at rest)',
+      button('Open Setup Wizard', () => {
+        window.location.hash = '#setup';
+      }),
       button('Add / Update Key', () => {
         addOpen = !addOpen;
         renderAddForm();
@@ -64,6 +68,33 @@ export async function render(root, ctx) {
     ),
     wrap,
   );
+
+  async function renderProviderHub() {
+    clear(providerHub);
+    const res = await ctx.api('/api/providers/catalog').catch(() => ({ ok: false }));
+    if (!res.ok || !res.data || !Array.isArray(res.data.providers)) {
+      providerHub.hidden = true;
+      return;
+    }
+    providerHub.hidden = false;
+    const { providers, detectedProviderId, currentBaseUrl, configured } = res.data;
+    const current = providers.find((p) => p.id === detectedProviderId);
+    providerHub.append(
+      h('div', null,
+        h('div', { class: 'dp-row', style: 'margin:0 0 2px;gap:8px;align-items:center' },
+          h('strong', { text: current ? `Active Provider: ${current.name}` : 'Active AI Provider' }),
+          pillBadge(configured ? 'Configured' : 'Needs Setup', configured ? 'ok' : 'warn'),
+        ),
+        h('div', { class: 'dp-mono dp-muted', style: 'font-size:12px', text: currentBaseUrl || 'No base URL configured yet' }),
+      ),
+      h('div', { class: 'dp-row', style: 'margin:0;gap:8px' },
+        button(`Browse ${providers.length} Providers`, () => {
+          window.location.hash = '#setup';
+        }, { primary: !configured, size: 'sm' }),
+      ),
+    );
+  }
+  void renderProviderHub();
 
   function renderAddForm() {
     clear(addSlot);
@@ -108,10 +139,13 @@ export async function render(root, ctx) {
   }
 
   function providerFromKey(k) {
-    const m = /^(?:OPENAI_|BUILDER_)?(?:([A-Z]+)_)?API_KEY$/.exec(k);
+    if (k === 'GEMINI_VIDEO_KEY') return 'gemini_video';
+    if (k === 'XAI_API_KEY') return 'xai_voice';
+    if (k.startsWith('BUILDER_') && k.endsWith('_API_KEY')) return 'builder';
+    const m = /^(?:OPENAI_)?(?:([A-Z]+)_)?API_KEY$/.exec(k);
     if (!m) return '';
     const role = (m[1] || 'chat').toLowerCase();
-    return ['chat', 'fast', 'worker', 'summary', 'learning', 'review', 'embedding'].includes(role) ? role : '';
+    return ['chat', 'fast', 'worker', 'summary', 'learning', 'review', 'embedding', 'live', 'transcription', 'speech'].includes(role) ? role : '';
   }
 
   function row(entry) {
