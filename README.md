@@ -69,7 +69,7 @@ printf 'DEBUG_WEBCHAT_TOKEN=%s\n' "$(openssl rand -hex 32)" >> .env
 docker compose -f compose.yaml -f compose.webui.yaml up -d --build
 ```
 
-Then open `http://127.0.0.1:47863/?token=<token>`. The dashboard port is published on loopback (`127.0.0.1`) only; put a TLS reverse proxy in front of it if it must be reached from another machine. `DEBUG_WEBCHAT_TOKEN` is a bearer secret and must not be committed.
+Then open `http://127.0.0.1:47863/?token=<token>`. The dashboard port is published on loopback (`127.0.0.1`) only; put a TLS reverse proxy in front of it if it must be reached from another machine. `DEBUG_WEBCHAT_TOKEN` is a bearer secret and must not be committed. See [Web UI](docs/WEB-UI.md) for pages, authentication, keyboard shortcuts, and API details.
 
 ## Documentation
 
@@ -82,6 +82,7 @@ Then open `http://127.0.0.1:47863/?token=<token>`. The dashboard port is publish
 - [Storage recovery and reminders](docs/STORAGE-RECOVERY.md)
 - [Images](docs/VISION.md) and [media settings](docs/MEDIA-SETTINGS.md)
 - [Computer-use CLI](cli/README.md)
+- [Web UI](docs/WEB-UI.md)
 - [Commands](docs/COMMANDS.md)
 
 Optional private SearXNG search (web and images) works with every LLM provider. See [search setup](docs/web-search.md).

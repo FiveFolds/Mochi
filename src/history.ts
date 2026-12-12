@@ -10,7 +10,10 @@ import { captureCredentials, redactStoredCredentials as redactCredentials } from
 import {isStorageUnavailable} from './storage.js';
 import {hash,namespace} from './keys.js';
 export interface StoredMessage {provenance?:HistoryProvenance;voiceCall?:string;voiceCoverage?:string;voiceStartMs?:number;voiceEndMs?:number;sourceChat?:string;role:'user'|'assistant';sender?:string;senderId?:string;id?:string;credentialEligible?:boolean;text:string;at:number;}
+export interface RecalledExchange {chat:string;score:number;messages:StoredMessage[];}
+export interface RecallOptions {query:string;currentChat:string;owner?:string;isGroup:boolean;excludeIds?:ReadonlySet<string>;excludeTexts?:ReadonlySet<string>;days?:number;limit?:number;minScore?:number;}
 export interface HistoryQuery {query?:string;limit?:number;order?:'earliest'|'latest';role?:'user'|'assistant'|'all';afterId?:string;beforeId?:string;from?:number;to?:number;exact?:boolean;session?:string;}
+type CachedVec={id?:string;chat:string;role:'user'|'assistant';sender?:string;senderId?:string;owner:string;text:string;at:number;sequence:number;vec:Float32Array;};
 import {contextOwner} from './owner-context.js';
 import {chatKey,type IncomingMessage} from './types.js';
 type Row=HistoryRow;
@@ -120,14 +123,135 @@ export class HistoryStore {
   * already one shared conversation (ownerRecent), so only groups are read here.
   */
  private elsewhere=new Map<string,{at:number;rows:StoredMessage[]}>();
+ private vecCache=new Map<string,{profile:string;lastAt:number;items:CachedVec[]}>();
  async ownerGroupsElsewhere(owner:string,except:string,from:number,limit=14):Promise<StoredMessage[]>{
   const key=owner+'\u0000'+except,hit=this.elsewhere.get(key);
   if(hit&&Date.now()-hit.at<45000)return hit.rows;
   let rows:StoredMessage[]=[];
-  try{await this.ready();rows=(await this.repository.select({ns:this.ns,owner,from},'newest',400)).filter(r=>r.chat!==except&&isGroupChat(r.chat)&&(r.role==='assistant'||r.senderId===owner)&&!r.text.startsWith('[')).slice(0,limit).reverse().map(r=>({role:r.role,text:redactCredentials(r.text).slice(0,240),at:r.at,sourceChat:r.chat}));}
+  try{
+   await this.ready();
+   const raw=(await this.repository.select({ns:this.ns,owner,from},'newest',600))
+    .filter(r=>r.chat!==except&&isGroupChat(r.chat)&&(r.role==='assistant'||r.senderId===owner)&&!r.text.startsWith('['));
+   // Drop 1-word filler/emoji noise so one noisy chat doesn't drown out real conversations in other groups.
+   const substantive=raw.filter(r=>{
+    const t=r.text.replace(/^(?:\s*\[[^\]\n]{0,80}\]\s*)+/,'').trim();
+    return t.split(/\s+/).filter(Boolean).length>=2||/\?/.test(t);
+   });
+   const pool=substantive.length>=Math.min(limit,3)?substantive:raw;
+   // Spread across active groups round-robin (newest first per group) so one busy group never wipes out another.
+   const byChat=new Map<string,Row[]>();
+   for(const r of pool){const list=byChat.get(r.chat)??[];list.push(r);byChat.set(r.chat,list);}
+   const picked:Row[]=[],queues=[...byChat.values()];
+   for(let i=0;picked.length<limit;i++){
+    let added=false;
+    for(const q of queues){if(i<q.length&&picked.length<limit){picked.push(q[i]!);added=true;}}
+    if(!added)break;
+   }
+   rows=picked.sort((a,b)=>a.at-b.at||a.sequence-b.sequence).map(r=>({role:r.role,text:redactCredentials(r.text).slice(0,240),at:r.at,sourceChat:r.chat}));
+  }
   catch(error){if(!isStorageUnavailable(error))throw error;}
   this.elsewhere.set(key,{at:Date.now(),rows});while(this.elsewhere.size>32)this.elsewhere.delete(this.elsewhere.keys().next().value!);
   return rows;
+ }
+ /**
+  * Fast automatic semantic recall over stored SQLite embeddings, with strict privacy boundaries:
+  * - Guest in a group (`!owner`): ONLY older messages in `currentChat`.
+  * - Owner in a group (`isGroup && owner`): older messages in `currentChat` + owner's own lines & her replies in OTHER groups (never DMs, never guests from other groups).
+  * - Owner in a DM (`!isGroup && owner`): owner's own lines & her replies across ALL chats (DMs + groups, never guests).
+  * Fail-open: returns [] on any embedding/storage error so chat latency and reliability are never harmed.
+  */
+ async recallRelevant(opts:RecallOptions):Promise<RecalledExchange[]>{
+  const query=opts.query.trim();
+  if(query.length<4)return [];
+  try{
+   await this.ready();
+   const cfg=embeddingConfig();
+   const qEmb=await embedText(query,cfg,opts.owner);
+   const qVec=validatedVector(qEmb,query,cfg);
+   const days=opts.days??14,limit=Math.min(5,Math.max(1,opts.limit??3)),minScore=opts.minScore??0.48;
+   const cutoff=Date.now()-days*86400000;
+   const toCached=(r:Row):CachedVec|undefined=>{
+    if(!r.text||r.text.startsWith('['))return undefined;
+    const e=r.embedding;
+    if(!e||e.profile!==cfg.profile||e.model!==cfg.model||e.dimensions!==cfg.dimensions||!Array.isArray(e.vector)||e.vector.length!==cfg.dimensions)return undefined;
+    return {id:r.id,chat:r.chat,role:r.role,sender:r.sender,senderId:r.senderId,owner:r.owner,text:redactCredentials(r.text),at:r.at,sequence:r.sequence,vec:Float32Array.from(e.vector)};
+   };
+   const loadScope=async(cacheKey:string,sel:HistorySelection,cap:number):Promise<CachedVec[]>=>{
+    const existing=this.vecCache.get(cacheKey);
+    if(existing&&existing.profile===cfg.profile){
+     const fresh=await this.repository.select({...sel,from:existing.lastAt+1},'newest',200);
+     if(fresh.length){
+      const seen=new Set(existing.items.map(x=>`${x.chat}\0${x.sequence}`));
+      for(const r of fresh.reverse()){
+       const c=toCached(r);
+       if(c&&!seen.has(`${c.chat}\0${c.sequence}`)){existing.items.push(c);seen.add(`${c.chat}\0${c.sequence}`);}
+       if(r.at>existing.lastAt)existing.lastAt=r.at;
+      }
+      if(existing.items.length>cap)existing.items=existing.items.slice(-cap);
+     }
+     return existing.items.filter(x=>x.at>=cutoff);
+    }
+    const rows=await this.repository.select({...sel,from:cutoff},'newest',cap);
+    const items=rows.reverse().map(toCached).filter((x):x is CachedVec=>Boolean(x));
+    const lastAt=rows.reduce((m,r)=>Math.max(m,r.at),cutoff);
+    this.vecCache.delete(cacheKey);
+    this.vecCache.set(cacheKey,{profile:cfg.profile,lastAt,items});
+    while(this.vecCache.size>16)this.vecCache.delete(this.vecCache.keys().next().value!);
+    return items;
+   };
+   const candidates:CachedVec[]=[];
+   const seenKey=new Set<string>();
+   const addCandidate=(c:CachedVec)=>{
+    const k=`${c.chat}\0${c.sequence}`;
+    if(seenKey.has(k))return;
+    seenKey.add(k);candidates.push(c);
+   };
+   // 1. Current chat older history (guests only get this; owners in groups also get this).
+   if(opts.isGroup){
+    for(const c of await loadScope(`chat:${opts.currentChat}`,{ns:this.ns,chat:opts.currentChat},1200))addCandidate(c);
+   }
+   // 2. Owner's cross-chat memory (groups-only when replying in a group; all chats when in DM).
+   if(opts.owner){
+    for(const c of await loadScope(`owner:${opts.owner}`,{ns:this.ns,owner:opts.owner},1500)){
+     if(c.role==='user'&&c.senderId!==opts.owner)continue;
+     if(opts.isGroup&&!isGroupChat(c.chat))continue;
+     addCandidate(c);
+    }
+   }
+   const isVisible=(c:CachedVec)=>Boolean((c.id&&opts.excludeIds?.has(c.id))||opts.excludeTexts?.has(`${c.chat}\0${c.at}\0${c.text}`));
+   const scored:{item:CachedVec;score:number}[]=[];
+   for(const item of candidates){
+    if(isVisible(item))continue;
+    if(item.text.trim().length<4)continue;
+    let dot=0;
+    for(let i=0;i<qVec.length;i++)dot+=qVec[i]!*item.vec[i]!;
+    if(dot>=minScore)scored.push({item,score:dot});
+   }
+   if(!scored.length)return [];
+   scored.sort((a,b)=>b.score-a.score||b.item.at-a.item.at);
+   // Deduplicate hits within 3 minutes in the same chat so each exchange appears once, then pull +-1 adjacent reply context.
+   const chosen:{item:CachedVec;score:number}[]=[];
+   for(const hit of scored){
+    if(chosen.some(p=>p.item.chat===hit.item.chat&&Math.abs(p.item.at-hit.item.at)<3*60000))continue;
+    chosen.push(hit);
+    if(chosen.length>=limit)break;
+   }
+   // Build per-chat sorted index from candidates to attach immediate adjacent replies (+-3 min) without extra DB reads!
+   const byChat=new Map<string,CachedVec[]>();
+   for(const c of candidates){const list=byChat.get(c.chat)??[];list.push(c);byChat.set(c.chat,list);}
+   for(const list of byChat.values())list.sort((a,b)=>a.at-b.at||a.sequence-b.sequence);
+   const out:RecalledExchange[]=[];
+   for(const {item,score} of chosen){
+    const list=byChat.get(item.chat)??[item];
+    const idx=list.findIndex(x=>x.sequence===item.sequence&&x.at===item.at);
+    const slice=idx>=0?list.slice(Math.max(0,idx-1),Math.min(list.length,idx+3)):[item];
+    const exchange=slice
+     .filter(x=>Math.abs(x.at-item.at)<=3*60000)
+     .map(x=>({role:x.role,sender:x.sender,senderId:x.senderId,id:x.id,text:x.text.slice(0,240),at:x.at,sourceChat:x.chat}));
+    if(exchange.length)out.push({chat:item.chat,score,messages:exchange});
+   }
+   return out.sort((a,b)=>(a.messages[0]?.at??0)-(b.messages[0]?.at??0));
+  }catch{return [];}
  }
  /** The chats the owner and she have talked in lately, newest first, each with who else spoke there and its last line. */
  async ownerChats(owner:string,from:number,limit=16):Promise<{chat:string;lastAt:number;people:string[];last:string}[]>{
@@ -157,6 +281,8 @@ export class HistoryStore {
  /** One chat's newest lines since `from`, oldest first, without embeddings: her read on the people there is built from these. */
  async chatLines(chat:string,from:number,limit=600):Promise<HistoryLine[]>{await this.ready();return this.repository.lines({ns:this.ns,chat,from},limit);}
  /** Her own newest lines in every chat since `from`, oldest first: what she has said about herself is built from these. */
+ /** People's newest lines in every chat since `from`, oldest first: how they show surprise, hype and laughter is learned from these. */
+ async peopleLines(from:number,limit=6000):Promise<HistoryLine[]>{await this.ready();return this.repository.lines({ns:this.ns,role:'user',from},limit);}
  async herLines(from:number,limit=400):Promise<HistoryLine[]>{await this.ready();return this.repository.lines({ns:this.ns,role:'assistant',from},limit);}
  async countSince(chat:string,from:number):Promise<number>{await this.ready();return this.repository.count({ns:this.ns,chat,from});}
  async search(key:string,owner:string,query:string,limit=8):Promise<StoredMessage[]>{return (await this.lookup(key,owner,{query,limit})).messages;}

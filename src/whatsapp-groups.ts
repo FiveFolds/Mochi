@@ -36,8 +36,10 @@ export const joinedGroup = (chat: string) => GROUP_JID.test(chat) && whatsappGro
 export const joinedDiscordGroup = (chat: string) => DISCORD_GROUP.test(chat) && discordGroups().has(chat);
 /** A group chat on a transport where she joins groups on an owner's /join: guests chat, only the owner gets work done. */
 export const ownedGroup = (m: { transport: string; isGroup: boolean }) => m.isGroup && (m.transport === 'whatsapp' || m.transport === 'discord');
-/** How long after her last group message a plain message may still be meant for her. */
+/** How long after her last group message a plain message from an active partner may still be meant for her. */
 export const FOLLOW_UP_MS = 3 * 60000;
+/** How long after her last group message a bystander (not already in an exchange with her) can jump in unaddressed. */
+export const BYSTANDER_FOLLOW_UP_MS = 45000;
 
 /**
  * A line about her rather than to her: "she" with no "you". The owner explaining her to someone else ("she still retains
@@ -49,6 +51,21 @@ export const talksAboutHer = (text: string) => /\b(?:she|her|hers|she's|shes|her
 export function mentionsName(text: string, name: string): boolean {
   const full = name.trim(), first = full.split(/[^\p{L}\p{N}]+/u)[0] ?? '';
   return [full, first.length >= 4 ? first : ''].some(n => n.length >= 3 && new RegExp(`(^|[^\\p{L}\\p{N}])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^\\p{L}\\p{N}]|$)`, 'iu').test(text));
+}
+
+/**
+ * Whether an unaddressed message is calling out another member of the group by name/nickname
+ * (e.g. "what reasoning level is yours tray" -> talking to tray, not Nino).
+ */
+export function namesOtherMember(text: string, otherNames: readonly string[], botName: string): boolean {
+  const clean = stripReplyLabel(text).trim();
+  if (!clean) return false;
+  const botFirst = botName.trim().split(/\s+/)[0]?.toLowerCase() ?? '';
+  return otherNames.some(raw => {
+    const n = raw.trim();
+    if (n.length < 3 || n.toLowerCase() === botFirst) return false;
+    return mentionsName(clean, n);
+  });
 }
 
 /** A plain group line with real substance (not a 1-2 word bystander filler like "dawg", "lol", "oh", "ok"). */
@@ -67,13 +84,13 @@ const PARTNER_REFRESH_MS = 15 * 60000;
 
 /**
  * Who a plain message right after hers can be from: someone in an exchange with her, someone her last message named,
- * or anyone in the group replying with a substantive line (not bare 1-2 word bystander noise like "dawg" / "oh" / "lol").
+ * or a bystander jumping into what she JUST said (within BYSTANDER_FOLLOW_UP_MS) with a substantive line.
  */
 export class Exchanges {
-  private said = new Map<string, string>();
+  private said = new Map<string, { text: string; at: number }>();
   private partners = new Map<string, Map<string, number>>();
   spoke(chat: string, text: string, now = Date.now()): void {
-    this.said.delete(chat); this.said.set(chat, text); while (this.said.size > 256) this.said.delete(this.said.keys().next().value!);
+    this.said.delete(chat); this.said.set(chat, { text, at: now }); while (this.said.size > 256) this.said.delete(this.said.keys().next().value!);
     const people = this.partners.get(chat);
     if (people) {
       for (const [who, at] of people) {
@@ -89,13 +106,33 @@ export class Exchanges {
   }
   continues(chat: string, author: string, names: string[], text = '', now = Date.now()): boolean {
     const at = this.partners.get(chat)?.get(author);
-    return (at !== undefined && now - at < FOLLOW_UP_MS) || names.some(n => n && mentionsName(this.said.get(chat) ?? '', n)) || substantiveGroupFollowUp(text);
+    const last = this.said.get(chat);
+    const recentBystander = Boolean(last && now - last.at < BYSTANDER_FOLLOW_UP_MS && substantiveGroupFollowUp(text));
+    return (at !== undefined && now - at < FOLLOW_UP_MS) || names.some(n => n && mentionsName(last?.text ?? '', n)) || recentBystander;
   }
 }
 /** Whether a message names her: her first name as a whole word, any case. */
 export function namesHer(text: string, botName: string): boolean {
   const name = botName.split(/\s+/)[0]?.toLowerCase();
   return Boolean(name && new RegExp(`(^|[^\\p{L}])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^\\p{L}]|$)`, 'iu').test(text));
+}
+/**
+ * When a message explicitly replies to or @mentions SOMEONE ELSE, mentioning her name in the middle ("what reasoning
+ * are you using on nino?", "what are your thoughts on nino", "nino would do it") is talking ABOUT her, not TO her.
+ * Only a vocative call-out ("nino do it", "hey nino ...", "..., nino") overrides toOthers.
+ */
+const THIRD_PERSON_AFTER_NAME = /^(?:would|is|was|has|had|does|did|says?|said|told|wants?|needs?|thinks?|knows?|likes?|loves?|hates?|looks?|seems?|runs?|uses?|makes?|gets?|got|went|came|just|still|never|always|actually|literally|really|probably|prolly|definitely|apparently|already|ain'?t|isn'?t|wasn'?t|doesn'?t|didn'?t|won'?t|can'?t|couldn'?t|shouldn'?t|wouldn'?t)\b/i;
+export function addressesHerVocatively(text: string, botName: string): boolean {
+  const name = botName.split(/\s+/)[0]?.trim();
+  if (!name) return false;
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const clean = stripReplyLabel(text).replace(/<@!?\d+>/g, '').trim();
+  const lead = new RegExp(`^(?:(?:hey|hi|yo|oi|ok|okay|alr|bro|bruh|wait|pls|please|um|uh|so|and|but)\\s+){0,2}${escaped}(?:$|[,!?.:]\\s*|\\s+(.*))`, 'iu').exec(clean);
+  if (lead) {
+    const rest = (lead[1] ?? '').trim();
+    if (!rest || !THIRD_PERSON_AFTER_NAME.test(rest)) return true;
+  }
+  return new RegExp(`,\\s*${escaped}[?!.\\s]*$`, 'iu').test(clean);
 }
 /**
  * Who a group message replies to, kept on the message text (and so in history): without it every reply between two

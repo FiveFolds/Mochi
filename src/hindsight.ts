@@ -12,6 +12,8 @@ export interface HindsightSettings {
   apiUrl: string;
   apiToken: string;
   bankId: string;
+  ownerBankId: string;
+  shareGroups: boolean;
   timeoutMs: number;
   recallBudget: HindsightBudget;
   recallMaxTokens: number;
@@ -57,6 +59,8 @@ export function readHindsightSettings(): HindsightSettings {
   if (rawApiUrl) { try { apiUrl = endpoint(rawApiUrl, 'HINDSIGHT_API_URL'); } catch { apiUrl = ''; } }
   const apiToken = (process.env.HINDSIGHT_API_TOKEN ?? config.hindsight.apiToken).trim();
   const bankId = sanitizeBankId((process.env.HINDSIGHT_BANK_ID ?? config.hindsight.bankId).trim() || 'mochi');
+  const rawOwnerBankId = (process.env.HINDSIGHT_OWNER_BANK_ID ?? '').trim();
+  const ownerBankId = rawOwnerBankId ? sanitizeBankId(rawOwnerBankId) : '';
   const rawTimeout = Number(process.env.HINDSIGHT_TIMEOUT_MS ?? config.hindsight.timeoutMs);
   const timeoutMs = Number.isInteger(rawTimeout) && rawTimeout >= 1000 && rawTimeout <= 30000
     ? rawTimeout
@@ -69,12 +73,15 @@ export function readHindsightSettings(): HindsightSettings {
     : config.hindsight.recallMaxTokens;
   const rawAuto = process.env.HINDSIGHT_AUTO_RETAIN?.trim().toLowerCase();
   const autoRetain = rawAuto === 'true' ? true : rawAuto === 'false' ? false : config.hindsight.autoRetain;
+  const shareGroups = process.env.HINDSIGHT_SHARE_GROUPS?.trim().toLowerCase() === 'true';
 
   return {
     enabled: provider === 'hindsight' && Boolean(apiUrl),
     apiUrl,
     apiToken,
     bankId,
+    ownerBankId,
+    shareGroups,
     timeoutMs,
     recallBudget,
     recallMaxTokens,
@@ -87,15 +94,20 @@ export function sanitizeBankId(raw: string): string {
   return clean || 'mochi';
 }
 
-/** Scope Hindsight banks strictly: owner DMs share the owner bank, while groups/guests stay chat-isolated. */
+/** Scope Hindsight banks: owner DMs (and groups when HINDSIGHT_SHARE_GROUPS=true) use owner bank; otherwise chat-isolated. */
 export function bankIdFor(incoming: IncomingMessage, prefix = readHindsightSettings().bankId): string {
-  if (contextOwner(incoming) && incoming.senderId) {
-    return sanitizeBankId(`${prefix}:owner:${incoming.senderId}`);
+  const settings = readHindsightSettings();
+  if ((contextOwner(incoming) && incoming.senderId) || (incoming.isGroup && settings.shareGroups)) {
+    if (settings.ownerBankId) return settings.ownerBankId;
+    if (incoming.senderId && contextOwner(incoming)) return sanitizeBankId(`${prefix}:owner:${incoming.senderId}`);
+    return sanitizeBankId(prefix);
   }
   return sanitizeBankId(`${prefix}:chat:${chatKey(incoming)}`);
 }
 
 export function bankIdForOwner(owner: string, prefix = readHindsightSettings().bankId): string {
+  const ownerBankId = readHindsightSettings().ownerBankId;
+  if (ownerBankId) return ownerBankId;
   return sanitizeBankId(`${prefix}:owner:${owner}`);
 }
 
@@ -349,7 +361,8 @@ export async function retainTurnMemory(
 ): Promise<void> {
   const settings = readHindsightSettings();
   if ((!settings.enabled || !settings.autoRetain) && !clientOverride) return;
-  if (incoming.learningEligible !== true || incoming.media?.length || incoming.replyContext) return;
+  const groupAllowed = incoming.isGroup && settings.shareGroups;
+  if ((incoming.learningEligible !== true && !groupAllowed) || incoming.media?.length || incoming.replyContext) return;
   const cleanUser = redactCredentials(userText.trim());
   const cleanAssistant = redactCredentials(assistantText.trim());
   if (!cleanUser || !cleanAssistant) return;

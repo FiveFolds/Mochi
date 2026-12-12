@@ -64,6 +64,14 @@ test('an explicit ask for silence outranks everything', () => {
  * GIF was Nov 20, three days before this was checked. A reaction is the one move people often make with a GIF instead
  * of typing, so the hint offers it where the transport can actually send one.
  */
+test('unaddressed questions in a group do not force a reply (they may be aimed at someone else)', () => {
+  assert.equal(owesReply('yo btw hows beat saber going', false, true), false);
+  assert.equal(owesReply('what reasoning level is yours tray', false, true), false);
+  assert.equal(owesReply('did you test?', false, true), false);
+  assert.equal(owesReply('did you test?', true, true), true, 'addressed group question still owes a reply');
+  assert.equal(owesReply('did you test?', false, false), true, 'DM question still owes a reply');
+});
+
 test('the reaction move offers a GIF only where one can be sent',async()=>{
   const {moveLine}=await import('../src/texting-moves.ts');
   assert.ok(moveLine('react',[],true).includes('reaction GIF'),'gif-capable turn is told about it');

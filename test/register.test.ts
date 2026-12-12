@@ -54,3 +54,16 @@ test('register skips stray gender/skin-tone modifiers and flags repetitive assis
   assert.ok(r.overused.includes('obviously') && r.overused.includes('exactly'));
   assert.ok(!r.emoji.includes('♂') && !r.emoji.includes('🏻'), `no stray modifiers in ${JSON.stringify(r.emoji)}`);
 });
+
+test('register detects laugh/caps gaps and gng/then overuse relative to the humans in the chat', () => {
+  const lines: HistoryLine[] = [];
+  for (let i = 0; i < 60; i++) {
+    lines.push(them(['a', 'b', 'c'][i % 3]!, i % 5 === 0 ? 'LMAO wait what' : i % 4 === 0 ? 'oh lol fr' : 'pretty solid tbh', i));
+    lines.push(her(i % 3 === 0 ? 'do it then gng' : 'not doing that', i));
+  }
+  const r = registerOf(lines);
+  assert.equal(r.laughGap, true);
+  assert.equal(r.capsGap, true);
+  assert.ok(r.overused.includes('gng') && r.overused.includes('then'), `expected gng/then in ${JSON.stringify(r.overused)}`);
+  assert.match(registerLine(r), /laugh casually.*ALL CAPS/s);
+});

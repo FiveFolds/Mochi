@@ -55,6 +55,9 @@ test('a pass stores a profile once there is enough new; people are taken most re
   assert.equal(store.get(chat, bob)?.nickname, 'keyboard boy');
   assert.equal(saved?.through, 108);
   assert.deepEqual(due(lines, chat, store, 10 * 3600000), ['discord-guest:2'], 'nothing new from Bob since');
+  // Another person in the same group cannot inherit Bob's existing nickname.
+  const eve = await reflectOnPerson(chat, 'discord-guest:2', lines, { store, now: () => 6, generate: async () => '{"nickname":"keyboard boy","details":["uses linux"],"read":[],"withYou":"chats"}' }, AbortSignal.timeout(1000));
+  assert.equal(eve?.nickname, '');
   assert.equal(await reflectOnPerson(chat, 'discord-guest:3', lines, { store, generate: async () => '{}' }, AbortSignal.timeout(1000)), undefined, 'too little to go on');
 });
 
@@ -161,7 +164,7 @@ test('through a real group turn the note is a user message, never part of her in
   // The move decides whether she sees the notes (a bare "??" gets none): pin it to the first, a take of her own.
   const random = Math.random; Math.random = () => 0;
   try {
-    await think([], { transport: 'whatsapp', chatId: group, id: 'p1', sender: 'Bob (guest)', senderId: 'wa-guest:15550000000@s.whatsapp.net', text: 'kamakura my litellm box died again today', isGroup: true, addressed: true, authenticatedOwner: false, timestamp: Date.now(), credentialEligible: false, learningEligible: false }, undefined, undefined, { history: { add: async () => {}, sessionFor: async () => '' } as never, delivery: { current: () => true, send: async () => {}, react: async () => {} } });
+    await think([], { transport: 'whatsapp', chatId: group, id: 'p1', sender: 'Bob (guest)', senderId: 'wa-guest:15550000000@s.whatsapp.net', text: 'kamakura my litellm box is acting up again today', isGroup: true, addressed: true, authenticatedOwner: false, timestamp: Date.now(), credentialEligible: false, learningEligible: false }, undefined, undefined, { history: { add: async () => {}, sessionFor: async () => '' } as never, delivery: { current: () => true, send: async () => {}, react: async () => {} } });
     const str = (c: unknown) => typeof c === 'string' ? c : JSON.stringify(c);
     const all = bodies[0]!.messages;
     assert.ok(all.some(m => m.role === 'user' && str(m.content).includes('you call them "keyboard boy"')));

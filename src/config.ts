@@ -186,6 +186,8 @@ export const config = {
   groupDebounceMs: number('GROUP_DEBOUNCE_MS', 1100, 100, 60000),
   /** Realistic reading + typing pacing for casual group chat bubbles (never affects DMs or tasks). */
   casualGroupDelay: flag('CASUAL_GROUP_DELAY', true),
+  /** A chat turn whose line carries a feeling gets a reply mix and a note of how people here show it (expression.ts). */
+  expressionNotes: flag('EXPRESSION_NOTES', true),
   messageDelayMs: number('MESSAGE_DELAY_MS', 800, 0, 10000),
   maxReplyMessages: number('MAX_REPLY_MESSAGES', 3, 1, 10),
   maxReplyChars: number('MAX_REPLY_CHARS', 1200, 100, 4000),

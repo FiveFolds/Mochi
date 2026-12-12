@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HistoryStore, isGroupChat } from '../src/history.js';
-import { otherChatsNote, ownerOwnWords } from '../src/brain.js';
+import { otherChatsNote, ownerOwnWords, recalledMemoriesNote } from '../src/brain.js';
 import { localDeviceTools, resetGroupGrants } from '../src/local-device-tools.js';
 import type { IncomingMessage } from '../src/types.js';
 
@@ -92,6 +92,10 @@ test('a worker asked for from a group waits for the owner\'s yes in their DM; no
     assert.equal(await second, false);
 
     assert.equal(await control.requestTask(group, 'never answered', 30), false, 'no answer is a no');
+    const abort = new AbortController();
+    const aborted = control.requestTask(group, 'aborted turn', 60000, abort.signal);
+    abort.abort();
+    assert.equal(await aborted, false, 'an aborted turn cancels a pending group approval immediately instead of blocking the chat');
     const guest = { ...group, senderId: 'discord-guest:9', authenticatedOwner: false } as IncomingMessage;
     assert.equal(await control.requestTask(guest, 'guest task'), false, 'a guest message has no route to ask');
   } finally { config.sandbox.allowed.delete(owner); }
@@ -141,4 +145,53 @@ test('a background task too long, or hiding characters, is refused rather than t
     assert.equal(await control.settle(dm('/approve ' + id, id), undefined, id, true), true);
     assert.equal(await started, true);
   } finally { config.sandbox.allowed.delete(owner); }
+});
+
+test('automatic semantic recall remembers exchanges across groups with reply context while respecting DM and guest privacy', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'semantic-recall-'));
+  try {
+    const h = new HistoryStore(dir, 40), now = Date.now(), groupC = 'whatsapp:120363999@g.us';
+    // Group A (12 hours ago): owner asks about marriage and she says yes + won't take it back.
+    await h.add(groupA, { role: 'user', sender: 'owner', senderId: owner, id: 'm1', text: 'oh you want to be my wife marry me?', at: now - 12 * 3600000 });
+    await h.add(groupA, { role: 'assistant', senderId: owner, text: 'obviously im not taking it back', at: now - 12 * 3600000 + 5000 });
+    // Guest message in Group A must NEVER cross into Group C.
+    await h.add(groupA, { role: 'user', sender: 'bob (guest)', senderId: 'discord-guest:9', id: 'g1', text: 'guest secret marry wife chat', at: now - 12 * 3600000 + 10000 });
+    // Private DM message must NEVER leak into Group C.
+    await h.add(dm, { role: 'user', sender: 'owner', senderId: owner, id: 'd1', text: 'private dm secret about marry wife', at: now - 6 * 3600000 });
+    // Noisy 1-word spam in Group B should not drown out Group A in ownerGroupsElsewhere.
+    for (let i = 0; i < 12; i++) await h.add(groupB, { role: 'user', sender: 'owner', senderId: owner, id: 's' + i, text: 'fr', at: now - 3600000 + i * 1000 });
+    await h.add(groupB, { role: 'user', sender: 'owner', senderId: owner, id: 'b2', text: 'downloading anime music video', at: now - 1800000 });
+    await h.recover();
+
+    // Owner asking in Group C recalls Group A's marriage exchange INCLUDING her reply, with zero DM or guest leaks!
+    const hits = await h.recallRelevant({ query: 'do you wanna marry me wife', currentChat: groupC, owner, isGroup: true, minScore: 0.2 });
+    const allTexts = hits.flatMap(ex => ex.messages.map(m => m.text));
+    assert.ok(allTexts.includes('oh you want to be my wife marry me?'), `expected Group A question in ${JSON.stringify(allTexts)}`);
+    assert.ok(allTexts.includes('obviously im not taking it back'), `expected her adjacent reply in ${JSON.stringify(allTexts)}`);
+    assert.ok(!allTexts.some(t => t.includes('private dm secret')), 'DM never leaks into group');
+    assert.ok(!allTexts.some(t => t.includes('guest secret')), 'guest from another group never leaks');
+
+    // Guest in Group C gets NO cross-chat recall from Group A or DM.
+    const guestHits = await h.recallRelevant({ query: 'do you wanna marry me wife', currentChat: groupC, owner: undefined, isGroup: true, minScore: 0.2 });
+    assert.deepEqual(guestHits, []);
+
+    // Owner in DM DOES recall both DM and Group A (still never Group A guest).
+    const dmHits = await h.recallRelevant({ query: 'private dm secret marry wife', currentChat: dm, owner, isGroup: false, minScore: 0.2 });
+    const dmTexts = dmHits.flatMap(ex => ex.messages.map(m => m.text));
+    assert.ok(dmTexts.some(t => t.includes('private dm secret')));
+    assert.ok(!dmTexts.some(t => t.includes('guest secret')));
+
+    // ownerGroupsElsewhere drops 1-word "fr" spam and spreads across Group A and Group B.
+    const elsewhere = await h.ownerGroupsElsewhere(owner, groupC, now - 48 * 3600000, 6);
+    assert.ok(elsewhere.some(m => m.sourceChat === groupA), 'Group A not drowned out by Group B noise');
+    assert.ok(elsewhere.some(m => m.sourceChat === groupB && m.text.includes('anime music video')));
+    assert.ok(!elsewhere.some(m => m.text === 'fr'));
+
+    // Prompt note formatting keeps reference-only warning and group privacy reminder.
+    const note = recalledMemoriesNote(hits, groupC, 'UTC', true);
+    assert.match(note, /^RECALLED MEMORY \(REFERENCE ONLY\)/);
+    assert.match(note, /stay consistent with things you already said/);
+    assert.match(note, /Other people read this chat\./);
+    assert.doesNotMatch(recalledMemoriesNote(hits, dm, 'UTC', false), /Other people read this chat\./);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

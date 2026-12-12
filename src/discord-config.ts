@@ -5,7 +5,7 @@ export function discordConfig(env:NodeJS.ProcessEnv=process.env):DiscordConfig {
  if(env.DISCORD_ENABLED && !['true','false'].includes(env.DISCORD_ENABLED))throw new Error('Invalid Discord flag');
  if(env.DISCORD_SELF_DM_ENABLED&&!['true','false'].includes(env.DISCORD_SELF_DM_ENABLED))throw new Error('Invalid self DM flag');
  const self=env.DISCORD_SELF_DM_ENABLED==='true';
- if(self&&(env.DISCORD_ENABLED==='true'||env.DISCORD_VOICE_ENABLED!=='true'))throw new Error('Self DM requires voice sidecar, not bot transport');
+ if(self&&env.DISCORD_ENABLED==='true')throw new Error('Self DM cannot be combined with bot transport');
  const cfg:DiscordConfig={self,enabled:self||env.DISCORD_ENABLED==='true',token:env.DISCORD_BOT_TOKEN??'',owners:new Map(),maxAgeMs:120000};
  if(!cfg.enabled)return cfg;
  if(!self&&!cfg.token.trim())throw new Error('Discord bot token required');
@@ -18,6 +18,6 @@ export function discordConfig(env:NodeJS.ProcessEnv=process.env):DiscordConfig {
   cfg.owners.set(id,owner);
  }
  if(cfg.owners.size!==allowed.size)throw new Error('Every Discord user requires an explicit owner mapping');
- if(self){const voice=JSON.parse(env.DISCORD_VOICE_OWNER_IDS??'{}');if([...cfg.owners].some(([id,owner])=>voice[id]!==owner))throw new Error('DM and voice owner mismatch');}
+ if(self&&env.DISCORD_VOICE_ENABLED==='true'){const voice=JSON.parse(env.DISCORD_VOICE_OWNER_IDS??'{}');if([...cfg.owners].some(([id,owner])=>voice[id]!==owner))throw new Error('DM and voice owner mismatch');}
  return cfg;
 }

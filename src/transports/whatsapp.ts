@@ -8,7 +8,7 @@ import {stickerPack} from '../stickers.js';
 import {gifToMp4} from '../media.js';
 import {config} from '../config.js';
 import {outgoingText} from '../outgoing-text.js';
-import {Exchanges,FOLLOW_UP_MS,GROUP_JID,namesHer,replyLabel,talksAboutHer,whatsappGroups,type WhatsAppGroups} from '../whatsapp-groups.js';
+import {Exchanges,FOLLOW_UP_MS,GROUP_JID,addressesHerVocatively,namesHer,namesOtherMember,replyLabel,talksAboutHer,whatsappGroups,type WhatsAppGroups} from '../whatsapp-groups.js';
 import {peopleStore} from '../people.js';
 import makeWASocket, {
   DisconnectReason,
@@ -59,7 +59,7 @@ export class StoredWhatsAppClaims implements ClaimStore {
  * and the unknown key names (never values) are logged. Forwarding and quotes live in contextInfo,
  * which is checked separately.
  */
-const ROUTINE_CONTEXT_KEYS = new Set(["deviceListMetadata", "deviceListMetadataVersion", "messageSecret", "paddingBytes", "reportingTokenVersion", "messageAddOnDurationInSecs", "threadId"]);
+const ROUTINE_CONTEXT_KEYS = new Set(["deviceListMetadata", "deviceListMetadataVersion", "messageSecret", "paddingBytes", "reportingTokenVersion", "messageAddOnDurationInSecs", "threadId", "limitSharingV2"]);
 export function routineContextInfo(info: unknown): boolean {
   if (info === undefined || info === null) return true;
   if (typeof info !== "object") return false;
@@ -421,12 +421,14 @@ export class WhatsAppTransport implements Transport {
     const self = this.selfIds(socket);
     const quoted = context?.quotedMessage && context.participant ? jidNormalizedUser(context.participant) : undefined;
     const quotedHer = Boolean(quoted && self.has(quoted));
-    const addressed = Boolean(context?.mentionedJid?.some(j => self.has(jidNormalizedUser(j))) || quotedHer || namesHer(text, config.botName));
-    // A reply to someone else, or an @mention of someone else, is their conversation, not an answer to her.
+    // A reply to someone else, or an @mention of someone else, is their conversation unless she is explicitly called vocatively.
     const toOthers = Boolean(quoted && !quotedHer) || Boolean(context?.mentionedJid?.some(j => !self.has(jidNormalizedUser(j))));
+    const addressed = Boolean(context?.mentionedJid?.some(j => self.has(jidNormalizedUser(j))) || quotedHer || (toOthers ? addressesHerVocatively(text, config.botName) : namesHer(text, config.botName)));
     // Within a few minutes of her last message a plain message may be an answer to her; the turn decides, silence is fine.
-    // ...from someone in an exchange with her, or someone her last message named (or called by the nickname she uses).
-    const followUp = !addressed && !toOthers && !talksAboutHer(text) && Date.now() - (this.lastSpoke.get(remote) ?? 0) < FOLLOW_UP_MS && this.exchanges.continues(remote, participant, [cleanName(msg.pushName ?? ""), peopleStore().get("whatsapp:" + remote, `wa-guest:${pn ?? jidNormalizedUser(participant)}`)?.nickname ?? ""], text);
+    // Skip messages explicitly naming another group member.
+    const myGuestId = `wa-guest:${pn ?? jidNormalizedUser(participant)}`;
+    const otherNames = peopleStore().inChat("whatsapp:" + remote).filter(p => p.id !== myGuestId).flatMap(p => [p.name, p.nickname]).filter(Boolean);
+    const followUp = !addressed && !toOthers && !talksAboutHer(text) && !namesOtherMember(text, otherNames, config.botName) && Date.now() - (this.lastSpoke.get(remote) ?? 0) < FOLLOW_UP_MS && this.exchanges.continues(remote, participant, [cleanName(msg.pushName ?? ""), peopleStore().get("whatsapp:" + remote, myGuestId)?.nickname ?? ""], text);
     if (addressed || followUp) this.exchanges.joined(remote, participant);
     if (!(await this.store.claim(remote + ":" + participant + ":" + id)) || !current()) return;
     // Media only when she is asked; in joined groups voice notes transcribe when STT is enabled.

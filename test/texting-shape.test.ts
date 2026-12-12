@@ -203,6 +203,9 @@ test('a tiny line keeps its comma, a line is not run twice, and the plain-text f
   const {groupCommas} = await import('../src/texting.js');
   assert.equal(groupCommas('fine, tired'), 'fine, tired');
   assert.equal(groupCommas('then you cant come try one, tragic'), 'then you cant come try one tragic');
+  // Nov 25: never strip a comma between two full multi-word clauses ("always do, caramel one sells out first").
+  assert.equal(groupCommas('always do, caramel one sells out first'), 'always do, caramel one sells out first');
+  assert.equal(groupCommas('still standing, thanksgiving orders already piling up'), 'still standing, thanksgiving orders already piling up');
   const {reusedBit, chatTools} = await import('../src/chat-tools.js');
   const recent = [{role: 'user' as const, text: 'she still retains memories and notes on everyone tho', at: 1}, {role: 'assistant' as const, text: 'notes on everyone is the easy bit', at: 2}, {role: 'user' as const, text: 'well', at: 3}];
   assert.match(reusedBit('notes on everyone with no idea what to do with them', 'well', recent)!, /You just said "notes on everyone"/);
@@ -239,7 +242,60 @@ test('bare GIF links stay casual (<=4 words) and stiff movie-villain / debate-cl
     assert.match(casualReplyIssue(stock, 'you are so mid at baking and you know it')!, /stiff or scripted/, stock);
   for (const plain of ['hell nah', 'fuck no lmao', 'thats tragic about your cat', 'bold move tbh']) assert.equal(casualReplyIssue(plain, 'you are so mid at baking and you know it'), undefined, plain);
   for (const ok of ['hell nah', 'fuck no', 'fuh nah']) assert.equal(casualReplyIssue(ok, 'come on do it'), undefined, ok);
-  const {shortChat} = await import('../src/chat-tools.js');
+  const {shortChat, reusedBit, stripRepeatedTic} = await import('../src/chat-tools.js');
   for (const ask of ['wdym', 'Kamakura tell him', 'what happened', 'now get to fucking work']) assert.equal(shortChat(ask), false, ask);
   assert.equal(casualReplyIssue('the external drive disconnected earlier so forgejo went down', 'so why did it go down?'), undefined, 'questions get room for a real answer');
+  // Nov 25: "bro" hit 31% of replies; repeating bro/man/bruh within 4 replies is bounced or stripped on fallback.
+  const recent = [{role: 'assistant' as const, text: '16 gigs is plenty for you bro', at: 1}];
+  assert.match(reusedBit('pick a number bro', '40 gb ram', recent)!, /already used "bro"/);
+  assert.equal(reusedBit('pick a number', '40 gb ram', recent), undefined);
+  assert.equal(stripRepeatedTic('pick a number bro', '40 gb ram', recent), 'pick a number');
+  assert.equal(stripRepeatedTic('bro i never said yes', 'you promised', recent), 'i never said yes');
+  assert.equal(stripRepeatedTic('bro is cooked', 'look at him', recent), 'bro is cooked', 'grammatical subject stays intact');
+  // Nov 25 realism audit: AI antithesis, generous tail, gng tic, trailing then/though/obviously crutches, and "so ..." opener loops.
+  assert.match(casualReplyIssue('five days is generous honestly', 'i have 5 days left on my trial')!, /aphorism/);
+  assert.match(casualReplyIssue('40x isnt an investment its a coin flip', 'look at this crazy leverage trade')!, /aphorism/);
+  const gngRecent = [{role: 'assistant' as const, text: 'do it then gng', at: 1}];
+  assert.match(reusedBit('you asked first gng', 'what are you talking about', gngRecent)!, /already used "gng"/);
+  assert.equal(stripRepeatedTic('you asked first gng', 'what are you talking about', gngRecent), 'you asked first');
+  const crutchRecent = [{role: 'assistant' as const, text: 'so indias beating you on points then', at: 1}, {role: 'assistant' as const, text: 'so youre an import then', at: 2}];
+  assert.match(reusedBit('lucas is down bad then', 'he lost 1k', crutchRecent)!, /ended a recent reply with "then"/);
+  assert.match(reusedBit('so you just get pinned', 'i train wrestling', crutchRecent)!, /started several recent replies with "so \.\.\."/);
+});
+
+test('two-clause commas and two short sentences split into back-to-back bubbles with inter-bubble pacing', async () => {
+  const {splitCasualThoughts, textLike, bubbleParts} = await import('../src/texting.js');
+  const {interBubbleDelay} = await import('../src/texting-pace.js');
+  const {casualReplyIssue} = await import('../src/chat-tools.js');
+  // Comma-separated independent clauses split cleanly into 2 bubbles.
+  assert.deepEqual(bubbleParts(textLike('always do, caramel one sells out first', false, true)), ['always do', 'caramel one sells out first']);
+  assert.deepEqual(bubbleParts(textLike('surviving lol, thanksgiving orders are already piling up', false, true)), ['surviving lol', 'thanksgiving orders are already piling up']);
+  // Two short sentences split cleanly into 2 bubbles instead of deleting the second sentence.
+  assert.deepEqual(bubbleParts(textLike('Yeah we do. The caramel one sells out first.', false, true)).map(p => textLike(p)), ['yeah we do', 'the caramel one sells out first']);
+  assert.deepEqual(bubbleParts(textLike('Oh wait? Since when?', false, true)).map(p => textLike(p)), ['oh wait?', 'since when?']);
+  // Single-word tags, lists, tiny lines, and conjunction joins stay one bubble.
+  assert.equal(splitCasualThoughts('bro what is this, homework?'), 'bro what is this, homework?');
+  assert.equal(splitCasualThoughts('fine, tired'), 'fine, tired');
+  assert.equal(splitCasualThoughts('cakes, tarts, croissants'), 'cakes, tarts, croissants');
+  assert.equal(splitCasualThoughts('if you want, i can redo it'), 'if you want i can redo it');
+  // A natural 2-bubble batch passes casualReplyIssue without getting bounced into telegraphic fragments.
+  assert.equal(casualReplyIssue('surviving lol, thanksgiving orders are already piling up', 'hows the shop'), undefined);
+  assert.equal(casualReplyIssue('yeah we do. the caramel one sells out first', 'do you guys do apple pie?'), undefined);
+  // Inter-bubble typing delay stays within realistic human bounds.
+  const gap = interBubbleDelay('the caramel one sells out first', 0.5);
+  assert.ok(gap.pauseMs >= 200 && gap.pauseMs <= 600 && gap.typeMs >= 550 && gap.typeMs <= 1600, JSON.stringify(gap));
+  // Nov 25 live catches: expanded stiff clichés, trailing "huh" loop, third-person self-reference, and FallbackStyleError.
+  const {reusedBit, FallbackStyleError, chatTools} = await import('../src/chat-tools.js');
+  const {config} = await import('../src/config.js');
+  const bot = config.botName.split(/\s+/)[0] || 'Kamakura';
+  for (const cliché of ["that's what i thought", 'owning it is kind of my thing', 'would i now', 'bit dramatic for a chat']) {
+    assert.match(casualReplyIssue(cliché, 'whatever man')!, /stiff or scripted/, cliché);
+  }
+  assert.match(casualReplyIssue("she's right here", `what do you think about ${bot}`)!, /third person/);
+  assert.match(reusedBit("mute button's broken huh", 'failed so bad', [{role: 'assistant', text: 'down bad huh', at: 1}])!, /ended a recent reply with "huh"/);
+  const sent: string[] = [];
+  let fb: ((text: string, messages: never[], signal?: AbortSignal, retry?: boolean) => Promise<boolean>) | undefined;
+  const gm = {transport: 'discord', chatId: 'channel:1', id: 'f9', sender: 'owner', senderId: '6612253950', text: 'yes', isGroup: true, addressed: true, authenticatedOwner: true, timestamp: Date.now(), credentialEligible: false, learningEligible: false};
+  chatTools(gm as never, {} as never, {current: () => true, send: async (t: string) => {sent.push(t);}, react: async () => {}}, [], () => {}, () => {}, () => true, undefined, (deliver: never) => {fb = deliver;}, undefined, true);
+  await assert.rejects(fb!("bold of you to assume i wouldn't", [], undefined, true), FallbackStyleError);
 });

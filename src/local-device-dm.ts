@@ -22,7 +22,8 @@ export class LocalDMControl {
   * is approved first, in the owner's DM (Nov 12: a shell approval went unanswered and she started a worker for the same
   * thing instead). Resolves false when denied, unanswered after ten minutes, or the DM cannot be reached.
   */
- async requestTask(message:IncomingMessage,task:string,ttlMs=TTL_MS):Promise<boolean>{
+ async requestTask(message:IncomingMessage,task:string,ttlMs=TTL_MS,signal?:AbortSignal):Promise<boolean>{
+  if(signal?.aborted)return false;
   const group=groupControl(message);if(!group)return false;
   for(const [id,t] of this.tasks)if(t.expires<=Date.now())this.tasks.delete(id);
   if(this.tasks.size>=64)return false;
@@ -37,8 +38,10 @@ export class LocalDMControl {
   }
   const react:DMReact|undefined=group.dm.react;
   return new Promise<boolean>(resolve=>{
+   const onAbort=()=>done(false);
    const timer=setTimeout(()=>done(false),ttlMs);timer.unref?.();
-   const done=(allow:boolean)=>{if(!this.tasks.delete(id))return;clearTimeout(timer);resolve(allow);};
+   const done=(allow:boolean)=>{if(!this.tasks.delete(id))return;clearTimeout(timer);signal?.removeEventListener('abort',onAbort);resolve(allow);};
+   signal?.addEventListener('abort',onAbort,{once:true});
    const record=(sent:void|{id?:string})=>{
     const messageId=idOf(sent);if(!messageId)return;
     const open=this.tasks.get(id);if(open)open.messageId=messageId;
@@ -113,30 +116,30 @@ export class LocalDMControl {
   const command=/^\/(pair|devices|revoke|approve|deny)(?:\s+(.*))?$/i.exec(message.text.trim());
   if(!command)return false;
   const s=consumeLocalCommand(message);if(!s)return true;
-  if(!devices){await s.send('Local devices are not enabled.');return true;}
   const kind=command[1]!.toLowerCase(),arg=command[2]?.trim()??'';
+  if(!devices&&kind!=='approve'&&kind!=='deny'){await s.send('Local devices are not enabled.');return true;}
   try{
    if(kind==='pair'){
     if(arg)throw new Error('No arguments');
-    const pair=await devices.issuePairCode(s.owner);
+    const pair=await devices!.issuePairCode(s.owner);
     if(!localDMScope(message))throw new Error('Session changed');
     // One copyable command: kamakura setup pairs, remembers the server and starts at every login.
     const minutes=Math.max(1,Math.round((pair.expiresAt-Date.now())/60000));
     await s.send([`One-time pairing code (expires in ${minutes} min): ${pair.code}`,'On your own computer, run:',`kamakura setup ${pair.code}${config.localDevices.publicUrl?' --server '+config.localDevices.publicUrl:''}`,'Add --auto-resume to have it start resumed after reboots. Never share this code.'].join('\n'));
    }else if(kind==='devices'){
     if(arg)throw new Error('No arguments');
-    const list=await devices.list(s.owner);
+    const list=await devices!.list(s.owner);
     if(!localDMScope(message))throw new Error('Session changed');
     const text=list.length?list.map(d=>[d.deviceId,d.name,d.connected?'connected':'offline',d.paused?'paused':'ready'].join(' ')).join('\n'):'No paired local devices.';
     await s.send(text.length>1800?text.slice(0,1800).split('\n').slice(0,-1).join('\n')+'\nMore devices omitted.':text);
    }else if(kind==='revoke'){
     if(!UUID.test(arg))throw new Error('Invalid ID');
-    await devices.revoke(s.owner,arg);await s.send('Device revoked. Active connections and pending actions are stopped.');
+    await devices!.revoke(s.owner,arg);await s.send('Device revoked. Active connections and pending actions are stopped.');
    }else{
     // A bare /approve or /deny settles the only request waiting for this owner, like /confirm; an ID picks one of several.
     let id=arg.toLowerCase();
     if(!id){
-     const waiting=this.eligible(message,devices);
+     const waiting=devices?this.eligible(message,devices):[];
      const tasks=this.waitingTasks(s);
      if(tasks.length===1&&!waiting.length){this.tasks.get(tasks[0]!)!.done(kind==='approve');await s.send(kind==='approve'?'Approved, starting it now.':'Denied.');return true;}
      if(tasks.length&&(tasks.length>1||waiting.length)){await s.send('More than one request is waiting: reply with its ID, e.g. /'+kind+' '+(waiting[0]?.id??tasks[0]));return true;}
@@ -147,7 +150,7 @@ export class LocalDMControl {
     const task=this.tasks.get(id);
     if(task&&task.owner===s.owner&&task.transport===s.transport&&task.expires>Date.now()){task.done(kind==='approve');await s.send(kind==='approve'?'Approved, starting it now.':'Denied.');return true;}
     this.prune();const route=this.routes.get(id);
-    const valid=route&&this.matches(route,s)&&route.current()&&localDMScope(message);
+    const valid=devices&&route&&this.matches(route,s)&&route.current()&&localDMScope(message);
     const accepted=!!valid&&await devices.approve(s.owner,id,kind==='approve',route.scope);
     if(valid)this.routes.delete(id);
     await s.send(accepted?(kind==='approve'?'Approved, running it now.':'Denied.'):'That request expired or was already answered. A request expires after a minute; ask again.');

@@ -53,6 +53,10 @@ test('supervisor bookkeeping copied from history is never sent', () => {
   assert.equal(outgoingText("Mac's back up.\n\n[checked against what the worker actually did; not supported: port 22 refused (it timed out)]"), "Mac's back up.");
   assert.equal(outgoingText('[the worker hit its 80-step limit after 80 steps; the supervisor is continuing it (1 of 2)] still going'), 'still going');
   assert.equal(outgoingText('see [the docs](https://example.com) [stopped at the limit]'), 'see [the docs](https://example.com) [stopped at the limit]');
+  assert.equal(outgoingText('[i]aegis?[/i]'), 'aegis?');
+  assert.equal(outgoingText('`[i]code[/i]` stays'), '`[i]code[/i]` stays');
+  assert.equal(outgoingText("yeah i know, thats kind of the problem] i'll watch you two flail instead"), "yeah i know, thats kind of the problem. i'll watch you two flail instead");
+  assert.equal(outgoingText('`arr[0]` and [keep me] stay'), '`arr[0]` and [keep me] stay');
 });
 
 test('long spacing and sentence punctuation complete promptly', () => {

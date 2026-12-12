@@ -171,6 +171,18 @@ test('Hindsight bank scoping isolates owner DMs from group chats and guests', ()
     });
     bindDiscordDM(discordDm, discordAccount, discordOwner, () => true);
     assert.equal(bankIdFor(discordDm, 'mochi'), `mochi:owner:${discordOwner}`);
+
+    process.env.HINDSIGHT_OWNER_BANK_ID = 'owner';
+    try {
+      assert.equal(bankIdFor(tgDm, 'mochi'), 'owner');
+      assert.equal(bankIdForOwner('111', 'mochi'), 'owner');
+      assert.equal(bankIdFor(groupMsg, 'mochi'), 'mochi:chat:telegram:-100999');
+      process.env.HINDSIGHT_SHARE_GROUPS = 'true';
+      assert.equal(bankIdFor(groupMsg, 'mochi'), 'owner');
+    } finally {
+      delete process.env.HINDSIGHT_OWNER_BANK_ID;
+      delete process.env.HINDSIGHT_SHARE_GROUPS;
+    }
   } finally {
     config.sandbox.allowed.delete('111');
     config.sandbox.allowed.delete(discordOwner);

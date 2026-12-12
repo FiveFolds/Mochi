@@ -59,6 +59,14 @@ const visionFor=(part:GenerationPart)=>part==='worker'?(config.workerVisionModel
 export function modelFor(part:GenerationPart){if(usesBuilder(part))return builderModel(part,config.generation[part]);return chatOrResponses(generationSettings(part),part,visionFor(part));}
 /** textVerbosity is an OpenAI Responses setting; OpenAI-compatible chat APIs may reject `verbosity` (Azure GLM does). */
 export function lowVerbosity(part:GenerationPart):{textVerbosity?:'low'}{if(usesBuilder(part))return {textVerbosity:'low'};const style=generationSettings(part).apiStyle;return style==='chat'||style==='anthropic'?{}:{textVerbosity:'low'};}
+/** vLLM / Token Lab Qwen chat endpoints reject trailing `system` messages ("System message must be at the beginning."). */
+export function allowsTrailingSystem(part:GenerationPart):boolean{
+ if(process.env.ALLOW_TRAILING_SYSTEM==='false')return false;
+ if(process.env.ALLOW_TRAILING_SYSTEM==='true')return true;
+ if(usesBuilder(part))return true;
+ const s=generationSettings(part);
+ return !/tokenlab/i.test(s.baseUrl)&&!/^qwen/i.test(s.model);
+}
 export type WorkerTier='quick'|'deep';
 /** Deep uses the configured worker model; quick swaps in WORKER_QUICK_MODEL on the same provider, key and wire API. */
 export function workerModelFor(tier:WorkerTier){

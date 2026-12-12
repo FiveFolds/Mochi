@@ -1,6 +1,6 @@
 import {cacheRole} from './cost-cache.js';
 import {generateText, type ModelMessage} from 'ai';
-import {lowVerbosity, modelFor} from './model-provider.js';
+import { lowVerbosity, modelFor } from './model-provider.js';
 import {config} from './config.js';
 import {redactCredentials} from './credentials.js';
 
