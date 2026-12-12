@@ -170,7 +170,11 @@ export const config = {
   workerPerOwner: number('WORKER_MAX_PER_OWNER', 3, 1, 10),
   discord: discordConfig(),
   telegramToken: process.env.TELEGRAM_BOT_TOKEN || '',
-  telegramAllowed: list('TELEGRAM_ALLOWED_CHATS'),
+  telegramAllowed: (() => {
+    const allowed = list('TELEGRAM_ALLOWED_CHATS');
+    if (allowed.has('*')) throw new Error('TELEGRAM_ALLOWED_CHATS cannot contain wildcard "*"');
+    return allowed;
+  })(),
   groupMode,
   reactions: flag('ENABLE_REACTIONS', true),
   dataDir: expandPath(process.env.DATA_DIR || './data'),

@@ -15,7 +15,7 @@ export interface AnimeRun {
 }
 type RunFn = (command: string) => Promise<AnimeRun>;
 
-const SHELL_ARG = /^[A-Za-z0-9._@-]{1,64}$/;   // ssh alias, user@host or IP
+const SHELL_ARG = /^[A-Za-z0-9._@][A-Za-z0-9._@-]{0,63}$/;   // ssh alias, user@host or IP (never leading '-')
 const EPISODES = /^[0-9][0-9 -]*$/;            // ani-cli's own range syntax: "1-12", "5", "1 3 5"
 const QUALITY = /^(?:best|worst|[0-9]{3,4}p?)$/;
 const SERIES = /^[^/.][^/]*$/;                 // a library folder name, never a path
