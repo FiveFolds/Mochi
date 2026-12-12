@@ -81,23 +81,26 @@ export async function render(root, ctx) {
       const missingNote = p.missingRequires?.length
         ? h('div', { class: 'dp-muted', style: 'font-size:12px;color:#f59e0b;margin-top:6px', text: `Missing env: ${p.missingRequires.join(', ')}` })
         : null;
-      const actions = [
-        button(
-          p.enabled ? 'Disable' : 'Enable',
-          async () => {
-            const res = await act(
-              ctx,
-              ctx.api(`/api/plugins/${encodeURIComponent(p.name)}/toggle`, {
-                method: 'POST',
-                body: { enabled: !p.enabled },
-              }),
-              `${p.name} ${p.enabled ? 'disabled' : 'enabled'} (restart Core to apply)`,
-            );
-            if (res.ok) await load();
-          },
-          { primary: !p.enabled, size: 'sm' },
-        ),
-      ];
+      const actions = [];
+      if (p.builtin) {
+        actions.push(
+          button(
+            p.enabled ? 'Disable' : 'Enable',
+            async () => {
+              const res = await act(
+                ctx,
+                ctx.api(`/api/plugins/${encodeURIComponent(p.name)}/toggle`, {
+                  method: 'POST',
+                  body: { enabled: !p.enabled },
+                }),
+                `${p.name} ${p.enabled ? 'disabled' : 'enabled'} (restart Core to apply)`,
+              );
+              if (res.ok) await load();
+            },
+            { primary: !p.enabled, size: 'sm' },
+          ),
+        );
+      }
       if (!p.builtin) {
         if (p.code) {
           actions.push(

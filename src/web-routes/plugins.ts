@@ -72,11 +72,17 @@ export const routes: RouteHandler = async (ctx: RouteContext) => {
     if (toggleMatch && method === 'POST') {
       const name = decodeURIComponent(toggleMatch[1]!);
       if (!PLUGIN_NAME_RE.test(name)) throw new HttpError(400, 'Invalid plugin name');
-      const allKnown = new Set([
-        ...store.listBuiltin().map((p) => p.name),
-        ...store.listCustom().map((p) => p.name),
-      ]);
-      if (!allKnown.has(name)) throw new HttpError(404, `Plugin not found: ${name}`);
+      const builtinNames = new Set(store.listBuiltin().map((p) => p.name));
+      const customNames = new Set(store.listCustom().map((p) => p.name));
+      if (!builtinNames.has(name)) {
+        if (customNames.has(name)) {
+          throw new HttpError(
+            400,
+            `Custom scaffolded plugin "${name}" must be registered in src/plugins/index.ts and rebuilt before enabling in ENABLED_PLUGINS`,
+          );
+        }
+        throw new HttpError(404, `Plugin not found: ${name}`);
+      }
 
       const body = await ctx.readJson().catch(() => ({}));
       const nextEnabled = typeof body?.enabled === 'boolean' ? body.enabled : !enabledSet.has(name);

@@ -172,12 +172,13 @@ ${schemaFields || '        // Add parameters here'}
     sections.push(`  hooks: {\n    onStartup: () => {},\n  },`);
   }
 
+  const safeDoc = (s: string) => s.replace(/\*\//g, '* /').replace(/[\r\n]+/g, ' ').trim();
   return `import { tool } from 'ai';
 import { z } from 'zod';
 import { definePlugin } from '../types.js';
 
 /**
- * ${spec.displayName} — ${spec.description}
+ * ${safeDoc(spec.displayName)} — ${safeDoc(spec.description)}
  */
 export const ${camel} = definePlugin({
   name: ${JSON.stringify(spec.name)},

@@ -60,7 +60,29 @@ test('Plugin Store & Creator API lists built-ins, toggles ENABLED_PLUGINS, scaff
     assert(created.plugin.code.includes('definePlugin'));
     assert(created.plugin.code.includes('get_weather'));
 
-    // 4. Reject overwriting built-in plugin
+    // 4. Reject toggling custom scaffolded plugin into ENABLED_PLUGINS (prevents startup-bricking assertPlugins())
+    const toggleCustom = await fetch(`${base}/api/plugins/my-weather/toggle`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ enabled: true }),
+    });
+    assert.equal(toggleCustom.status, 400);
+
+    // 4b. JSDoc breakout characters in displayName/description are neutralized in generated TS
+    const docBreakRes = await fetch(`${base}/api/plugins/create`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        name: 'safe-doc',
+        displayName: 'Safe */ export const pwned = 1; /*',
+        description: 'Desc */ hacked /*',
+      }),
+    });
+    assert.equal(docBreakRes.status, 201);
+    const docBreak = (await docBreakRes.json()) as { plugin: { code: string } };
+    assert(!docBreak.plugin.code.includes('*/ export const pwned'), 'JSDoc breakout must be neutralized');
+
+    // 5. Reject overwriting built-in plugin
     const overwriteRes = await fetch(`${base}/api/plugins/create`, {
       method: 'POST',
       headers,
