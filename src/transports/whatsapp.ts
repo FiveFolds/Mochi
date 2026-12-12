@@ -658,7 +658,7 @@ export class WhatsAppTransport implements Transport {
     this.closing = (async () => {
       try {
         try {
-          socket?.end(undefined);
+          if (typeof socket?.end === 'function') socket.end(undefined);
           let timer: NodeJS.Timeout | undefined;
           try {
             await Promise.race([this.queue, new Promise<void>(resolve => { timer = setTimeout(resolve, 5000); })]);

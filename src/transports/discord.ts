@@ -111,7 +111,7 @@ export class DiscordTransport implements Transport {
  startTyping(chat:string):()=>void{return this.typing.start(chat);}
  async stop():Promise<void>{
   this.stopped=true;this.generation++;this.abort.abort();this.typing.stop();
-  this.client.removeAllListeners(Events.MessageCreate);await this.client.destroy();await this.queue;
+  this.client.removeAllListeners(Events.MessageCreate);this.client.removeAllListeners(Events.ShardDisconnect);this.client.removeAllListeners(Events.Error);await this.client.destroy();await this.queue;
   this.destinations.clear();this.accepted.clear();this.seen.clear();
  }
 }
