@@ -5,7 +5,7 @@ import {sttConfig} from '../voice-note.js';
 import { Client, GatewayIntentBits, Partials, Events, ChannelType, type Message, type DMChannel } from 'discord.js';
 import { discordConfig, snowflake, type DiscordConfig } from '../discord-config.js';
 import { config } from '../config.js';
-import { outgoingText } from '../outgoing-text.js';
+import { outgoingText, splitMessage } from '../outgoing-text.js';
 import { cleanText } from '../incoming-text.js';
 import { downloadAttachment } from '../attachment-download.js';
 import { TypingActivity } from '../typing.js';
@@ -91,9 +91,11 @@ export class DiscordTransport implements Transport {
  }
  async send(chat:string,text:string,options?:{replyTo?:string}):Promise<void>{
   text=outgoingText(text);if(!text)return;
-  if(text.length>2000)throw new Error('Discord message exceeds 2000 characters');
   this.preflight(chat,'send',options?.replyTo);
-  await this.destination(chat).send({content:text,allowedMentions:{parse:[],repliedUser:false},...(options?.replyTo?{reply:{messageReference:options.replyTo,failIfNotExists:true}}:{})});
+  const chunks=splitMessage(text,2000);
+  for(const [index,chunk] of chunks.entries()){
+   await this.destination(chat).send({content:chunk,allowedMentions:{parse:[],repliedUser:false},...(index===0&&options?.replyTo?{reply:{messageReference:options.replyTo,failIfNotExists:true}}:{})});
+  }
  }
  async uploadFile(chat:string,file:{data:Buffer;filename:string}){
   validateUpload(file);this.preflight(chat,'send');

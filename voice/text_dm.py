@@ -13,7 +13,10 @@ class TextDM:
     def __init__(self, client, discord, owners, self_id):
         self.client, self.discord, self.owners, self.self_id = client, discord, owners, self_id
         self.reader = self.writer = self.task = None
-        self.channels, self.accepted, self.requests = {}, {}, set()
+        self.channels, self.accepted = {}, {}
+        # request id -> monotonic expiry. Completed or abandoned commands are pruned here, so outbound commands
+        # never permanently lock out after 4,096 unique requests (Nov: a never-pruned set blocked sends forever).
+        self.requests = {}
         # Her own messages still open to a reaction (an approval request she asked the owner to answer with one).
         self.own_sent = {}
         self.lock = asyncio.Lock()
@@ -193,9 +196,15 @@ class TextDM:
         request = m.get("request")
         if not isinstance(request, str) or len(request) != 32 or any(c not in "0123456789abcdef" for c in request):
             raise ValueError("Invalid request")
+        now = time.monotonic()
+        # Prune completed/expired claims first: a claim only has to outlive the command's execution and any retry
+        # window. Without this, 4,096 unique requests permanently locked out every outbound command.
+        self.requests = {k: v for k, v in self.requests.items() if v > now}
+        # A stale, abandoned upload must not block a fresh one beyond its own 120s window.
+        self.uploads = {k: v for k, v in self.uploads.items() if v["expires"] > now}
         if request in self.requests or len(self.requests) >= 4096:
             raise ValueError("Duplicate request")
-        self.requests.add(request)  # Claim before side effect, never retry ambiguous delivery.
+        self.requests[request] = now + 120  # Claim before side effect, never retry ambiguous delivery.
         account, cid = m.get("account"), m.get("channel")
         if m.get("group") is True:
             # A joined group: only a channel she saw a message in, still joined, and still a group or server channel.

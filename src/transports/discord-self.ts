@@ -15,7 +15,7 @@ import {join} from 'node:path';
 import {config} from '../config.js';
 import {snowflake,type DiscordConfig} from '../discord-config.js';
 import {downloadAttachment} from '../attachment-download.js';
-import {outgoingText} from '../outgoing-text.js';
+import {outgoingText,splitMessage} from '../outgoing-text.js';
 import {bindDiscordDM} from '../discord-dm-context.js';
 import {StoredDiscordClaims,type DiscordClaims} from '../discord-claims.js';
 import {logger,errorType} from '../logger.js';
@@ -278,10 +278,13 @@ export class DiscordSelfTransport implements Transport {
  }
  async send(chat:string,text:string,options?:{replyTo?:string}){
   // A group is not private: keys, tokens and passwords never go there, whoever's turn it was.
-  text=outgoingText(DISCORD_GROUP.test(chat)?redactCredentials(text):text);if(!text)return;if(text.length>2000)throw new Error('Discord text exceeds 2000 characters');this.preflight(chat,'send',options?.replyTo);
-  const result=await this.command(chat,'send',{text,...(options?.replyTo?{replyTo:options.replyTo}:{})});
+  text=outgoingText(DISCORD_GROUP.test(chat)?redactCredentials(text):text);if(!text)return;this.preflight(chat,'send',options?.replyTo);
+  const chunks=splitMessage(text,2000);let id:string|undefined;
+  for(const [index,chunk] of chunks.entries()){
+   const result=await this.command(chat,'send',{text:chunk,...(index===0&&options?.replyTo?{replyTo:options.replyTo}:{})});
+   id=result&&typeof result.id==='string'?result.id:id;
+  }
   if(DISCORD_GROUP.test(chat)){this.lastSpoke.set(chat,Date.now());this.exchanges.spoke(chat,text);}
-  const id=result&&typeof result.id==='string'?result.id:undefined;
   return id?{id}:undefined;
  }
  /** React to a message core itself sent here (an approval request offering 👍/👎): not an inbound target. */
