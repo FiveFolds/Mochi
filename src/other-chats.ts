@@ -38,10 +38,23 @@ export async function chatChoices(history: Pick<HistoryStore, 'ownerChats'>, own
   });
 }
 
+/** A string meant as a chat identifier, so it must match one exactly rather than be fuzzy-matched onto another chat. */
+function looksLikeId(said: string): boolean {
+  const s = said.trim();
+  return /^(?:discord|whatsapp|telegram|web):\S/i.test(s)
+    || /^(?:channel|dm|chat|group):\S/i.test(s)
+    || /@(?:g\.us|lid|s\.whatsapp\.net)$/i.test(s)
+    || /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(s)
+    || /^-?\d{5,}$/.test(s);
+}
+
 /** Which chat a description means: its id, its name, someone in it, its app, "dm" or "the other gc". Undefined when unclear. */
 export function pickChat(choices: readonly ChatChoice[], said: string): ChatChoice | undefined {
-  const exact = choices.find(c => c.id === said.trim());
+  const trimmed = said.trim();
+  const exact = choices.find(c => c.id === trimmed);
   if (exact) return exact;
+  // An unrecognized id is not a description: fail closed instead of routing it to some other chat.
+  if (looksLikeId(trimmed)) return undefined;
   const q = said.toLowerCase();
   let pool = [...choices];
   const narrow = (keep: (c: ChatChoice) => boolean) => { const next = pool.filter(keep); if (next.length) pool = next; return next.length > 0; };
@@ -67,10 +80,13 @@ export function otherChatTools(incoming: IncomingMessage, history: HistoryStore,
         const choices = await chatChoices(history, owner, current);
         if (!choices.length) return { sent: false, reason: 'There is no other chat with him you can post in right now.' };
         const target = pickChat(choices, chat);
-        if (!target) return { sent: false, reason: 'Not clear which chat. Pick one and call again with its id, or ask him which in a few words.', chats: choices };
-        // From his private chat into a group only when his message talks about another chat: never on her own initiative.
+        if (!target) return { sent: false, reason: looksLikeId(chat) ? 'That is not an id of a chat you can post in right now. Pick one from the list, or ask him which in a few words.' : 'Not clear which chat. Pick one and call again with its id, or ask him which in a few words.', chats: choices };
+        // The destination must still be a joined group or a private chat on a running app: never a group she was not added to.
+        if (!reachable(target.id)) return { sent: false, reason: 'That chat is not one you can post in right now.' };
+        // From his private chat into a group only when his message asks for a group or names that group: never on her own
+        // initiative and never for a generic "there"/"them" that could be steered onto any group.
         const name = target.title?.toLowerCase();
-        if (!incoming.isGroup && target.kind === 'group' && !/\b(?:gcs?|groups?|chats?|server|channel|there|them|everyone|the (?:guys|boys|girls|lads))\b/i.test(incoming.text) && !(name && incoming.text.toLowerCase().includes(name))) return { sent: false, reason: 'From his private chat you post into a group only when he asks for that. Ask him first.' };
+        if (!incoming.isGroup && target.kind === 'group' && !/\b(?:gcs?|groups?|server|channel)\b/i.test(incoming.text) && !(name && incoming.text.toLowerCase().includes(name))) return { sent: false, reason: 'From his private chat you post into a group only when he asks for that. Ask him first.' };
         const now = Date.now(), times = (recentSends.get(target.id) ?? []).filter(t => now - t < PER_CHAT_MS);
         if (times.length >= PER_CHAT) return { sent: false, reason: 'You already posted there several times in the last few minutes. Hold off.' };
         const { transport, chatId } = split(target.id), via = transports?.get(transport);

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { WebSocket } from 'ws';
-import { LocalDevices,type LocalDeviceStore,type DeviceRecord,type PairRecord,type ActionAudit,type ApprovalNotice } from '../src/local-devices.js';
+import { LocalDevices,exactLocalActionPreview,type LocalDeviceStore,type DeviceRecord,type PairRecord,type ActionAudit,type ApprovalNotice } from '../src/local-devices.js';
 import { localDeviceTools } from '../src/local-device-tools.js';
 class MemoryStore implements LocalDeviceStore {
  pairs=new Map<string,PairRecord>();devices=new Map<string,DeviceRecord>();audits:ActionAudit[]=[];
@@ -83,7 +83,19 @@ test('latest ordinary kills are dispatched once without pending approval; critic
  }else assert.equal(out.length,asked);
  assert.equal(x.messages.filter(m=>m.type==='request').length,before+1);
  const req=x.messages.filter(m=>m.type==='request').at(-1)!;assert.equal((req.args as {command:string}).command,command);
- x.ws.send(JSON.stringify({type:'result',id:req.id,ok:true,result:'mock only'}));assert.equal(await p,'mock only');
- }
- }finally{await x.close();config.sandbox.allowed.delete('a')}
+  x.ws.send(JSON.stringify({type:'result',id:req.id,ok:true,result:'mock only'}));assert.equal(await p,'mock only');
+  }
+  }finally{await x.close();config.sandbox.allowed.delete('a')}
+});
+
+test('exact action preview rejects C1, Unicode Tag, bidi, ALM and zero-width concealment',()=>{
+ const clean={command:'ls -la'};
+ assert.equal(exactLocalActionPreview('shell',clean),JSON.stringify(clean),'ordinary args stay byte-identical');
+ for(const [label,command] of [
+  ['C1 NEL','echo\u0085hidden'],['C1 APC','echo\u009F'],['Unicode Tag','echo\u{E0041}\u{E0042}'],
+  ['Arabic Letter Mark','echo\u061C'],['RLO bidi','echo\u202Eevil'],['zero-width space','echo\u200B'],
+  ['BOM/word joiner','echo\uFEFF'],['line separator','echo\u2028line'],['soft hyphen','echo\u00AD'],
+ ] as const)assert.throws(()=>exactLocalActionPreview('shell',{command}),/concealed or invisible text/,label);
+ // Keys are inspected too, not only values.
+ assert.throws(()=>exactLocalActionPreview('shell',{command:{['\u{E0041}']:'x'}}),/concealed/);
 });

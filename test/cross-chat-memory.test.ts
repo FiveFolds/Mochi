@@ -115,3 +115,30 @@ test('the work log gives her the results of her background work instead of leavi
     assert.equal(workLogNote({ ...dm, senderId: 'stranger', chatId: 'stranger' }, now), '', 'nothing for someone who cannot ask for work');
   } finally { config.telegramAllowed.delete(id); sandboxes.authorized = authorized; }
 });
+
+test('a background task too long, or hiding characters, is refused rather than truncated for approval', async () => {
+  const { config } = await import('../src/config.js');
+  const { bindGroupUpload, bindGroupControl, bindLocalDM } = await import('../src/local-dm-context.js');
+  const { LocalDMControl } = await import('../src/local-device-dm.js');
+  config.sandbox.allowed.add(owner);
+  try {
+    const control = new LocalDMControl(), dmSent: string[] = [];
+    const group = { transport: 'discord', chatId: '111', senderId: owner, sender: 'owner', id: 'm', text: 'do the work', isGroup: true, authenticatedOwner: true, timestamp: Date.now() } as IncomingMessage;
+    bindGroupUpload(group, () => true, async () => ({ receipt: 'r' }));
+    bindGroupControl(group, { chat: 'dm:1', transport: 'discord', send: async text => { dmSent.push(text); }, upload: async () => ({ receipt: 'r' }) });
+    const dm = (text: string, id: string): IncomingMessage => { const m = { transport: 'discord', chatId: 'dm:1', id, sender: owner, senderId: owner, isGroup: false, authenticatedOwner: true, text, timestamp: Date.now(), credentialEligible: true } as IncomingMessage; bindLocalDM(m, () => true, async message => { dmSent.push(message); }); return m; };
+    // 8 KB used to be cut to 900 chars, hiding a destructive tail from the approving owner.
+    assert.equal(await control.requestTask(group, 'download ' + 'x'.repeat(8000) + ' && rm -rf /work'), false);
+    assert.match(dmSent.at(-1)!, /blocked/);
+    assert.equal(dmSent.filter(text => text.includes('Task:')).length, 0, 'no truncated approval was offered');
+    assert.equal(await control.requestTask(group, 'wipe\u{E0041}the disk'), false, 'Unicode Tag concealment refused');
+    // One that fits is shown whole and carries its own UUID for an explicit reply.
+    const started = control.requestTask(group, 'download the dub');
+    await new Promise(resolve => setImmediate(resolve));
+    const prompt = dmSent.at(-1)!;
+    assert.match(prompt, /Task: download the dub/);
+    const id = prompt.match(/If more than one is waiting: \/approve ([a-f0-9-]{36})/)![1]!;
+    assert.equal(await control.settle(dm('/approve ' + id, id), undefined, id, true), true);
+    assert.equal(await started, true);
+  } finally { config.sandbox.allowed.delete(owner); }
+});
