@@ -139,7 +139,7 @@ class UpdateTests(unittest.TestCase):
     self.assertTrue(self.d.c[state["old"]["Id"]]["State"]["Running"])
     self.assertFalse((folder/"transaction.json").exists())
  def test_beta_refused(self):
-    self.d.c[self.d.old["Id"]]["Config"]["Labels"]["kat.beta.scope"]="sentinel"
+    self.d.c[self.d.old["Id"]]["Config"]["Labels"]["io.kamakura.beta.scope"]="sentinel"
     with self.assertRaisesRegex(u.UpdateError,"Beta"):u.update(self.d,self.root,self.a())
  def test_valueless_env_entries_do_not_crash_storage_detection(self):
     env=["AUTH=sentinel","VALUELESS","STORAGE=sqlite"]
@@ -171,5 +171,8 @@ class UpdateTests(unittest.TestCase):
     self.d.run=change
     u.update(self.d,self.root,self.a())
     self.assertIn("n"*64,self.d.c)
+ def test_webui_compose_override_accepted(self):
+    self.d.c[self.d.old["Id"]]["Config"]["Labels"]["com.docker.compose.project.config_files"]=str(self.root/"compose.yaml")+","+str(self.root/"compose.webui.yaml")
+    u.update(self.d,self.root,self.a())
     self.assertEqual(self.d.c["n"*64]["Image"],self.d.target)
 if __name__=="__main__":unittest.main()

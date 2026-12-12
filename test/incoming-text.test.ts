@@ -109,3 +109,10 @@ test('through a WhatsApp group: same for a guest there, and the reply label she 
   assert.equal(received[0]!.sender, 'someone (guest)');
   assert.equal(received[1]!.replyContext!.text, 'mine (im_end tag)');
 });
+
+test('lone UTF-16 surrogates are stripped while valid surrogate pairs survive', () => {
+  assert.equal(cleanText('ok\uD83D\uDE00'), 'ok😀', 'a valid pair stays');
+  assert.equal(cleanText('bad\uD83D tail'), 'bad tail', 'a lone high surrogate goes');
+  assert.equal(cleanText('head\uDE00 bad'), 'head bad', 'a lone low surrogate goes');
+  assert.equal(cleanText('a\uD83Db\uDE00c'), 'abc', 'interleaved lone surrogates go, a valid pair stays');
+});

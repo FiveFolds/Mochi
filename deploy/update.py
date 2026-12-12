@@ -187,7 +187,8 @@ def args(argv):
 def update(d, root, a):
     root=Path(root).resolve()
     configfiles=[root/".env",root/".env.advanced",root/"compose.yaml"]
-    if (root/"compose.whatsapp.yaml").exists():configfiles.append(root/"compose.whatsapp.yaml")
+    for overlay in ("compose.whatsapp.yaml","compose.webui.yaml"):
+        if (root/overlay).exists():configfiles.append(root/overlay)
     before={str(p):optional_fingerprint(p) for p in configfiles}
     state_dir=root/".update-state"
     if state_dir.is_symlink():raise UpdateError("Unsafe updater state directory")
@@ -229,7 +230,7 @@ def update(d, root, a):
         if any(k.startswith("io.kamakura.beta.") for k in labels):
             raise UpdateError("Beta overlays are unsupported; use the protected overlay deployment procedure")
         cfgpaths=labels.get("com.docker.compose.project.config_files","").split(",")
-        allowed={str(root/"compose.yaml"),str(root/"compose.whatsapp.yaml")}
+        allowed={str(root/"compose.yaml"),str(root/"compose.whatsapp.yaml"),str(root/"compose.webui.yaml")}
         if str(root/"compose.yaml") not in cfgpaths or any(p not in allowed for p in cfgpaths) or len(set(cfgpaths))!=len(cfgpaths):
             raise UpdateError("Unsupported Compose override set; configuration review required")
         if old["HostConfig"].get("NetworkMode") in ("host","none") or any(v.get("IPAMConfig") for v in old["NetworkSettings"]["Networks"].values()):

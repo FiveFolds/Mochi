@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {outgoingText,firstSentence} from '../src/outgoing-text.js';
+import {outgoingText,firstSentence,splitMessage} from '../src/outgoing-text.js';
 import {chatDelivery} from '../src/chat-delivery.js';
 test('strips Unicode and concatenated bare provider citations without changing content',()=>{
  assert.equal(outgoingText('Heater. citeturn0search2turn0search1'),'Heater.');
@@ -53,4 +53,14 @@ test('long spacing and sentence punctuation complete promptly', () => {
   assert.equal(outgoingText(spaces + 'hello'), 'hello');
   assert.equal(firstSentence('hello' + punctuation), 'hello' + punctuation);
   assert.ok(performance.now() - start < 50);
+});
+
+test('splitMessage never splits a surrogate pair', () => {
+  const text = '😀'.repeat(100);
+  const parts = splitMessage(text, 7);
+  for (const part of parts) {
+    assert.ok(!/[\uD800-\uDBFF]$/.test(part), 'no part ends with a lone high surrogate');
+    assert.ok(!/^[\uDC00-\uDFFF]/.test(part), 'no part starts with a lone low surrogate');
+  }
+  assert.equal(parts.join(''), text, 'no character is lost or duplicated');
 });

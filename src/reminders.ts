@@ -22,6 +22,9 @@ export interface Reminder {id:number;transport:string;chat:string;owner:string;t
 /** Thrown by a task delivery that could not start yet (busy workers, destination not ready): retry later, never drop. Uncounted deferrals (waiting for related work to finish) never use up the retry budget. */
 export class DeferDelivery extends Error {constructor(readonly delayMs=300000,readonly counted=true){super('Delivery deferred');this.name='DeferDelivery';}}
 const maxDeferrals=6;
+/** Non-task reminder deliveries are retried this many times before the reminder is dropped. */
+const maxDeliveryAttempts=5;
+const deliveryRetryMs=120000;
 // Follow-up text is worker instructions, never read back to the owner; the scheduled time identifies it.
 const scheduledAgo=(due:number)=>{const minutes=Math.max(0,Math.round((Date.now()-due)/60000));return minutes<2?'just now':minutes<120?`${minutes} minutes ago`:`${Math.round(minutes/60)} hours ago`;};
 export const uncertainTaskNotice=(due:number)=>`a scheduled check-back (due ${scheduledAgo(due)}) may not have run. tell me if you want it run.`;
@@ -73,7 +76,16 @@ export class Reminders {
       else await repo.transition(bucket,owned,{state:'pending',due:Date.now()+error.delayMs,attempts},true);
       continue;
      }
-     logger.error({err:errorType(error),reminderId:item.id,event:'reminder_delivery_retry_pending'},'Reminder delivery or persistence uncertain; durable lease will retry, duplicate delivery possible');
+     // A plain reminder (or a task that failed some other way) retries a bounded number of times, then stops
+     // so a broken transport no longer churns forever.
+     const attempts=(item.attempts??0)+1;
+     if(attempts>=maxDeliveryAttempts){
+      await repo.transition(bucket,owned,{state:'failed'},true);
+      logger.error({err:errorType(error),reminderId:item.id,attempts,event:'reminder_delivery_failed'},'Reminder delivery failed after several tries; giving up');
+     }else{
+      await repo.transition(bucket,owned,{state:'pending',due:Date.now()+deliveryRetryMs,attempts},true);
+      logger.error({err:errorType(error),reminderId:item.id,attempts,event:'reminder_delivery_retry_pending'},'Reminder delivery or persistence uncertain; will retry, duplicate delivery possible');
+     }
     }
    }
    await repo.retain(this.ns);

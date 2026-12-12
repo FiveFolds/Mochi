@@ -77,6 +77,11 @@ export function splitMessage(text: string, size: number): string[] {
       if (best > 0) { cut = best; break; }
     }
     if (cut <= 0) cut = size;
+    // Never split a UTF-16 surrogate pair (an emoji or astral glyph) across the boundary.
+    if (cut < rest.length) {
+      const prev = rest.charCodeAt(cut - 1), next = rest.charCodeAt(cut);
+      if (prev >= 0xd800 && prev <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) cut--;
+    }
     parts.push(rest.slice(0, cut).trimEnd());
     rest = rest.slice(cut).trimStart();
   }

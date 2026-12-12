@@ -155,7 +155,16 @@ export class BackgroundJobs {
       if (tools.length) entry.recentTools = [...entry.recentTools, ...tools].slice(-6);
       for (const tool of tools) entry.toolsUsed.add(tool);
     };
-    const stopActivity = this.activity(job.incoming);
+    let stopActivity: () => void = () => {};
+    try {
+      stopActivity = this.activity(job.incoming);
+    } catch (error) {
+      // A synchronous throw before the queued runner must still free the worker slot and the ledger entry.
+      this.active.delete(job.id);
+      if (!this.stopped) this.settings.ledger?.remove(job.id);
+      this.settings.activity?.record({ id: job.id, owner, transport: job.incoming.transport, chat: job.incoming.chatId, task: entry.task, tier: entry.tier, startedAt: entry.startedAt, endedAt: Date.now(), outcome: 'failed', steps: 0, tools: [], summary: 'could not start the worker' });
+      throw error;
+    }
     entry.done = new Promise<void>(resolve => setImmediate(resolve)).then(async () => {
       job.deadline = Date.now() + this.settings.timeoutMs;
       const timer = setTimeout(() => { entry.abortReason ??= 'timed out'; controller.abort(); }, this.settings.timeoutMs);
