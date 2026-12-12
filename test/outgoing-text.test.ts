@@ -18,7 +18,16 @@ test('strips echoed history metadata and internal identifiers from a reply',()=>
  assert.equal(outgoingText('NOTHING_TO_REPORT'),'');
  assert.equal(outgoingText('all done. UNAVAILABLE'),'all done.');
  // Code and links keep their own text.
- assert.equal(outgoingText('`[message x]` https://example.com/discord-111111111111111111'),'`[message x]` https://example.com/discord-111111111111111111');
+  assert.equal(outgoingText('`[message x]` https://example.com/discord-111111111111111111'),'`[message x]` https://example.com/discord-111111111111111111');
+});
+test('reply control tags never reach a delivered bubble',()=>{
+ assert.equal(outgoingText('<skip>'),'');
+ assert.equal(outgoingText('hello<skip>'),'hello');
+ assert.equal(outgoingText('<SKIP>'),'');
+ assert.equal(outgoingText('<react:👍>'),'');
+ assert.equal(outgoingText('done <react:🔥>'),'done');
+ assert.equal(outgoingText('<React:ok> done'),'done');
+ assert.equal(outgoingText('`<skip>` and ` <react:👍> `'),'`<skip>` and ` <react:👍> `','literal code keeps its text');
 });
 test('shared delivery strips text and voice before pacing, synthesis and recording; marker-only is silent',async()=>{
  const sent:string[]=[],spoken:string[]=[],recorded:string[]=[];

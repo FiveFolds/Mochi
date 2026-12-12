@@ -8,3 +8,14 @@ test('optional speech capability probe and synthesis are bounded, separated from
  config.speech.model='';await assert.rejects(speechAvailable(),/SPEECH_TTS_MODEL/);
  }finally{config.speech=old;globalThis.fetch=fetchOriginal;}
 });
+test('an OpenAI-compatible TTS server without openapi.json is detected from its model list',async()=>{
+ const old={...config.speech};const fetchOriginal=globalThis.fetch;const urls:string[]=[];
+ config.speech={baseUrl:'https://speech.example.test/v1',apiKey:'own-speech-key',model:'tts-1',voice:'alloy'};
+ try{
+  globalThis.fetch=async input=>{const url=String(input);urls.push(url);if(url.endsWith('openapi.json'))return new Response('not found',{status:404});if(url.endsWith('models'))return Response.json({data:[{id:'tts-1'}]});return new Response('unexpected',{status:500});};
+  assert.equal(await speechAvailable(),true,'no schema is needed when the configured model is listed');
+  assert.deepEqual(urls,['https://speech.example.test/openapi.json','https://speech.example.test/v1/models']);
+  globalThis.fetch=async()=>new Response('unavailable',{status:404});
+  assert.equal(await speechAvailable(),false,'an unreachable server is still unavailable');
+ }finally{config.speech=old;globalThis.fetch=fetchOriginal;}
+});

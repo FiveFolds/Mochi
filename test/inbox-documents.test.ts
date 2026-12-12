@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {inboxName,sandboxes} from '../src/sandbox.js';
+import {transferPath} from '../src/workspace-bytes.js';
 import {prepareIncomingMedia} from '../src/media.js';
 import {config} from '../src/config.js';
 import type {IncomingMessage} from '../src/types.js';
@@ -8,11 +9,35 @@ import type {IncomingMessage} from '../src/types.js';
 test('attachment names become one safe path component that keeps a short extension',()=>{
  assert.equal(inboxName('1792168300703_Grade_XII_Job_Application_with_CV.pptx'),'1792168300703_Grade_XII_Job_Application_with_CV.pptx');
  assert.equal(inboxName('../../etc/passwd'),'passwd');
- assert.equal(inboxName('C:\\\\Users\\\\x\\\\évil name;rm -rf.pdf'),'vil name_rm -rf.pdf','Windows path stripped, shell and non-ASCII characters neutralized');
+ assert.equal(inboxName('C:\\\\Users\\\\x\\\\évil name;rm -rf.pdf'),'vil_name_rm_-rf.pdf','Windows path stripped, shell and non-ASCII characters neutralized');
  assert.equal(inboxName('.hidden'),'hidden');
  assert.equal(inboxName(''),'attachment');
+ assert.equal(inboxName('quarterly report 2026.pdf'),'quarterly_report_2026.pdf','spaces become underscores so transferPath accepts the name');
  assert.ok(!inboxName('a/'.repeat(50)+'x'.repeat(300)+'.docx').includes('/'));
  assert.ok(inboxName('x'.repeat(300)+'.docx').length<=105);
+ assert.doesNotThrow(()=>transferPath('/work/inbox/'+inboxName('a name with spaces.pdf')));
+});
+
+test('inbox files from the same millisecond get distinct transferable names',async()=>{
+ const owner='1000001';const drained:unknown[]=[];
+ const container={putArchive:async(stream:NodeJS.ReadableStream)=>{for await(const chunk of stream as unknown as AsyncIterable<unknown>)drained.push(chunk);}};
+ delete (sandboxes as unknown as Record<string,unknown>).authorized;
+ delete (sandboxes as unknown as Record<string,unknown>).fastContainer;
+ (sandboxes as unknown as {authorized:()=>boolean}).authorized=()=>true;
+ (sandboxes as unknown as {fastContainer:()=>Promise<unknown>}).fastContainer=async()=>container;
+ try{
+  const first=await sandboxes.saveInboxFile(owner,'my report.pdf',Buffer.from('a'));
+  const second=await sandboxes.saveInboxFile(owner,'my report.pdf',Buffer.from('b'));
+  assert.notEqual(first,second);
+  for(const path of [first,second]){
+   assert.match(path,/^\/work\/inbox\/.+my_report\.pdf$/);
+   assert.ok(!path.includes(' '));
+   assert.doesNotThrow(()=>transferPath(path),'the saved path is immediately transferable');
+  }
+ }finally{
+  delete (sandboxes as unknown as Record<string,unknown>).authorized;
+  delete (sandboxes as unknown as Record<string,unknown>).fastContainer;
+ }
 });
 
 test('documents from an authorized owner are saved in the box and the path is told to chat; others are not stored',async()=>{

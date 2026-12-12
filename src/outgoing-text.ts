@@ -39,6 +39,9 @@ export function outgoingText(text: string): string {
     .replace(/<\s*\/?\s*(?:tool_call|function|parameter)\b[^>]*>/gi, '')
     // DeepSeek's own tool markup, printed instead of called ("<｜DSML｜ invoke name=\"end_turn\" />" reached a group, Nov 12).
     .replace(/<\s*\/?\s*[｜|]\s*DSML\s*[｜|][^>]*>/gi, '')
+    // Reply control tags are instructions to the transport, never text for the owner.
+    .replace(/<\s*skip\s*>/gi, '')
+    .replace(/<\s*react:[^>\n]{1,16}>/gi, '')
     // Internal routine sentinels are control words, never a reply.
     .replace(/\b(?:NOTHING_TO_REPORT|UNAVAILABLE)\b/g, '')
     .replace(/[ \t]{2,}/g, ' ')

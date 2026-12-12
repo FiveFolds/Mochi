@@ -59,7 +59,7 @@ export function assertRootStorage(info: { Driver?: string; DriverStatus?: string
 export function inboxName(filename:string):string {
   const base=(filename.split(/[\\/]/).pop()??'').normalize('NFKC').replace(/[^A-Za-z0-9._ -]+/g,'_').replace(/\s+/g,' ').replace(/^[.\s_-]+/,'').trim();
   const ext=/\.[A-Za-z0-9]{1,8}$/.exec(base)?.[0]??'';
-  const stem=base.slice(0,base.length-ext.length).slice(0,100).trim()||'attachment';
+  const stem=base.slice(0,base.length-ext.length).slice(0,100).trim().replace(/\s+/g,'_')||'attachment';
   return stem+ext;
 }
 export function sandboxNetwork(instance: string) { return { name: networkName(instance) }; }
@@ -377,7 +377,7 @@ print(json.dumps(files))
   /** Owner document attachment into /work/inbox under a fresh unique name. Untrusted content, box-local only. */
   async saveInboxFile(userId:string,filename:string,data:Buffer):Promise<string> {
     if(!this.authorized(userId)||!data.length||data.length>config.maxMediaBytes)throw new Error('Inbox file unavailable or over limit');
-    const name=new Date().toISOString().replace(/[:.]/g,'-')+'-'+inboxName(filename);
+    const name=new Date().toISOString().replace(/[:.]/g,'-')+'-'+randomBytes(3).toString('hex')+'-'+inboxName(filename);
     return this.serial(userId,async()=>{
       const container=await this.fastContainer(userId);
       const archive=pack(); const done=container.putArchive(archive as unknown as NodeJS.ReadableStream,{path:'/work'});

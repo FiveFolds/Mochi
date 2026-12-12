@@ -286,9 +286,12 @@ export class BackgroundJobs {
       ...(entry.errors.length ? { recentErrors: entry.errors.slice(-2) } : {}), ...(entry.latestNote ? { latestNote: entry.latestNote } : {}), ...(entry.lastUpdate ? { lastUpdate: entry.lastUpdate } : {}), pendingMessages: entry.inbox.length,
     })) };
   }
-  message(incoming: IncomingMessage, id: string, text: string): { queued: boolean } {
+  message(incoming: IncomingMessage, id: string, text: string): { queued: boolean; reason?: string } {
     const entry = this.owned(incoming, id);
     entry.controller.signal.throwIfAborted();
+    // The runner has already returned: the inbox will never be read again, so accepting a follow-up here
+    // would silently drop it while its result is still being delivered.
+    if (entry.finished) return { queued: false, reason: 'That worker already finished. Start a new worker for anything else.' };
     if (!text.trim() || text.length > 2000 || entry.inbox.length >= 8) throw new Error('Worker inbox limit reached');
     entry.inbox.push(text.trim());
     return { queued: true };
