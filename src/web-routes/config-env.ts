@@ -10,6 +10,7 @@ import { ConfigManager, ConfigManagerError } from '../config-manager.js';
 import { EnvManagerError, maskSecret } from '../env-manager.js';
 import { ProfileError } from '../profiles.js';
 import { publicAttachmentAddress } from '../attachment-download.js';
+import { PROVIDER_CATALOG, detectCatalogProvider } from '../provider-catalog.js';
 
 const MAX_CONFIG_BODY = 64 * 1024;
 
@@ -108,7 +109,7 @@ function withProfileManager<T>(
 
 export const routes: RouteHandler = async (ctx) => {
   const { path, method, reply, deps } = ctx;
-  if (!(path === '/api/config' || path.startsWith('/api/config/') || path === '/api/env' || path === '/api/env/reveal' || path === '/api/providers/validate' || path === '/api/providers/models' || path === '/api/providers/model')) {
+  if (!(path === '/api/config' || path.startsWith('/api/config/') || path === '/api/env' || path === '/api/env/reveal' || path === '/api/providers/catalog' || path === '/api/providers/validate' || path === '/api/providers/models' || path === '/api/providers/model')) {
     return false;
   }
   const notAllowed = (): true => (reply(405, { error: 'Method not allowed' }), true);
@@ -144,9 +145,13 @@ export const routes: RouteHandler = async (ctx) => {
       return true;
     }
     if (path === '/api/config/raw') {
+      const profile = profileParam(ctx);
+      if (profile === null) return true;
       if (method === 'GET') {
-        const r = deps.configManager.getRaw();
-        reply(200, { content: r.raw, format: r.format, path: r.path, exists: r.exists, writable: true });
+        const r = profile
+          ? withProfileManager(ctx, profile, (m) => m.getRaw(), false)
+          : deps.configManager.getRaw();
+        reply(200, { content: r.raw, format: r.format, path: r.path, exists: r.exists, writable: true, ...(profile ? { profile } : {}) });
         return true;
       }
       if (method === 'PUT') {
@@ -154,16 +159,26 @@ export const routes: RouteHandler = async (ctx) => {
         if (!body || typeof body.content !== 'string') {
           return reply(400, { error: 'Body must be {content: string}', code: 'CONFIG_VALIDATION_ERROR', field: 'content' }), true;
         }
-        reply(200, deps.configManager.updateRaw(body.content));
+        const res = profile
+          ? withProfileManager(ctx, profile, (m) => m.updateRaw(body.content), true)
+          : deps.configManager.updateRaw(body.content);
+        reply(200, { ...res, ...(profile ? { profile } : {}) });
         return true;
       }
       return notAllowed();
     }
     if (path === '/api/config/reset') {
       if (method !== 'POST') return notAllowed();
+      const profile = profileParam(ctx);
+      if (profile === null) return true;
       const body = obj(await ctx.readJson(MAX_CONFIG_BODY)) ?? {};
       const { preview, ...scope } = body;
-      reply(200, preview ? deps.configManager.previewReset(scope) : deps.configManager.resetConfig(scope));
+      const res = profile
+        ? withProfileManager(ctx, profile, (m) => (preview ? m.previewReset(scope) : m.resetConfig(scope)), !preview)
+        : preview
+          ? deps.configManager.previewReset(scope)
+          : deps.configManager.resetConfig(scope);
+      reply(200, { ...res, ...(profile ? { profile } : {}) });
       return true;
     }
     if (path === '/api/config') {
@@ -272,6 +287,35 @@ export const routes: RouteHandler = async (ctx) => {
         return true;
       }
       return notAllowed();
+    }
+
+    // ---- provider catalog ----
+    if (path === '/api/providers/catalog') {
+      if (method !== 'GET') return notAllowed();
+      const baseUrl = String(
+        deps.configManager.resolveField('providers', 'chatBaseUrl').value ||
+          process.env.OPENAI_BASE_URL ||
+          runtimeConfig.provider?.baseUrl ||
+          '',
+      ).trim();
+      const apiStyle = String(
+        deps.configManager.resolveField('providers', 'chatApiStyle').value ||
+          process.env.OPENAI_API_STYLE ||
+          '',
+      ).trim();
+      const envEntries = deps.env.listEnv({ includeAdvanced: true }).keys;
+      const hasApiKey = Boolean(envEntries.find((k) => k.key === 'OPENAI_API_KEY')?.isSet);
+      const detected = detectCatalogProvider(baseUrl, apiStyle);
+      const configured = Boolean(hasApiKey || (detected?.isLocal && baseUrl));
+      reply(200, {
+        providers: PROVIDER_CATALOG,
+        detectedProviderId: detected?.id ?? null,
+        configured,
+        currentBaseUrl: baseUrl,
+        currentApiStyle: apiStyle,
+        hasApiKey,
+      });
+      return true;
     }
 
     // ---- provider validation ----

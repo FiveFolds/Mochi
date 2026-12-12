@@ -274,13 +274,18 @@ export function submitPromptText(text) {
   // 2. Set responding state
   setResponding(true);
 
-  // 3. Send WebSocket payload
+  // 3. Send WebSocket payload (FIND-074: never freeze composer if WS isn't open)
   if (wsSendCallback) {
-    wsSendCallback({
+    const sent = wsSendCallback({
       type: 'chat',
       sessionId: sessionId,
       text: text,
     });
+    if (sent === false) {
+      setResponding(false);
+    }
+  } else {
+    setResponding(false);
   }
 
   // 4. Scroll to bottom

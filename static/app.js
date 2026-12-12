@@ -46,6 +46,11 @@ const APP_VERSION = 'v0.1.0';
 let selectedProfileId = 'default';
 let workspaceInitialized = false;
 let modalController = null;
+let cookieSessionActive = false;
+
+function hasAuthCredentials() {
+  return Boolean(getToken() || cookieSessionActive);
+}
 
 function readStorage(storage, key) {
   try {
@@ -248,10 +253,13 @@ function initLoginUI() {
           );
           return;
         }
-        setToken(candidate, keepPaired);
+        // FIND-073/074: Rely on the HttpOnly session cookie issued by /api/auth/login;
+        // never persist plaintext operator passwords/tokens in localStorage/sessionStorage.
+        setToken('');
+        cookieSessionActive = true;
         tokenInput.value = '';
         hideLoginScreen();
-        await bootAuthenticatedApp({ skipVerify: true });
+        await bootAuthenticatedApp({ skipVerify: true, cookieSession: true });
       } catch {
         showLoginError('Unable to reach the Mochi server. Check that the service is running.');
       } finally {
@@ -285,6 +293,7 @@ export async function fetchWithAuth(url, options = {}) {
 
 function handleUnauthorized(reason) {
   setToken('');
+  cookieSessionActive = false;
   if (typeof fetch === 'function') {
     fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
   }
@@ -321,7 +330,7 @@ function disconnectWebSocket() {
 
 export function connectWebSocket() {
   if (isExplicitDisconnect) return;
-  if (!getToken()) return;
+  if (!hasAuthCredentials()) return;
   if (ws && (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN)) return;
 
   if (reconnectTimer) {
@@ -383,7 +392,7 @@ export function connectWebSocket() {
 }
 
 function scheduleReconnect() {
-  if (reconnectTimer || isExplicitDisconnect || typeof document === 'undefined' || !getToken()) return;
+  if (reconnectTimer || isExplicitDisconnect || typeof document === 'undefined' || !hasAuthCredentials()) return;
 
   const delay =
     Math.min(MAX_RECONNECT_DELAY_MS, INITIAL_RECONNECT_DELAY_MS * Math.pow(BACKOFF_FACTOR, reconnectAttempts)) +
@@ -1839,8 +1848,8 @@ export function initModalsAndShortcuts() {
     dialog.classList.remove('cmd-palette', 'setup-wizard-dialog');
     clear(dialog);
     const isDark = document.documentElement.classList.contains('dark');
-    const token = getToken();
-    const accessUrl = token ? `${window.location.origin}/?token=${encodeURIComponent(token)}` : window.location.origin;
+    // FIND-073: Never embed access tokens or passwords in copied URLs
+    const accessUrl = window.location.origin;
     dialog.append(
       h(
         'div',
@@ -2074,12 +2083,13 @@ async function bootstrap() {
       const authRes = await fetch('/api/auth/status');
       if (authRes.ok) {
         const st = await authRes.json().catch(() => null);
-        hasCookieSession = Boolean(st?.passwordConfigured && st?.sessionAuthenticated);
+        hasCookieSession = Boolean(st?.sessionAuthenticated);
       }
     } catch {
       /* ignore */
     }
     if (hasCookieSession) {
+      cookieSessionActive = true;
       await bootAuthenticatedApp({ skipVerify: true, cookieSession: true });
     } else {
       showLoginScreen();

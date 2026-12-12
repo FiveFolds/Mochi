@@ -114,7 +114,8 @@ const MIME_TYPES: Record<string, string> = {
   '.map': 'application/json; charset=utf-8',
 };
 
-const CSP_HEADER = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; img-src 'self' data: https:; font-src 'self' data:; base-uri 'none'; frame-ancestors 'none'";
+const CSP_HEADER = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; img-src 'self' data: https:; font-src 'self' data:; base-uri 'none'; frame-ancestors 'none'";
+const SVG_CSP_HEADER = "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; sandbox";
 
 async function parseJsonBody(req: HttpIncomingMessage, maxSize: number = 32768): Promise<any> {
   let body = '';
@@ -430,6 +431,8 @@ export class DebugWebTransport implements Transport {
     };
     if (ext === '.html') {
       headers['Content-Security-Policy'] = CSP_HEADER;
+    } else if (ext === '.svg') {
+      headers['Content-Security-Policy'] = SVG_CSP_HEADER;
     }
 
     if (req.method === 'HEAD') {

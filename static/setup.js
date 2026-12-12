@@ -23,9 +23,17 @@ export function markSetupCompletedLocally() {
 export async function maybeAutoOpenSetup({ apiRequest }) {
   if (typeof document === 'undefined' || isSetupCompletedLocally()) return false;
   try {
-    const [cfgRes, envRes] = await Promise.all([apiRequest('/api/config'), apiRequest('/api/env')]);
+    const [cfgRes, catalogRes, envRes] = await Promise.all([
+      apiRequest('/api/config'),
+      apiRequest('/api/providers/catalog').catch(() => ({ ok: false })),
+      apiRequest('/api/env'),
+    ]);
     const cfg = cfgRes.ok && cfgRes.data?.config ? cfgRes.data.config : {};
     if (cfg?.dashboard?.setupCompleted === true) {
+      markSetupCompletedLocally();
+      return false;
+    }
+    if (catalogRes.ok && catalogRes.data?.configured === true) {
       markSetupCompletedLocally();
       return false;
     }

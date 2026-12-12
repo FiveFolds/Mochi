@@ -26,12 +26,22 @@ const PERSONALITY_PRESETS = [
   { label: 'Direct Operator', text: 'Ultra-concise systems operator style with bulleted findings.' },
 ];
 
-const PROVIDER_PRESETS = [
-  { id: 'openai', label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', style: '', defaultModel: 'gpt-5' },
-  { id: 'openrouter', label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', style: 'chat', defaultModel: 'anthropic/claude-sonnet-4.6' },
-  { id: 'ollama', label: 'Ollama (Local)', baseUrl: 'http://127.0.0.1:11434/v1', style: 'chat', defaultModel: 'qwen3:32b' },
-  { id: 'lmstudio', label: 'LM Studio (Local)', baseUrl: 'http://127.0.0.1:1234/v1', style: 'chat', defaultModel: 'local-model' },
-  { id: 'custom', label: 'Custom OpenAI-Compatible', baseUrl: '', style: '', defaultModel: '' },
+const PROVIDER_CATEGORIES = [
+  { id: 'all', label: 'All' },
+  { id: 'popular', label: 'Popular' },
+  { id: 'direct', label: 'Direct APIs' },
+  { id: 'routers', label: 'Routers & Clouds' },
+  { id: 'cloud', label: 'Enterprise' },
+  { id: 'local', label: 'Local' },
+  { id: 'custom', label: 'Custom' },
+];
+
+const FALLBACK_PROVIDER_CATALOG = [
+  { id: 'openai', name: 'OpenAI', category: 'popular', description: 'GPT-5, GPT-4.1 via Responses API', baseUrl: 'https://api.openai.com/v1', apiStyle: '', defaultModel: 'gpt-5', suggestedModels: ['gpt-5', 'gpt-4.1'], requiresKey: true },
+  { id: 'anthropic', name: 'Anthropic', category: 'popular', description: 'Claude via Anthropic Messages API', baseUrl: 'https://api.anthropic.com/v1', apiStyle: 'anthropic', defaultModel: 'claude-sonnet-4-6', suggestedModels: ['claude-sonnet-4-6'], requiresKey: true },
+  { id: 'openrouter', name: 'OpenRouter', category: 'popular', description: '200+ models behind one API key', baseUrl: 'https://openrouter.ai/api/v1', apiStyle: 'chat', defaultModel: 'anthropic/claude-sonnet-4.6', suggestedModels: ['anthropic/claude-sonnet-4.6'], requiresKey: true },
+  { id: 'ollama-local', name: 'Ollama (Local)', category: 'local', description: 'Local Ollama server', baseUrl: 'http://127.0.0.1:11434/v1', apiStyle: 'chat', defaultModel: 'qwen3:32b', suggestedModels: ['qwen3:32b'], requiresKey: false, isLocal: true },
+  { id: 'custom-openai', name: 'Custom (OpenAI-Compatible)', category: 'custom', description: 'Any OpenAI-compatible endpoint', baseUrl: '', apiStyle: 'chat', defaultModel: '', suggestedModels: [], requiresKey: true },
 ];
 
 export function markSetupCompletedLocally() {
@@ -55,16 +65,22 @@ export async function render(root, ctx) {
   const wrap = h('div', { class: 'dp-body dp-body-narrow setup-page-shell' });
   const container = h('div', { class: 'setup-page-card' });
 
-  const [cfgRes, envRes, sandboxRes] = await Promise.all([
+  const [cfgRes, envRes, sandboxRes, catalogRes] = await Promise.all([
     ctx.api('/api/config').catch(() => ({ ok: false })),
     ctx.api('/api/env').catch(() => ({ ok: false })),
     ctx.api('/api/sandbox').catch(() => ({ ok: false })),
+    ctx.api('/api/providers/catalog').catch(() => ({ ok: false })),
   ]);
 
   const cfg = cfgRes.ok && cfgRes.data?.config ? cfgRes.data.config : {};
   const envs = envRes.ok && Array.isArray(envRes.data?.keys) ? envRes.data.keys : [];
   const envMap = new Map(envs.map((v) => [v.key, v]));
   const sandboxData = sandboxRes.ok ? sandboxRes.data || {} : {};
+  const providerCatalog =
+    catalogRes.ok && Array.isArray(catalogRes.data?.providers) && catalogRes.data.providers.length
+      ? catalogRes.data.providers
+      : FALLBACK_PROVIDER_CATALOG;
+  const detectedProviderId = catalogRes.ok && catalogRes.data?.detectedProviderId ? catalogRes.data.detectedProviderId : '';
 
   const detectedTz = (() => {
     try {
@@ -99,7 +115,10 @@ export async function render(root, ctx) {
     defaultPage: cfg?.dashboard?.defaultPage || 'chat',
     sidebarCollapsed: Boolean(cfg?.dashboard?.sidebarCollapsed),
     showTokenAnalytics: cfg?.dashboard?.showTokenAnalytics !== false,
-    providerPreset: 'openai',
+    providerPreset: detectedProviderId || 'openai',
+    providerSearch: '',
+    providerCategory: 'all',
+    selectedEndpointId: '',
     initialBaseUrl,
     baseUrl: initialBaseUrl || envMap.get('OPENAI_BASE_URL')?.value || '',
     apiStyle: cfg?.providers?.chatApiStyle || '',
@@ -123,10 +142,12 @@ export async function render(root, ctx) {
     saving: false,
   };
 
-  if (state.baseUrl.includes('openrouter.ai')) state.providerPreset = 'openrouter';
-  else if (state.baseUrl.includes('11434')) state.providerPreset = 'ollama';
-  else if (state.baseUrl.includes('1234')) state.providerPreset = 'lmstudio';
-  else if (state.baseUrl && !state.baseUrl.includes('api.openai.com')) state.providerPreset = 'custom';
+  if (!detectedProviderId) {
+    if (state.baseUrl.includes('openrouter.ai')) state.providerPreset = 'openrouter';
+    else if (state.baseUrl.includes('11434')) state.providerPreset = 'ollama-local';
+    else if (state.baseUrl.includes('1234')) state.providerPreset = 'lmstudio';
+    else if (state.baseUrl && !state.baseUrl.includes('api.openai.com')) state.providerPreset = 'custom-openai';
+  }
 
   const STEPS = [
     'Identity & Persona',
@@ -353,24 +374,137 @@ export async function render(root, ctx) {
         ),
       );
     } else if (state.step === 2) {
-      const presetRow = h(
+      const selectedProvider =
+        providerCatalog.find((p) => p.id === state.providerPreset) ||
+        providerCatalog[0];
+
+      const searchInput = h('input', {
+        type: 'search',
+        class: 'dp-input',
+        placeholder: `Search ${providerCatalog.length} AI providers (OpenAI, Anthropic, Gemini, DeepSeek, GLM, Kimi, MiniMax, OpenRouter, Ollama...)`,
+        value: state.providerSearch,
+        oninput: (e) => {
+          state.providerSearch = e.target.value;
+          renderProviderList();
+        },
+      });
+
+      const catRow = h(
         'div',
-        { class: 'setup-preset-row' },
-        PROVIDER_PRESETS.map((p) =>
+        { class: 'setup-preset-row', style: 'margin-top:8px' },
+        PROVIDER_CATEGORIES.map((c) =>
           h('button', {
             type: 'button',
-            class: `dp-cat-pill${state.providerPreset === p.id ? ' active' : ''}`,
-            text: p.label,
+            class: `dp-cat-pill${state.providerCategory === c.id ? ' active' : ''}`,
+            text: c.label,
             onclick: () => {
-              state.providerPreset = p.id;
-              if (p.baseUrl) state.baseUrl = p.baseUrl;
-              if (p.style !== undefined) state.apiStyle = p.style;
-              if (p.defaultModel) state.model = p.defaultModel;
+              state.providerCategory = c.id;
               renderStep();
             },
           }),
         ),
       );
+
+      const providerListEl = h('div', {
+        class: 'setup-provider-list',
+        role: 'radiogroup',
+        'aria-label': 'Select AI provider',
+        style: 'display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px;max-height:240px;overflow-y:auto;padding:4px 2px;margin:10px 0 12px',
+      });
+
+      function renderProviderList() {
+        clear(providerListEl);
+        const q = state.providerSearch.trim().toLowerCase();
+        const filtered = providerCatalog.filter((p) => {
+          if (state.providerCategory !== 'all' && p.category !== state.providerCategory) return false;
+          if (!q) return true;
+          return (
+            p.name.toLowerCase().includes(q) ||
+            p.id.toLowerCase().includes(q) ||
+            (p.description || '').toLowerCase().includes(q)
+          );
+        });
+        if (!filtered.length) {
+          providerListEl.append(h('div', { class: 'dp-muted', style: 'padding:12px;font-size:13px', text: 'No providers match that filter. Try "Custom" for any OpenAI or Anthropic endpoint.' }));
+          return;
+        }
+        for (const p of filtered) {
+          const active = state.providerPreset === p.id;
+          const styleTag = p.isLocal ? 'Local' : p.apiStyle === 'anthropic' ? 'Anthropic' : p.apiStyle === 'chat' ? 'Chat API' : 'Responses';
+          providerListEl.append(
+            h(
+              'button',
+              {
+                type: 'button',
+                role: 'radio',
+                'aria-checked': active ? 'true' : 'false',
+                class: `dp-card setup-provider-card${active ? ' active' : ''}`,
+                style: `text-align:left;cursor:pointer;padding:10px 12px;margin:0;border:1px solid ${active ? 'var(--accent, #0A84FF)' : 'var(--border, rgba(255,255,255,0.1))'}`,
+                onclick: () => {
+                  state.providerPreset = p.id;
+                  state.selectedEndpointId = p.endpoints?.[0]?.id || '';
+                  if (p.baseUrl) state.baseUrl = p.baseUrl;
+                  state.apiStyle = p.apiStyle ?? '';
+                  if (p.defaultModel) state.model = p.defaultModel;
+                  state.probeStatus = '';
+                  renderStep();
+                },
+              },
+              h('div', { class: 'dp-row dp-between', style: 'margin:0 0 4px;gap:6px' },
+                h('strong', { style: 'font-size:13px', text: p.name }),
+                pillBadge(styleTag, active ? 'ok' : 'info'),
+              ),
+              h('div', { class: 'dp-muted', style: 'font-size:11.5px;line-height:1.35', text: p.description || '' }),
+            ),
+          );
+        }
+      }
+      renderProviderList();
+
+      const endpointRow = selectedProvider?.endpoints?.length
+        ? h(
+            'div',
+            { class: 'dp-field', style: 'margin-bottom:10px' },
+            h('span', { class: 'dp-field-label', text: 'Endpoint / Region' }),
+            h(
+              'div',
+              { class: 'setup-preset-row' },
+              selectedProvider.endpoints.map((ep) =>
+                h('button', {
+                  type: 'button',
+                  class: `dp-cat-pill${state.baseUrl === ep.baseUrl ? ' active' : ''}`,
+                  text: ep.label,
+                  onclick: () => {
+                    state.selectedEndpointId = ep.id;
+                    state.baseUrl = ep.baseUrl;
+                    if (ep.apiStyle !== undefined) state.apiStyle = ep.apiStyle;
+                    renderStep();
+                  },
+                }),
+              ),
+            ),
+          )
+        : null;
+
+      const suggestedRow = selectedProvider?.suggestedModels?.length
+        ? h(
+            'div',
+            { class: 'setup-preset-row', style: 'margin-top:6px' },
+            selectedProvider.suggestedModels.map((mId) =>
+              h('button', {
+                type: 'button',
+                class: `dp-cat-pill${state.model === mId ? ' active' : ''}`,
+                text: mId,
+                onclick: () => {
+                  state.model = mId;
+                  renderStep();
+                },
+              }),
+            ),
+          )
+        : null;
+
+      const presetRow = h('div', null, searchInput, catRow, providerListEl, ...(endpointRow ? [endpointRow] : []), ...(suggestedRow ? [suggestedRow] : []));
 
       const urlInput = h('input', {
         type: 'url',
@@ -607,14 +741,8 @@ export async function render(root, ctx) {
         ),
       );
     } else {
-      const token = (() => {
-        try {
-          return localStorage.getItem('mochi_token') || sessionStorage.getItem('mochi_token') || '';
-        } catch {
-          return '';
-        }
-      })();
-      const accessUrl = token ? `${window.location.origin}/?token=${encodeURIComponent(token)}` : window.location.origin;
+      // FIND-073: Never read or embed access tokens/passwords into displayed or copied URLs
+      const accessUrl = window.location.origin;
 
       const summaryRows = [
         ['Operator / Assistant', `${state.operatorName || 'Operator'} -> ${state.botName || 'Mochi'}`],
