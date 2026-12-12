@@ -902,12 +902,14 @@ export function signWebhookPayload(
     return {
       'Content-Type': 'application/json',
       'X-Hub-Signature-256': `sha256=${sig}`,
+      'X-GitHub-Delivery': randomUUID(),
     };
   }
   if (scheme === 'gitlab') {
     return {
       'Content-Type': 'application/json',
       'X-Gitlab-Token': secret,
+      'X-Gitlab-Event-UUID': randomUUID(),
     };
   }
   if (scheme === 'linear') {
@@ -915,6 +917,7 @@ export function signWebhookPayload(
     return {
       'Content-Type': 'application/json',
       'Linear-Signature': sig,
+      'Linear-Delivery': randomUUID(),
     };
   }
   // generic V2 timestamped signature

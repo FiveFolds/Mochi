@@ -28,9 +28,41 @@ export function readableUrl(raw: string): URL {
   return url;
 }
 
-// Text a visitor never sees, a common place for instructions aimed at whoever reads the page for them.
-const hidden = (node: Node) => node.attrs?.some(a => a.name === 'hidden' || (a.name === 'aria-hidden' && a.value === 'true') || (a.name === 'style' && /display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0(?![.\d])/i.test(a.value))) ?? false;
 type Node = { nodeName: string; tagName?: string; value?: string; childNodes?: Node[]; attrs?: { name: string; value: string }[] };
+
+// Text a visitor never sees, a common place for instructions aimed at whoever reads the page for them.
+const INLINE_HIDDEN_RE = /display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?![\d.])|font-size\s*:\s*0(?![\d.])|(?:left|top|text-indent)\s*:\s*-\s*\d{3,}(?:\.\d+)?(?:px|em|rem|%)?|clip\s*:\s*rect\(\s*0\s*[,)]|clip-path\s*:\s*inset\(\s*100%/i;
+function styleHides(style: string): boolean {
+  if (INLINE_HIDDEN_RE.test(style)) return true;
+  const zero = (prop: string) => new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*0(?:\\.0+)?(?:px)?\\s*(?:;|$)`, 'i').test(style);
+  return /overflow\s*:\s*hidden/i.test(style) && zero('width') && zero('height');
+}
+/** Class names a stylesheet hides, so elements styled by class are dropped like inline-hidden ones. */
+function hiddenClasses(doc: Node): Set<string> {
+  const classes = new Set<string>();
+  const collect = (node: Node) => {
+    if (node.tagName === 'style') {
+      const css = (node.childNodes ?? []).map(c => c.value ?? '').join('');
+      for (const rule of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        if (!styleHides(rule[2] ?? '')) continue;
+        for (const match of (rule[1] ?? '').matchAll(/\.([A-Za-z0-9_-]+)/g)) classes.add(match[1]!);
+      }
+      return;
+    }
+    for (const child of node.childNodes ?? []) collect(child);
+  };
+  collect(doc);
+  return classes;
+}
+function hidden(node: Node, classes: Set<string>): boolean {
+  for (const a of node.attrs ?? []) {
+    if (a.name === 'hidden') return true;
+    if (a.name === 'aria-hidden' && (a.value ?? '').trim().toLowerCase() === 'true') return true;
+    if (a.name === 'style' && styleHides(a.value ?? '')) return true;
+    if (a.name === 'class' && (a.value ?? '').split(/\s+/).some(c => classes.has(c))) return true;
+  }
+  return false;
+}
 /** Readable text of an HTML document: its title and the main content (article or main when present), without scripts, menus and footers. */
 export function htmlText(html: string): { title: string; text: string } {
   const doc = parse(html) as unknown as Node;
@@ -41,9 +73,10 @@ export function htmlText(html: string): { title: string; text: string } {
     for (const child of node.childNodes ?? []) find(child);
   };
   find(doc);
+  const classes = hiddenClasses(doc);
   const out: string[] = [];
   const walk = (node: Node) => {
-    if (node.tagName && (SKIP.has(node.tagName) || hidden(node))) return;
+    if (node.tagName && (SKIP.has(node.tagName) || hidden(node, classes))) return;
     if (node.nodeName === '#text') { out.push(node.value ?? ''); return; }
     if (node.tagName && BLOCK.has(node.tagName)) out.push('\n');
     for (const child of node.childNodes ?? []) walk(child);

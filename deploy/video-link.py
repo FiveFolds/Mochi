@@ -24,6 +24,24 @@ TRACE={'stage':'validate','transferBytes':0}
 class LimitError(Exception):
     pass
 
+NAT64_NETWORKS = (ipaddress.ip_network('64:ff9b::/96'), ipaddress.ip_network('64:ff9b:1::/48'))
+BLOCKED_MEDIA_SUFFIXES = ('.localhost', '.local', '.internal', '.arpa')
+
+def is_public_address(value):
+    try:
+        address = ipaddress.ip_address(str(value).split('%')[0])
+    except ValueError:
+        return False
+    if address.version == 6:
+        # NAT64 translations embed an IPv4 destination but report as globally routable,
+        # so an embedded 127.0.0.1 or 169.254.169.254 would otherwise pass is_global.
+        if any(address in network for network in NAT64_NETWORKS):
+            return False
+        mapped = address.ipv4_mapped
+        if mapped is not None:
+            address = mapped
+    return address.is_global
+
 def public_url(url):
     if not isinstance(url, str) or len(url) > 2000 or any(ord(c) <= 32 or ord(c) == 127 for c in url) or '\\' in url:
         raise LimitError('invalid_url')
@@ -31,9 +49,51 @@ def public_url(url):
     if p.scheme not in ('http', 'https') or not p.hostname or p.username or p.password or p.port not in (None, 80, 443):
         raise LimitError('invalid_url')
     ips = socket.getaddrinfo(p.hostname, p.port or (443 if p.scheme == 'https' else 80), type=socket.SOCK_STREAM)
-    if not ips or any(not ipaddress.ip_address(i[4][0]).is_global for i in ips):
+    if not ips or any(not is_public_address(i[4][0]) for i in ips):
         raise LimitError('nonpublic_url')
     return url
+
+def check_media_headers(headers):
+    # Values must not carry real CR/LF (header injection), and credentials are never forwarded.
+    for key, value in headers.items():
+        if str(key).lower() in ('authorization', 'cookie') or '\r' in str(key) + str(value) or '\n' in str(key) + str(value):
+            raise LimitError('unsafe_media_headers')
+
+def allowed_media_url(url):
+    """Block literal private/NAT64 addresses and internal host names without a DNS lookup."""
+    if not isinstance(url, str) or len(url) > 2000 or any(ord(c) < 32 or ord(c) == 127 for c in url) or '\\' in url:
+        raise LimitError('invalid_media_url')
+    p = urlsplit(url)
+    if p.scheme not in ('http', 'https') or not p.hostname or p.username or p.password or p.port not in (None, 80, 443):
+        raise LimitError('invalid_media_protocol')
+    host = p.hostname.lower().rstrip('.')
+    if host == 'localhost' or host.endswith(BLOCKED_MEDIA_SUFFIXES):
+        raise LimitError('nonpublic_url')
+    try:
+        address = ipaddress.ip_address(host.split('%')[0])
+    except ValueError:
+        return  # A public host name; redirect targets are re-checked against resolved addresses.
+    if not is_public_address(str(address)):
+        raise LimitError('nonpublic_url')
+
+def validate_response_url(requested, final):
+    """Every redirect target yt-dlp followed is re-validated before any body is read."""
+    if final and final != requested:
+        public_url(final)
+
+def open_media(dl, url, headers):
+    from yt_dlp.networking import Request
+    allowed_media_url(url)
+    response = dl.urlopen(Request(url, headers=headers))
+    try:
+        validate_response_url(url, getattr(response, 'url', None))
+    except BaseException:
+        try:
+            response.close()
+        except Exception:
+            pass
+        raise
+    return response
 
 def limits(request):
     result = {}
@@ -150,13 +210,10 @@ def format_options():
     return 'worst[height>=144][height<=720][vcodec!=none][acodec!=none]/worst[width>=144][width<=720][height<=1280][vcodec!=none][acodec!=none]/worstvideo[height>=144][height<=720]+worstaudio/worstvideo[height<=720]'
 
 def read_body(dl, url, headers=None, range_header=None):
-    from yt_dlp.networking import Request
-    if urlsplit(url).scheme not in ('http','https'): raise LimitError('invalid_media_protocol')
     headers=dict(headers or {})
-    if any(str(k).lower() in ('authorization','cookie') or '\r' in str(k)+str(v) or '\n' in str(k)+str(v) for k,v in headers.items()):
-        raise LimitError('unsafe_media_headers')
+    check_media_headers(headers)
     if range_header: headers['Range']=range_header
-    with dl.urlopen(Request(url,headers=headers)) as response:
+    with open_media(dl, url, headers) as response:
         chunks=[]
         while True:
             data=response.read(65536)
@@ -269,11 +326,10 @@ def dash(dl, info, root, bounds, deadline):
     return output
 
 def hls_data(dl,fmt,bounds):
-    from yt_dlp.networking import Request
     headers=fmt.get('http_headers') or {}
-    if any(str(k).lower() in ('authorization','cookie') for k in headers):raise LimitError('unsafe_media_headers')
-    with dl.urlopen(Request(fmt['url'],headers=headers)) as response:
-        text=response.read().decode('utf-8','strict');actual_url=response.url
+    check_media_headers(headers)
+    with open_media(dl,fmt['url'],headers) as response:
+        text=response.read().decode('utf-8','strict');actual_url=getattr(response,'url',fmt['url'])
     segments,offset,processed,duration=selected_segments(text,actual_url,bounds)
     data=bytearray()
     for segment in segments:
@@ -553,11 +609,9 @@ def text_field(value, cap):
     return ''.join(c for c in value if ord(c)>=32 or c in '\n\t')[:cap]
 
 def capped_body(dl,url,headers,cap):
-    from yt_dlp.networking import Request
-    if urlsplit(url).scheme not in ('http','https'):raise LimitError('invalid_media_protocol')
     headers=dict(headers or {})
-    if any(str(k).lower() in ('cookie','authorization') or '\\r' in str(k)+str(v) or '\\n' in str(k)+str(v) for k,v in headers.items()):raise LimitError('unsafe_media_headers')
-    with dl.urlopen(Request(url,headers=headers)) as response:
+    check_media_headers(headers)
+    with open_media(dl,url,headers) as response:
         data=bytearray()
         while len(data)<cap:
             part=response.read(min(65536,cap-len(data)))

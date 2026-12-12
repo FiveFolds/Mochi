@@ -12,6 +12,32 @@ test('page text keeps the article and title, drops scripts, menus and footers', 
   assert.equal(page.text, 'Next match\n\nArsenal v Chelsea, Sat 14 Nov, 17:30.\n\nVenue: Emirates');
 });
 
+test('hidden text is dropped for inline styles and stylesheet class rules', () => {
+  const html = `<html><head><style>
+    .style-none { display: none; }
+    .style-invis { visibility: hidden }
+    .style-fade { opacity: 0 }
+    .shown { color: red }
+  </style></head><body><main>
+    <p>Visible intro.</p>
+    <p style="opacity: 0">opacity zero</p>
+    <p style="opacity:0">opacity compact</p>
+    <p style="position:absolute;left: -9999px">offscreen left</p>
+    <p style="text-indent:-9999px">offscreen indent</p>
+    <p style="position:absolute;clip: rect(0, 0, 0, 0)">clipped</p>
+    <p style="clip-path: inset(100%)">clip path</p>
+    <p style="font-size: 0">zero font</p>
+    <p style="width: 0; height: 0; overflow: hidden">collapsed</p>
+    <p aria-hidden="TRUE">aria hidden</p>
+    <p class="style-none">class none</p>
+    <p class="style-invis">class hidden</p>
+    <p class="style-fade">class fade</p>
+    <p class="shown">Visible tail.</p>
+  </main></body></html>`;
+  const page = htmlText(html);
+  assert.equal(page.text, 'Visible intro.\n\nVisible tail.');
+});
+
 test('only public http(s) URLs on standard ports, without credentials, can be read', () => {
   for (const bad of ['ftp://example.com', 'file:///etc/passwd', 'https://user:pw@example.com', 'http://example.com:8080/x', 'not a url']) assert.throws(() => readableUrl(bad), WebReadError, bad);
   assert.equal(readableUrl('https://example.com/a#frag').href, 'https://example.com/a');
