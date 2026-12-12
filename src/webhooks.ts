@@ -17,6 +17,7 @@ import {
 } from 'node:fs';
 import { isIP } from 'node:net';
 import { join, resolve } from 'node:path';
+import { Agent } from 'undici';
 import { config } from './config.js';
 import { redactCredentials } from './credentials.js';
 import { errorType, logger } from './logger.js';
@@ -325,34 +326,81 @@ function assertSafeWebhookUrlSync(raw: string, allowPrivateUrls = false): { url:
   return { url, hostname };
 }
 
-export async function assertSafeWebhookUrl(
+export interface ResolvedWebhookTarget {
+  url: URL;
+  /** The validated address the socket must connect to. Set whenever one could be
+   * determined, so a second DNS answer cannot redirect the request (rebinding). */
+  pinnedAddress?: string;
+}
+
+/**
+ * Resolve a webhook target once and return the address that must be pinned for the
+ * actual connection. The lookup used to validate is the same address the socket gets,
+ * closing the resolve-then-fetch TOCTOU window.
+ */
+export async function resolveWebhookTarget(
   raw: string,
   allowPrivateUrls = false,
   lookup?: (hostname: string) => Promise<string[]>,
-): Promise<URL> {
+): Promise<ResolvedWebhookTarget> {
   const { url, hostname } = assertSafeWebhookUrlSync(raw, allowPrivateUrls);
-  if (allowPrivateUrls) return url;
 
   const bare = hostname.includes('%') ? hostname.slice(0, hostname.indexOf('%')) : hostname;
-  if (isIP(bare) === 0) {
-    let addresses: string[];
-    try {
-      addresses = lookup
-        ? await lookup(hostname)
-        : (await dnsLookup(hostname, { all: true })).map((entry) => entry.address);
-    } catch {
+  if (isIP(bare) !== 0) {
+    if (!allowPrivateUrls && !isPublicIp(bare)) {
+      throw new WebhookError(400, 'unsafe_webhook_url', 'Webhook URL private or reserved IP is blocked');
+    }
+    return { url, pinnedAddress: bare };
+  }
+
+  let addresses: string[];
+  try {
+    addresses = lookup
+      ? await lookup(hostname)
+      : (await dnsLookup(hostname, { all: true })).map((entry) => entry.address);
+  } catch {
+    if (!allowPrivateUrls) {
       throw new WebhookError(400, 'unsafe_webhook_url', 'Webhook URL hostname resolution failed');
     }
-    if (!Array.isArray(addresses) || addresses.length === 0) {
+    return { url };
+  }
+  if (!Array.isArray(addresses) || addresses.length === 0) {
+    if (!allowPrivateUrls) {
       throw new WebhookError(400, 'unsafe_webhook_url', 'Webhook URL hostname did not resolve');
     }
+    return { url };
+  }
+  if (!allowPrivateUrls) {
     for (const addr of addresses) {
       if (!isPublicIp(addr)) {
         throw new WebhookError(400, 'unsafe_webhook_url', 'Webhook URL resolves to a blocked IP address');
       }
     }
   }
-  return url;
+  return { url, pinnedAddress: addresses[0] };
+}
+
+export async function assertSafeWebhookUrl(
+  raw: string,
+  allowPrivateUrls = false,
+  lookup?: (hostname: string) => Promise<string[]>,
+): Promise<URL> {
+  return (await resolveWebhookTarget(raw, allowPrivateUrls, lookup)).url;
+}
+
+function createPinnedWebhookAgent(address: string): Agent {
+  const family = isIP(address) as 4 | 6;
+  return new Agent({
+    connect: {
+      lookup(_hostname, options, callback) {
+        if (options?.all) {
+          callback(null, [{ address, family }], family);
+        } else {
+          callback(null, address, family);
+        }
+      },
+    },
+  });
 }
 
 function toSubscriptionView(sub: WebhookSubscription): WebhookSubscriptionView {
@@ -1094,7 +1142,14 @@ export class WebhooksManager {
     nowMs: number,
   ): Promise<{ ok: boolean; statusCode?: number; error?: string }> {
     const target = sub.deliverTarget ?? '';
-    const safeUrl = await assertSafeWebhookUrl(target, this.allowPrivateUrls, this.lookupFn);
+    // Resolve once, validate the exact address, then pin that address for the socket.
+    const resolved = await resolveWebhookTarget(target, this.allowPrivateUrls, this.lookupFn);
+    // A literal IP already names the exact address; only DNS names need pinning.
+    const bareHost = resolved.url.hostname.replace(/^\[/, '').replace(/\]$/, '');
+    const agent =
+      isIP(bareHost) === 0 && resolved.pinnedAddress
+        ? createPinnedWebhookAgent(resolved.pinnedAddress)
+        : undefined;
     const body = JSON.stringify({
       event,
       id: deliveryId,
@@ -1104,7 +1159,7 @@ export class WebhooksManager {
     const tsSec = Math.floor(nowMs / 1000);
     const sigHex = createHmac('sha256', sub.secret).update(`${tsSec}.${body}`).digest('hex');
 
-    const response = await this.fetchFn(safeUrl.toString(), {
+    const init: RequestInit & { dispatcher?: Agent } = {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -1115,14 +1170,22 @@ export class WebhooksManager {
         'X-Webhook-Signature': `sha256=${sigHex}`,
       },
       body,
-      redirect: 'error',
+      // Never follow a redirect: a 3xx could point at a private address.
+      redirect: 'manual',
       signal: AbortSignal.timeout(this.timeoutMs),
-    });
-    await response.body?.cancel().catch(() => {});
-    if (!response.ok) {
-      return { ok: false, statusCode: response.status, error: `HTTP ${response.status}` };
+      ...(agent ? { dispatcher: agent } : {}),
+    };
+
+    try {
+      const response = await this.fetchFn(resolved.url.toString(), init);
+      await response.body?.cancel().catch(() => {});
+      if (!response.ok) {
+        return { ok: false, statusCode: response.status, error: `HTTP ${response.status}` };
+      }
+      return { ok: true, statusCode: response.status };
+    } finally {
+      await agent?.close().catch(() => {});
     }
-    return { ok: true, statusCode: response.status };
   }
 
   private async deliverOutboundSubscription(

@@ -19,6 +19,7 @@ import {
   WebhookError,
   WebhooksManager,
   assertSafeWebhookUrl,
+  resolveWebhookTarget,
   webhooks,
   webhooksManager,
   type WebhookAgentContext,
@@ -221,11 +222,13 @@ describe('Suite 2 — Persistence, Permissions & Corruption Resilience', () => {
         body,
       );
 
-      assert.equal(statSync(dataDir).mode & 0o777, 0o700);
       const subsFile = join(dataDir, 'webhook-subscriptions.json');
       const delivFile = join(dataDir, 'webhook-deliveries.json');
-      assert.equal(statSync(subsFile).mode & 0o777, 0o600);
-      assert.equal(statSync(delivFile).mode & 0o777, 0o600);
+      if (process.platform !== 'win32') {
+        assert.equal(statSync(dataDir).mode & 0o777, 0o700);
+        assert.equal(statSync(subsFile).mode & 0o777, 0o600);
+        assert.equal(statSync(delivFile).mode & 0o777, 0o600);
+      }
       assert.equal(
         readdirSync(dataDir).some((f) => f.endsWith('.tmp')),
         false,
@@ -749,7 +752,9 @@ describe('Suite 6 — Outbound dispatchEvent, testFire, Real HTTP Server & Fault
           dataDir: dir,
           now: () => now,
           allowPrivateUrls: true,
-          timeoutMs: 120,
+          // Generous enough for a cold undici dispatcher on Windows; the hanging
+          // route still never responds, so the timeout path is still exercised.
+          timeoutMs: 1000,
         });
 
         const sMatch = mgr.create({
@@ -889,5 +894,79 @@ describe('Suite 7 — SSRF Guard Unit Tests', () => {
       () => assertSafeWebhookUrl('http://user:pass@127.0.0.1/hook', true),
       (err: unknown) => err instanceof WebhookError && err.status === 400,
     );
+  });
+
+  test('resolveWebhookTarget pins the validated address and rejects rebinding answers', async () => {
+    const pinned = await resolveWebhookTarget('https://hooks.example.com/webhook', false, async () => ['93.184.216.34']);
+    assert.equal(pinned.url.hostname, 'hooks.example.com');
+    assert.equal(pinned.pinnedAddress, '93.184.216.34');
+
+    await assert.rejects(
+      () =>
+        resolveWebhookTarget('https://rebind.example.com/webhook', false, async () => [
+          '93.184.216.34',
+          '169.254.169.254',
+        ]),
+      (err: unknown) => err instanceof WebhookError && err.status === 400,
+    );
+
+    const literal = await resolveWebhookTarget('https://93.184.216.34/webhook', false);
+    assert.equal(literal.pinnedAddress, '93.184.216.34');
+  });
+
+  test('outbound delivery connects to the pinned address instead of re-resolving the hostname', async () => {
+    await withTempDirAsync(async (dir) => {
+      const captured: CapturedRequest[] = [];
+      const server = await startLocalServer((req, res, body) => {
+        captured.push({ method: req.method ?? '', url: req.url ?? '', headers: req.headers, body });
+        res.statusCode = 200;
+        res.end('ok');
+      });
+      try {
+        const port = new URL(server.url).port;
+        const mgr = new WebhooksManager({
+          dataDir: dir,
+          allowPrivateUrls: true,
+          lookup: async () => ['127.0.0.1'],
+          timeoutMs: 2000,
+        });
+        // The hostname does not resolve; only the pinned lookup address does.
+        mgr.create({
+          name: 'pinned',
+          deliver: 'webhook_url',
+          deliverTarget: `http://rebind.example.com:${port}/hook`,
+        });
+        const delivery = await mgr.testFire('pinned');
+        assert.equal(delivery.ok, true);
+        assert.equal(captured.length, 1);
+        assert.equal(captured[0]!.url, '/hook');
+      } finally {
+        await server.close();
+      }
+    });
+  });
+
+  test('outbound delivery never follows a redirect to another (private) target', async () => {
+    await withTempDirAsync(async (dir) => {
+      let targetHits = 0;
+      const target = await startLocalServer((_req, res) => {
+        targetHits++;
+        res.end('secret');
+      });
+      const redirector = await startLocalServer((_req, res) => {
+        res.writeHead(302, { Location: target.url });
+        res.end();
+      });
+      try {
+        const mgr = new WebhooksManager({ dataDir: dir, allowPrivateUrls: true, timeoutMs: 2000 });
+        mgr.create({ name: 'redirect', deliver: 'webhook_url', deliverTarget: `${redirector.url}/hook` });
+        const delivery = await mgr.testFire('redirect');
+        assert.equal(delivery.ok, false);
+        assert.equal(delivery.statusCode, 302);
+        assert.equal(targetHits, 0);
+      } finally {
+        await Promise.all([target.close(), redirector.close()]);
+      }
+    });
   });
 });

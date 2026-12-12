@@ -1,7 +1,7 @@
 import { request as httpRequest, type IncomingMessage as HttpResponse } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { lookup } from 'node:dns';
-import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
+import { brotliDecompress, gunzip, inflate } from 'node:zlib';
 import { parse } from 'parse5';
 import { publicAttachmentAddress } from './attachment-download.js';
 import { cleanText } from './incoming-text.js';
@@ -54,13 +54,78 @@ export function htmlText(html: string): { title: string; text: string } {
   return { title: cleanText(title).replace(/\s+/g, ' ').slice(0, 300), text: cleanText(text) };
 }
 
-function decoded(res: HttpResponse): NodeJS.ReadableStream {
+// The compressed input is bounded too, so a huge body cannot be buffered before
+// decompression. A legitimately readable page compresses well below this.
+const MAX_COMPRESSED_BYTES = MAX_BYTES;
+
+type Decoder = (
+  input: Buffer,
+  options: { maxOutputLength: number },
+  callback: (error: Error | null, result?: Buffer) => void,
+) => void;
+
+function decompress(decoder: Decoder, input: Buffer): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    decoder(input, { maxOutputLength: MAX_BYTES + 1 }, (error, result) => {
+      if (error) reject(error);
+      else resolve(result ?? Buffer.alloc(0));
+    });
+  });
+}
+
+function readRawBody(res: HttpResponse, maxBytes: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let bytes = 0;
+    let settled = false;
+    const fail = (error: WebReadError) => {
+      if (settled) return;
+      settled = true;
+      res.destroy();
+      reject(error);
+    };
+    res.on('data', (chunk: Buffer) => {
+      bytes += chunk.length;
+      if (bytes > maxBytes) {
+        fail(new WebReadError('The page is too large to read'));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    res.on('end', () => {
+      if (settled) return;
+      settled = true;
+      resolve(Buffer.concat(chunks));
+    });
+    res.on('error', () => fail(new WebReadError('The page could not be read')));
+  });
+}
+
+/**
+ * Read and decompress a response body with a hard output cap. zlib's streaming
+ * transforms ignore `maxOutputLength`, so the bounded body is passed to the
+ * async convenience decoders, which stop at MAX_BYTES + 1 and throw instead of
+ * letting a gzip/deflate/brotli bomb expand unbounded.
+ */
+export async function decodeResponseBody(res: HttpResponse): Promise<Buffer> {
   const encoding = String(res.headers['content-encoding'] ?? 'identity').toLowerCase();
-  if (encoding === 'gzip' || encoding === 'x-gzip') return res.pipe(createGunzip());
-  if (encoding === 'deflate') return res.pipe(createInflate());
-  if (encoding === 'br') return res.pipe(createBrotliDecompress());
-  if (encoding !== 'identity') throw new WebReadError(`Unsupported content encoding ${encoding}`);
-  return res;
+  if (encoding !== 'identity' && encoding !== 'gzip' && encoding !== 'x-gzip' && encoding !== 'deflate' && encoding !== 'br') {
+    throw new WebReadError(`Unsupported content encoding ${encoding}`);
+  }
+
+  const raw = await readRawBody(res, encoding === 'identity' ? MAX_BYTES : MAX_COMPRESSED_BYTES);
+  if (encoding === 'identity') return raw;
+
+  try {
+    if (encoding === 'gzip' || encoding === 'x-gzip') return await decompress(gunzip, raw);
+    if (encoding === 'deflate') return await decompress(inflate, raw);
+    return await decompress(brotliDecompress, raw);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ERR_BUFFER_TOO_LARGE') {
+      throw new WebReadError('The page is too large to read');
+    }
+    throw new WebReadError('The page could not be read');
+  }
 }
 
 type Fetched = { status: number; location?: string; type: string; body: string };
@@ -81,12 +146,10 @@ function fetchOnce(url: URL, signal: AbortSignal): Promise<Fetched> {
       const type = String(res.headers['content-type'] ?? '');
       if (status !== 200) { res.resume(); reject(new WebReadError(`The site answered ${status}${status === 403 || status === 429 ? ' (it blocks automated reading)' : ''}`)); return; }
       if (!TEXT_TYPES.test(type)) { res.resume(); reject(new WebReadError(`Not a readable page (${type.split(';')[0] || 'unknown type'})`)); return; }
-      let stream: NodeJS.ReadableStream;
-      try { stream = decoded(res); } catch (error) { res.resume(); reject(error); return; }
-      const chunks: Buffer[] = []; let bytes = 0;
-      stream.on('data', (chunk: Buffer) => { bytes += chunk.length; if (bytes > MAX_BYTES) { res.destroy(); reject(new WebReadError('The page is too large to read')); } else chunks.push(chunk); });
-      stream.on('end', () => resolve({ status, type, body: Buffer.concat(chunks).toString('utf8') }));
-      stream.on('error', () => reject(new WebReadError('The page could not be read')));
+      decodeResponseBody(res).then(
+        (body) => resolve({ status, type, body: body.toString('utf8') }),
+        (error) => { res.resume(); reject(error); },
+      );
     });
     req.on('error', error => reject(error instanceof WebReadError ? error : new WebReadError(signal.aborted ? 'Reading the page timed out' : 'The site could not be reached')));
     req.end();

@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { htmlText, readableUrl, readPage, WebReadError } from '../src/web-read.js';
+import { Readable } from 'node:stream';
+import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib';
+import { decodeResponseBody, htmlText, readableUrl, readPage, WebReadError } from '../src/web-read.js';
 import { publicAttachmentAddress } from '../src/attachment-download.js';
 
 test('page text keeps the article and title, drops scripts, menus and footers', () => {
@@ -15,6 +17,22 @@ test('only public http(s) URLs on standard ports, without credentials, can be re
   assert.equal(readableUrl('https://example.com/a#frag').href, 'https://example.com/a');
   for (const address of ['127.0.0.1', '10.0.0.5', '192.168.10.10', '172.20.0.1', '169.254.169.254', '100.64.0.11', '0.0.0.0']) assert.equal(publicAttachmentAddress(address), false, address);
   assert.equal(publicAttachmentAddress('104.18.0.1'), true);
+});
+
+test('high-ratio compressed bodies are capped near MAX_BYTES instead of expanding unbounded', async () => {
+  const payload = Buffer.alloc(8 * 1024 * 1024, 0);
+  const encoders: Array<[string, (b: Buffer) => Buffer]> = [
+    ['gzip', gzipSync],
+    ['deflate', deflateSync],
+    ['br', brotliCompressSync],
+  ];
+  for (const [encoding, compress] of encoders) {
+    const bomb = compress(payload);
+    const fake = Object.assign(Readable.from([bomb]), {
+      headers: { 'content-encoding': encoding },
+    });
+    await assert.rejects(decodeResponseBody(fake as never), /too large/i, encoding);
+  }
 });
 
 test('every redirect is checked again, and long pages are read in pages', async () => {

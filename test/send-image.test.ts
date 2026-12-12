@@ -1,7 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import sharp from 'sharp';
-import { imageResults, imageFile, findImage, imageFinder } from '../src/image-search.js';
+import {
+  imageResults,
+  imageFile,
+  findImage,
+  imageFinder,
+  isBlockedImageBytes,
+  isBlockedImageMime,
+} from '../src/image-search.js';
 import { chatTools } from '../src/chat-tools.js';
 import { outgoingText } from '../src/outgoing-text.js';
 import { gifToMp4 } from '../src/media.js';
@@ -16,6 +23,29 @@ test('image search asks SearXNG for safe images and puts real GIFs first when a 
   assert.deepEqual(await imageResults('facepalm', true, AbortSignal.timeout(1000), fetcher), ['https://media2.giphy.com/media/abc/giphy.gif', 'https://x.example/a.jpg']);
   assert.match(asked, /safesearch=2/); assert.match(asked, /categories=images/); assert.match(asked, /q=facepalm\+gif/);
   assert.deepEqual(await imageResults('grass', false, AbortSignal.timeout(1000), fetcher), ['https://x.example/a.jpg', 'https://media2.giphy.com/media/abc/giphy.gif'], 'stills first for a picture');
+});
+
+test('AVIF/HEIC/HEIF containers and MIME types are refused before sharp()', async () => {
+  const container = (major: string) => {
+    const data = Buffer.alloc(24);
+    data.writeUInt32BE(data.length, 0);
+    data.write('ftyp', 4);
+    data.write(major, 8);
+    return data;
+  };
+  for (const data of [container('avif'), container('heic'), container('heix'), container('mif1'), Buffer.from('\x00\x00\x00\x00ftyp')]) {
+    assert.equal(isBlockedImageBytes(data), true);
+    await assert.rejects(
+      imageFile('https://x.example/a.avif', 'x', AbortSignal.timeout(1000), (async () => ({ data })) as never),
+      /AVIF\/HEIC images are not supported/,
+    );
+  }
+  for (const mime of ['image/avif', 'image/heic', 'image/heif', 'image/heic-sequence', 'IMAGE/HEIF;foo=bar']) {
+    assert.equal(isBlockedImageMime(mime), true, mime);
+  }
+  assert.equal(isBlockedImageMime('image/webp'), false);
+  assert.equal(isBlockedImageMime(undefined), false);
+  assert.equal(isBlockedImageBytes(await png()), false);
 });
 
 test('only bytes that decode as a real image of sane size are sent, after bounded redirects', async () => {

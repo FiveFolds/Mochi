@@ -19,8 +19,8 @@ export const MCP_CATALOG: CatalogEntry[] = [
   { id: 'fetch', name: 'fetch', description: 'Fetch web pages and convert them to markdown', transport: 'stdio', command: 'uvx', args: ['mcp-server-fetch'] },
   { id: 'memory', name: 'memory', description: 'Knowledge-graph based persistent memory', transport: 'stdio', command: 'npx', args: ['-y', '@modelcontextprotocol/server-memory'] },
   { id: 'sequential-thinking', name: 'sequential-thinking', description: 'Dynamic step-by-step problem solving', transport: 'stdio', command: 'npx', args: ['-y', '@modelcontextprotocol/server-sequential-thinking'] },
-  { id: 'github', name: 'github', description: 'GitHub repositories, issues and pull requests', transport: 'stdio', command: 'npx', args: ['-y', '@modelcontextprotocol/server-github'], env: { GITHUB_PERSONAL_ACCESS_TOKEN: '${GITHUB_PERSONAL_ACCESS_TOKEN}' } },
-  { id: 'brave-search', name: 'brave-search', description: 'Web search through the Brave Search API', transport: 'stdio', command: 'npx', args: ['-y', '@modelcontextprotocol/server-brave-search'], env: { BRAVE_API_KEY: '${BRAVE_API_KEY}' } },
+  { id: 'github', name: 'github', description: 'GitHub repositories, issues and pull requests', transport: 'stdio', command: 'npx', args: ['-y', '@modelcontextprotocol/server-github'], env: { GITHUB_PERSONAL_ACCESS_TOKEN: '${MCP_ENV_GITHUB_PERSONAL_ACCESS_TOKEN}' } },
+  { id: 'brave-search', name: 'brave-search', description: 'Web search through the Brave Search API', transport: 'stdio', command: 'npx', args: ['-y', '@modelcontextprotocol/server-brave-search'], env: { BRAVE_API_KEY: '${MCP_ENV_BRAVE_API_KEY}' } },
   { id: 'playwright', name: 'playwright', description: 'Browser automation with Playwright', transport: 'stdio', command: 'npx', args: ['-y', '@playwright/mcp@latest'] },
   { id: 'context7', name: 'context7', description: 'Up-to-date library documentation', transport: 'http', url: 'https://mcp.context7.com/mcp', authType: 'none' },
 ];

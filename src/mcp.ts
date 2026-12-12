@@ -1,5 +1,8 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
+import { lookup as dnsLookupCallback } from 'node:dns';
+import { lookup as dnsLookupAll } from 'node:dns/promises';
+import { isIP } from 'node:net';
 import {
   closeSync,
   constants,
@@ -23,6 +26,8 @@ import {
   type ToolSet,
 } from 'ai';
 import { createParser, type EventSourceMessage } from 'eventsource-parser';
+import { Agent } from 'undici';
+import { publicAttachmentAddress } from './attachment-download.js';
 import { config } from './config.js';
 import { credentialValues, hasCredentials, redactCredentials } from './credentials.js';
 import { errorType, logger } from './logger.js';
@@ -132,6 +137,10 @@ export class McpError extends Error {
 const SERVER_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const ENV_VAR_REF_RE = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
+// Interpolation is restricted to an explicit MCP-owned prefix so a configured
+// server can never pull arbitrary Core secrets (OPENAI_API_KEY, TELEGRAM_BOT_TOKEN, ...).
+const MCP_ENV_PREFIX = 'MCP_ENV_';
+const MCP_ALLOW_PRIVATE_URLS_ENV = 'MCP_ALLOW_PRIVATE_URLS';
 const ENV_REF_ONLY_RE = /^(?:(?:Bearer|Basic|Token)\s+)?(?:\$\{[A-Za-z_][A-Za-z0-9_]*\})+$/i;
 const HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const SECRET_KEY_RE = /(?:secret|token|key|password|passwd|credential|auth|authorization|cookie|signature|bearer|private)/i;
@@ -143,11 +152,23 @@ const DANGEROUS_ENV_KEYS = new Set([
   'DYLD_LIBRARY_PATH',
   'DYLD_FRAMEWORK_PATH',
   'NODE_OPTIONS',
+  'NODE_EXTRA_CA_CERTS',
   'PYTHONPATH',
+  'PYTHONSTARTUP',
   'PERL5OPT',
+  'PERL5LIB',
   'RUBYOPT',
+  'RUBYLIB',
   'BASH_ENV',
   'ENV',
+  'ZDOTDIR',
+  'GCONV_PATH',
+  'IFS',
+  'SSL_CERT_FILE',
+  'HTTP_PROXY',
+  'HTTPS_PROXY',
+  'ALL_PROXY',
+  'TMPDIR',
 ]);
 const SAFE_BASE_ENV_KEYS = [
   'PATH',
@@ -180,7 +201,6 @@ const DEFAULT_TIMEOUT_MS = 15_000;
 const MAX_MESSAGE_BYTES = 16 * 1024 * 1024;
 const MAX_HEADER_BYTES = 8 * 1024;
 const MAX_STDERR_BYTES = 8 * 1024;
-const MAX_ERROR_BODY_BYTES = 16 * 1024;
 const MCP_PROTOCOL_VERSION = '2025-03-26';
 
 export function maskSecret(value: string): string {
@@ -408,6 +428,12 @@ function validateToolPatterns(patterns: unknown, field: string): string[] | unde
 
 function expandEnvVars(template: string, env: NodeJS.ProcessEnv = process.env): string {
   return template.replace(ENV_VAR_REF_RE, (_match, varName: string) => {
+    if (!varName.startsWith(MCP_ENV_PREFIX)) {
+      throw new McpError(
+        400,
+        `MCP environment variable references must start with ${MCP_ENV_PREFIX}: ${varName}`,
+      );
+    }
     const resolved = env[varName];
     if (resolved === undefined) {
       throw new McpError(400, `Missing environment variable for MCP server: ${varName}`);
@@ -415,6 +441,78 @@ function expandEnvVars(template: string, env: NodeJS.ProcessEnv = process.env): 
     return resolved;
   });
 }
+
+function mcpAllowPrivateUrls(): boolean {
+  return (process.env[MCP_ALLOW_PRIVATE_URLS_ENV] ?? '').trim().toLowerCase() === '1';
+}
+
+function isPublicMcpAddress(address: string): boolean {
+  // Reuse the pinned, IPv4-only public-address guard used by attachment downloads.
+  return isIP(address) === 4 && publicAttachmentAddress(address);
+}
+
+/** Fail closed when an HTTP/SSE MCP endpoint targets loopback, RFC1918, link-local,
+ * metadata or otherwise reserved space. Opt-in via MCP_ALLOW_PRIVATE_URLS=1. */
+async function assertSafeMcpHttpUrl(rawUrl: string): Promise<void> {
+  if (mcpAllowPrivateUrls()) return;
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    throw new McpError(400, 'Invalid MCP URL');
+  }
+  const hostname = url.hostname.replace(/^\[/, '').replace(/\]$/, '');
+  if (!hostname) {
+    throw new McpError(400, 'Invalid MCP URL: missing hostname');
+  }
+  if (isIP(hostname) !== 0) {
+    if (!isPublicMcpAddress(hostname)) {
+      throw new McpError(400, 'MCP URL host is a private or reserved address');
+    }
+    return;
+  }
+  let resolved: { address: string }[];
+  try {
+    resolved = await dnsLookupAll(hostname, { all: true, family: 4 });
+  } catch {
+    throw new McpError(400, 'MCP URL hostname could not be resolved');
+  }
+  if (resolved.length === 0) {
+    throw new McpError(400, 'MCP URL hostname did not resolve');
+  }
+  for (const entry of resolved) {
+    if (!isPublicMcpAddress(entry.address)) {
+      throw new McpError(400, 'MCP URL resolves to a private or reserved address');
+    }
+  }
+}
+
+// Pinned DNS for every outbound MCP HTTP/SSE connection: the address checked here
+// is the same one the socket connects to, so a rebinding answer cannot redirect it.
+const guardedMcpDispatcher = new Agent({
+  connect: {
+    lookup(hostname, _options, callback) {
+      dnsLookupCallback(hostname, { family: 4, all: true }, (error, addresses) => {
+        if (error) {
+          callback(error, [], 4);
+          return;
+        }
+        const entries = Array.isArray(addresses) ? addresses : [];
+        if (entries.length === 0) {
+          callback(new Error('MCP URL hostname did not resolve'), [], 4);
+          return;
+        }
+        for (const entry of entries) {
+          if (!isPublicMcpAddress(entry.address)) {
+            callback(new Error('MCP URL resolves to a private or reserved address'), [], 4);
+            return;
+          }
+        }
+        callback(null, entries, 4);
+      });
+    },
+  },
+});
 
 function collectServerSecrets(server: McpServerConfig, extra: Iterable<string> = []): string[] {
   const secrets = new Set<string>();
@@ -1037,6 +1135,7 @@ class HttpMcpClient implements McpClientSession {
     const extraSecrets: string[] = [];
     const expandedUrl = expandEnvVars(this.server.url);
     validateUrlSyntax(expandedUrl, false);
+    await assertSafeMcpHttpUrl(expandedUrl);
     this.baseUrl = expandedUrl;
     this.endpointUrl = expandedUrl;
 
@@ -1098,6 +1197,14 @@ class HttpMcpClient implements McpClientSession {
     return signal ? AbortSignal.any([signal, timeoutSig]) : timeoutSig;
   }
 
+  private mcpFetch(url: string, init: RequestInit): Promise<Response> {
+    if (mcpAllowPrivateUrls()) {
+      return fetch(url, init);
+    }
+    const guarded: RequestInit & { dispatcher: Agent } = { ...init, dispatcher: guardedMcpDispatcher };
+    return fetch(url, guarded);
+  }
+
   private async readBoundedText(res: Response, maxBytes: number): Promise<string> {
     const reader = res.body?.getReader();
     if (!reader) return '';
@@ -1129,7 +1236,7 @@ class HttpMcpClient implements McpClientSession {
     this.sseAbort = controller;
     const connectSignal = this.combinedSignal(signal);
 
-    const res = await fetch(this.baseUrl, {
+    const res = await this.mcpFetch(this.baseUrl, {
       method: 'GET',
       headers: {
         ...this.resolvedHeaders,
@@ -1140,10 +1247,10 @@ class HttpMcpClient implements McpClientSession {
     });
 
     if (!res.ok) {
-      const errBody = await this.readBoundedText(res, MAX_ERROR_BODY_BYTES);
+      await res.body?.cancel().catch(() => {});
       throw new McpError(
         res.status,
-        scrubMcpText(`MCP SSE GET failed (${res.status}): ${errBody}`, this.secrets),
+        scrubMcpText(`MCP SSE GET failed (${res.status})`, this.secrets),
       );
     }
 
@@ -1391,7 +1498,7 @@ class HttpMcpClient implements McpClientSession {
     const sig = this.combinedSignal(signal);
     let res: Response;
     try {
-      res = await fetch(this.endpointUrl, {
+      res = await this.mcpFetch(this.endpointUrl, {
         method: 'POST',
         headers: this.buildHeaders(),
         body: JSON.stringify(payload),
@@ -1429,13 +1536,11 @@ class HttpMcpClient implements McpClientSession {
     }
 
     if (!res.ok) {
-      const bodyText = await this.readBoundedText(res, MAX_ERROR_BODY_BYTES);
+      // Never surface a raw upstream body: it can disclose internal data to dashboard callers.
+      await res.body?.cancel().catch(() => {});
       throw new McpError(
         res.status >= 400 ? res.status : 502,
-        scrubMcpText(
-          `MCP HTTP ${res.status} error${bodyText ? `: ${bodyText}` : ''}`,
-          this.secrets,
-        ),
+        scrubMcpText(`MCP HTTP ${res.status} error`, this.secrets),
         true,
       );
     }
@@ -1514,7 +1619,7 @@ class HttpMcpClient implements McpClientSession {
 
     const sig = this.combinedSignal(signal);
     try {
-      const res = await fetch(this.endpointUrl, {
+      const res = await this.mcpFetch(this.endpointUrl, {
         method: 'POST',
         headers: this.buildHeaders(),
         body: JSON.stringify(payload),
@@ -1524,10 +1629,10 @@ class HttpMcpClient implements McpClientSession {
       const nextSessionId = res.headers.get('mcp-session-id');
       if (nextSessionId) this.sessionId = nextSessionId;
       if (!res.ok) {
-        const errBody = await this.readBoundedText(res, MAX_ERROR_BODY_BYTES);
+        await res.body?.cancel().catch(() => {});
         throw new McpError(
           res.status >= 400 ? res.status : 502,
-          scrubMcpText(`MCP SSE POST failed (${res.status}): ${errBody}`, this.secrets),
+          scrubMcpText(`MCP SSE POST failed (${res.status})`, this.secrets),
           true,
         );
       }
@@ -1554,7 +1659,7 @@ class HttpMcpClient implements McpClientSession {
   ): Promise<void> {
     if (this.closed) return;
     const sig = this.combinedSignal(signal);
-    const res = await fetch(this.endpointUrl, {
+    const res = await this.mcpFetch(this.endpointUrl, {
       method: 'POST',
       headers: this.buildHeaders(),
       body: JSON.stringify({
@@ -1568,10 +1673,10 @@ class HttpMcpClient implements McpClientSession {
     const nextSessionId = res.headers.get('mcp-session-id');
     if (nextSessionId) this.sessionId = nextSessionId;
     if (!res.ok) {
-      const errBody = await this.readBoundedText(res, MAX_ERROR_BODY_BYTES);
+      await res.body?.cancel().catch(() => {});
       throw new McpError(
         res.status >= 400 ? res.status : 502,
-        scrubMcpText(`MCP HTTP notification failed (${res.status}): ${errBody}`, this.secrets),
+        scrubMcpText(`MCP HTTP notification failed (${res.status})`, this.secrets),
         true,
       );
     }
@@ -1590,7 +1695,7 @@ class HttpMcpClient implements McpClientSession {
       }
       if (this.sessionId && this.endpointUrl) {
         try {
-          const res = await fetch(this.endpointUrl, {
+          const res = await this.mcpFetch(this.endpointUrl, {
             method: 'DELETE',
             headers: {
               ...this.resolvedHeaders,
