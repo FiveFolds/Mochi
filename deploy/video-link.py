@@ -840,9 +840,11 @@ def canonical_instagram(url):
     u=urlsplit(url)
     if u.hostname not in ('instagram.com','www.instagram.com'):return url
     raw=re.match(r'https?://([^/?#]+)([^?#]*)',url,re.I)
-    if not raw or re.search(r'[\\\s]',url) or '%' in raw.group(1)+raw.group(2) or raw.group(2)!=u.path or u.username or u.password or u.port not in (None,443 if u.scheme=='https' else 80) or not re.fullmatch(r'/(p|reel)/[A-Za-z0-9_-]{1,64}/?',u.path):
+    m=re.fullmatch(r'/(p|reel|reels)/([A-Za-z0-9_-]{1,64})/?',u.path)
+    if not raw or re.search(r'[\\\s]',url) or '%' in raw.group(1)+raw.group(2) or raw.group(2)!=u.path or u.username or u.password or u.port not in (None,443 if u.scheme=='https' else 80) or not m:
         raise LimitError('instagram_invalid_url')
-    return 'https://www.instagram.com'+u.path.rstrip('/')+'/'
+    kind='reel' if m.group(1)=='reels' else m.group(1)
+    return 'https://www.instagram.com/'+kind+'/'+m.group(2)+'/'
 
 def instagram_url(url):
     return urlsplit(url).hostname in ('instagram.com','www.instagram.com')
