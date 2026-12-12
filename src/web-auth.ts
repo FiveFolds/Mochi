@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 export interface WebAuthSession {
@@ -18,6 +18,7 @@ interface StoredWebAuth {
 
 const COOKIE_NAME = 'mochi_session';
 const MAX_SESSIONS = 32;
+const MAX_FAILURE_ENTRIES = 1024;
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 const TWELVE_HOURS_MS = 12 * 60 * 60 * 1000;
 
@@ -87,10 +88,18 @@ export class WebAuthManager {
   }
 
   private save(next: StoredWebAuth = this.state): void {
+    const tmpPath = `${this.filePath}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
     try {
-      mkdirSync(dirname(this.filePath), { recursive: true });
-      writeFileSync(this.filePath, JSON.stringify(next, null, 2), { mode: 0o600 });
+      mkdirSync(dirname(this.filePath), { recursive: true, mode: 0o700 });
+      const fd = openSync(tmpPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0), 0o600);
+      try {
+        writeFileSync(fd, JSON.stringify(next, null, 2), 'utf8');
+      } finally {
+        closeSync(fd);
+      }
+      renameSync(tmpPath, this.filePath);
     } catch {
+      try { rmSync(tmpPath, { force: true }); } catch { /* ignore */ }
       /* read-only or ephemeral test dir */
     }
   }
@@ -118,6 +127,12 @@ export class WebAuthManager {
     this.save();
   }
 
+  public revokeAllSessions(): void {
+    this.state.sessions = [];
+    this.state.sessionSecret = randomBytes(32).toString('hex');
+    this.save();
+  }
+
   public setPassword(password: string): void {
     if (password.length < 6 || password.length > 256) {
       throw new Error('Password must be 6..256 characters');
@@ -125,11 +140,15 @@ export class WebAuthManager {
     const salt = randomBytes(16).toString('hex');
     const hash = scryptSync(password, salt, 64).toString('hex');
     this.state.passwordHash = { salt, hash, updatedAt: Date.now() };
+    this.state.sessions = [];
+    this.state.sessionSecret = randomBytes(32).toString('hex');
     this.save();
   }
 
   public clearPassword(): void {
     delete this.state.passwordHash;
+    this.state.sessions = [];
+    this.state.sessionSecret = randomBytes(32).toString('hex');
     this.save();
   }
 
@@ -159,6 +178,16 @@ export class WebAuthManager {
   public recordFailure(ip: string): void {
     const now = Date.now();
     const key = ip || 'unknown';
+    if (this.loginFailures.size >= MAX_FAILURE_ENTRIES) {
+      for (const [k, v] of this.loginFailures) {
+        if (v.resetAt <= now) this.loginFailures.delete(k);
+      }
+      while (this.loginFailures.size >= MAX_FAILURE_ENTRIES) {
+        const oldest = this.loginFailures.keys().next().value;
+        if (oldest === undefined) break;
+        this.loginFailures.delete(oldest);
+      }
+    }
     const entry = this.loginFailures.get(key);
     if (!entry || entry.resetAt <= now) {
       this.loginFailures.set(key, { count: 1, resetAt: now + 60_000 });

@@ -18,8 +18,8 @@ export class DurableBuffer<T extends {_id:string}> {
   const scrub=(value:unknown):unknown=>{if(typeof value==='string'){captureCredentials(value);return redactCredentials(value);}if(Array.isArray(value))return value.map(scrub);if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,scrub(v)]));return value;};
   const sanitized=scrub(rows) as T[];const data=JSON.stringify(sanitized);
   if(Buffer.byteLength(data)>this.maxBytes)throw new StorageBackpressure();
-  const tmp=this.path+'.tmp';const fd=openSync(tmp,constants.O_WRONLY|constants.O_CREAT|constants.O_TRUNC|constants.O_NOFOLLOW,0o600);try{fchmodSync(fd,0o600);writeFileSync(fd,data);fsyncSync(fd);}finally{closeSync(fd);}renameSync(tmp,this.path);
-  const directory=openSync(join(this.path,'..'),'r');try{fsyncSync(directory);}finally{closeSync(directory);}this.rows=sanitized;
+  const tmp=this.path+'.tmp';const fd=openSync(tmp,constants.O_WRONLY|constants.O_CREAT|constants.O_TRUNC|(constants.O_NOFOLLOW??0),0o600);try{fchmodSync(fd,0o600);writeFileSync(fd,data);fsyncSync(fd);}finally{closeSync(fd);}renameSync(tmp,this.path);
+  try{const directory=openSync(join(this.path,'..'),'r');try{fsyncSync(directory);}finally{closeSync(directory);}}catch(err){const code=(err as NodeJS.ErrnoException)?.code;if(code!=='EPERM'&&code!=='EINVAL'&&code!=='EBADF'&&code!=='EISDIR')throw err;}this.rows=sanitized;
  }
  pending():T[]{return structuredClone(this.rows);}
  append(row:T){if(!this.rows.some(r=>r._id===row._id))this.save([...this.rows,row]);}

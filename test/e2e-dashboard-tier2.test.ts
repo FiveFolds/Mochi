@@ -211,13 +211,20 @@ describe('Tier 2 — F2 Boundaries: Secret Masking & API Keys', () => {
       });
       assert.equal(maskedKey.status, 400);
 
-      const unreachable = await h.api(ENDPOINTS.providersValidate, {
-        method: 'POST',
-        body: JSON.stringify({ provider: 'chat', apiKey: 'sk-unreachable-9999', baseUrl: 'http://127.0.0.1:1/v1' }),
-      });
-      assert.equal(unreachable.status, 200);
-      assert(!unreachable.rawText.includes('sk-unreachable-9999'));
-      assert.equal(unreachable.json<{ valid: boolean }>().valid, false);
+      const prevAllowPrivate = process.env.ALLOW_PRIVATE_PROVIDER_URLS;
+      process.env.ALLOW_PRIVATE_PROVIDER_URLS = '1';
+      try {
+        const unreachable = await h.api(ENDPOINTS.providersValidate, {
+          method: 'POST',
+          body: JSON.stringify({ provider: 'chat', apiKey: 'sk-unreachable-9999', baseUrl: 'http://127.0.0.1:1/v1' }),
+        });
+        assert.equal(unreachable.status, 200);
+        assert(!unreachable.rawText.includes('sk-unreachable-9999'));
+        assert.equal(unreachable.json<{ valid: boolean }>().valid, false);
+      } finally {
+        if (prevAllowPrivate === undefined) delete process.env.ALLOW_PRIVATE_PROVIDER_URLS;
+        else process.env.ALLOW_PRIVATE_PROVIDER_URLS = prevAllowPrivate;
+      }
     } finally {
       await h.cleanup();
     }

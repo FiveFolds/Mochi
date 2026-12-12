@@ -18,6 +18,7 @@ import { SkillsStore } from '../skills.js';
 import { McpManager } from '../mcp.js';
 import { WebhooksManager } from '../webhooks.js';
 import { WebAuthManager, safeEqual } from '../web-auth.js';
+import type { LocalDevices } from '../local-devices.js';
 import { handleDashboardRoute, HttpError, PUBLIC_PREFIXES, type WebRouteDeps, type RouteContext } from '../web-routes/index.js';
 
 export const webEvents = new EventEmitter();
@@ -47,6 +48,7 @@ export interface WebTransportOptions {
   skills?: SkillsStore;
   mcp?: McpManager;
   webhooks?: WebhooksManager;
+  localDevices?: LocalDevices | null;
 }
 
 export interface SessionSummary extends Session {
@@ -65,12 +67,16 @@ export function debugWebConfig(env: NodeJS.ProcessEnv = process.env): DebugWebCo
   const host = env.DEBUG_WEBCHAT_HOST || '127.0.0.1';
   const port = Number(env.DEBUG_WEBCHAT_PORT ?? 47863);
   const owner = env.DEBUG_WEBCHAT_OWNER_ID || '';
-  const token = env.DEBUG_WEBCHAT_TOKEN || randomBytes(32).toString('hex');
-  const staticDir = env.DEBUG_WEBCHAT_STATIC_DIR;
-  const workspaceDir = env.DEBUG_WEBCHAT_WORKSPACE_DIR;
+  const explicitToken = env.DEBUG_WEBCHAT_TOKEN?.trim() || '';
+  const isLoopback = ['127.0.0.1', '::1'].includes(host);
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid DEBUG_WEBCHAT_PORT');
   if (!/^[1-9]\d{0,19}$/.test(owner)) throw new Error('DEBUG_WEBCHAT_OWNER_ID must be numeric');
-  if (!['127.0.0.1', '::1'].includes(host) && !token) throw new Error('DEBUG_WEBCHAT_TOKEN required for non-loopback bind');
+  if (!isLoopback && explicitToken.length < 32) {
+    throw new Error('DEBUG_WEBCHAT_TOKEN (at least 32 characters) required for non-loopback bind');
+  }
+  const token = explicitToken || randomBytes(32).toString('hex');
+  const staticDir = env.DEBUG_WEBCHAT_STATIC_DIR;
+  const workspaceDir = env.DEBUG_WEBCHAT_WORKSPACE_DIR;
   return { host, port, owner, token, ...(staticDir ? { staticDir } : {}), ...(workspaceDir ? { workspaceDir } : {}) };
 }
 
@@ -170,7 +176,7 @@ export class DebugWebTransport implements Transport {
     } else if (tunnelOrOptions) {
       opts = tunnelOrOptions;
     }
-    this.tunnelEnabled = opts.tunnelEnabled ?? true;
+    this.tunnelEnabled = opts.tunnelEnabled ?? false;
     this.sessions = opts.sessions ?? defaultSessions;
     this.history = opts.history;
     this.workspaceRoot = resolve(opts.workspaceRoot ?? config.workspaceDir ?? process.cwd());
@@ -206,6 +212,7 @@ export class DebugWebTransport implements Transport {
       env, configManager, profiles, skills, mcp, webhooks,
       sessions: this.sessions,
       ...(this.history ? { history: this.history } : {}),
+      ...(opts.localDevices !== undefined ? { localDevices: opts.localDevices } : {}),
       scope: () => this.getScope(),
       getActiveSessionId: () => this.activeSessionId,
       switchSession: async (id: string) => {
@@ -293,14 +300,15 @@ export class DebugWebTransport implements Transport {
   private isSensitive(name: string, relPath: string): boolean {
     const parts = relPath.split(/[/\\]/);
     for (const part of parts) {
-      if (['.git', 'node_modules', '.agents', '.gemini', '.ssh', '.update-state', 'sandboxes', 'data'].includes(part)) {
+      const lowerPart = part.toLowerCase();
+      if (['.git', 'node_modules', '.agents', '.gemini', '.ssh', '.update-state', 'sandboxes', 'data'].includes(lowerPart)) {
         return true;
       }
     }
     const lower = name.toLowerCase();
     if (lower.startsWith('.env')) return true;
     if (['.key', '.pem', '.pfx', '.p12', '.sqlite', '.sqlite-wal', '.sqlite-shm', '.db'].some(ext => lower.endsWith(ext))) return true;
-    if (lower === 'persona.local.md') return true;
+    if (lower === 'persona.local.md' || lower === 'web-auth.json') return true;
     return false;
   }
 
@@ -465,11 +473,13 @@ export class DebugWebTransport implements Transport {
       res.setHeader('Cache-Control', 'no-store');
       res.setHeader('Referrer-Policy', 'no-referrer');
       res.setHeader('X-Content-Type-Options', 'nosniff');
-      const url = new URL(req.url || '/', 'http://localhost');
       const reply = (status: number, value: unknown) => {
+        if (res.headersSent) { res.end(); return; }
         res.writeHead(status, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(value));
       };
+      try {
+      const url = new URL(req.url || '/', 'http://localhost');
 
       const currentPort = this.boundPort ?? cfg.port;
       const host = req.headers.host;
@@ -571,9 +581,34 @@ export class DebugWebTransport implements Transport {
       }
 
       // 2. Token or session-cookie authentication for all API endpoints
-      if (!this.checkAuth(req, url)) {
+      const hasBearerOrQueryToken =
+        !this.config.token ||
+        Boolean(req.headers.authorization?.startsWith('Bearer ') && safeEqual(req.headers.authorization.slice(7), this.config.token)) ||
+        Boolean(url.searchParams.get('token') && safeEqual(url.searchParams.get('token')!, this.config.token));
+      const hasCookieAuth = !hasBearerOrQueryToken && Boolean(this.webAuth.verifyCookieHeader(req.headers.cookie));
+      if (!hasBearerOrQueryToken && !hasCookieAuth) {
         reply(401, { error: 'Token required' });
         return;
+      }
+      // FIND-013: Enforce strict Origin/Sec-Fetch-Site CSRF protection on cookie-authenticated state-changing requests
+      const isStateChanging = req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS';
+      if (hasCookieAuth && isStateChanging) {
+        const fetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+        const hasValidOrigin = Boolean(req.headers.origin && originOk);
+        const refererOrigin = (() => {
+          const ref = req.headers.referer;
+          if (!ref) return '';
+          try { return new URL(ref).origin; } catch { return ''; }
+        })();
+        const hasValidReferer = Boolean(
+          refererOrigin &&
+          (refererOrigin === originExpected ||
+            (isLoopbackMatch && (refererOrigin === 'http://localhost:' + currentPort || refererOrigin === 'http://127.0.0.1:' + currentPort))),
+        );
+        if (!hasValidOrigin && !hasValidReferer && fetchSite !== 'same-origin') {
+          reply(403, { error: 'CSRF check failed: Origin header required for cookie-authenticated mutations' });
+          return;
+        }
       }
 
       // Authenticated Auth Management endpoints
@@ -611,6 +646,7 @@ export class DebugWebTransport implements Transport {
       if (url.pathname === '/api/auth/rotate-token' && req.method === 'POST') {
         const nextToken = randomBytes(32).toString('hex');
         (this.config as { token: string }).token = nextToken;
+        this.webAuth.revokeAllSessions();
         try {
           this.deps.env.setEnv('DEBUG_WEBCHAT_TOKEN', nextToken);
         } catch {
@@ -643,8 +679,12 @@ export class DebugWebTransport implements Transport {
         let body: any = {};
         try {
           body = await parseJsonBody(req);
-        } catch {
-          reply(400, { error: 'Invalid JSON' });
+        } catch (err: any) {
+          if (err?.message === 'PAYLOAD_TOO_LARGE') {
+            reply(413, { error: 'Payload too large' });
+          } else {
+            reply(400, { error: 'Invalid JSON' });
+          }
           return;
         }
         if (!body || typeof body !== 'object' || Array.isArray(body)) {
@@ -705,7 +745,7 @@ export class DebugWebTransport implements Transport {
         }
         const targetPath = resolve(this.workspaceRoot, reqPath);
         const relCheck = relative(this.workspaceRoot, targetPath);
-        if (relCheck.startsWith('..') || isAbsolute(relCheck)) {
+        if (relCheck.startsWith('..') || isAbsolute(relCheck) || (relCheck && this.isSensitive(basename(targetPath), relCheck))) {
           reply(403, { error: 'Access denied' });
           return;
         }
@@ -767,7 +807,7 @@ export class DebugWebTransport implements Transport {
         const cleanPath = reqPath.replace(/^\/+/, '');
         const targetPath = resolve(this.workspaceRoot, cleanPath);
         const relCheck = relative(this.workspaceRoot, targetPath);
-        if (relCheck.startsWith('..') || isAbsolute(relCheck)) {
+        if (relCheck.startsWith('..') || isAbsolute(relCheck) || this.isSensitive(basename(targetPath), relCheck)) {
           reply(403, { error: 'Access denied' });
           return;
         }
@@ -780,7 +820,7 @@ export class DebugWebTransport implements Transport {
           }
           const relTarget = relative(realWorkspace, realTarget);
           if (this.isSensitive(basename(realTarget), relTarget)) {
-            reply(403, { error: 'Access denied to sensitive file' });
+            reply(403, { error: 'Access denied' });
             return;
           }
           const st = await fs.stat(realTarget);
@@ -858,10 +898,18 @@ export class DebugWebTransport implements Transport {
       }
 
       reply(404, { error: 'Not found' });
+      } catch (err: any) {
+        if (res.headersSent) { res.end(); return; }
+        if (err instanceof HttpError) reply(err.status, { error: err.message });
+        else if (typeof err?.statusCode === 'number' && err.statusCode >= 400 && err.statusCode < 600 && typeof err.toJSON === 'function') reply(err.statusCode, err.toJSON());
+        else if (typeof err?.statusCode === 'number' && err.statusCode >= 400 && err.statusCode < 600) reply(err.statusCode, { error: redactCredentials(String(err.message ?? 'Error')) });
+        else if (typeof err?.status === 'number' && err.status >= 400 && err.status < 600) reply(err.status, { error: redactCredentials(String(err.message ?? 'Error')) });
+        else reply(500, { error: 'Internal error' });
+      }
     });
 
-    // Attach WebSocketServer
-    this.wss = new WebSocketServer({ noServer: true });
+    // Attach WebSocketServer with strict maxPayload to prevent unauthenticated memory exhaustion (FIND-038)
+    this.wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
     this.server.on('upgrade', (req, socket, head) => {
       const url = new URL(req.url || '/', 'http://localhost');
       if (url.pathname !== '/ws') {
@@ -912,6 +960,11 @@ export class DebugWebTransport implements Transport {
         }, 10000);
       }
 
+      ws.on('error', () => {
+        if (client.authTimer) clearTimeout(client.authTimer);
+        this.clients.delete(client);
+      });
+
       ws.on('pong', () => {
         client.isAlive = true;
       });
@@ -935,7 +988,7 @@ export class DebugWebTransport implements Transport {
             ws.send(JSON.stringify({ type: 'auth_ok' }));
             return;
           }
-          if (!this.config.token || msg.token === this.config.token) {
+          if (!this.config.token || (typeof msg.token === 'string' && safeEqual(msg.token, this.config.token))) {
             client.authenticated = true;
             if (client.authTimer) {
               clearTimeout(client.authTimer);
