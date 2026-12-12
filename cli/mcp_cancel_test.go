@@ -41,7 +41,9 @@ func TestMCPBlockedStdinCancellation(t *testing.T) {
 			if line, e := bufio.NewReader(out).ReadString('\n'); e != nil || line != "ready\n" {
 				t.Fatalf("helper readiness %q %v", line, e)
 			}
-			m := &MCP{cmd: c, input: in, lines: make(chan []byte), stop: make(chan struct{})}
+			readerDone := make(chan struct{})
+			close(readerDone) // The synchronous readiness read above has finished.
+			m := &MCP{cmd: c, output: out, readerDone: readerDone, input: in, lines: make(chan []byte), stop: make(chan struct{})}
 			ctx, cancel := context.WithCancel(context.Background())
 			if deadline {
 				cancel()
@@ -66,5 +68,39 @@ func TestMCPBlockedStdinCancellation(t *testing.T) {
 			}
 			m.Close()
 		})
+	}
+}
+
+func TestMCPCloseWaitsForReader(t *testing.T) {
+	cmd := exec.Command(os.Args[0], "-test.run=^TestBlockedStdinHelper$")
+	cmd.Env = append(os.Environ(), "KAMAKURA_BLOCKED_STDIN_HELPER=1")
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	m := &MCP{cmd: cmd, input: in, output: out, stop: make(chan struct{}), readerDone: make(chan struct{})}
+	closed := make(chan struct{})
+	go func() { m.Close(); close(closed) }()
+	<-m.stop
+	select {
+	case <-closed:
+		t.Fatal("Close returned while reader was active")
+	default:
+	}
+	close(m.readerDone)
+	select {
+	case <-closed:
+		if cmd.ProcessState == nil {
+			t.Fatal("driver not reaped")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Close did not finish after reader exit")
 	}
 }

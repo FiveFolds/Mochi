@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"syscall"
+	"unsafe"
 )
 
 // Replace the DACL, rather than merging grants from a reused directory.
@@ -41,9 +42,65 @@ func canonicalDACL(acl *windows.ACL) string {
 	}
 	return relative.String()
 }
+func trustedSID(sid, user *windows.SID) bool {
+	return sid != nil && (sid.Equals(user) || sid.IsWellKnown(windows.WinLocalSystemSid) || sid.IsWellKnown(windows.WinBuiltinAdministratorsSid))
+}
+
+func checkOwner(sd *windows.SECURITY_DESCRIPTOR) (*windows.SID, error) {
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return nil, err
+	}
+	owner, _, err := sd.Owner()
+	if err != nil {
+		return nil, err
+	}
+	if !trustedSID(owner, user.User.Sid) {
+		return nil, errors.New("untrusted file owner")
+	}
+	return user.User.Sid, nil
+}
+
+func verifyExecutablePermissions(path string, _ os.FileInfo) error {
+	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return err
+	}
+	user, err := checkOwner(sd)
+	if err != nil {
+		return err
+	}
+	acl, _, err := sd.DACL()
+	if err != nil || acl == nil {
+		return os.ErrPermission
+	}
+	const readExecute = windows.FILE_GENERIC_READ | windows.FILE_GENERIC_EXECUTE | windows.GENERIC_READ | windows.GENERIC_EXECUTE
+	for i := uint16(0); i < acl.AceCount; i++ {
+		var ace *windows.ACCESS_ALLOWED_ACE
+		if err := windows.GetAce(acl, uint32(i), &ace); err != nil {
+			return err
+		}
+		switch ace.Header.AceType {
+		case windows.ACCESS_DENIED_ACE_TYPE:
+			continue
+		case windows.ACCESS_ALLOWED_ACE_TYPE:
+			sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+			if ace.Mask&^readExecute != 0 && !trustedSID(sid, user) {
+				return os.ErrPermission
+			}
+		default:
+			return os.ErrPermission
+		}
+	}
+	return nil
+}
+
 func verifyPrivateHandle(h windows.Handle, dir bool) error {
-	sd, e := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	sd, e := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if e != nil {
+		return e
+	}
+	if _, e = checkOwner(sd); e != nil {
 		return e
 	}
 	control, _, e := sd.Control()
@@ -124,7 +181,8 @@ func detach(c *exec.Cmd) {
 	c.SysProcAttr = &syscall.SysProcAttr{CreationFlags: 0x00000200 | 0x08000000}
 }
 func shell(ctx context.Context, command string) *exec.Cmd {
-	c := exec.CommandContext(ctx, "cmd.exe", "/D", "/S", "/C", command)
+	c := exec.CommandContext(ctx, "cmd.exe")
+	c.SysProcAttr = &syscall.SysProcAttr{CmdLine: `cmd.exe /D /S /C "` + command + `"`}
 	c.Cancel = func() error {
 		if c.Process == nil {
 			return nil
