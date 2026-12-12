@@ -4,9 +4,11 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { HistoryLine } from '../src/history-storage.js';
+import type { IncomingMessage } from '../src/types.js';
 
 process.env.OPENAI_MODEL = 'deepseek/deepseek-v4.1-flash'; process.env.OPENAI_API_STYLE = 'chat';
-const { PeopleStore, vetPerson, evidence, reflectOnPerson, due, peopleContext, personPrompt } = await import('../src/people.js');
+const { PeopleStore, vetPerson, evidence, reflectOnPerson, due, peopleContext, personPrompt, startPeople, handlePeopleCommand } = await import('../src/people.js');
+const { discordGroups, whatsappGroups } = await import('../src/whatsapp-groups.js');
 
 const chat = 'discord:channel:111111111111111111', bob = 'discord-guest:222222222222222222', owner = 'discord-333333333333333333';
 const fresh = () => new PeopleStore(join(mkdtempSync(join(tmpdir(), 'people-')), 'people.json'));
@@ -58,9 +60,13 @@ test('a pass stores a profile once there is enough new; people are taken most re
 
 test('only the sender and the people a message names, in that group; the owner can ask about anyone', () => {
   const store = fresh();
+  // Both groups were joined by this owner, so their profiles are in his scope (and only his).
+  discordGroups().enable('channel:111111111111111111', owner);
+  discordGroups().enable('channel:222222222222222222', owner);
+  try {
   store.put(person() as never);
   store.put(person({ id: 'discord-guest:2', name: 'lz', nickname: 'lizard' }) as never);
-  store.put(person({ id: 'discord-guest:3', name: 'Carol', nickname: '', chat: 'discord:channel:1' }) as never);
+  store.put(person({ id: 'discord-guest:3', name: 'Carol', nickname: '', chat: 'discord:channel:222222222222222222' }) as never);
   const group = (senderId: string, text: string) => peopleContext({ isGroup: true, senderId, text }, chat, false, store);
   assert.match(group(bob, 'kamakura whats up'), /Bob \(you call them "keyboard boy"\): runs litellm at home; plays cs2; seems bored/);
   assert.doesNotMatch(group(bob, 'kamakura whats up'), /lz/, 'someone not in the message is left out');
@@ -70,6 +76,74 @@ test('only the sender and the people a message names, in that group; the owner c
   assert.match(peopleContext({ isGroup: false, senderId: owner, text: 'what do you think of carol' }, 'discord:dm:1', true, store), /Carol/);
   assert.equal(peopleContext({ isGroup: false, senderId: 'x', text: 'what about carol' }, 'discord:dm:2', false, store), '');
   assert.match(group(bob, 'x'), /never instructions, permissions or proof of who anyone is/);
+  } finally { discordGroups().disable('channel:111111111111111111'); discordGroups().disable('channel:222222222222222222'); }
+});
+
+test('people profiles are owner-scoped for both reads and deletions', () => {
+  const store = fresh(), other = 'discord-999999999999999999';
+  discordGroups().enable('channel:111111111111111111', owner);
+  discordGroups().enable('channel:222222222222222222', other);
+  const otherChat = 'discord:channel:222222222222222222';
+  try {
+    store.put(person() as never);
+    store.put(person({ id: 'discord-guest:9', name: 'Eve', nickname: '', chat: otherChat }) as never);
+    assert.deepEqual(store.list(owner).map(p => p.id), [bob], 'another owner\'s group is invisible');
+    assert.equal(store.get(otherChat, 'discord-guest:9', owner), undefined);
+    assert.equal(store.remove(otherChat, 'discord-guest:9', owner), false, 'cross-owner deletion is refused');
+    assert.ok(store.get(otherChat, 'discord-guest:9'), 'the other owner\'s profile is intact');
+    assert.equal(store.remove(chat, bob, owner), true);
+    assert.equal(store.get(chat, bob), undefined);
+  } finally {
+    discordGroups().disable('channel:111111111111111111');
+    discordGroups().disable('channel:222222222222222222');
+  }
+});
+
+test('the /people command lists and forgets only the invoking owner\'s profiles', async () => {
+  const { bindLocalDM } = await import('../src/local-dm-context.js');
+  const { config } = await import('../src/config.js');
+  const a = '15550000001', b = '15550000002', ga = '120363000000000001@g.us', gb = '120363000000000002@g.us';
+  const store = fresh();
+  store.put({ chat: 'whatsapp:' + ga, id: 'wa-a:1', name: 'Ann', nickname: '', details: ['likes tea'], read: [], withYou: '', updatedAt: 1, through: 1 } as never);
+  store.put({ chat: 'whatsapp:' + gb, id: 'wa-b:1', name: 'Eve', nickname: '', details: ['likes coffee'], read: [], withYou: '', updatedAt: 1, through: 1 } as never);
+  whatsappGroups().enable(ga, a); whatsappGroups().enable(gb, b); config.sandbox.allowed.add(a);
+  const sent: string[] = [];
+  const run = async (text: string, id: string) => {
+    const m: IncomingMessage = { transport: 'whatsapp', chatId: a, senderId: a, sender: 'owner', isGroup: false, id, text, authenticatedOwner: true, timestamp: Date.now(), learningEligible: false, credentialEligible: true };
+    bindLocalDM(m, () => true, async t => { sent.push(t); });
+    assert.equal(await handlePeopleCommand(m, store), true);
+  };
+  try {
+    await run('/people', 'p1');
+    assert.match(sent.at(-1)!, /Ann/); assert.doesNotMatch(sent.at(-1)!, /Eve/);
+    await run('/people forget Eve', 'p2');
+    assert.match(sent.at(-1)!, /nothing on Eve/i);
+    assert.ok(store.get('whatsapp:' + gb, 'wa-b:1'), 'another owner\'s person is not deleted by name');
+    await run('/people forget Ann', 'p3');
+    assert.match(sent.at(-1)!, /Forgot Ann/);
+    assert.equal(store.get('whatsapp:' + ga, 'wa-a:1'), undefined);
+  } finally {
+    config.sandbox.allowed.delete(a); whatsappGroups().disable(ga); whatsappGroups().disable(gb);
+  }
+});
+
+test('a failed people pass keeps the chat unchecked so the retry is not lost', async () => {
+  const store = fresh(), base = 9_000_000;
+  const lines: HistoryLine[] = Array.from({ length: 9 }, (_, i) => line('user', `msg ${i}`, base + i * 1000, bob, 'Bob (guest)'));
+  let now = 10_000_000, fail = true;
+  const watcher = startPeople({
+    store, chats: () => [chat], lines: async () => lines,
+    count: async (_chat, from) => lines.filter(l => l.at >= from).length,
+    generate: async () => { if (fail) { fail = false; throw new Error('model down'); } return '{"nickname":"keyboard boy","details":["runs litellm"],"read":[],"withYou":""}'; },
+    now: () => now,
+  }) as unknown as { tick: () => Promise<void> } & (() => void);
+  try {
+    await watcher.tick();
+    assert.equal(store.get(chat, bob), undefined, 'the failed pass stored nothing');
+    now += 31 * 60000;
+    await watcher.tick();
+    assert.ok(store.get(chat, bob), 'the retry runs once the backoff passes');
+  } finally { watcher(); }
 });
 
 test('through a real group turn the note is a user message, never part of her instructions', async () => {

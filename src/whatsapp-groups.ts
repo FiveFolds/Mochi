@@ -19,6 +19,8 @@ export class GroupStore {
   }
   private save(all: Record<string, Entry>): void { const tmp = this.path + '.tmp'; writeFileSync(tmp, JSON.stringify(all), { mode: 0o600 }); renameSync(tmp, this.path); }
   has(id: string): boolean { return this.pattern.test(id) && Object.hasOwn(this.all(), id); }
+  /** Which owner joined her to this chat, for owner-scoped reads of everything learned there. */
+  ownerOf(id: string): string | undefined { return this.pattern.test(id) ? this.all()[id]?.enabledBy : undefined; }
   enable(id: string, owner: string, now = Date.now()): void { if (!this.pattern.test(id)) throw new Error('Not a group chat'); const all = this.all(); all[id] = { enabledBy: owner, at: now }; this.save(all); }
   disable(id: string): boolean { const all = this.all(); if (!Object.hasOwn(all, id)) return false; delete all[id]; this.save(all); return true; }
   list(): string[] { return Object.keys(this.all()); }

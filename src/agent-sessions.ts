@@ -110,6 +110,9 @@ export function agentSessionTools(incoming: IncomingMessage, devices: LocalDevic
         const start = `cd ${folder} 2>/dev/null || { echo "__nodir__"; exit 3; }; tmux has-session -t ${sq(session)} 2>/dev/null && { echo __exists__; exit 0; }; tmux new-session -d -s ${sq(session)} -x 200 -y 50 -c "$PWD" ${sq(`zsh -lc ${sq(`${cmd}; echo __agent_exited__; exec zsh -l`)}`)} && echo __started__`;
         const out = await run(owner, deviceId, start, `start ${agent} in tmux`, incoming);
         if (out.output.includes('__nodir__')) throw new Error(`Folder not found: ${dir}`);
+        // A tmux failure exits nonzero without printing either marker; report it instead of recording a dead session.
+        if (out.exitCode !== 0 || (!out.output.includes('__started__') && !out.output.includes('__exists__')))
+          throw new Error(`Could not start ${agent}: ${redactCredentials(out.output).trim().slice(0, 200) || `tmux exited ${out.exitCode}`}`);
         const now = Date.now();
         const record: AgentSession = { name: session, agent, owner, deviceId, transport: incoming.transport, chat: incoming.chatId, dir, startedAt: now, state: 'starting', changedAt: now };
         sessionStore().upsert(record);
@@ -179,9 +182,18 @@ export function startAgentWatch(devices: LocalDevices, deps: { notify?: (s: Agen
   const due = new Map<string, number>(), failures = new Map<string, number>();
   // The reminder store refuses anything due within a second; 500 ms here failed every notice since Nov 1.
   const notify = deps.notify ?? ((s: AgentSession, text: string) => reminders.schedule(s.transport, s.chat, s.owner, text, Date.now() + 2000));
+  let ticking = false;
   const tick = async () => {
+    // A slow capture must not overlap the next interval: two polls of one session could cross notifications.
+    if (ticking) return;
+    ticking = true;
+    try {
     const now = deps.now?.() ?? Date.now();
-    for (const s of sessionStore().all()) {
+    const records = sessionStore().all(), live = new Set(records.map(s => `${s.owner}:${s.name}`));
+    // Forget sessions that are no longer stored, so the maps cannot grow without bound.
+    for (const key of due.keys()) if (!live.has(key)) due.delete(key);
+    for (const key of failures.keys()) if (!live.has(key)) failures.delete(key);
+    for (const s of records) {
       const key = `${s.owner}:${s.name}`;
       if ((due.get(key) ?? 0) > now) continue;
       if (now - Math.max(s.changedAt, s.sentAt ?? 0) > 3 * 3600000) continue;
@@ -212,6 +224,7 @@ export function startAgentWatch(devices: LocalDevices, deps: { notify?: (s: Agen
         logger.warn({ event: 'agent_session_watch_failed', failures: n, ...errorDetail(error) }, 'Could not read an agent session');
       }
     }
+    } finally { ticking = false; }
   };
   const timer = setInterval(() => void tick(), tickMs); timer.unref();
   return { tick, stop: () => clearInterval(timer) };

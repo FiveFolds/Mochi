@@ -21,15 +21,26 @@ export interface Person { chat: string; id: string; name: string; nickname: stri
 
 const DAY = 86400000, MIN_NEW = 8, REFRESH_MS = 2 * 3600000, PER_TICK = 4;
 
+/** The owner who joined her to a person's chat: the authorization scope for that profile. */
+const ownerOfChat = (chat: string): string | undefined => {
+  const sep = chat.indexOf(':');
+  if (sep < 0) return undefined;
+  const transport = chat.slice(0, sep), id = chat.slice(sep + 1);
+  if (transport === 'whatsapp') return whatsappGroups().ownerOf(id);
+  if (transport === 'discord') return discordGroups().ownerOf(id);
+  return undefined;
+};
+
 export class PeopleStore {
-  constructor(private readonly path: string) {}
+  constructor(private readonly path: string, private readonly ownerOf: (chat: string) => string | undefined = ownerOfChat) {}
   private all(): Record<string, Person> { try { const v: unknown = JSON.parse(readFileSync(this.path, 'utf8')); return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, Person> : {}; } catch { return {}; } }
   private save(all: Record<string, Person>): void { const tmp = this.path + '.tmp'; writeFileSync(tmp, JSON.stringify(all), { mode: 0o600 }); renameSync(tmp, this.path); }
-  get(chat: string, id: string): Person | undefined { return this.all()[chat + '|' + id]; }
-  list(): Person[] { return Object.values(this.all()); }
-  inChat(chat: string): Person[] { return this.list().filter(p => p.chat === chat); }
+  /** With an owner, only profiles from chats that owner joined her to; without one, the whole store (the background pass). */
+  get(chat: string, id: string, owner?: string): Person | undefined { const p = this.all()[chat + '|' + id]; return p && (owner === undefined || this.ownerOf(p.chat) === owner) ? p : undefined; }
+  list(owner?: string): Person[] { const all = Object.values(this.all()); return owner === undefined ? all : all.filter(p => this.ownerOf(p.chat) === owner); }
+  inChat(chat: string, owner?: string): Person[] { return this.list(owner).filter(p => p.chat === chat); }
   put(person: Person): void { const all = this.all(); all[person.chat + '|' + person.id] = person; this.save(all); }
-  remove(chat: string, id: string): boolean { const all = this.all(); if (!all[chat + '|' + id]) return false; delete all[chat + '|' + id]; this.save(all); return true; }
+  remove(chat: string, id: string, owner?: string): boolean { if (owner !== undefined && this.ownerOf(chat) !== owner) return false; const all = this.all(); if (!all[chat + '|' + id]) return false; delete all[chat + '|' + id]; this.save(all); return true; }
 }
 let store: PeopleStore | undefined;
 export const peopleStore = () => store ??= new PeopleStore(config.dataDir + '/people.json');
@@ -116,7 +127,8 @@ export async function reflectOnPerson(chat: string, id: string, lines: HistoryLi
   if (e.theirs.length < MIN_NEW) return;
   const reserved = [config.botName.split(/\s+/)[0] ?? '', 'owner', 'admin', 'bot', ...new Set(lines.map(l => displayName(l.sender)).filter(n => n !== 'someone'))];
   const vetted = vetPerson(parsePerson(await (deps.generate ?? defaultGenerate)(personPrompt(e.name, previous, e), signal)), e.name, previous, e.hers, reserved);
-  const through = Math.max(...lines.filter(l => l.role === 'user' && l.senderId === id).map(l => l.at));
+  // Never move a profile backwards if an older snapshot is reflected again after a newer pass.
+  const through = Math.max(previous?.through ?? 0, ...lines.filter(l => l.role === 'user' && l.senderId === id).map(l => l.at));
   const person: Person = { chat, id, name: e.name, ...vetted, updatedAt: now, through };
   store.put(person);
   return person;
@@ -144,19 +156,23 @@ export function startPeople(deps: PeopleDeps): () => void {
     if (running || controller.signal.aborted || now < pausedUntil) return; running = true;
     try {
       const work: { chat: string; id: string; lines: HistoryLine[]; at: number }[] = [];
+      const scanned: string[] = [];
       for (const chat of (deps.chats ?? joinedChats)()) {
         if (!await deps.count(chat, checked.get(chat) ?? now - 14 * DAY)) continue;
         const lines = await deps.lines(chat, now - 14 * DAY, 800);
-        checked.set(chat, now);
+        scanned.push(chat);
         for (const id of due(lines, chat, store, now)) work.push({ chat, id, lines, at: Math.max(...lines.filter(l => l.senderId === id).map(l => l.at)) });
       }
       await reflectOnSelf({ ...deps, now: () => now }, AbortSignal.any([controller.signal, AbortSignal.timeout(120000)]));
-      for (const job of work.sort((a, b) => b.at - a.at).slice(0, PER_TICK)) {
+      const jobs = work.sort((a, b) => b.at - a.at), batch = jobs.slice(0, PER_TICK);
+      for (const job of batch) {
         const person = await reflectOnPerson(job.chat, job.id, job.lines, { ...deps, store }, AbortSignal.any([controller.signal, AbortSignal.timeout(120000)]));
         if (person) logger.info({ event: 'person_profile_updated', chat: job.chat, details: person.details.length }, 'Person profile updated');
       }
-      // Anyone left waiting is picked up next time, which must look at their chat again.
-      if (work.length > PER_TICK) for (const job of work.slice(PER_TICK)) checked.delete(job.chat);
+      // Mark a chat scanned only once all its due people were reflected: a failure or a PER_TICK
+      // leftover keeps the chat unchecked so the next pass retries instead of losing it behind `count`.
+      const backlog = new Set(jobs.slice(PER_TICK).map(job => job.chat));
+      for (const chat of scanned) if (!backlog.has(chat)) checked.set(chat, now);
       failures = 0;
     } catch (error) {
       if (!controller.signal.aborted) {
@@ -167,7 +183,7 @@ export function startPeople(deps: PeopleDeps): () => void {
   };
   const first = setTimeout(() => void tick(), 6 * 60000), timer = setInterval(() => void tick(), 30 * 60000);
   first.unref(); timer.unref();
-  return () => { controller.abort(); clearTimeout(first); clearInterval(timer); };
+  return Object.assign(() => { controller.abort(); clearTimeout(first); clearInterval(timer); }, { tick });
 }
 
 function render(p: Person, items = 3): string {
@@ -181,7 +197,8 @@ function render(p: Person, items = 3): string {
  * people's notes on every turn would bring back the callback quips (Nov 19).
  */
 export function peopleContext(incoming: Pick<IncomingMessage, 'isGroup' | 'senderId' | 'text'>, chat: string, owner: boolean, store = peopleStore()): string {
-  const pool = incoming.isGroup ? store.inChat(chat) : owner ? store.list() : [];
+  // An owner's DM shows only profiles from chats that owner joined her to, never another owner's groups.
+  const pool = incoming.isGroup ? store.inChat(chat) : owner && incoming.senderId ? store.list(incoming.senderId) : [];
   const text = incoming.text;
   const picked = pool.filter(p => (incoming.isGroup && p.id === incoming.senderId) || named(text, p.name) || (p.nickname && named(text, p.nickname)));
   const unique = [...new Map(picked.map(p => [p.id, p])).values()].slice(0, 3);
@@ -251,13 +268,16 @@ export async function handlePeopleCommand(message: IncomingMessage, store = peop
   if (!match) return false;
   const s = consumeLocalCommand(message);
   if (!s) return true;
-  if (!contextOwner(message)) { await s.send('People notes can only be viewed from your own private chat.'); return true; }
+  const owner = contextOwner(message);
+  if (!owner) { await s.send('People notes can only be viewed from your own private chat.'); return true; }
   const arg = (match[1] ?? '').trim(), forget = /^forget\s+(.+)$/i.exec(arg)?.[1]?.trim();
   if (/^me$/i.test(arg)) { const facts = selfStoryStore().get()?.facts ?? []; await s.send(facts.length ? ['What I have said about myself:', ...facts.map(f => `• ${f}`)].join('\n') : 'Nothing about myself yet.'); return true; }
-  const find = (q: string) => store.list().filter(p => p.name.toLowerCase() === q.toLowerCase() || p.nickname.toLowerCase() === q.toLowerCase());
+  // Only the invoking owner's joined chats: one owner can neither read nor forget another owner's people.
+  const mine = store.list(owner);
+  const find = (q: string) => mine.filter(p => p.name.toLowerCase() === q.toLowerCase() || p.nickname.toLowerCase() === q.toLowerCase());
   if (forget) {
     const hits = find(forget);
-    for (const p of hits) store.remove(p.chat, p.id);
+    for (const p of hits) store.remove(p.chat, p.id, owner);
     await s.send(hits.length ? `Forgot ${hits.length === 1 ? hits[0]!.name : `${hits.length} people named ${forget}`}.` : `I have nothing on ${forget}.`);
     return true;
   }
@@ -266,7 +286,7 @@ export async function handlePeopleCommand(message: IncomingMessage, store = peop
     await s.send(hits.length ? hits.map(p => [`${p.name}${p.nickname ? ` ("${p.nickname}")` : ''} in ${p.chat}`, ...p.details.map(d => `• ${d}`), ...p.read.map(r => `• ${r}`), ...(p.withYou ? [`with me: ${p.withYou}`] : [])].join('\n')).join('\n\n') : `I have nothing on ${arg}.`);
     return true;
   }
-  const all = store.list().sort((a, b) => b.updatedAt - a.updatedAt);
+  const all = mine.sort((a, b) => b.updatedAt - a.updatedAt);
   await s.send(all.length ? [`People I have a read on (${all.length}):`, ...all.slice(0, 40).map(p => `${p.name}${p.nickname ? ` ("${p.nickname}")` : ''}: ${p.details.length} details${p.withYou ? `; ${p.withYou}` : ''}`), '', 'Usage: /people <name> · /people me · /people forget <name>'].join('\n') : 'I have no read on anyone yet.');
   return true;
 }

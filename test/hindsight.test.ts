@@ -112,6 +112,37 @@ test('HindsightClient sends retain, recall, and reflect requests with bearer aut
   });
 });
 
+test('Hindsight validates hot-reload URLs, refuses redirects, and tolerates null or non-object JSON', withEnv(
+  { MEMORY_PROVIDER: 'hindsight', HINDSIGHT_API_URL: 'http://hindsight.local:8888' },
+  async () => {
+    const inits: RequestInit[] = [];
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      inits.push(init ?? {});
+      const url = String(input);
+      if (url.endsWith('/memories/recall')) return new Response('null', { status: 200 });
+      if (url.endsWith('/reflect')) return new Response('42', { status: 200 });
+      if (url.endsWith('/documents?limit=25')) return new Response('[]', { status: 200 });
+      return new Response(null, { status: 302, headers: { location: 'http://evil.test/' } });
+    }) as typeof fetch;
+
+    const client = new HindsightClient({ baseUrl: 'https://hindsight.local', apiToken: 'tok', fetchImpl });
+    assert.deepEqual(await client.recall('b', 'q'), { results: [] });
+    assert.deepEqual(await client.reflect('b', 'q'), { text: '', citations: [] });
+    assert.deepEqual(await client.listDocuments('b'), { total: 0, items: [] });
+    await assert.rejects(() => client.retain('b', [{ content: 'x' }]), /Hindsight HTTP 302/);
+    assert.ok(inits.length >= 4 && inits.every(init => init.redirect === 'manual'), 'every request refuses redirects');
+
+    for (const bad of ['ftp://hindsight.local', 'not a url', 'http://user:pass@hindsight.local']) {
+      process.env.HINDSIGHT_API_URL = bad;
+      const settings = readHindsightSettings();
+      assert.equal(settings.apiUrl, '', bad);
+      assert.equal(settings.enabled, false, bad);
+    }
+    process.env.HINDSIGHT_API_URL = 'https://hindsight.local/';
+    assert.deepEqual([readHindsightSettings().apiUrl, readHindsightSettings().enabled], ['https://hindsight.local', true]);
+  },
+));
+
 test('Hindsight bank scoping isolates owner DMs from group chats and guests', () => {
   assert.equal(sanitizeBankId('mochi/dev bank!'), 'mochi_dev_bank_');
   assert.equal(bankIdForOwner('owner-1', 'mochi'), 'mochi:owner:owner-1');
