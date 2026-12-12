@@ -5,7 +5,7 @@ const { think, reminders } = await import('../src/brain.js');
 const { config } = await import('../src/config.js');
 const { sandboxes } = await import('../src/sandbox.js');
 // Providers cache the longest unchanged prompt prefix. Everything that does not change between turns must come before
-// the history; the per-step trailing system message is re-sent uncached on every model call, so it must stay small.
+// the history; the trailing runtime note is re-sent uncached on every model call, so it must stay small.
 test('two turns in a chat share the whole prompt up to the new message, and the trailing per-step message is small', async () => {
   const bodies: string[] = [];
   config.telegramAllowed.add('1000001'); sandboxes.authorized = () => true;
@@ -23,7 +23,8 @@ test('two turns in a chat share the whole prompt up to the new message, and the 
   assert.equal(a.messages[0].content, b.messages[0].content, 'the system prompt is identical across turns');
   assert.ok(sa.slice(0, i).includes('(UTC)] hi'), 'the shared prefix reaches into the history');
   const trailing = (x: any) => String(x.messages.at(-1).content);
-  assert.equal(a.messages.at(-1).role, 'system');
+  assert.equal(a.messages.at(-1).role, 'user');
+  assert.match(trailing(a), /^<runtime_instructions>/);
   assert.ok(trailing(a).length < 3000, `trailing per-step message is ${trailing(a).length} characters (it was 17.5k with the static rules in it)`);
   assert.match(a.messages[0].content, /DELIVERY OVERRIDE/, 'the delivery rules are in the cached system prompt');
   await reminders.close(); sandboxes.stop();

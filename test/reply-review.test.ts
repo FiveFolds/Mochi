@@ -44,3 +44,19 @@ test('reviewed delivery records edited text, excludes progress and voice, checks
  const stale=chatTools(incoming,new HistoryStore('/tmp/replyreview-stale'),{current:()=>active,send:async()=>{throw Error('must not send');},react:async()=>{}},[],()=>{},undefined,undefined,async()=>{active=false;return 'late';});
  await assert.rejects(()=>stale.send_message.execute!({text:'draft'},options) as Promise<unknown>,/superseded/);
 });
+
+test('chat-completions reply review omits the unsupported verbosity option', async t => {
+ const {config}=await import('../src/config.js');
+ const previous=config.reviewProvider.apiStyle;
+ config.reviewProvider.apiStyle='chat';
+ t.after(()=>{config.reviewProvider.apiStyle=previous;});
+ const fetch=t.mock.method(globalThis,'fetch',async (_url:unknown,init:RequestInit)=>{
+  const body=JSON.parse(String(init.body));
+  assert.equal(Object.hasOwn(body,'verbosity'),false);
+  return Response.json({id:'review',created:1,model:config.reviewModel,choices:[
+   {index:0,message:{role:'assistant',content:'what color is it?'},finish_reason:'stop'},
+  ],usage:{prompt_tokens:1,completion_tokens:1}});
+ });
+ assert.equal(await reviewChatReply('nice shelf, what color?','painted my shelf',[]),'what color is it?');
+ assert.equal(fetch.mock.callCount(),1);
+});

@@ -8,6 +8,16 @@ import { existsSync, lstatSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { errorType, logger } from './logger.js';
 import { hash,namespace } from './keys.js';
+export function dueTimeError(due: number, now = Date.now()): string | undefined {
+  const resolved = new Date(due);
+  if (!Number.isSafeInteger(due) || !Number.isFinite(resolved.getTime())) return 'Invalid due time';
+  if (due < now + 1000) {
+    const hint = due < 1e11 ? ' If using a Unix timestamp, pass milliseconds instead of seconds.' : '';
+    const reason = due <= now ? 'Due time is in the past' : 'Due time must be at least one second in the future';
+    return `${reason} (${resolved.toISOString()}).${hint}`;
+  }
+  if (due > now + 366 * 86400000) return `Due time must be within the next year (${resolved.toISOString()}).`;
+}
 export interface Reminder {id:number;transport:string;chat:string;owner:string;text:string;due:number;state:string;leaseUntil?:number;claim?:string;kind?:'task';depth?:number;attempts?:number;tier?:'quick'|'deep';routine?:Routine;}
 /** Thrown by a task delivery that could not start yet (busy workers, destination not ready): retry later, never drop. Uncounted deferrals (waiting for related work to finish) never use up the retry budget. */
 export class DeferDelivery extends Error {constructor(readonly delayMs=300000,readonly counted=true){super('Delivery deferred');this.name='DeferDelivery';}}
@@ -28,7 +38,9 @@ export class Reminders {
  constructor(private readonly path:string){this.ns=namespace(dirname(path));}
  async ready():Promise<void>{sqlite();}
  async schedule(transport:string,chat:string,owner:string,text:string,due:number,options:{kind?:'task';depth?:number;tier?:'quick'|'deep';routine?:Routine}={}):Promise<number>{
-  if(!Number.isSafeInteger(due)||due<Date.now()+1000||due>Date.now()+366*86400000)throw new Error('Due time must be within the next year');if(!text.trim()||text.length>1200)throw new Error('Reminder must be 1-1200 characters');preventCredentialStorage(text);await this.ready();
+  const error = dueTimeError(due);
+  if (error) throw new Error(error);
+  if(!text.trim()||text.length>1200)throw new Error('Reminder must be 1-1200 characters');preventCredentialStorage(text);await this.ready();
   await this.repository.initialize(this.ns,chat);const id=await this.repository.next(this.ns);
   await this.repository.schedule(this.ns,chat,{id,transport,chat,owner,text,due,state:'pending',...(options.kind==='task'?{kind:'task' as const,depth:options.depth??1,tier:options.tier??'quick',...(options.routine?{routine:options.routine}:{})}:{})});return id;
  }
