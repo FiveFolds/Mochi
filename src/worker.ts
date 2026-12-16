@@ -398,7 +398,8 @@ const MAX_FOLLOWUP_DEPTH = 3, MAX_PENDING_FOLLOWUPS = 5;
  * minted for guests, forwards, or background workers).
  */
 function scheduleTarget(incoming: IncomingMessage): { transport: IncomingMessage['transport']; chatId: string; viaGroupDM: boolean } | undefined {
-  if (!['telegram', 'discord', 'whatsapp'].includes(incoming.transport) || isDiscordVoiceDM(incoming) || internalVoiceOwner(incoming) || !canWork(incoming)) return undefined;
+  if (!['telegram', 'discord', 'whatsapp', 'web'].includes(incoming.transport) || isDiscordVoiceDM(incoming) || internalVoiceOwner(incoming) || !canWork(incoming)) return undefined;
+  if (incoming.transport === 'web' && (incoming.authenticatedOwner !== true || incoming.isGroup || incoming.chatId !== incoming.senderId)) return undefined;
   if (!ownedGroup(incoming)) return { transport: incoming.transport, chatId: incoming.chatId, viaGroupDM: false };
   const ctrl = groupControl(incoming);
   if (!ctrl || !['telegram', 'discord', 'whatsapp'].includes(ctrl.dm.transport)) return undefined;
@@ -589,16 +590,16 @@ export function workerTool(incoming: IncomingMessage, onStatus?: () => void) {
       const history = activityLog.forOwner(owner);
       const chats = new Map<string, { transport: string; chat: string }>([[`${incoming.transport}:${incoming.chatId}`, { transport: incoming.transport, chat: incoming.chatId }]]);
       for (const entry of history) chats.set(`${entry.transport}:${entry.chat}`, { transport: entry.transport, chat: entry.chat });
-      const scheduled: { where: string; kind: string; label: string; next: string; quiet?: boolean; setUpByYou?: boolean }[] = [];
+      const scheduled: { due: number; where: string; kind: string; label: string; next: string; quiet?: boolean; setUpByYou?: boolean }[] = [];
       for (const { transport, chat } of chats.values()) {
-        for (const r of await reminders.list(chat, owner).catch(() => [])) scheduled.push({ where: transport, kind: r.routine ? 'routine' : r.kind === 'task' ? 'follow-up' : 'reminder', label: r.routine?.label ?? (r.kind === 'task' ? r.text.slice(0, 80) : 'reminder'), next: messageTimestamp(r.due, tz), ...(r.routine ? { quiet: r.routine.quiet, setUpByYou: r.routine.auto === true } : {}) });
+        for (const r of await reminders.list(chat, owner).catch(() => [])) scheduled.push({ due: r.due, where: transport, kind: r.routine ? 'routine' : r.kind === 'task' ? 'follow-up' : 'reminder', label: r.routine?.label ?? (r.kind === 'task' ? r.text.slice(0, 80) : 'reminder'), next: messageTimestamp(r.due, tz), ...(r.routine ? { quiet: r.routine.quiet, setUpByYou: r.routine.auto === true } : {}) });
       }
       const computers = localDevices ? (await localDevices.list(owner).catch(() => [])).map(d => ({ name: d.name.replace(/\.local$/, ''), connected: d.connected, paused: d.paused })) : [];
       return {
         now: messageTimestamp(now, tz),
         workersRunning: jobs!.ownerStatus(owner).map(w => ({ task: w.task.slice(0, 160), where: w.transport, tier: w.tier, status: w.status, minutes: Math.round(w.elapsedSeconds / 60), steps: w.steps, yourOwnCheck: w.background, ...(w.lastUpdate ? { lastUpdate: w.lastUpdate } : {}) })),
         recentWork: history.slice(-6).reverse().map(e => ({ task: e.task.slice(0, 120), where: e.transport, outcome: e.outcome, endedMinutesAgo: Math.round((now - e.endedAt) / 60000), ranOn: ranOn(e.tools), result: e.summary.slice(0, 200) })),
-        scheduled: scheduled.sort((a, b) => a.next.localeCompare(b.next)).slice(0, 15),
+        scheduled: scheduled.sort((a, b) => a.due - b.due).slice(0, 15).map(({ due: _due, ...rest }) => rest),
         computers,
         codingSessions: sessionStore().all().filter(x => x.owner === owner).map(x => ({ name: x.name, agent: x.agent, state: x.state, changedMinutesAgo: Math.round((now - x.changedAt) / 60000) })),
         quietModeUntil: profileStore().get(owner)?.quietUntil && profileStore().get(owner)!.quietUntil! > now ? messageTimestamp(profileStore().get(owner)!.quietUntil!, tz) : null,

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {outgoingText,firstSentence} from '../src/outgoing-text.js';
+import {outgoingText,firstSentence,splitMessage} from '../src/outgoing-text.js';
 import {chatDelivery} from '../src/chat-delivery.js';
 test('strips Unicode and concatenated bare provider citations without changing content',()=>{
  assert.equal(outgoingText('Heater. citeturn0search2turn0search1'),'Heater.');
@@ -18,7 +18,16 @@ test('strips echoed history metadata and internal identifiers from a reply',()=>
  assert.equal(outgoingText('NOTHING_TO_REPORT'),'');
  assert.equal(outgoingText('all done. UNAVAILABLE'),'all done.');
  // Code and links keep their own text.
- assert.equal(outgoingText('`[message x]` https://example.com/discord-111111111111111111'),'`[message x]` https://example.com/discord-111111111111111111');
+  assert.equal(outgoingText('`[message x]` https://example.com/discord-111111111111111111'),'`[message x]` https://example.com/discord-111111111111111111');
+});
+test('reply control tags never reach a delivered bubble',()=>{
+ assert.equal(outgoingText('<skip>'),'');
+ assert.equal(outgoingText('hello<skip>'),'hello');
+ assert.equal(outgoingText('<SKIP>'),'');
+ assert.equal(outgoingText('<react:👍>'),'');
+ assert.equal(outgoingText('done <react:🔥>'),'done');
+ assert.equal(outgoingText('<React:ok> done'),'done');
+ assert.equal(outgoingText('`<skip>` and ` <react:👍> `'),'`<skip>` and ` <react:👍> `','literal code keeps its text');
 });
 test('shared delivery strips text and voice before pacing, synthesis and recording; marker-only is silent',async()=>{
  const sent:string[]=[],spoken:string[]=[],recorded:string[]=[];
@@ -48,4 +57,23 @@ test('supervisor bookkeeping copied from history is never sent', () => {
   assert.equal(outgoingText('`[i]code[/i]` stays'), '`[i]code[/i]` stays');
   assert.equal(outgoingText("yeah i know, thats kind of the problem] i'll watch you two flail instead"), "yeah i know, thats kind of the problem. i'll watch you two flail instead");
   assert.equal(outgoingText('`arr[0]` and [keep me] stay'), '`arr[0]` and [keep me] stay');
+});
+
+test('long spacing and sentence punctuation complete promptly', () => {
+  const spaces = ' '.repeat(24000);
+  const punctuation = '!'.repeat(24000);
+  const start = performance.now();
+  assert.equal(outgoingText(spaces + 'hello'), 'hello');
+  assert.equal(firstSentence('hello' + punctuation), 'hello' + punctuation);
+  assert.ok(performance.now() - start < 50);
+});
+
+test('splitMessage never splits a surrogate pair', () => {
+  const text = '😀'.repeat(100);
+  const parts = splitMessage(text, 7);
+  for (const part of parts) {
+    assert.ok(!/[\uD800-\uDBFF]$/.test(part), 'no part ends with a lone high surrogate');
+    assert.ok(!/^[\uDC00-\uDFFF]/.test(part), 'no part starts with a lone low surrogate');
+  }
+  assert.equal(parts.join(''), text, 'no character is lost or duplicated');
 });

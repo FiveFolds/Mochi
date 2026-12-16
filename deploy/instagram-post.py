@@ -10,6 +10,15 @@ def cdn(url):
         raise v.LimitError('unsafe_media_url')
     return v.public_url(url)
 
+def reels_alias(url):
+    # The pinned canonicalizer still knows only /p and /reel, while Instagram shares the same
+    # shortcode under /reels/<id>. Rewrite only that exact plural path before normal validation.
+    u=urlsplit(url)
+    if u.hostname in ('instagram.com','www.instagram.com'):
+        m=__import__('re').fullmatch(r'/reels/([A-Za-z0-9_-]{1,64})/?',u.path)
+        if m:return 'https://'+u.netloc+'/reel/'+m.group(1)+'/'
+    return url
+
 def normalize_image(data,pixel_remaining,dimension):
     from PIL import Image,ImageOps
     Image.MAX_IMAGE_PIXELS=min(20000000,pixel_remaining)
@@ -81,7 +90,7 @@ def extract(url,caps):
     deny_redirects()
     community=url.startswith('https://www.youtube.com/post/')
     if not community:
-        url=v.canonical_instagram(url)
+        url=v.canonical_instagram(reels_alias(url))
         if not v.instagram_url(url) or not url.startswith('https://'):raise v.LimitError('invalid_post')
     budget=v.Budget(caps['bytes']);began=time.monotonic();deadline=began+caps['timeout']
     class Capture(InstagramIE):
@@ -152,7 +161,10 @@ def extract(url,caps):
                     options=[(c,d) for c,d in options if d and 0<d[0]*d[1]<=v.MAX_PIXELS]
                     if not options:raise v.LimitError('video_format_unsupported')
                     candidate=min(options,key=lambda o:o[1][0]*o[1][1])[0];media=cdn(candidate['url'])
-                    path=os.path.join(root,'slide-'+str(index)+'.mp4')
+                    # native_clip writes <root>/native.mp4 and never overwrites; every video slide needs
+                    # its own root or the second carousel video failed unconditionally.
+                    slide_root=os.path.join(root,'slide-'+str(index));os.makedirs(slide_root)
+                    path=os.path.join(slide_root,'source.mp4')
                     with dl.urlopen(Request(media)) as response,open(path,'wb') as f:
                         while True:
                             block=response.read(65536)
@@ -164,7 +176,7 @@ def extract(url,caps):
                     video_seconds+=duration
                     bounds={'seconds':1,'start':0,'bytes':caps['outputBytes']-encoded,'processedCap':1000000000,'offset':0,'nativeConfig':{'maxShort':300,'maxLong':max(300,caps['videoSeconds']),'fps':1,'dimension':360,'explicitRange':False,'version':'whole-short-v2','uniqueCap':caps['videoSeconds'],'priorRanges':[]}}
                     v.plan_native(bounds,duration,{'id':str(node.get('pk',''))})
-                    clip=v.native_clip(path,root,bounds,deadline)
+                    clip=v.native_clip(path,slide_root,bounds,deadline)
                     raw=base64.b64decode(clip.pop('clip'));encoded+=len(raw)
                     if encoded>caps['outputBytes']:raise v.LimitError('encoded_post_cap')
                     row.update(status='processed',mime='video/mp4',data=base64.b64encode(raw).decode(),sha256=hashlib.sha256(raw).hexdigest(),coverage=[clip['start'],clip['end']],fullSource=clip['fullSource'],mode=clip['mode'],duration=duration,conversion={k:clip[k] for k in ('fps','width','height','frameCount')})

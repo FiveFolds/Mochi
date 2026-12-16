@@ -60,10 +60,20 @@ Everyone else chats only.
 `/new` in a joined group, from your own typed message, gives her a clean slate in that group only: each group keeps
 its own sessions, and your DM sessions are untouched. Anyone else's `/new` there is ignored.
 
-## Computer approvals
+## Action approvals
 
-A paired-computer action that needs approval sends you a request in your DM. Reply `/approve` or `/deny` on its own
-when it is the only one waiting, or `/approve <id>` when several are. Requests expire after a minute.
+Two different prompts use different commands:
+
+- **External actions** (a sandbox command or worker that sends, posts, pays, or changes an online
+  account) ask in your DM. Reply `/confirm` to allow that exact action or `/cancel` to stop it.
+  `/approve` and `/deny` do not answer these prompts.
+- **Paired-computer (local device) actions** use `/approve` or `/deny`, bare when exactly one is
+  waiting or with `<id>` when several are.
+
+For either kind, the bare command settles the only waiting request; with several waiting she asks
+for the ID. Prompts go to your authenticated owner DM (a request started from a group still asks
+there, never in the group), expire after ten minutes, and can also be answered with 👍 or 👎 on
+the request message.
 
 ## Notes
 

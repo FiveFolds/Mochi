@@ -33,7 +33,8 @@ class FakeFirewall:
         self.fail_append = False
     def execute(self, argv, **kwargs):
         tool, _, _, table, action, chain, *rest = argv
-        key = (tool, table, chain)
+        assert tool.startswith("/usr/sbin/"), tool
+        key = (Path(tool).name, table, chain)
         rules = self.chains.setdefault(key, [])
         code, text = 0, ''
         if action == '-N': pass

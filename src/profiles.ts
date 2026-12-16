@@ -248,6 +248,8 @@ const SENSITIVE_CONFIG_KEYS = new Set([
   'owner_numbers',
   'lidbindings',
   'lid_bindings',
+  'groupmuteprotected',
+  'group_mute_protected',
   'sandboxallowed',
   'localdevices',
 ]);
@@ -262,6 +264,7 @@ const CHANNEL_EXACT_ENV_KEYS = new Set([
   'SANDBOX_ALLOWED_USERS',
   'LEARNING_OWNER_IDS',
   'OWNER_TIMEZONES',
+  'GROUP_MUTE_PROTECTED',
   'SEARXNG_SECRET',
 ]);
 
@@ -687,9 +690,24 @@ function atomicWritePrivate(targetPath: string, content: string): void {
 }
 
 function safeReadPrivate(filePath: string, maxBytes = MAX_PROFILE_FILE_BYTES): string | undefined {
+  // On Windows, fs.constants.O_NOFOLLOW is undefined; always lstat first to refuse symlinks.
+  let lst: ReturnType<typeof lstatSync>;
+  try {
+    lst = lstatSync(filePath);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') return undefined;
+    throw err;
+  }
+  if (lst.isSymbolicLink()) {
+    throw new ProfileError(400, 'UNSAFE_PATH', 'Refusing to read symbolic link');
+  }
+  if (!lst.isFile()) {
+    throw new ProfileError(400, 'UNSAFE_PATH', 'Expected regular file');
+  }
   let fd: number;
   try {
-    fd = openSync(filePath, constants.O_RDONLY | constants.O_NOFOLLOW);
+    fd = openSync(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
     if (code === 'ENOENT') return undefined;

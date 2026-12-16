@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { GroupMutes, muteTools } from '../src/group-mutes.js';
+import { GroupMutes, isMuteProtected, muteTools } from '../src/group-mutes.js';
 import { groupRouter } from '../src/group-routing.js';
 import type { IncomingMessage } from '../src/types.js';
 
@@ -55,5 +55,59 @@ test('a long back-and-forth with one guest is counted for her and then cools; th
     assert.equal(turns.length, EXCHANGE_LIMIT * 2 + 2, 'the owner always gets through');
     now += 4 * 60000; route(msg('wa-guest:9', 'Dan (guest)', 'back'));
     assert.equal(turns.at(-1)!.exchangeStreak, 1, 'cooled down after a few quiet minutes');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('GROUP_MUTE_PROTECTED prevents muting listed Discord/WhatsApp users by ID while ignoring display names and wildcards', async () => {
+  assert.equal(isMuteProtected('discord-guest:123456789012345678', ['123456789012345678']), true);
+  assert.equal(isMuteProtected('discord-guest:123456789012345678', ['discord-guest:123456789012345678']), true);
+  assert.equal(isMuteProtected('wa-guest:15551234567@s.whatsapp.net', ['+15551234567']), true);
+  assert.equal(isMuteProtected('wa-guest:15551234567@s.whatsapp.net', ['15551234567@s.whatsapp.net']), true);
+  assert.equal(isMuteProtected('wa-guest:987654321@lid', ['987654321@lid']), true);
+  assert.equal(isMuteProtected('discord-guest:999999999999999999', ['*']), false, 'wildcard never protects everyone');
+  assert.equal(isMuteProtected('discord-guest:999999999999999999', ['123456789012345678']), false);
+
+  const dir = mkdtempSync(join(tmpdir(), 'mutes-protected-')); let now = Date.now();
+  const protectedSet = new Set<string>(['123456789012345678', '+15551234567']);
+  const mutes = new GroupMutes(join(dir, 'm.json'), () => now, () => protectedSet);
+  const turns: string[] = [];
+  const route = groupRouter(m => turns.push(m.text), () => {}, 60, () => now, mutes);
+  type Exec = Record<string, { execute: (i: object, o: object) => Promise<Record<string, unknown>> }>;
+  try {
+    const vipDiscord = msg('discord-guest:123456789012345678', 'Alice (guest)', 'kamakura hi', { transport: 'discord', chatId: 'channel:555555555555555555' });
+    const otherDiscord = msg('discord-guest:999999999999999999', '123456789012345678 (guest)', 'kamakura spoof', { transport: 'discord', chatId: 'channel:555555555555555555' });
+    const vipWa = msg('wa-guest:15551234567@s.whatsapp.net', 'Mina (guest)', 'kamakura hey');
+    const regularWa = msg('wa-guest:15559999999@s.whatsapp.net', 'Dave (guest)', 'kamakura yo');
+
+    route(vipDiscord); route(otherDiscord); route(vipWa); route(regularWa);
+
+    // Direct self-mute of protected Discord sender is rejected, and protected guest still has no unmute_person tool.
+    const vipTools = muteTools(vipDiscord, mutes) as Exec;
+    assert.ok(!vipTools.unmute_person, 'protected guests do not gain owner tools');
+    const directRes = await vipTools.mute_person!.execute({ minutes: 60 }, call);
+    assert.equal(directRes.muted, false);
+    assert.match(String(directRes.reason), /protected/i);
+
+    // Muting a protected person by name (even from an owner turn) is rejected.
+    const ownerWa = msg('1000001', 'owner', 'kamakura mute mina', { authenticatedOwner: true });
+    const ownerTools = muteTools(ownerWa, mutes) as Exec;
+    const byNameRes = await ownerTools.mute_person!.execute({ who: 'mina', minutes: 60 }, call);
+    assert.equal(byNameRes.muted, false);
+    assert.match(String(byNameRes.reason), /protected/i);
+
+    // A guest spoofing a protected ID as their display name can still be muted.
+    const spoofTools = muteTools(otherDiscord, mutes) as Exec;
+    assert.equal((await spoofTools.mute_person!.execute({ minutes: 60 }, call)).muted, true);
+    route(msg('discord-guest:999999999999999999', '123456789012345678 (guest)', 'kamakura blocked', { transport: 'discord', chatId: 'channel:555555555555555555' }));
+    assert.ok(!turns.includes('kamakura blocked'), 'spoofed display name is still muted');
+
+    // Hot-adding an already-muted guest to the protected list immediately unblocks them.
+    const daveTools = muteTools(regularWa, mutes) as Exec;
+    assert.equal((await daveTools.mute_person!.execute({ minutes: 60 }, call)).muted, true);
+    route(msg('wa-guest:15559999999@s.whatsapp.net', 'Dave (guest)', 'kamakura muted now'));
+    assert.ok(!turns.includes('kamakura muted now'));
+    protectedSet.add('+15559999999');
+    route(msg('wa-guest:15559999999@s.whatsapp.net', 'Dave (guest)', 'kamakura unblocked via list'));
+    assert.equal(turns.at(-1), 'kamakura unblocked via list');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

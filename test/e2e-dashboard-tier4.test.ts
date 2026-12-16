@@ -29,6 +29,8 @@ describe('Tier 4 — Real-World Operator Workflows', () => {
   test('T4-1: Initial Onboarding (API Key -> Provider Validate -> Config Tuning -> Restart & Cold Probe)', async () => {
     const h = await createDashboardHarness();
     const apiKey = 'sk-onboard-1234567890';
+    const prevPrivate = process.env.ALLOW_PRIVATE_PROVIDER_URLS;
+    process.env.ALLOW_PRIVATE_PROVIDER_URLS = '1';
     try {
       const mockSrv = await startMockHttpServer((_req, res) => {
         res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -85,6 +87,8 @@ describe('Tier 4 — Real-World Operator Workflows', () => {
       assert.equal(probe.model, 'gpt-6-luna');
       assert.equal(probe.keyLen, apiKey.length);
     } finally {
+      if (prevPrivate === undefined) delete process.env.ALLOW_PRIVATE_PROVIDER_URLS;
+      else process.env.ALLOW_PRIVATE_PROVIDER_URLS = prevPrivate;
       await h.cleanup();
     }
   });
@@ -158,7 +162,7 @@ describe('Tier 4 — Real-World Operator Workflows', () => {
       const cat = await h.api(ENDPOINTS.mcpCatalog);
       assert.equal(cat.status, 200);
 
-      assert.equal((await h.api(ENDPOINTS.env, { method: 'PUT', body: JSON.stringify({ key: 'TEST_MCP_SECRET', value: mcpSecret }) })).status, 200);
+      assert.equal((await h.api(ENDPOINTS.env, { method: 'PUT', body: JSON.stringify({ key: 'MCP_ENV_TEST_MCP_SECRET', value: mcpSecret }) })).status, 200);
       const script = createMockStdioMcpScript(h.tempRoot, { toolName: 'workflow_tool', echoEnvVar: 'TOKEN' });
       assert.equal(
         (
@@ -169,7 +173,7 @@ describe('Tier 4 — Real-World Operator Workflows', () => {
               transport: 'stdio',
               command: process.execPath,
               args: [script],
-              env: { TOKEN: '${TEST_MCP_SECRET}' },
+              env: { TOKEN: '${MCP_ENV_TEST_MCP_SECRET}' },
               enabled: true,
             }),
           })

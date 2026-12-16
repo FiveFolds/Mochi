@@ -9,6 +9,17 @@ import {transferPath} from './workspace-bytes.js';
 import type {IncomingMessage} from './types.js';
 type Artifact={scope:NonNullable<ReturnType<typeof localDMScope>>;path:string;sha256:string;box:string;bytes:number;expires:number;used:boolean};
 const artifacts=new Map<string,Artifact>();
+/** Single-use claim: delete synchronously before any await so parallel calls cannot both consume the handle. */
+function claimArtifact(handle:string,scope:Artifact['scope']):Artifact|undefined{
+ const a=artifacts.get(handle);
+ if(!a||a.scope!==scope||a.used||a.expires<=Date.now())return undefined;
+ artifacts.delete(handle);
+ return a;
+}
+/** An unconsumed handle is restored only after a failure before delivery; a completed send keeps it deleted. */
+function restoreArtifact(handle:string,a:Artifact):void{
+ if(!a.used&&a.expires>Date.now())artifacts.set(handle,a);
+}
 const blankAsMissing=(value:unknown)=>value===''||value===null?undefined:value;
 /**
  * A sent file goes into the history of the chat it landed in. An upload into a group asked for from the DM left no trace
@@ -46,11 +57,15 @@ export async function executionArtifacts(m:IncomingMessage,started:number){
  return found;
 }
 export async function consumeArtifact(m:IncomingMessage,handle:string,expectedPath:string){
- const scope=localDMScope(m),a=artifacts.get(handle);
- if(!scope||!a||a.scope!==scope||a.used||a.expires<=Date.now()||transferPath(expectedPath)!==a.path)throw new Error('Current same-file artifact required');
- const file=await sandboxes.workspaceBytes(scope.owner,a.path);
- if(localDMScope(m)!==scope||a.used||a.expires<=Date.now()||file.sha256!==a.sha256||file.box!==a.box||file.bytes!==a.bytes)throw new Error('Artifact changed or expired');
- a.used=true;return file;
+ const scope=localDMScope(m);
+ if(!scope)throw new Error('Current same-file artifact required');
+ const path=transferPath(expectedPath),a=claimArtifact(handle,scope);
+ if(!a||path!==a.path){if(a)restoreArtifact(handle,a);throw new Error('Current same-file artifact required');}
+ try{
+  const file=await sandboxes.workspaceBytes(scope.owner,a.path);
+  if(localDMScope(m)!==scope||a.expires<=Date.now()||file.sha256!==a.sha256||file.box!==a.box||file.bytes!==a.bytes)throw new Error('Artifact changed or expired');
+  return file;
+ }catch(error){restoreArtifact(handle,a);throw error;}
 }
 export function sendFileTools(m:IncomingMessage,signal?:AbortSignal):ToolSet{
  const scope=uploadScope(m);if(!scope?.upload)return {};
@@ -68,10 +83,16 @@ export function sendFileTools(m:IncomingMessage,signal?:AbortSignal):ToolSet{
   const upload=target?.upload??scope.upload;
   if(!upload)throw new Error('File upload unavailable');
   const destination=target?.chat??scope.chat;
-  const a=artifact_handle?artifacts.get(artifact_handle):undefined;
-  if(artifact_handle&&(!a||a.used||a.scope!==scope||a.expires<=Date.now()))throw new Error('Artifact expired or foreign');
-  const file=await sandboxes.workspaceBytes(scope.owner,transferPath(a?.path??path!));check();
-  if(a){if(file.sha256!==a.sha256||file.bytes!==a.bytes||file.box!==a.box)throw new Error('Artifact changed');a.used=true;}
+  // Claim before the first await: two parallel calls can never both read one single-use handle.
+  const a=artifact_handle?claimArtifact(artifact_handle,scope):undefined;
+  if(artifact_handle&&!a)throw new Error('Artifact expired or foreign');
+  let file: Awaited<ReturnType<typeof sandboxes.workspaceBytes>>;
+  try{file=await sandboxes.workspaceBytes(scope.owner,transferPath(a?.path??path!));}
+  catch(error){if(a)restoreArtifact(artifact_handle!,a);throw error;}
+  try{
+   check();
+   if(a&&(file.sha256!==a.sha256||file.bytes!==a.bytes||file.box!==a.box))throw new Error('Artifact changed');
+  }catch(error){if(a)restoreArtifact(artifact_handle!,a);throw error;}
   if(!await transferStore.claim(scope.owner,['send_file',m.transport,destination,scope.account,m.id,file.box,file.path,file.sha256]))throw new Error('File upload already attempted, do not retry');
   check();const sent=await upload({data:file.data,filename:file.path.split('/').at(-1)!});check();
   if(!sent?.receipt)throw new Error('File upload unconfirmed, do not retry');

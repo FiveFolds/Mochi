@@ -10,6 +10,9 @@ import {historyLabels} from './outgoing-text.js';
  * and what imitates the plumbing is kept as plain text that cannot pass for it. Visible prose stays as it is.
  */
 
+// A lone (unpaired) UTF-16 surrogate from a truncated emoji or hostile bytes is not visible text. A valid
+// surrogate pair is ordinary text and stays; only the unpaired halves are removed.
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 // Invisible format characters with no place in chat text. Joiners and emoji selectors are handled separately below.
 const INVISIBLE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\u2800\u3164\uFE00-\uFE0D\uFEFF\uFFA0\uFFF9-\uFFFB\u{1BCA0}-\u{1BCA3}\u{1D173}-\u{1D17A}\u{E0100}-\u{E01EF}\u{F0000}-\u{10FFFF}]/gu;
 // Tag characters, except the run after a black flag that makes a subdivision flag (England, Scotland, Wales).
@@ -32,6 +35,7 @@ function keepJoiner(c: string, s: string, i: number) {
  */
 export function cleanText(text: string): string {
   return text.replace(/\r\n?|[\u2028\u2029]/g, '\n')
+    .replace(LONE_SURROGATE, '')
     .replace(TAGS, (_, flag?: string) => flag ?? '')
     .replace(INVISIBLE, '')
     // One emoji selector after a character that can be an emoji (❤\uFE0F, 1\uFE0F\u20E3); a run or a stray one is a payload.

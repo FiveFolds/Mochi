@@ -155,7 +155,16 @@ export class BackgroundJobs {
       if (tools.length) entry.recentTools = [...entry.recentTools, ...tools].slice(-6);
       for (const tool of tools) entry.toolsUsed.add(tool);
     };
-    const stopActivity = this.activity(job.incoming);
+    let stopActivity: () => void = () => {};
+    try {
+      stopActivity = this.activity(job.incoming);
+    } catch (error) {
+      // A synchronous throw before the queued runner must still free the worker slot and the ledger entry.
+      this.active.delete(job.id);
+      if (!this.stopped) this.settings.ledger?.remove(job.id);
+      this.settings.activity?.record({ id: job.id, owner, transport: job.incoming.transport, chat: job.incoming.chatId, task: entry.task, tier: entry.tier, startedAt: entry.startedAt, endedAt: Date.now(), outcome: 'failed', steps: 0, tools: [], summary: 'could not start the worker' });
+      throw error;
+    }
     entry.done = new Promise<void>(resolve => setImmediate(resolve)).then(async () => {
       job.deadline = Date.now() + this.settings.timeoutMs;
       const timer = setTimeout(() => { entry.abortReason ??= 'timed out'; controller.abort(); }, this.settings.timeoutMs);
@@ -277,9 +286,12 @@ export class BackgroundJobs {
       ...(entry.errors.length ? { recentErrors: entry.errors.slice(-2) } : {}), ...(entry.latestNote ? { latestNote: entry.latestNote } : {}), ...(entry.lastUpdate ? { lastUpdate: entry.lastUpdate } : {}), pendingMessages: entry.inbox.length,
     })) };
   }
-  message(incoming: IncomingMessage, id: string, text: string): { queued: boolean } {
+  message(incoming: IncomingMessage, id: string, text: string): { queued: boolean; reason?: string } {
     const entry = this.owned(incoming, id);
     entry.controller.signal.throwIfAborted();
+    // The runner has already returned: the inbox will never be read again, so accepting a follow-up here
+    // would silently drop it while its result is still being delivered.
+    if (entry.finished) return { queued: false, reason: 'That worker already finished. Start a new worker for anything else.' };
     if (!text.trim() || text.length > 2000 || entry.inbox.length >= 8) throw new Error('Worker inbox limit reached');
     entry.inbox.push(text.trim());
     return { queued: true };

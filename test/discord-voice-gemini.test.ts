@@ -109,6 +109,21 @@ test('after an interruption the rest of that answer is dropped until the next tu
  }finally{await f.cleanup();}
 });
 
+test('a new turn after an interruption plays and transcribes even when turnComplete never arrives',async()=>{
+  const f=await fixture();try{
+   await f.start();
+   await f.send({serverContent:{modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000',data:audio(960)}}]},outputTranscription:{text:'old answer'}}});
+   await f.send({serverContent:{interrupted:true}});
+   // No turnComplete for the interrupted turn: the next reply would have been dropped 100% while dropping stayed true.
+   await f.send({voiceActivity:{type:'ACTIVITY_START',audioOffset:'0.0s'}});
+   await f.send({serverContent:{modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000',data:audio(960)}}]},outputTranscription:{text:'new answer'}}});
+   await f.send({serverContent:{turnComplete:true}});
+   const transcripts=f.events.filter(e=>e.type==='session.output_transcript.delta').map(e=>e.delta);
+   assert.deepEqual(transcripts,['old answer','new answer']);
+   assert.equal(f.events.filter(e=>e.type==='session.output_audio.delta').length,2,'both answers produced audio');
+  }finally{await f.cleanup();}
+});
+
 test('wrong audio, a foreign function and malformed frames fail closed; a clean local close is reusable',async()=>{
  for(const bad of [{serverContent:{modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=16000',data:audio(960)}}]}}},{toolCall:{functionCalls:[{name:'run_command',args:{},id:'c1'}]}},{toolCall:{functionCalls:[{name:'delegate_current_request',args:{cmd:'rm'},id:'c1'}]}},'not json']){
   const f=await fixture();try{

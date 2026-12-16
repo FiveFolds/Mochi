@@ -144,9 +144,7 @@ interface FactsDoc {
   provenance?: Record<string, { owner?: string; message?: string; at?: number; excerpt?: string }>;
 }
 
-async function readOwnerFacts(dataDir: string, owner: string): Promise<Array<{ id: string; text: string; scope: string; at?: number }>> {
-  const dir = join(dataDir, 'facts');
-  const ns = namespace(dir);
+function ownerFactScopes(owner: string): Map<string, string> {
   const candidatePairs: Array<[string, string | undefined, string]> = [
     [`web:${owner}`, undefined, 'web-chat'],
     [`web:${owner}`, owner, 'web-user'],
@@ -159,6 +157,13 @@ async function readOwnerFacts(dataDir: string, owner: string): Promise<Array<{ i
   for (const [chat, user, label] of candidatePairs) {
     scopeLabels.set(hash(JSON.stringify([chat, user ?? null])), label);
   }
+  return scopeLabels;
+}
+
+async function readOwnerFacts(dataDir: string, owner: string): Promise<Array<{ id: string; text: string; scope: string; at?: number }>> {
+  const dir = join(dataDir, 'facts');
+  const ns = namespace(dir);
+  const scopeLabels = ownerFactScopes(owner);
 
   let docs: FactsDoc[] = [];
   try {
@@ -172,7 +177,8 @@ async function readOwnerFacts(dataDir: string, owner: string): Promise<Array<{ i
   const out: Array<{ id: string; text: string; scope: string; at?: number }> = [];
   for (const doc of docs) {
     if (!Array.isArray(doc?.facts)) continue;
-    const label = scopeLabels.get(doc.scope) || 'stored';
+    const label = scopeLabels.get(doc.scope);
+    if (!label) continue;
     for (const f of doc.facts) {
       if (typeof f !== 'string' || !f.trim()) continue;
       const clean = redactCredentials(f.trim());
@@ -379,12 +385,14 @@ export const routes: RouteHandler = async (ctx: RouteContext) => {
       const body = await ctx.readJson();
       const text = typeof body?.text === 'string' ? body.text.trim() : (ctx.url.searchParams.get('text') ?? '').trim();
       if (!text) throw new HttpError(400, 'Fact text is required');
-      // Remove from all facts docs in namespace
+      // Remove only from facts docs belonging to the authenticated owner
       const dir = join(deps.dataDir, 'facts');
       const ns = namespace(dir);
+      const allowedScopes = ownerFactScopes(owner);
       const db = sqlite();
       const docs = sqliteRows<FactsDoc>('facts', ns);
       for (const doc of docs) {
+        if (!allowedScopes.has(doc.scope)) continue;
         if (Array.isArray(doc.facts) && doc.facts.includes(text)) {
           const nextFacts = doc.facts.filter((f) => f !== text);
           const nextDoc = { ...doc, facts: nextFacts, revision: (doc.revision ?? 0) + 1 };

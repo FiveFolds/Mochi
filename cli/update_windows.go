@@ -25,6 +25,9 @@ func preserveBinaryPermissions(old string, paths ...string) error {
 		if e = windows.SetNamedSecurityInfo(p, windows.SE_FILE_OBJECT, flags, nil, nil, acl, nil); e != nil {
 			return e
 		}
+		if e = verifyExecutablePermissions(p, nil); e != nil {
+			return e
+		}
 	}
 	return nil
 }

@@ -11,10 +11,14 @@ import {SessionsStore} from '../src/sessions.js';
 import {chatKey, type IncomingMessage} from '../src/types.js';
 import {canWork} from '../src/work-tools.js';
 
-test('debug web is opt-in and remote binds require token',()=>{
+test('debug web is opt-in and remote binds require explicit token',()=>{
  assert.equal(debugWebConfig({}),undefined);
- assert.equal(debugWebConfig({DEBUG_WEBCHAT:'1',DEBUG_WEBCHAT_OWNER_ID:'123',DEBUG_WEBCHAT_HOST:'0.0.0.0'})?.token.length,64);
+ assert.throws(()=>debugWebConfig({DEBUG_WEBCHAT:'1',DEBUG_WEBCHAT_OWNER_ID:'123',DEBUG_WEBCHAT_HOST:'0.0.0.0'}),/DEBUG_WEBCHAT_TOKEN/);
+ assert.throws(()=>debugWebConfig({DEBUG_WEBCHAT:'1',DEBUG_WEBCHAT_OWNER_ID:'123',DEBUG_WEBCHAT_HOST:'0.0.0.0',DEBUG_WEBCHAT_TOKEN:'short'}),/DEBUG_WEBCHAT_TOKEN/);
+ const remoteToken='a'.repeat(32);
+ assert.equal(debugWebConfig({DEBUG_WEBCHAT:'1',DEBUG_WEBCHAT_OWNER_ID:'123',DEBUG_WEBCHAT_HOST:'0.0.0.0',DEBUG_WEBCHAT_TOKEN:remoteToken})?.token,remoteToken);
  assert.equal(debugWebConfig({DEBUG_WEBCHAT:'1',DEBUG_WEBCHAT_OWNER_ID:'123'})?.host,'127.0.0.1');
+ assert.equal(debugWebConfig({DEBUG_WEBCHAT:'1',DEBUG_WEBCHAT_OWNER_ID:'123'})?.token.length,64);
 });
 
 test('web accepts text with server-owned separate identity and polls replies',async()=>{

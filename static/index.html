@@ -4,376 +4,377 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Mochi</title>
-  <meta name="theme-color" content="#F5F5F7" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230A84FF'/%3E%3Cg fill='none' stroke='%23FFFFFF' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' transform='translate(4 4)'%3E%3Cpath d='M12 4.5a2.5 2.5 0 0 0-4.96-.46 2.5 2.5 0 0 0-1.98 3 2.5 2.5 0 0 0-1.32 4.24 3 3 0 0 0 .34 5.58 2.5 2.5 0 0 0 2.96 3.08A2.5 2.5 0 0 0 12 19.5a2.5 2.5 0 0 0 4.96.44 2.5 2.5 0 0 0 2.96-3.08 3 3 0 0 0 .34-5.58 2.5 2.5 0 0 0-1.32-4.24 2.5 2.5 0 0 0-1.98-3A2.5 2.5 0 0 0 12 4.5'/%3E%3Cpath d='M12 4.5v15'/%3E%3C/g%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/static/vendor/lenis.css">
-  <link rel="stylesheet" href="/static/style.css?v=3">
-  <script>
-    (function() {
-      try {
-        var savedTheme = localStorage.getItem('mochi-theme');
-        if (savedTheme !== 'light') {
-          document.documentElement.classList.add('dark');
-        }
-        if (localStorage.getItem('mochi-workspace-panel') === 'closed') {
-          document.documentElement.setAttribute('data-workspace-panel', 'closed');
-        }
-        if (localStorage.getItem('mochi-sidebar-collapsed') === 'true') {
-          document.documentElement.setAttribute('data-sidebar-collapsed', 'true');
-        }
-      } catch (e) {}
-    })();
-  </script>
+  <meta name="theme-color" id="metaThemeColor" content="#F7F6F1">
+  <link rel="stylesheet" href="/static/style.css?v=5">
+  <script src="/static/theme-init.js"></script>
 </head>
-<body class="has-dash">
-  <!-- ── LOGIN SCREEN (shown when unauthenticated / HTTP 401 / WS 4401) ── -->
+<body>
+  <!-- ── QUIET DELAYED SESSION CHECK (>180ms ONLY) ── -->
+  <div class="boot-status" id="bootStatus" role="status" aria-live="polite" hidden>
+    <span class="dp-spinner" aria-hidden="true"></span>
+    <span>Checking session…</span>
+  </div>
+
+  <!-- ── SINGLE-OWNER BOOKPLATE SIGN-IN SCREEN ── -->
   <main class="login-screen" id="loginScreen" hidden>
     <div class="login-wrap">
-      <header class="login-header">
-        <div class="login-brand-badge" aria-hidden="true">
-          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 4.5a2.5 2.5 0 0 0-4.96-.46 2.5 2.5 0 0 0-1.98 3 2.5 2.5 0 0 0-1.32 4.24 3 3 0 0 0 .34 5.58 2.5 2.5 0 0 0 2.96 3.08A2.5 2.5 0 0 0 12 19.5a2.5 2.5 0 0 0 4.96.44 2.5 2.5 0 0 0 2.96-3.08 3 3 0 0 0 .34-5.58 2.5 2.5 0 0 0-1.32-4.24 2.5 2.5 0 0 0-1.98-3A2.5 2.5 0 0 0 12 4.5"/><path d="M12 4.5v15"/><path d="M8.5 9.5a2 2 0 0 0 2 2"/><path d="M15.5 14.5a2 2 0 0 0-2-2"/>
-          </svg>
-        </div>
-        <div class="login-header-text">
-          <h1 class="login-title">Sign in to Mochi</h1>
-          <p class="login-subtitle">Authenticate to access your local AI agent control plane</p>
-        </div>
-      </header>
+      <section class="login-card" aria-labelledby="loginHeading">
+        <header class="login-brand-header">
+          <span class="brand-seal-bookplate" aria-hidden="true">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M6.2 15.2V8.2L9.6 11c.75-.28 1.55-.42 2.4-.42s1.65.14 2.4.42l3.4-2.8v7a5.8 5.8 0 0 1-11.6 0Z"/>
+              <path d="M9.8 14.6h.01"/><path d="M14.2 14.6h.01"/>
+            </svg>
+          </span>
+          <div class="login-brand-text">
+            <span class="login-wordmark">Mochi</span>
+            <span class="login-host tabular-nums" id="loginHostPill"></span>
+          </div>
+        </header>
 
-      <section class="login-card" aria-label="Sign in form">
+        <hr class="login-rule">
+
+        <h1 class="login-heading" id="loginHeading">Sign in to Mochi</h1>
+
         <form id="loginForm" class="login-form">
-          <label class="login-field">
-            <span class="login-label">Operator ID or Email</span>
-            <input id="loginOperatorInput" type="text" class="login-input" placeholder="1000000001 or operator@mochi.local" autocomplete="username">
-          </label>
-
           <div class="login-field">
-            <div class="login-label-row">
-              <label for="loginTokenInput" class="login-label">Access Token or Password</label>
-              <a id="loginForgotLink" href="#pairing" class="login-forgot-link">Forgot token?</a>
-            </div>
+            <label for="loginTokenInput" class="login-label" id="loginCredentialLabel">Access token</label>
             <div class="login-input-wrap">
-              <input id="loginTokenInput" type="password" class="login-input login-input-mono" placeholder="••••••••••••••••" autocomplete="current-password">
-              <button type="button" id="btnToggleLoginToken" class="login-eye-btn" aria-label="Reveal password" aria-pressed="false">
-                <svg class="eye-show" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <input id="loginTokenInput" type="password" class="login-input login-input-mono" placeholder="Enter access token" autocomplete="current-password" aria-describedby="loginHelper loginError">
+              <button type="button" id="btnToggleLoginToken" class="login-eye-btn" aria-label="Reveal credential" aria-pressed="false">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>
                 </svg>
               </button>
             </div>
+            <p class="login-helper" id="loginHelper">Find <code>DEBUG_WEBCHAT_TOKEN</code> in your <code>.env</code> file or startup log.</p>
           </div>
-
-          <label class="login-checkbox">
-            <input id="loginPairingCheckbox" type="checkbox" checked>
-            <span>Keep this browser paired for 30 days</span>
-          </label>
 
           <div id="loginError" class="login-alert" role="alert" hidden></div>
 
-          <button type="submit" id="btnLoginSubmit" class="login-submit">Sign In</button>
+          <label class="login-checkbox">
+            <input id="loginPairingCheckbox" type="checkbox" checked>
+            <span>Keep this browser signed in for 30 days</span>
+          </label>
+
+          <button type="submit" id="btnLoginSubmit" class="dp-btn dp-btn-primary login-submit">Sign in</button>
         </form>
-
-        <div class="login-divider"><span>or</span></div>
-
-        <button type="button" id="btnLoginPasskey" class="login-passkey">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="8" cy="15" r="4"/><path d="m11 12 8-8"/><path d="m17 6 2 2"/><path d="m14 9 2 2"/>
-          </svg>
-          <span>Continue with Passkey</span>
-        </button>
-        <p id="loginPasskeyMsg" class="login-passkey-msg" role="status" hidden></p>
       </section>
-
-      <footer id="loginFooterInfo" class="login-footer">Mochi v0.1.0</footer>
     </div>
   </main>
 
-  <!-- ── UNIFIED MOCHI OBSIDIAN WORKSPACE SHELL ── -->
-  <div class="app-shell" id="appShell">
+  <!-- ── MOCHI WORKSPACE & CONTROL PLANE SHELL ── -->
+  <div class="app-shell" id="appShell" hidden>
     <div class="layout" id="appLayout">
       <div class="mobile-overlay" id="mobileOverlay" aria-hidden="true"></div>
 
-      <!-- ── LEFT SIDEBAR: Brand, Threads & Grouped Modules ── -->
-      <aside class="sidebar" id="sidebar" aria-label="Chat Sessions">
-        <div class="sidebar-top">
-          <header class="sidebar-header">
-            <div class="sidebar-brand">
-              <div class="logo" aria-hidden="true">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M12 4.5a2.5 2.5 0 0 0-4.96-.46 2.5 2.5 0 0 0-1.98 3 2.5 2.5 0 0 0-1.32 4.24 3 3 0 0 0 .34 5.58 2.5 2.5 0 0 0 2.96 3.08A2.5 2.5 0 0 0 12 19.5a2.5 2.5 0 0 0 4.96.44 2.5 2.5 0 0 0 2.96-3.08 3 3 0 0 0 .34-5.58 2.5 2.5 0 0 0-1.32-4.24 2.5 2.5 0 0 0-1.98-3A2.5 2.5 0 0 0 12 4.5"/><path d="M12 4.5v15"/><path d="M8.5 9.5a2 2 0 0 0 2 2"/><path d="M15.5 14.5a2 2 0 0 0-2-2"/>
-                </svg>
-              </div>
-              <h1 class="sidebar-title">Mochi</h1>
-            </div>
-            <div class="sidebar-header-right">
-              <span class="sidebar-version-badge" id="appVersionBadge">v0.1.0</span>
-              <button type="button" class="panel-icon-btn desktop-sidebar-toggle" id="btnSidebarToggle" aria-label="Collapse or expand sidebar" title="Toggle sidebar (⌘B)">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/>
-                </svg>
-              </button>
-              <button type="button" class="panel-icon-btn mobile-sidebar-close" id="btnMobileSidebarClose" aria-label="Close sidebar">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
-                </svg>
-              </button>
-            </div>
-          </header>
-
-          <div class="sidebar-action-bar">
-            <button type="button" class="new-chat-btn" id="btnNewChat">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M12 5v14"/><path d="M5 12h14"/>
-              </svg>
-              <span>New Chat</span>
-            </button>
-
-            <div class="sidebar-search">
-              <div class="session-search-field">
-                <svg class="sidebar-search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
-                </svg>
-                <input id="sessionSearch" type="search" placeholder="Search chats..." autocomplete="off" aria-label="Search chats">
-                <button type="button" id="sessionSearchClear" class="session-search-clear" aria-label="Clear search" hidden>
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
-                  </svg>
-                </button>
-                <button type="button" id="btnCommandPalette" class="sidebar-kbd-btn" aria-label="Open command palette" title="Quick Switch &amp; Commands (⌘K)">⌘K</button>
-              </div>
-            </div>
-          </div>
-
-          <div class="sidebar-conversations">
-            <div class="sidebar-conv-header">
-              <span class="sidebar-section-label">Conversations</span>
-              <span class="sidebar-count-badge" id="sessionCountBadge">0</span>
-            </div>
-            <div class="session-list" id="sessionList" role="list" aria-label="Sessions">
-              <!-- Rendered by sessions.js -->
-            </div>
-          </div>
-
-          <nav class="sidebar-nav" aria-label="Agent modules">
-            <div class="sidebar-nav-group">
-              <span class="sidebar-section-label">Workspace</span>
-              <a href="#chat" class="dash-nav-link" data-page="chat">
-                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
-                </svg>
-                <span>Chat</span>
-              </a>
-              <a href="#memories" class="dash-nav-link" data-page="memories">
-                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v4"/><path d="M15 2v4"/><path d="M9 18v4"/><path d="M15 18v4"/><path d="M2 9h4"/><path d="M2 15h4"/><path d="M18 9h4"/><path d="M18 15h4"/>
-                </svg>
-                <span>Memories</span>
-              </a>
-              <a href="#profiles" class="dash-nav-link" data-page="profiles">
-                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>
-                </svg>
-                <span>Personas &amp; Profiles</span>
-              </a>
-              <a href="#skills" class="dash-nav-link" data-page="skills">
-                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M13 2 4 14h7l-1 8 10-12h-7l0-8z"/>
-                </svg>
-                <span>Skills &amp; MCP</span>
-              </a>
-            </div>
-
-            <div class="sidebar-nav-group">
-              <span class="sidebar-section-label">Runtime &amp; Infra</span>
-              <a href="#status" class="dash-nav-link dash-nav-link-split" data-page="status">
-                <span class="dash-nav-link-inner">
-                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <rect x="3" y="4" width="18" height="14" rx="2"/><path d="M7 13l3-3 3 2 4-4"/><path d="M8 21h8"/><path d="M12 18v3"/>
-                  </svg>
-                  <span>Status</span>
-                </span>
-                <span class="nav-status-dot" aria-hidden="true"></span>
-              </a>
-              <a href="#sandbox" class="dash-nav-link" data-page="sandbox">
-                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>
-                </svg>
-                <span>Sandbox</span>
-              </a>
-              <a href="#logs" class="dash-nav-link" data-page="logs">
-                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M4 3v18l2-1.5L8 21l2-1.5L12 21l2-1.5L16 21l2-1.5L20 21V3l-2 1.5L16 3l-2 1.5L12 3 10 4.5 8 3 6 4.5 4 3z"/><path d="M8 8h8"/><path d="M8 12h8"/><path d="M8 16h5"/>
-                </svg>
-                <span>Logs &amp; Analytics</span>
-              </a>
-              <a href="#sessions" class="dash-nav-link" data-page="sessions">
-                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>
-                </svg>
-                <span>Sessions &amp; Cron</span>
-              </a>
-            </div>
-
-            <div class="sidebar-nav-group">
-              <span class="sidebar-section-label">System</span>
-              <a href="#config" class="dash-nav-link" data-page="config">
-                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="8" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="18" r="2"/>
-                </svg>
-                <span>Config &amp; API Keys</span>
-              </a>
-              <a href="#channels" class="dash-nav-link" data-page="channels">
-                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <circle cx="12" cy="12" r="3"/><circle cx="5" cy="6" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="5" cy="18" r="2"/><circle cx="19" cy="18" r="2"/><path d="m9.5 10.5-3-3"/><path d="m14.5 10.5 3-3"/><path d="m9.5 13.5-3 3"/><path d="m14.5 13.5 3 3"/>
-                </svg>
-                <span>Channels &amp; Webhooks</span>
-              </a>
-              <a href="#system" class="dash-nav-link" data-page="system">
-                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-                </svg>
-                <span>Pairing &amp; System</span>
-              </a>
-            </div>
-
-            <div class="paired-route-targets" hidden aria-hidden="true">
-              <a href="#mcp" class="dash-nav-link" data-page="mcp" tabindex="-1">MCP</a>
-              <a href="#analytics" class="dash-nav-link" data-page="analytics" tabindex="-1">Analytics</a>
-              <a href="#cron" class="dash-nav-link" data-page="cron" tabindex="-1">Cron</a>
-              <a href="#keys" class="dash-nav-link" data-page="keys" tabindex="-1">API Keys</a>
-              <a href="#webhooks" class="dash-nav-link" data-page="webhooks" tabindex="-1">Webhooks</a>
-              <a href="#pairing" class="dash-nav-link" data-page="pairing" tabindex="-1">Pairing</a>
-            </div>
-          </nav>
-        </div>
-
-        <footer class="sidebar-footer">
-          <label class="sidebar-profile-btn" title="Active Profile">
-            <span class="sidebar-profile-avatar" aria-hidden="true">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>
+      <!-- ── LEFT RAIL: Brand, Threads & 4-Domain Navigation ── -->
+      <aside class="sidebar" id="sidebar" aria-label="Navigation and sessions">
+        <header class="sidebar-header">
+          <a href="#chat" class="sidebar-brand" title="Mochi">
+            <span class="brand-seal-rail" aria-hidden="true">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="4.5"/>
+                <path d="M7.5 14.2V9.2L10.1 11.3c.6-.22 1.25-.34 1.9-.34s1.3.12 1.9.34l2.6-2.1v5a4.5 4.5 0 0 1-9 0Z"/>
+                <path d="M10.2 14h.01"/><path d="M13.8 14h.01"/>
               </svg>
             </span>
-            <select id="profileSwitcher" class="profile-select" data-profile-switcher aria-label="Active profile">
-              <option value="default">Default</option>
-            </select>
-            <svg class="sidebar-profile-chevron" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="m6 9 6 6 6-6"/>
-            </svg>
-          </label>
-          <div class="sidebar-footer-actions">
-            <button type="button" class="sidebar-footer-icon-btn" id="btnThemeToggle" aria-label="Toggle theme" title="Toggle light/dark theme">
-              <svg class="icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>
-              </svg>
-              <svg class="icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
-              </svg>
-              <span id="themeLabel" class="sr-only">Dark Theme</span>
-            </button>
-            <button type="button" class="sidebar-footer-icon-btn" id="btnOpenSettingsModal" aria-label="Open settings" title="Settings &amp; Preferences">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-              </svg>
-            </button>
-          </div>
-        </footer>
-      </aside>
-
-      <!-- ── CENTER PANEL: Conversation Workspace ── -->
-      <main class="main" id="mainPanel" role="main">
-        <header class="topbar">
-          <div class="topbar-left">
-            <button type="button" class="topbar-btn desktop-menu-toggle" id="btnDesktopMenuToggle" aria-label="Toggle navigation sidebar" title="Toggle sidebar (⌘B)">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <span class="sidebar-title">Mochi</span>
+          </a>
+          <div class="sidebar-header-actions">
+            <button type="button" class="panel-icon-btn desktop-sidebar-toggle" id="btnSidebarToggle" aria-controls="sidebar" aria-expanded="true" aria-label="Collapse navigation" title="Collapse navigation">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/>
               </svg>
             </button>
-            <button type="button" class="topbar-btn mobile-hamburger" id="btnMobileMenu" aria-label="Open sessions sidebar">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M3 12h18"/><path d="M3 6h18"/><path d="M3 18h18"/>
-              </svg>
-            </button>
-            <div class="topbar-heading-group">
-              <h2 class="topbar-title" id="activeSessionTitle">Default Session</h2>
-              <span class="topbar-slash" aria-hidden="true">/</span>
-              <div class="topbar-model-switcher" id="modelSwitcherWrap">
-                <button type="button" class="topbar-model-wrap" id="btnModelSwitcher" aria-haspopup="listbox" aria-expanded="false" title="Switch Active Model">
-                  <span class="topbar-model-pill" id="activeModelPill">Qwen3.8-27B</span>
-                  <svg class="topbar-model-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="m6 9 6 6 6-6"/>
-                  </svg>
-                </button>
-                <div class="model-switcher-menu" id="modelSwitcherMenu" role="listbox" aria-label="Available Provider Models" hidden></div>
-              </div>
-              <span class="topbar-badge" id="sessionStatus">
-                <span class="status-dot"></span>
-                <span id="sessionStatusText">Ready</span>
-              </span>
-            </div>
-          </div>
-          <div class="topbar-right">
-            <button type="button" class="topbar-btn" id="btnQuickMemories" title="Inspect &amp; Edit Memories">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v4"/><path d="M15 2v4"/><path d="M9 18v4"/><path d="M15 18v4"/><path d="M2 9h4"/><path d="M2 15h4"/><path d="M18 9h4"/><path d="M18 15h4"/>
-              </svg>
-              <span class="btn-label">Memories</span>
-            </button>
-            <button type="button" class="topbar-btn" id="btnQuickSandbox" title="Sandbox Control">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>
-              </svg>
-              <span class="btn-label">Sandbox</span>
-            </button>
-            <button type="button" class="topbar-btn workspace-toggle-btn" id="btnWorkspacePanelEdgeToggle" aria-label="Toggle workspace files" title="Toggle workspace files">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/>
-              </svg>
-              <span class="btn-label">Files</span>
-            </button>
-            <button type="button" class="topbar-btn mobile-new-chat-btn" id="btnMobileNewChat" aria-label="New chat" title="New chat">
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M12 5v14"/><path d="M5 12h14"/>
+            <button type="button" class="panel-icon-btn mobile-sidebar-close" id="btnMobileSidebarClose" aria-label="Close navigation">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
               </svg>
             </button>
           </div>
         </header>
 
+        <div class="sidebar-quick-row">
+          <button type="button" class="new-chat-btn" id="btnNewChat">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 5v14"/><path d="M5 12h14"/>
+            </svg>
+            <span>New chat</span>
+          </button>
+          <button type="button" class="cmd-trigger-btn" id="btnCommandPalette" aria-label="Search commands and pages" title="Command palette">
+            <svg class="cmd-trigger-search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="7.5"/><path d="m20.5 20.5-4.2-4.2"/>
+            </svg>
+            <kbd class="cmd-trigger-kbd" id="cmdTriggerKbd">⌘K</kbd>
+          </button>
+        </div>
+
+        <div class="sidebar-scroll" id="sidebarScroll">
+          <details class="sidebar-threads" id="sidebarThreadsGroup" open>
+            <summary class="sidebar-threads-summary">
+              <span class="sidebar-group-label">Threads</span>
+              <span class="sidebar-threads-right">
+                <span class="sidebar-count tabular-nums" id="sessionCountBadge"></span>
+                <svg class="nav-group-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </span>
+            </summary>
+            <div class="sidebar-threads-body">
+              <div class="session-search-field">
+                <svg class="sidebar-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="11" cy="11" r="7.5"/><path d="m20.5 20.5-4.2-4.2"/>
+                </svg>
+                <input id="sessionSearch" type="search" placeholder="Search chats…" autocomplete="off" aria-label="Search chats">
+                <button type="button" id="sessionSearchClear" class="session-search-clear" aria-label="Clear search" hidden>
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+                  </svg>
+                </button>
+              </div>
+              <div class="session-list" id="sessionList" role="list" aria-label="Chat sessions"></div>
+            </div>
+          </details>
+
+          <nav class="sidebar-nav" aria-label="Control plane">
+            <details class="nav-group" data-nav-group="workspace" open>
+              <summary class="nav-group-summary">
+                <span class="sidebar-group-label">Workspace</span>
+                <svg class="nav-group-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </summary>
+              <div class="nav-group-links">
+                <a href="#chat" class="dash-nav-link" data-page="chat">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                  <span>Chat</span>
+                </a>
+                <a href="#memories" class="dash-nav-link" data-page="memories">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx="0.5"/><path d="M9 2v4"/><path d="M15 2v4"/><path d="M9 18v4"/><path d="M15 18v4"/><path d="M2 9h4"/><path d="M2 15h4"/><path d="M18 9h4"/><path d="M18 15h4"/></svg>
+                  <span>Memories</span>
+                </a>
+                <a href="#profiles" class="dash-nav-link" data-page="profiles">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                  <span>Profiles</span>
+                </a>
+                <a href="#sessions" class="dash-nav-link" data-page="sessions">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/><path d="M12 7v5l3 2"/></svg>
+                  <span>Sessions</span>
+                </a>
+              </div>
+            </details>
+
+            <details class="nav-group" data-nav-group="capabilities">
+              <summary class="nav-group-summary">
+                <span class="sidebar-group-label">Capabilities</span>
+                <svg class="nav-group-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </summary>
+              <div class="nav-group-links">
+                <a href="#skills" class="dash-nav-link" data-page="skills">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 10-12h-7l0-8z"/></svg>
+                  <span>Skills</span>
+                </a>
+                <a href="#mcp" class="dash-nav-link" data-page="mcp">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2.5"/><circle cx="5" cy="6" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="5" cy="18" r="2"/><circle cx="19" cy="18" r="2"/><path d="m9.8 10.2-3.2-2.7"/><path d="m14.2 10.2 3.2-2.7"/><path d="m9.8 13.8-3.2 2.7"/><path d="m14.2 13.8 3.2 2.7"/></svg>
+                  <span>MCP</span>
+                </a>
+                <a href="#plugins" class="dash-nav-link" data-page="plugins">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v5"/><path d="M9 7h6v4a3 3 0 0 1-6 0V7Z"/><path d="M12 14v8"/><path d="M8 18h8"/></svg>
+                  <span>Plugins</span>
+                </a>
+                <a href="#cron" class="dash-nav-link" data-page="cron">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>
+                  <span>Cron</span>
+                </a>
+                <a href="#webhooks" class="dash-nav-link" data-page="webhooks">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2"/><path d="M8.5 15.5a5 5 0 0 1 0-7"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M5.6 18.4a9 9 0 0 1 0-12.8"/><path d="M18.4 5.6a9 9 0 0 1 0 12.8"/></svg>
+                  <span>Webhooks</span>
+                </a>
+              </div>
+            </details>
+
+            <details class="nav-group" data-nav-group="operations">
+              <summary class="nav-group-summary">
+                <span class="sidebar-group-label">Operations</span>
+                <svg class="nav-group-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </summary>
+              <div class="nav-group-links">
+                <a href="#status" class="dash-nav-link dash-nav-link-split" data-page="status">
+                  <span class="dash-nav-link-inner">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l2.5-6 4 12 2.5-6h5"/></svg>
+                    <span>Status</span>
+                  </span>
+                  <span class="nav-status-indicator" id="navStatusIndicator" hidden>
+                    <span class="nav-status-dot degraded" id="navStatusDot" aria-hidden="true"></span>
+                    <span id="navStatusLabel">Storage issue</span>
+                  </span>
+                </a>
+                <a href="#sandbox" class="dash-nav-link" data-page="sandbox">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="m8 10 3 2.5L8 15"/><path d="M13 15h4"/></svg>
+                  <span>Sandbox</span>
+                </a>
+                <a href="#logs" class="dash-nav-link" data-page="logs">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/><path d="M8 9h8"/><path d="M8 13h8"/><path d="M8 17h5"/></svg>
+                  <span>Logs</span>
+                </a>
+                <a href="#analytics" class="dash-nav-link" data-page="analytics">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h16"/><path d="M7 16v-5"/><path d="M12 16V8"/><path d="M17 16v-8"/></svg>
+                  <span>Analytics</span>
+                </a>
+              </div>
+            </details>
+
+            <details class="nav-group" data-nav-group="settings">
+              <summary class="nav-group-summary">
+                <span class="sidebar-group-label">Settings</span>
+                <svg class="nav-group-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </summary>
+              <div class="nav-group-links">
+                <a href="#config" class="dash-nav-link" data-page="config">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="8" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="18" r="2"/></svg>
+                  <span>Config</span>
+                </a>
+                <a href="#keys" class="dash-nav-link" data-page="keys">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="m11 12 8-8"/><path d="m17 6 2 2"/><path d="m14 9 2 2"/></svg>
+                  <span>API Keys</span>
+                </a>
+                <a href="#channels" class="dash-nav-link" data-page="channels">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1.5"/></svg>
+                  <span>Channels</span>
+                </a>
+                <a href="#pairing" class="dash-nav-link" data-page="pairing">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="2.5"/><path d="M12 18h.01"/><path d="M9 6h6"/></svg>
+                  <span>Pairing</span>
+                </a>
+                <a href="#system" class="dash-nav-link" data-page="system">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                  <span>System</span>
+                </a>
+              </div>
+            </details>
+          </nav>
+        </div>
+
+        <footer class="sidebar-footer">
+          <div class="sidebar-profile-row">
+            <label class="sidebar-profile-field" for="profileSwitcher">
+              <span class="sidebar-profile-label">Profile</span>
+              <span class="sidebar-profile-wrap">
+                <select id="profileSwitcher" class="profile-select" data-profile-switcher aria-label="Active profile">
+                  <option value="default">Default</option>
+                </select>
+                <svg class="sidebar-profile-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m6 9 6 6 6-6"/>
+                </svg>
+              </span>
+            </label>
+            <p class="sidebar-profile-error" id="profileSwitchError" role="alert" hidden></p>
+          </div>
+          <div class="sidebar-meta-row">
+            <span class="sidebar-version-badge tabular-nums" id="appVersionBadge" hidden></span>
+            <div class="sidebar-footer-actions">
+              <button type="button" class="panel-icon-btn" id="btnThemeToggle" aria-label="Toggle light or dark theme" title="Toggle theme">
+                <svg class="icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>
+                </svg>
+                <svg class="icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+                </svg>
+                <span id="themeLabel" class="sr-only">Dark Theme</span>
+              </button>
+              <button type="button" class="panel-icon-btn" id="btnShortcuts" aria-label="Keyboard shortcuts" title="Keyboard shortcuts">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01"/><path d="M10 9h.01"/><path d="M14 9h.01"/><path d="M18 9h.01"/><path d="M8 16h8"/>
+                </svg>
+              </button>
+              <button type="button" class="panel-icon-btn" id="btnSignOut" aria-label="Sign out" title="Sign out">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+        </footer>
+      </aside>
+
+      <!-- ── CENTER STAGE: Chat Conversation Workspace ── -->
+      <main class="main" id="mainPanel" role="main">
+        <header class="topbar" id="chatTopbar">
+          <div class="topbar-primary-row">
+            <span class="sidebar-reopen-slot" id="chatSidebarReopenSlot">
+              <button type="button" class="topbar-btn desktop-menu-toggle" id="btnDesktopMenuToggle" aria-controls="sidebar" aria-expanded="false" aria-label="Show navigation" title="Show navigation">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/>
+                </svg>
+              </button>
+            </span>
+            <button type="button" class="topbar-btn mobile-hamburger" id="btnMobileMenu" aria-controls="sidebar" aria-expanded="false" aria-label="Open navigation">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 12h18"/><path d="M3 6h18"/><path d="M3 18h18"/>
+              </svg>
+            </button>
+            <h1 class="topbar-title" id="activeSessionTitle" title="Click to rename conversation">New Chat</h1>
+            <button type="button" class="topbar-btn mobile-new-chat-btn" id="btnMobileNewChat" aria-label="New chat" title="New chat">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 5v14"/><path d="M5 12h14"/>
+              </svg>
+            </button>
+            <button type="button" class="topbar-btn workspace-toggle-btn" id="btnWorkspacePanelEdgeToggle" aria-controls="rightPanel" aria-expanded="true" aria-label="Toggle workspace files" title="Toggle workspace files">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+              </svg>
+              <span class="btn-label">Files</span>
+            </button>
+          </div>
+
+          <div class="topbar-secondary-row">
+            <span class="topbar-divider" aria-hidden="true">/</span>
+            <div class="topbar-model-switcher" id="modelSwitcherWrap">
+              <button type="button" class="topbar-model-trigger" id="btnModelSwitcher" aria-haspopup="listbox" aria-expanded="false" title="Switch active model">
+                <span class="topbar-model-pill" id="activeModelPill">Model…</span>
+                <svg class="topbar-model-chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m6 9 6 6 6-6"/>
+                </svg>
+              </button>
+              <div class="model-switcher-menu" id="modelSwitcherMenu" role="listbox" aria-label="Available provider models" hidden></div>
+            </div>
+            <span class="topbar-status" id="sessionStatus" role="status" aria-live="polite" title="Connection status">
+              <span class="status-dot connecting" aria-hidden="true"></span>
+              <span id="sessionStatusText">Connecting…</span>
+            </span>
+            <button type="button" class="topbar-btn topbar-export-btn" id="btnExportChat" title="Export active conversation as Markdown">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/>
+              </svg>
+              <span class="btn-label">Export</span>
+            </button>
+          </div>
+        </header>
+
         <div class="messages-shell">
-          <div class="messages-container" id="messages" role="log" aria-live="polite">
+          <div class="messages-container" id="messages" role="log" aria-live="off">
             <div class="messages-inner" id="msgInner">
               <div class="empty-state" id="emptyState">
-                <div class="empty-logo" aria-hidden="true">
-                  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M12 4.5a2.5 2.5 0 0 0-4.96-.46 2.5 2.5 0 0 0-1.98 3 2.5 2.5 0 0 0-1.32 4.24 3 3 0 0 0 .34 5.58 2.5 2.5 0 0 0 2.96 3.08A2.5 2.5 0 0 0 12 19.5a2.5 2.5 0 0 0 4.96.44 2.5 2.5 0 0 0 2.96-3.08 3 3 0 0 0 .34-5.58 2.5 2.5 0 0 0-1.32-4.24 2.5 2.5 0 0 0-1.98-3A2.5 2.5 0 0 0 12 4.5"/><path d="M12 4.5v15"/><path d="M8.5 9.5a2 2 0 0 0 2 2"/><path d="M15.5 14.5a2 2 0 0 0-2-2"/>
+                <span class="empty-seal" aria-hidden="true">
+                  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="3" y="3" width="18" height="18" rx="4.5"/>
+                    <path d="M7.5 14.2V9.2L10.1 11.3c.6-.22 1.25-.34 1.9-.34s1.3.12 1.9.34l2.6-2.1v5a4.5 4.5 0 0 1-9 0Z"/>
+                    <path d="M10.2 14h.01"/><path d="M13.8 14h.01"/>
                   </svg>
-                </div>
-                <h3>How can I help you today?</h3>
-                <p>Ask Mochi a question, inspect workspace files, manage memories, or dispatch background sandbox workers.</p>
+                </span>
+                <h2 class="empty-heading">What’s on your mind?</h2>
                 <div class="empty-suggestions" id="emptySuggestions">
+                  <button type="button" class="suggestion-chip" data-prompt="Help me think through this decision. ">
+                    <span class="chip-title">Help me think through a decision</span>
+                    <svg class="chip-arrow" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+                  </button>
                   <button type="button" class="suggestion-chip" data-prompt="/memories">
-                    <span class="chip-title">View stored memories</span>
-                    <span class="chip-sub">List owner facts and learned lessons</span>
-                  </button>
-                  <button type="button" class="suggestion-chip" data-prompt="Summarize the architecture and key subsystems of this project.">
-                    <span class="chip-title">Explore repository architecture</span>
-                    <span class="chip-sub">Inspect modules, transports, and tools</span>
-                  </button>
-                  <button type="button" class="suggestion-chip" data-prompt="Check the status of my sandbox environment and disk usage.">
-                    <span class="chip-title">Check sandbox health</span>
-                    <span class="chip-sub">Verify container quotas and workspace</span>
-                  </button>
-                  <button type="button" class="suggestion-chip" data-prompt="What recent background tasks or routines have run?">
-                    <span class="chip-title">Recent worker activity</span>
-                    <span class="chip-sub">Review completed jobs and schedules</span>
+                    <span class="chip-title">What do you remember about me?</span>
+                    <svg class="chip-arrow" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
                   </button>
                 </div>
               </div>
             </div>
           </div>
-          <button type="button" class="scroll-to-bottom-btn" id="scrollToBottomBtn" aria-label="Scroll to bottom" title="Scroll to bottom">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <button type="button" class="scroll-to-bottom-btn" id="scrollToBottomBtn" aria-label="Scroll to latest message" title="Scroll to latest message">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>
             </svg>
           </button>
@@ -382,21 +383,18 @@
         <div class="composer-wrap" id="composerWrap">
           <div class="slash-menu" id="slashMenu" hidden role="listbox" aria-label="Slash commands"></div>
           <form class="composer-form" id="chatForm">
-            <textarea id="messageInput" name="message" rows="1" placeholder="Message Mochi... (Type / for commands, Shift+Enter for new line)" autocomplete="off" enterkeyhint="send"></textarea>
+            <textarea id="messageInput" name="message" rows="1" placeholder="Message Mochi…" aria-label="Message Mochi" autocomplete="off" enterkeyhint="send"></textarea>
+            <div class="composer-error" id="composerError" role="alert" hidden></div>
             <div class="composer-footer">
               <div class="composer-hints">
-                <button type="button" class="composer-pill-btn" id="btnSlashTrigger" title="Insert slash command">
-                  <span class="composer-pill-sigil">/</span>
+                <button type="button" class="composer-pill-btn" id="btnSlashTrigger" title="Show slash commands">
+                  <span class="composer-pill-sigil" aria-hidden="true">/</span>
                   <span>Commands</span>
                 </button>
-                <button type="button" class="composer-pill-btn" id="btnAttachWorkspaceFile" title="Reference active workspace file">
-                  <span class="composer-pill-sigil">#</span>
-                  <span>Workspace</span>
-                </button>
-                <span class="hint-text">Shift + Enter for new line</span>
+                <span class="composer-hint">Enter to send · Shift+Enter for newline</span>
               </div>
               <button type="submit" class="send-btn" id="btnSend" aria-label="Send message" title="Send message" disabled>
-                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>
                 </svg>
               </button>
@@ -405,131 +403,120 @@
         </div>
       </main>
 
-      <!-- ── RIGHT PANEL: Workspace File Browser ── -->
-      <aside class="rightpanel" id="rightPanel" aria-label="Workspace Files">
+      <!-- ── DASHBOARD CONTROL PLANE HOST (non-chat routes) ── -->
+      <section class="dash-page" id="dashPage" hidden>
+        <div class="dash-desktop-bar" id="dashDesktopBar">
+          <span class="sidebar-reopen-slot" id="dashSidebarReopenSlot"></span>
+        </div>
+        <header class="mobile-dash-header" id="mobileDashHeader">
+          <button type="button" class="topbar-btn mobile-dash-menu-btn" id="mobileDashMenuBtn" aria-controls="sidebar" aria-expanded="false" aria-label="Open navigation">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 12h18"/><path d="M3 6h18"/><path d="M3 18h18"/>
+            </svg>
+          </button>
+          <span class="mobile-dash-title" id="mobileDashTitle" aria-hidden="true">Status</span>
+        </header>
+        <div class="dash-page-host" id="dashPageHost"></div>
+      </section>
+
+      <!-- ── RIGHT RAIL: Workspace File Inspector (visible on #chat) ── -->
+      <aside class="rightpanel" id="rightPanel" aria-label="Workspace files">
         <header class="rightpanel-header">
           <div class="workspace-title-group">
-            <svg class="workspace-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <svg class="workspace-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
             </svg>
             <span class="workspace-heading">Workspace</span>
           </div>
           <div class="workspace-actions">
-            <button type="button" class="panel-icon-btn" id="btnUpDir" aria-label="Parent directory" title="Go up a directory">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <button type="button" class="panel-icon-btn" id="btnUpDir" aria-label="Parent directory" title="Parent directory">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>
               </svg>
             </button>
-            <button type="button" class="panel-icon-btn" id="btnRefreshFiles" aria-label="Refresh workspace files" title="Refresh file list">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M21 2v6h-6"/><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M3 22v-6h6"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/>
+            <button type="button" class="panel-icon-btn" id="btnRefreshFiles" aria-label="Refresh files" title="Refresh files">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 3v6h-6"/><path d="M3 12a9 9 0 0 1 15-6.7L21 9"/><path d="M3 21v-6h6"/><path d="M21 12a9 9 0 0 1-15 6.7L3 15"/>
               </svg>
             </button>
             <button type="button" class="panel-icon-btn mobile-panel-close" id="btnMobileWorkspaceClose" aria-label="Close workspace">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
               </svg>
             </button>
           </div>
         </header>
 
-        <nav class="breadcrumb-bar" id="breadcrumbBar" aria-label="Workspace directory path">
-          <!-- Rendered by workspace.js -->
-        </nav>
+        <nav class="breadcrumb-bar" id="breadcrumbBar" aria-label="Directory path"></nav>
 
-        <div class="file-tree" id="fileTree" role="tree" aria-label="Workspace files">
-          <!-- Rendered by workspace.js -->
-        </div>
+        <div class="file-tree" id="fileTree" role="list" aria-label="Workspace files"></div>
 
-        <div class="preview-area" id="previewArea" style="display:none;" aria-label="File preview">
+        <div class="preview-area" id="previewArea" hidden aria-label="File preview">
           <div class="preview-header">
             <button type="button" class="preview-back-btn" id="btnBackToTree" aria-label="Back to file tree">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M19 12H5"/><path d="m12 19-7-7 7-7"/>
               </svg>
               <span>Tree</span>
             </button>
             <div class="preview-path-bar">
               <span class="preview-path" id="previewFilePath"></span>
-              <span class="preview-size-badge" id="previewFileSize"></span>
-              <button type="button" class="preview-action-btn" id="btnToggleMarkdownView" style="display:none;" title="Toggle preview / raw markdown">Preview</button>
-              <button type="button" class="preview-action-btn" id="btnCopyPreviewPath" title="Copy file path">Path</button>
+              <span class="preview-size-badge tabular-nums" id="previewFileSize"></span>
+            </div>
+            <div class="preview-actions-bar">
+              <button type="button" class="preview-action-btn preview-ask-btn" id="btnAskAboutFile" title="Reference this file path in chat">Ask Mochi</button>
+              <button type="button" class="preview-action-btn" id="btnToggleMarkdownView" hidden title="Toggle rendered or raw Markdown">Raw</button>
+              <button type="button" class="preview-action-btn" id="btnCopyPreviewPath" title="Copy relative file path">Path</button>
               <button type="button" class="preview-action-btn" id="btnCopyPreviewContent" title="Copy file content">Copy</button>
             </div>
           </div>
           <div class="preview-code-wrap" id="previewCodeWrap">
-            <table class="preview-code-table" id="previewCodeTable">
-              <!-- Rendered with line numbers by workspace.js -->
-            </table>
+            <table class="preview-code-table" id="previewCodeTable"></table>
           </div>
-          <div class="preview-md" id="previewMd" style="display:none;"></div>
-          <div class="preview-binary" id="previewBinary" style="display:none;"></div>
+          <div class="preview-md" id="previewMd" hidden></div>
+          <div class="preview-binary" id="previewBinary" hidden></div>
         </div>
       </aside>
-
-      <!-- ── DASHBOARD PAGE HOST (non-chat routes render here alongside #sidebar) ── -->
-      <section class="dash-page" id="dashPage" aria-live="polite" hidden>
-        <header class="mobile-dash-header" id="mobileDashHeader">
-          <div class="mobile-dash-left">
-            <button type="button" class="topbar-btn mobile-dash-menu-btn" id="mobileDashMenuBtn" aria-label="Open menu">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M3 12h18"/><path d="M3 6h18"/><path d="M3 18h18"/>
-              </svg>
-            </button>
-            <h1 class="mobile-dash-title" id="mobileDashTitle">Status</h1>
-          </div>
-          <div class="mobile-dash-actions" id="mobileDashActions"></div>
-        </header>
-        <div class="dash-subnav-host" id="dashSubNavHost" hidden></div>
-        <div class="dash-page-host" id="dashPageHost"></div>
-      </section>
     </div>
 
-    <!-- ── MOBILE 5-TAB BOTTOM BAR (<1024px) ── -->
-    <nav class="mobile-tab-bar" id="mobileTabBar" aria-label="Mobile navigation">
+    <!-- ── MOBILE 5-TAB BOTTOM BAR (<= 900px) ── -->
+    <nav class="mobile-tab-bar" id="mobileTabBar" aria-label="Quick navigation">
       <a href="#chat" class="mobile-tab-link dash-nav-link" data-page="chat">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
-        </svg>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
         <span>Chat</span>
       </a>
       <a href="#status" class="mobile-tab-link dash-nav-link" data-page="status">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <rect x="3" y="4" width="18" height="14" rx="2"/><path d="M7 13l3-3 3 2 4-4"/><path d="M8 21h8"/><path d="M12 18v3"/>
-        </svg>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l2.5-6 4 12 2.5-6h5"/></svg>
         <span>Status</span>
       </a>
       <a href="#sandbox" class="mobile-tab-link dash-nav-link" data-page="sandbox">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>
-        </svg>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="m8 10 3 2.5L8 15"/><path d="M13 15h4"/></svg>
         <span>Sandbox</span>
       </a>
       <a href="#config" class="mobile-tab-link dash-nav-link" data-page="config">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="8" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="18" r="2"/>
-        </svg>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="8" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="18" r="2"/></svg>
         <span>Config</span>
       </a>
       <a href="#logs" class="mobile-tab-link dash-nav-link" data-page="logs">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M4 3v18l2-1.5L8 21l2-1.5L12 21l2-1.5L16 21l2-1.5L20 21V3l-2 1.5L16 3l-2 1.5L12 3 10 4.5 8 3 6 4.5 4 3z"/><path d="M8 8h8"/><path d="M8 12h8"/><path d="M8 16h5"/>
-        </svg>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/><path d="M8 9h8"/><path d="M8 13h8"/><path d="M8 17h5"/></svg>
         <span>Logs</span>
       </a>
     </nav>
   </div>
 
-  <!-- ── COMMAND PALETTE (⌘K) & SETTINGS MODAL ── -->
-  <div class="owui-modal-backdrop" id="owuiModalBackdrop" hidden>
-    <div class="owui-modal" id="owuiModalDialog" role="dialog" aria-modal="true" aria-label="Settings and Quick Navigation">
-      <!-- Rendered dynamically by app.js -->
-    </div>
+  <!-- ── GLOBAL OVERLAYS: Modals / Command Palette / Drawer / Confirm / Toasts ── -->
+  <div class="modal-backdrop" id="modalBackdrop" hidden>
+    <div class="modal-dialog" id="modalDialog" role="dialog" aria-modal="true" aria-label="Dialog"></div>
   </div>
 
-  <!-- Self-hosted Lenis Motion Vendor (CSP-compliant) -->
-  <script src="/static/vendor/lenis.min.js"></script>
-  <!-- Vanilla Application Bootstrapper -->
+  <div class="drawer-backdrop" id="drawerBackdrop" hidden>
+    <aside class="drawer-panel" id="drawerPanel" role="dialog" aria-modal="true" aria-label="Details"></aside>
+  </div>
+
+  <div class="modal-backdrop confirm-backdrop" id="confirmBackdrop" hidden></div>
+
+  <div class="toast-stack" id="toastContainer" role="region" aria-label="Notifications" aria-live="polite"></div>
+
   <script type="module" src="/static/app.js"></script>
 </body>
 </html>

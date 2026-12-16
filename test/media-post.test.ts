@@ -28,6 +28,11 @@ test('fresh actual questions, ordered native inline image/video parts, bounded r
  for(const q of ['What is here?','What is the color?'])await answerMediaPost(post,q,client);
  assert.equal(bodies.length,2);assert(bodies[0].contents[0].parts[1].inlineData);assert(bodies[1].contents[0].parts.at(-1).text.includes('What is the color?'));assert(!bodies[0].tools);
 });
+test('video conversion frame count matches the encoder epsilon, not a naive ceiling',()=>{
+ const make=(frameCount:number)=>{const r:any=fixture();r.total=2;r.videoSeconds=59.000001;r.encodedBytes+=video.length;r.slides.push({index:2,kind:'video',status:'processed',mime:'video/mp4',data:video.toString('base64'),sha256:createHash('sha256').update(video).digest('hex'),duration:59.000001,coverage:[0,59.000001],fullSource:true,mode:'static',conversion:{fps:1,width:100,height:100,frameCount}});return r;};
+ assert.equal(parseMediaPost(JSON.stringify(make(59)),caps).slides[1]!.conversion!.frameCount,59);
+ assert.throws(()=>parseMediaPost(JSON.stringify(make(60)),caps));
+});
 test('caps must be finite integers and within shared maxima',()=>{
  for(const v of ['Infinity','0','21','NaN'])assert.throws(()=>postCaps({MEDIA_POST_MAX_SLIDES:v}));
  assert.equal(postCaps({MEDIA_POST_MAX_SLIDES:'2'}).count,2);

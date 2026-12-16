@@ -120,6 +120,19 @@ test('overlap is declined without opening a second provider; finalized without c
   f.send({...first.identity,type:'clean',ok:true});assert.equal((await read('complete')).finalized,true);
  }finally{await f.cleanup();}
 });
+test('a declined call handshake (late end/clean) does not tear down the socket',async()=>{
+ const f=await fixture(),read=inbox(f.peer);try{
+  await f.hello();await startCall(f,'a'.repeat(32),read);
+  // startCall already declined the 'e…' call id; a sidecar that still sends its end/clean must not be read as a
+  // protocol/identity failure that destroys the socket.
+  const declined={...f.identity,call:'e'.repeat(32)};
+  f.send({...declined,type:'end'});f.send({...declined,type:'clean',ok:true});
+  await new Promise(r=>setTimeout(r,30));
+  assert.equal(f.peer.destroyed,false,'socket survives a declined call handshake');
+  assert.equal(f.counts().creates,1);
+ }finally{await f.cleanup();}
+});
+
 test('uncertain provider close permanently blocks another paid session on same authenticated peer',async()=>{
  const f=await fixture(),read=inbox(f.peer);try{
   await f.hello();const first=await startCall(f,'a'.repeat(32),read);

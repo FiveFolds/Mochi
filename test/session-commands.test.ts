@@ -18,6 +18,23 @@ function trusted(text:string,out:string[],current=()=>true){
  const m=message(text);bindDiscordDM(m,account,owner,current);bindLocalDM(m,current,async t=>{out.push(t);});return m;
 }
 
+test('a Web UI owner /new and /resume execute and reply through the transport callback',async()=>{
+ const webOwner='2000101';config.sandbox.allowed.add(webOwner);
+ const store=new SessionsStore(join(tmpdir(),'session-web-'+randomUUID()));
+ const web=(text:string):IncomingMessage=>({transport:'web',chatId:webOwner,senderId:webOwner,sender:'Debug owner',authenticatedOwner:true,isGroup:false,id:randomUUID(),text,timestamp:Date.now()});
+ try{
+  const out:string[]=[];
+  assert.equal(await handleSessionCommand(web('/new'),store,async t=>{out.push(t);}),true);
+  assert.match(out.at(-1)!,/new session/i);
+  assert.equal(await handleSessionCommand(web('/resume'),store,async t=>{out.push(t);}),true);
+  assert.match(out.at(-1)!,/Sessions \(newest first\)/);
+  // Without a reply callback the command is still consumed silently.
+  const before=out.length;
+  assert.equal(await handleSessionCommand(web('/new'),store),true);
+  assert.equal(out.length,before);
+ }finally{config.sandbox.allowed.delete(webOwner);}
+});
+
 test('session commands are owner-only and /new and /resume round-trip',async()=>{
  config.sandbox.allowed.add(owner);
  const store=new SessionsStore(join(tmpdir(),'session-cmds-'+randomUUID()));

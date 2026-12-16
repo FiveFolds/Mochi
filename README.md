@@ -16,11 +16,37 @@ A self-hosted AI cat for Telegram, with optional WhatsApp and Discord owner DMs.
 
 ## Prerequisites
 
-Git and Docker Compose 2.24.4 or newer, a Telegram bot token, and independent main-model and embedding-provider credentials. Docker builds the runtime dependencies.
+Git, Docker Compose 2.24.4 or newer, and credentials for both chat and embeddings. Docker builds the runtime dependencies. The guided installer also uses Bash, curl and OpenSSL. Telegram is optional.
 
 Use Docker Engine on Linux, OrbStack on macOS, or Docker Desktop with WSL2 on Windows. Follow the [platform storage setup](docs/DETAILS.md#setup) before starting; on WSL, keep the checkout in the Linux filesystem.
 
 ## Quick start
+
+### Guided install
+
+Run this on the machine that will host Mochi. The [installer](install.sh) clones the `main` branch into a new `~/Mochi` directory, prompts for provider settings, and starts the dashboard. Review the script before running it. The core service mounts the Docker socket and has host-level privileges.
+
+**Windows PowerShell 5.1 or PowerShell 7** with [WSL2 and Docker Desktop integration](docs/INSTALL.md#windows-powershell)
+
+```powershell
+irm https://git.yuk1n0w.dev/yuk1n0w/Mochi/raw/branch/main/install.ps1 | iex
+```
+
+The [PowerShell installer](install.ps1) uses your default WSL2 distribution. Mochi and its data stay in your Linux home directory.
+
+**Linux, macOS or a WSL2 shell**
+
+```sh
+curl -fsSL https://git.yuk1n0w.dev/yuk1n0w/Mochi/raw/branch/main/install.sh | bash
+```
+
+For Telegram too, use [`-Telegram` in PowerShell](docs/INSTALL.md#windows-powershell) or append `-s -- --telegram` after `bash`. Enter your numeric Telegram user ID and bot token when prompted. Only your private chat is allowlisted.
+
+After the health check passes, open [the local dashboard](http://127.0.0.1:47863/) and sign in with `DEBUG_WEBCHAT_TOKEN` from `~/Mochi/.env`. Keep that file and the core logs private. For a remote host, forward the port with `ssh -L 47863:127.0.0.1:47863 user@host`.
+
+The installer leaves owner sandboxes disabled. Follow the [storage and sandbox instructions](docs/DETAILS.md#setup) before enabling them. See [installer options and troubleshooting](docs/INSTALL.md) for other providers, unattended installs and recovery.
+
+### Manual install
 
 ```sh
 git clone https://git.yuk1n0w.dev/yuk1n0w/Mochi.git

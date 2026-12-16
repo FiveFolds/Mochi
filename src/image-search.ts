@@ -11,6 +11,16 @@ import { readableUrl } from './web-read.js';
 // pinned and re-checked on every redirect, bounded), and only bytes that decode as a real image are sent.
 
 const MAX_BYTES = 8 * 1024 * 1024, MAX_REDIRECTS = 3;
+// P5 baseline: ISO-BMFF image containers (AVIF/HEIC/HEIF) are declined before sharp()
+// because libheif/libde265 decoding has no killable, OS-enforced memory boundary.
+const BLOCKED_IMAGE_MIME = /^image\/(?:avif|hei[cf]|heif)\b/i;
+export function isBlockedImageMime(mime: string | null | undefined): boolean {
+  return typeof mime === 'string' && BLOCKED_IMAGE_MIME.test(mime);
+}
+/** True for any ISO-BMFF container (`ftyp` at bytes 4..8), which includes AVIF/HEIC. */
+export function isBlockedImageBytes(data: Buffer): boolean {
+  return data.length >= 8 && data.subarray(4, 8).toString('ascii') === 'ftyp';
+}
 export type FoundImage = { data: Buffer; filename: string; gif: boolean; source: string; /** Where it came from, so the same one is not sent twice in a row. */ url?: string; /** What it shows, when the source says (Tenor does). */ description?: string };
 
 // Stock libraries (watermarked previews) and AI-image sites: the first result for "a celebrity drive-thru meme" was a generated one.
@@ -41,7 +51,7 @@ function fetchOnce(url: URL, signal: AbortSignal, page = false): Promise<{ locat
   return new Promise((resolve, reject) => {
     const req = send(url, {
       method: 'GET', family: 4, agent: false, signal,
-      headers: { 'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36', Accept: page ? 'text/html,*/*;q=0.5' : 'image/avif,image/webp,image/png,image/gif,image/jpeg,*/*;q=0.5', 'Accept-Encoding': 'identity' },
+      headers: { 'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36', Accept: page ? 'text/html,*/*;q=0.5' : 'image/webp,image/png,image/gif,image/jpeg,*/*;q=0.5', 'Accept-Encoding': 'identity' },
       lookup: (hostname, _options, cb) => lookup(hostname, { family: 4 }, (error, address, family) => {
         if (error || !publicAttachmentAddress(address)) return cb(new Error('Not a public address'), '', 4);
         cb(null, address, family);
@@ -49,7 +59,9 @@ function fetchOnce(url: URL, signal: AbortSignal, page = false): Promise<{ locat
     }, res => {
       const status = res.statusCode ?? 0;
       if (status >= 300 && status < 400 && res.headers.location) { res.resume(); resolve({ location: res.headers.location }); return; }
-      if (status !== 200 || !(page ? /^text\/html/i : /^image\//i).test(String(res.headers['content-type'] ?? ''))) { res.resume(); reject(new Error(`Not ${page ? 'a page' : 'an image'} (${status})`)); return; }
+      const contentType = String(res.headers['content-type'] ?? '');
+      if (!page && isBlockedImageMime(contentType)) { res.resume(); reject(new Error('AVIF/HEIC images are not supported')); return; }
+      if (status !== 200 || !(page ? /^text\/html/i : /^image\//i).test(contentType)) { res.resume(); reject(new Error(`Not ${page ? 'a page' : 'an image'} (${status})`)); return; }
       const declared = Number(res.headers['content-length'] ?? 0);
       if (declared > MAX_BYTES) { res.resume(); reject(new Error('Image too large')); return; }
       const chunks: Buffer[] = []; let bytes = 0;
@@ -148,7 +160,10 @@ export async function imageFile(raw: string, label: string, signal: AbortSignal,
     if (got.location) url = readableUrl(new URL(got.location, url).href); else data = got.data;
   }
   if (!data?.length) throw new Error('Too many redirects');
+  // Fail closed before sharp() for ISO-BMFF (AVIF/HEIC/HEIF), consistent with media.ts.
+  if (isBlockedImageBytes(data)) throw new Error('AVIF/HEIC images are not supported');
   const meta = await sharp(data, { limitInputPixels: 20000000, failOn: 'error' }).metadata();
+  if (isBlockedImageMime(`image/${String(meta.format ?? '')}`)) throw new Error('AVIF/HEIC images are not supported');
   const ext = ({ jpeg: 'jpg', png: 'png', webp: 'webp', gif: 'gif' } as Record<string, string>)[meta.format ?? ''];
   if (!ext || !meta.width || !meta.height || meta.width < 48 || meta.height < 48) throw new Error('Not a usable image');
   const name = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'image';

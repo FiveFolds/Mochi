@@ -9,6 +9,10 @@ Docker Compose 2.24.4 or newer is required. Use standard `docker compose up -d -
 
 SQLite is the only store; `STORAGE` needs no setting, and any value other than `sqlite` is refused at startup. MongoDB support was removed. An existing Mongo deployment keeps its data in `data/mongo`, which this version never reads: moving it to SQLite is a manual step.
 
+`DOCKER_SOCKET_PATH` is the sandbox Docker socket inside core. When unset it defaults to Core's Docker socket (`/var/run/docker.sock`); the standard Compose stack sets it to the protected `/var/run/kamakura-sandbox.sock` mount. Set it explicitly only for a non-Compose deployment that provides a separate sandbox socket. `CORE_DOCKER_SOCKET_PATH` (default `/var/run/docker.sock`) is the daemon core uses for container-backed services and host-level checks.
+
+The debug web chat starts only with `DEBUG_WEBCHAT=1`, and its public tunnel is off by default. `DEBUG_WEBCHAT_TUNNEL` is opt-in: only the exact value `1` enables the `trycloudflare.com` tunnel; unset or `0` keeps it off. Prefer the loopback-only `compose.webui.yaml` unless a public tunnel is intended.
+
 SQLite uses `DATA_DIR/storage-sqlite/store.sqlite`, WAL and a native exclusive lifetime lock in `owner.sqlite`. Only one process may own this directory. Private directory mode is 0700 and database files are 0600. A new install starts empty; legacy facts, reminders and old pending history journals are never imported. No automatic migration or fallback. Keep the entire SQLite directory, including WAL, together for backup; stop the core before filesystem copying.
 
 The updater preserves both configuration files, backend data, auth and pairings. Auto-update remains off. Optional file absence is protected too. Unsupported schema, corruption and unsafe paths fail explicitly; no destructive repair.
@@ -49,3 +53,7 @@ OpenAI remains the default. See [Builder setup and limitations](BUILDER.md) for 
 ## Optional Gemini Decisions fast triage
 
 When any Gemini key is configured (`GEMINI_DECISIONS_API_KEY`, `GEMINI_API_KEY`, `GEMINI_VIDEO_KEY`, or `GEMINI_LIVE_API_KEY`) and `GEMINI_DECISIONS_ENABLED` is not `false`, Kamakura uses Google's non-generative Decisions API (`gemini-decision-1` on `/v1beta/decisions`) for fast binary checks: group-intent verification (`ownerAskedFor`), supervisor completion triage (`worthTelling`), fast claim checks (`checkClaims`), and Stage-1 multimodal triage in worker report review (`reviewReport`, escalating flagged or uncertain reports to the generative supervisor). Optional overrides in `.env.advanced`: `GEMINI_DECISIONS_ENABLED`, `GEMINI_DECISIONS_BASE_URL`, `GEMINI_DECISIONS_API_KEY`, `GEMINI_DECISIONS_MODEL`, and `GEMINI_DECISIONS_TIMEOUT_MS`. Any network, config, or uncertainty fallback fails open to the existing generative path.
+
+## Group mute protection
+
+Authenticated owners can never be muted in group chats. To protect additional non-owner participants from `mute_person`, set `GROUP_MUTE_PROTECTED` (in `.env` or `.env.advanced`, or hot-reload via `channels.groupMuteProtected` in the Config Manager) to a comma-separated list of Discord user IDs (snowflakes), WhatsApp `+E.164` numbers or JIDs/LIDs, or canonical guest sender IDs (`discord-guest:<id>`, `wa-guest:<jid>`). Protection matches only verified platform IDs (never display names or `*`) and does not grant owner permissions.

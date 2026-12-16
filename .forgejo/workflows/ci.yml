@@ -54,6 +54,8 @@ jobs:
             exit 0
           fi
           apt-get update && apt-get install -y --no-install-recommends ffmpeg
+      - name: Smoke test the piped installer
+        run: bash deploy/test-install.sh
       - run: npm ci
       - run: npm run check
       - run: npm test

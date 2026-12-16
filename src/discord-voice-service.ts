@@ -66,7 +66,7 @@ export async function startDiscordVoice(cfg:VoiceConfig=voiceConfig(),dependenci
  const stable=()=>connectedAt!==undefined&&Date.now()-connectedAt>=(dependencies.stableAfterMs??300000);
  const server=createServer(socket=>{
   if(peer||stopping){socket.destroy();return;}peer=socket;
-  const lines=new VoiceLines();const usedCalls=new Set<string>();let clean=false,finished=false,confirmed=false,reusable=false;
+  const lines=new VoiceLines();const usedCalls=new Set<string>();const declinedCalls=new Set<string>();let clean=false,finished=false,confirmed=false,reusable=false;
   const send=(event:Record<string,unknown>,key=identity)=>{
    if(socket.destroyed||socket.writableLength>16384)throw new Error('IPC unavailable');
    socket.write(JSON.stringify({...event,...key})+'\n');
@@ -74,7 +74,7 @@ export async function startDiscordVoice(cfg:VoiceConfig=voiceConfig(),dependenci
   const complete=()=>{
    if(!finished||!clean||!identity)return;
    clearTimeout(callDeadline);
-   send({type:'complete',finalized:confirmed,...(closesLocally(cfg)?{reusable}:{} )});
+   try{send({type:'complete',finalized:confirmed,...(closesLocally(cfg)?{reusable}:{} )});}catch{/* The peer is gone; a dropped complete must never crash core. */}
    session=undefined;identity=undefined;
   };
   const authTimer=setTimeout(()=>socket.destroy(),3000);
@@ -96,6 +96,9 @@ export async function startDiscordVoice(cfg:VoiceConfig=voiceConfig(),dependenci
      if(!snowflake(msg.user)||!snowflake(msg.channel)||typeof msg.call!=='string'||!/^[a-f0-9]{32}$/.test(msg.call)||msg.self!==cfg.selfId||cfg.owners.get(msg.user)!==msg.owner)throw new Error('Unauthorized voice call');
      if(!voiceEnabled){send({type:'declined',reason:'voice_disabled'},{call:msg.call,user:msg.user,channel:msg.channel,self:cfg.selfId,owner:msg.owner as string});continue;}
      if(identity||session||unconfirmed||usedCalls.has(msg.call)||usedCalls.size>=4096){
+      // A declined call is finished as far as the supervisor is concerned: remember it so a late end/clean from
+      // the sidecar cannot be read as an identity/protocol failure and tear down the socket.
+      if(typeof msg.call==='string'&&declinedCalls.size<4096)declinedCalls.add(msg.call);
       send({type:'declined',reason:unconfirmed?'provider_finalization_unknown':'busy_or_reused_id'},{call:msg.call,user:msg.user,channel:msg.channel,self:cfg.selfId,owner:msg.owner as string});continue;
      }
      usedCalls.add(msg.call);clean=false;finished=false;confirmed=false;reusable=false;identity={call:msg.call,user:msg.user,channel:msg.channel,self:cfg.selfId,owner:msg.owner as string};
@@ -136,6 +139,7 @@ export async function startDiscordVoice(cfg:VoiceConfig=voiceConfig(),dependenci
      live.on('close',()=>s.disconnected());
      callDeadline=setTimeout(()=>s.stop('duration_limit'),cfg.durationMs);
     }else{
+     if(typeof msg.call==='string'&&declinedCalls.has(msg.call)&&(msg.type==='end'||msg.type==='clean'))continue;
      if(!identity||Object.entries(identity).some(([k,v])=>msg[k]!==v))throw new Error('Voice identity changed');
      if(msg.type==='clean'){if(session?.state==='active'||session?.state==='starting')throw new Error('Premature cleanup');if(msg.ok!==true){unconfirmed=true;confirmed=false;reusable=false;}clean=true;complete();}
      else if(session)session.input(msg);

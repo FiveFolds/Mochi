@@ -18,13 +18,22 @@ import { sandboxes } from './sandbox.js';
 
 const exec = promisify(execFile);
 const mediaLimit = pLimit(1);
+// Strict bounds on every decoder subprocess: a hard wall-clock cap, a small stderr
+// buffer, and per-output file limits so a crafted input cannot expand without bound.
+const FFMPEG_TIMEOUT_MS = Math.min(config.mediaTimeoutMs, 20_000);
+const FFMPEG_MAX_BUFFER_BYTES = 256 * 1024;
+const FFMPEG_MAX_OUTPUT_BYTES = Math.min(config.maxMediaBytes, 8 * 1024 * 1024);
+const FFMPEG_MAX_AUDIO_BYTES = Math.min(config.maxMediaBytes, 16 * 1024 * 1024);
 export interface PreparedMedia { images: Buffer[]; text: string; }
 
 async function ffmpeg(args: string[]): Promise<void> {
   // Filenames are ours; never shell-evaluate captions or model-supplied arguments.
   // Disable remote protocols. Decoder subprocess has timeout/output/thread bounds.
   await exec('ffmpeg', ['-nostdin', '-hide_banner', '-loglevel', 'error', '-threads', '1', '-protocol_whitelist', 'file,pipe', ...args], {
-    timeout: config.mediaTimeoutMs, maxBuffer: 1024 * 1024,
+    timeout: FFMPEG_TIMEOUT_MS,
+    maxBuffer: FFMPEG_MAX_BUFFER_BYTES,
+    killSignal: 'SIGKILL',
+    windowsHide: true,
   });
 }
 
@@ -72,7 +81,7 @@ export async function gifToMp4(gif: Buffer): Promise<Buffer> {
   try {
     const source = join(dir, 'in.gif'), out = join(dir, 'out.mp4');
     await writeFile(source, gif, { mode: 0o600 });
-    await ffmpeg(['-i', source, '-t', '15', '-an', '-movflags', '+faststart', '-pix_fmt', 'yuv420p', '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', '-c:v', 'libx264', out]);
+    await ffmpeg(['-i', source, '-t', '15', '-an', '-movflags', '+faststart', '-pix_fmt', 'yuv420p', '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', '-c:v', 'libx264', '-fs', String(FFMPEG_MAX_OUTPUT_BYTES), out]);
     return await readFile(out);
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
@@ -89,13 +98,13 @@ export async function prepareMedia(inputs: MediaInput[]): Promise<PreparedMedia>
         const source = join(dir, 'input');
         await writeFile(source, input.data, { mode: 0o600 });
         if (input.kind === 'video') {
-          await ffmpeg(['-i', source, '-t', String(config.videoSeconds), '-vf', 'fps=1,scale=640:640:force_original_aspect_ratio=decrease', '-frames:v', '20', join(dir, 'frame-%02d.jpg')]);
+          await ffmpeg(['-i', source, '-t', String(config.videoSeconds), '-vf', 'fps=1,scale=640:640:force_original_aspect_ratio=decrease', '-frames:v', '20', '-fs', String(FFMPEG_MAX_OUTPUT_BYTES), join(dir, 'frame-%02d.jpg')]);
           for (const file of (await readdir(dir)).filter(x => x.startsWith('frame-')).sort()) result.images.push(await readFile(join(dir, file)));
           result.text += `\n[Video frames at 1 fps, first ${config.videoSeconds} seconds only.]`;
         }
         const wav = join(dir, 'audio.wav');
         try {
-          await ffmpeg(['-i', source, '-t', String(input.kind === 'video' ? config.videoSeconds : config.audioSeconds), '-vn', '-ac', '1', '-ar', '16000', wav]);
+          await ffmpeg(['-i', source, '-t', String(input.kind === 'video' ? config.videoSeconds : config.audioSeconds), '-vn', '-ac', '1', '-ar', '16000', '-fs', String(FFMPEG_MAX_AUDIO_BYTES), wav]);
         } catch (error) {
           // Video without an audio stream is valid. Other decoding errors propagate.
           if (input.kind === 'video' && /does not contain any stream|matches no streams/i.test(String((error as { stderr?: string }).stderr))) continue;

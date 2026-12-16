@@ -650,8 +650,8 @@ describe('Tier 1: Feature Coverage', () => {
     });
 
     test('F8-4: CSS stylesheet defines dark theme design token overrides', () => {
-      assert.match(cssContent, /:root\.dark\s*\{/);
-      assert.match(cssContent, /--bg:\s*#000000/);
+      assert.match(cssContent, /:root\.dark\s*\{[^}]*--bg(?:-canvas)?:/s);
+      assert.match(cssContent, /:root\.dark\s*\{[^}]*--text(?:-primary)?:/s);
       assert.match(cssContent, /--user-bubble-bg:/);
     });
 

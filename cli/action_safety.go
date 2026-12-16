@@ -7,17 +7,20 @@ import (
 	"strings"
 )
 
+// These patterns are mirrored exactly in src/action-safety.ts; keep them in lockstep so an action is classified the
+// same on either side. Any ambiguity is classified dangerous (fail closed).
 var commandSplit = regexp.MustCompile(`(?:;|&&|\|\||\n|\|)`)
 var sudoPrefix = regexp.MustCompile(`^sudo\s+(?:-[\w]+\s+)*`)
 var shellPrefix = regexp.MustCompile(`^(?:ba)?sh\s+-c\s+['"]?`)
-var dangerStart = regexp.MustCompile(`(?i)^(?:mkfs(?:\.\w+)?|wipefs|shred|truncate|chmod|chown|usermod|userdel|passwd|iptables|ufw|setfacl|Set-ExecutionPolicy|sendmail|shutdown|reboot|poweroff|format|diskpart)\b`)
-var dangerRest = regexp.MustCompile(`(?i)^dd\s+[^\n]*\bof\s*=\s*/dev/|^(?:s?fdisk)\b[^\n]*(?:/dev/|--delete)|^mongosh\b[^\n]*(?:dropDatabase\s*\(|deleteMany\s*\(\s*\{\s*\}|drop\s*\()|^(?:apt(?:-get)?|dnf|yum|pacman|brew|winget|choco)\s+[^\n]*(?:remove|uninstall|purge|autoremove)\b`)
+var echoPrefix = regexp.MustCompile(`^(?:echo|printf)\b`)
+var dangerStart = regexp.MustCompile(`(?i)^(?:mkfs(?:\.\w+)?|wipefs|shred|truncate|chmod|chown|usermod|userdel|passwd|iptables|ufw|setfacl|set-executionpolicy|sendmail|shutdown|reboot|poweroff|format|diskpart)\b`)
+var dangerRest = regexp.MustCompile(`(?i)^(?:dd\s+[^\n]*\bof\s*=\s*/dev/|(?:s?fdisk)\b[^\n]*(?:/dev/|--delete)|mongosh\b[^\n]*(?:dropDatabase\s*\(|deleteMany\s*\(\s*\{\s*\}|drop\s*\()|(?:apt(?:-get)?|dnf|yum|pacman|brew|winget|choco)\s+[^\n]*(?:remove|uninstall|purge|autoremove)\b)`)
 
 var pacmanRemove = regexp.MustCompile(`^pacman\s+[^\n]*-[^-]*R`)
 var pipeInstaller = regexp.MustCompile(`\|\s*(?:sudo\s+)?(?:ba)?sh\b`)
-var deleteStart = regexp.MustCompile(`(?i)^(?:rm|rmdir|del|erase|rd|Remove-Item)\b`)
+var deleteStart = regexp.MustCompile(`(?i)^(?:rm|rmdir|del|erase|rd|remove-item)\b`)
 var shellToken = regexp.MustCompile(`"[^"]*"|'[^']*'|[^\s]+`)
-var recursiveFlag = regexp.MustCompile(`(?i)^--recursive$|^-[^-]*r|^/s$`)
+var recursiveFlag = regexp.MustCompile(`(?i)^(?:--recursive$|-[^-]*r|/s$)`)
 var importantTarget = regexp.MustCompile(`(?i)(?:^|/)(?:\.ssh|\.gnupg|credentials(?:\.[^/]*)?|passwd|shadow)(?:/|$)|^(?:/(?:etc|root|boot|dev|proc|sys|var/lib)(?:/|$)|/(?:home|data|work)/?$|/home/[^/]+/?$|/?$|~/?$|\.\.?/?$)`)
 
 func dangerousDelete(s string) bool {
@@ -44,13 +47,16 @@ func dangerousText(text string) bool {
 
 		s = sudoPrefix.ReplaceAllString(s, "")
 		s = shellPrefix.ReplaceAllString(s, "")
-		if strings.HasPrefix(s, "echo ") || strings.HasPrefix(s, "printf ") {
+		if echoPrefix.MatchString(s) {
 			continue
 		}
-		if deleteStart.MatchString(s) && dangerousDelete(s) {
-			return true
+		if deleteStart.MatchString(s) {
+			if dangerousDelete(s) {
+				return true
+			}
+			continue
 		}
-		if criticalKill(s) || dangerStart.MatchString(s) || dangerRest.MatchString(s) || pacmanRemove.MatchString(s) || pipeInstaller.MatchString(text) {
+		if dangerStart.MatchString(s) || dangerRest.MatchString(s) || criticalKill(s) || pacmanRemove.MatchString(s) || pipeInstaller.MatchString(text) {
 			return true
 		}
 	}

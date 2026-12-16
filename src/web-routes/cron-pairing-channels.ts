@@ -60,7 +60,8 @@ function whatsappState(deps: WebRouteDeps) {
 }
 
 const devicesFor = new WeakMap<object, LocalDevices>();
-function devices(deps: WebRouteDeps): LocalDevices {
+function devices(deps: WebRouteDeps): LocalDevices | null {
+  if (deps.localDevices !== undefined) return deps.localDevices;
   let d = devicesFor.get(deps);
   if (!d) { d = new LocalDevices({ dataDir: deps.dataDir, authorized: o => o === deps.owner }); devicesFor.set(deps, d); }
   return d;
@@ -105,10 +106,16 @@ export const routes: RouteHandler = async (ctx: RouteContext) => {
 
     if (isPairing) {
       const ld = devices(deps);
+      if (path === '/api/pairing/whatsapp' && method === 'GET') { reply(200, whatsappState(deps)); return true; }
+      if (!ld) {
+        if (path === '/api/pairing' && method === 'GET') {
+          reply(200, { devices: [], enabled: false, whatsapp: whatsappState(deps) }); return true;
+        }
+        reply(503, { error: 'Local devices are disabled' }); return true;
+      }
       if (path === '/api/pairing' && method === 'GET') {
         reply(200, { devices: await ld.list(deps.owner), whatsapp: whatsappState(deps) }); return true;
       }
-      if (path === '/api/pairing/whatsapp' && method === 'GET') { reply(200, whatsappState(deps)); return true; }
       if (path === '/api/pairing/code' && method === 'POST') {
         try { reply(201, await ld.issuePairCode(deps.owner)); } catch (e) {
           if (/Rate limit/i.test((e as Error).message)) { reply(429, { error: 'Too many pairing codes; wait a minute' }); return true; }

@@ -139,6 +139,40 @@ class UpdateTests(unittest.TestCase):
     self.assertTrue(self.d.c[state["old"]["Id"]]["State"]["Running"])
     self.assertFalse((folder/"transaction.json").exists())
  def test_beta_refused(self):
-    self.d.c[self.d.old["Id"]]["Config"]["Labels"]["kat.beta.scope"]="sentinel"
+    self.d.c[self.d.old["Id"]]["Config"]["Labels"]["io.kamakura.beta.scope"]="sentinel"
     with self.assertRaisesRegex(u.UpdateError,"Beta"):u.update(self.d,self.root,self.a())
+ def test_valueless_env_entries_do_not_crash_storage_detection(self):
+    env=["AUTH=sentinel","VALUELESS","STORAGE=sqlite"]
+    self.d.c[self.d.old["Id"]]["Config"]["Env"]=list(env);self.d.old["Config"]["Env"]=list(env)
+    u.update(self.d,self.root,self.a())
+    self.assertIn("n"*64,self.d.c)
+    self.assertEqual(self.d.c["n"*64]["Config"]["Env"],env)
+ def test_unrelated_host_state_change_does_not_fail_healthy_update(self):
+    run=self.d.run
+    def change(args,seconds=60):
+        result=run(args,seconds)
+        if args[:2]==["container","start"] and args[2]=="n"*64:
+            self.d.c["m"*64]["State"]["Running"]=True;self.d.c["m"*64]["State"]["StartedAt"]="restarted"
+        return result
+    self.d.run=change
+    u.update(self.d,self.root,self.a())
+    self.assertIn("n"*64,self.d.c)
+    self.assertFalse((self.root/".update-state"/"failed-digest").exists())
+ def test_sandbox_state_change_does_not_roll_back_healthy_update(self):
+    sandbox=copy.deepcopy(self.d.old);sandbox["Id"]="s"*64;sandbox["Name"]="/fixture-sandbox-1"
+    sandbox["Config"]["Labels"]={"kamakura.sandbox":"fixture","kamakura.owner":"42"}
+    self.d.c[sandbox["Id"]]=sandbox
+    run=self.d.run
+    def change(args,seconds=60):
+        result=run(args,seconds)
+        if args[:2]==["container","start"] and args[2]=="n"*64:
+            self.d.c["s"*64]["State"]["Running"]=False;self.d.c["s"*64]["State"]["StartedAt"]="stopped"
+        return result
+    self.d.run=change
+    u.update(self.d,self.root,self.a())
+    self.assertIn("n"*64,self.d.c)
+ def test_webui_compose_override_accepted(self):
+    self.d.c[self.d.old["Id"]]["Config"]["Labels"]["com.docker.compose.project.config_files"]=str(self.root/"compose.yaml")+","+str(self.root/"compose.webui.yaml")
+    u.update(self.d,self.root,self.a())
+    self.assertEqual(self.d.c["n"*64]["Image"],self.d.target)
 if __name__=="__main__":unittest.main()

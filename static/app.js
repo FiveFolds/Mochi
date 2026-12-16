@@ -1,28 +1,33 @@
 /**
- * static/app.js - Mochi Web UI Application Coordinator, Obsidian Shell & Dashboard Router
+ * static/app.js - Kamakura / Mochi Web UI Coordinator, Auth Gate, WS & Router
  *
  * Responsibilities:
- * 1. Token discovery (?token= extraction), ?profile= preservation, and Login screen auth gate.
- * 2. Authorized REST API helper (fetchWithAuth) with active profile scoping (?profile=<id>).
- * 3. WebSocket lifecycle management with exponential backoff and status indicators.
- * 4. WebSocket event routing to Chat, Sessions, and UI error handlers.
- * 5. Right-panel edge toggle, left-sidebar collapse, and layout preference persistence.
- * 6. Responsive mobile drawer navigation, 5-tab bar sync, and theme switcher.
- * 7. Mochi Obsidian Command Palette (⌘K) & Settings Modal.
- * 8. 17-page Dashboard router with paired-module sub-navigation.
+ * 1. Honest single-owner auth (?token= discovery, HttpOnly cookie sessions, sign-out).
+ * 2. Authorized fetch helper with profile scoping (?profile=<id>).
+ * 3. WebSocket lifecycle (cookie OR token auth, backoff reconnect, WS error recovery).
+ * 4. 3-pane workspace toggles, mobile drawers, theme & dashboard preference sync.
+ * 5. Live Model Switcher, Command Palette (⌘K), and real keyboard shortcuts.
+ * 6. 17-route Dashboard router with automatic page cleanup callbacks.
  */
 
-import {
+import * as sessionsMod from './sessions.js';
+import * as chatMod from './chat.js';
+import * as workspaceMod from './workspace.js';
+import { h, clear, button, icon, openDrawer, registerOverlay, closeAllOverlays, hasOpenOverlay } from './pages/_ui.js';
+import { initMotion, animateModalOpen, animatePopoverOpen, animatePulse } from './motion.js';
+import { maybeAutoOpenSetup, openSetupWizard } from './setup.js';
+
+const {
   initSessions,
   loadSessions,
   getActiveSessionId,
   getSessions,
-  updateActiveSessionTitle,
   switchSession,
   createSession,
   formatRelativeTime,
-} from './sessions.js';
-import {
+} = sessionsMod;
+
+const {
   initChat,
   handleStreamToken,
   handleToolCall,
@@ -31,21 +36,24 @@ import {
   loadSessionMessages,
   clearMessages,
   exportActiveChatMarkdown,
-} from './chat.js';
-import { initWorkspace } from './workspace.js';
-import { h, clear, badge, button, icon, subNav, getPairedSubNav } from './pages/_ui.js';
-import { initMotion, animateModalOpen, animatePopoverOpen, animatePulse, refreshSmoothScroll } from './motion.js';
-import { maybeAutoOpenSetup, openSetupWizard } from './setup.js';
+} = chatMod;
 
-// ── Token Management & Auth Gate ─────────────────────────────────────────────
+const { initWorkspace } = workspaceMod;
+
+// ── State & Storage Keys ─────────────────────────────────────────────────────
 
 const TOKEN_STORAGE_KEY = 'mochi_token';
 const THEME_STORAGE_KEY = 'mochi-theme';
-const APP_VERSION = 'v0.1.0';
+const WORKSPACE_PANEL_STORAGE_KEY = 'mochi-workspace-panel';
+const SIDEBAR_COLLAPSED_STORAGE_KEY = 'mochi-sidebar-collapsed';
 
 let selectedProfileId = 'default';
+let hasCookieSession = false;
+let authStatusCache = { passwordConfigured: false, sessionAuthenticated: false };
+let latestAppStatus = null;
 let workspaceInitialized = false;
 let modalController = null;
+let updateThemeUIHelper = () => {};
 
 function readStorage(storage, key) {
   try {
@@ -65,7 +73,10 @@ function writeStorage(storage, key, val) {
   }
 }
 
+// ── Auth & Session Lifecycle ─────────────────────────────────────────────────
+
 export function initAuth() {
+  if (typeof window === 'undefined' || !window.location) return getToken();
   const urlParams = new URLSearchParams(window.location.search);
   const profileFromUrl = urlParams.get('profile');
   if (profileFromUrl && profileFromUrl.trim()) {
@@ -78,7 +89,7 @@ export function initAuth() {
     urlParams.delete('token');
     const remaining = urlParams.toString();
     const cleanUrl = window.location.pathname + (remaining ? `?${remaining}` : '') + window.location.hash;
-    window.history.replaceState(null, '', cleanUrl);
+    window.history?.replaceState?.(null, '', cleanUrl);
     return tokenFromUrl;
   }
 
@@ -130,21 +141,34 @@ function showLoginError(message, isInfo = false) {
   errEl.hidden = false;
 }
 
+function syncLoginFormLabels() {
+  if (typeof document === 'undefined') return;
+  const label = document.getElementById('loginCredentialLabel');
+  const input = document.getElementById('loginTokenInput');
+  const hostPill = document.getElementById('loginHostPill');
+  const hasPw = Boolean(authStatusCache?.passwordConfigured);
+
+  if (label) {
+    label.textContent = hasPw ? 'Access Token or Operator Password' : 'Access Token';
+  }
+  if (input) {
+    input.setAttribute('placeholder', hasPw ? 'Enter token or operator password' : 'Enter access token');
+  }
+  if (hostPill && typeof window !== 'undefined' && window.location?.host) {
+    hostPill.textContent = window.location.host;
+  }
+}
+
 export function showLoginScreen(message = '', isInfo = false) {
   if (typeof document === 'undefined') return;
+  ++navSeq;
+  runPageCleanup();
+  closeAllOverlays();
+  closeMobileDrawers();
   const loginScreen = document.getElementById('loginScreen');
   const appShell = document.getElementById('appShell');
-  const footerInfo = document.getElementById('loginFooterInfo');
-  const passkeyMsg = document.getElementById('loginPasskeyMsg');
 
-  if (footerInfo) {
-    const host = typeof window !== 'undefined' && window.location && window.location.host ? ` · ${window.location.host}` : '';
-    footerInfo.textContent = `Mochi ${APP_VERSION}${host}`;
-  }
-  if (passkeyMsg) {
-    passkeyMsg.hidden = true;
-    passkeyMsg.textContent = '';
-  }
+  syncLoginFormLabels();
   showLoginError(message, isInfo);
 
   if (appShell) appShell.hidden = true;
@@ -156,15 +180,6 @@ export function showLoginScreen(message = '', isInfo = false) {
   }
 }
 
-function isShellReady() {
-  if (typeof document === 'undefined') return Boolean(getToken());
-  const loginScreen = document.getElementById('loginScreen');
-  if (loginScreen && !loginScreen.hidden) return false;
-  const appShell = document.getElementById('appShell');
-  if (appShell && appShell.hidden) return false;
-  return Boolean(getToken()) || Boolean(loginScreen);
-}
-
 function hideLoginScreen() {
   if (typeof document === 'undefined') return;
   const loginScreen = document.getElementById('loginScreen');
@@ -174,6 +189,15 @@ function hideLoginScreen() {
   if (appShell) appShell.hidden = false;
 }
 
+function isShellReady() {
+  if (typeof document === 'undefined') return Boolean(getToken() || hasCookieSession);
+  const loginScreen = document.getElementById('loginScreen');
+  if (loginScreen && !loginScreen.hidden) return false;
+  const appShell = document.getElementById('appShell');
+  if (appShell && appShell.hidden) return false;
+  return Boolean(getToken() || hasCookieSession);
+}
+
 function initLoginUI() {
   if (typeof document === 'undefined') return;
   const form = document.getElementById('loginForm');
@@ -181,44 +205,26 @@ function initLoginUI() {
   const toggleBtn = document.getElementById('btnToggleLoginToken');
   const pairingBox = document.getElementById('loginPairingCheckbox');
   const submitBtn = document.getElementById('btnLoginSubmit');
-  const forgotLink = document.getElementById('loginForgotLink');
-  const passkeyBtn = document.getElementById('btnLoginPasskey');
-  const passkeyMsg = document.getElementById('loginPasskeyMsg');
 
-  if (toggleBtn && tokenInput) {
+  if (toggleBtn && tokenInput && !toggleBtn.__mochiBound) {
+    toggleBtn.__mochiBound = true;
     toggleBtn.addEventListener('click', () => {
       const revealing = tokenInput.type === 'password';
       tokenInput.type = revealing ? 'text' : 'password';
       toggleBtn.setAttribute('aria-pressed', revealing ? 'true' : 'false');
-      toggleBtn.setAttribute('aria-label', revealing ? 'Hide password' : 'Reveal password');
-      const ic = icon(revealing ? 'visibility_off' : 'visibility', 18);
+      toggleBtn.setAttribute('aria-label', revealing ? 'Hide credential' : 'Reveal credential');
+      const ic = icon(revealing ? 'eye_off' : 'eye', 16);
       if (ic) toggleBtn.replaceChildren(ic);
     });
   }
 
-  if (forgotLink) {
-    forgotLink.addEventListener('click', (e) => {
-      if (e && e.preventDefault) e.preventDefault();
-      showLoginError(
-        'Retrieve your access token from DEBUG_WEBCHAT_TOKEN in .env or pair this browser once signed in under Pairing & System.',
-        true,
-      );
-    });
-  }
-
-  if (passkeyBtn && passkeyMsg) {
-    passkeyBtn.addEventListener('click', () => {
-      passkeyMsg.textContent = 'Passkey sign-in is not configured on this instance. Enter your Access Token above to authenticate.';
-      passkeyMsg.hidden = false;
-    });
-  }
-
-  if (form && tokenInput) {
+  if (form && tokenInput && !form.__mochiBound) {
+    form.__mochiBound = true;
     form.addEventListener('submit', async (e) => {
       if (e && e.preventDefault) e.preventDefault();
       const candidate = (tokenInput.value || '').trim();
       if (!candidate) {
-        showLoginError('Enter your Access Token to sign in.');
+        showLoginError('Enter your access token or operator password to sign in.');
         if (typeof tokenInput.focus === 'function') tokenInput.focus();
         return;
       }
@@ -226,48 +232,75 @@ function initLoginUI() {
       showLoginError('');
       if (submitBtn) {
         submitBtn.disabled = true;
-        submitBtn.textContent = 'Signing in...';
+        submitBtn.textContent = 'Signing in…';
       }
 
       try {
-        const opInput = document.getElementById('loginOperatorInput');
-        const operatorId = opInput ? (opInput.value || '').trim() : '';
         const keepPaired = pairingBox ? Boolean(pairingBox.checked) : true;
         const res = await fetch('/api/auth/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ operatorId, passwordOrToken: candidate, keepPaired }),
+          body: JSON.stringify({ passwordOrToken: candidate, keepPaired }),
         });
+
         if (!res.ok) {
           const errData = await res.json().catch(() => null);
-          showLoginError(
-            errData?.error ||
-              (res.status === 401
-                ? 'Invalid access token or password. Try again.'
-                : `Authentication failed (HTTP ${res.status}).`),
-          );
+          if (res.status === 429) {
+            showLoginError(errData?.error || 'Too many failed attempts. Wait a minute before trying again.');
+          } else if (res.status === 401) {
+            showLoginError(errData?.error || 'Invalid access token or operator password.');
+          } else {
+            showLoginError(errData?.error || `Authentication failed (HTTP ${res.status}).`);
+          }
           return;
         }
-        setToken(candidate, keepPaired);
+
+        // Never persist entered passwords into localStorage.mochi_token.
+        // Authentication now rides on the HttpOnly mochi_session cookie.
+        setToken('');
+        hasCookieSession = true;
         tokenInput.value = '';
         hideLoginScreen();
-        await bootAuthenticatedApp({ skipVerify: true });
+        await bootAuthenticatedApp({ skipVerify: true, cookieSession: true });
       } catch {
         showLoginError('Unable to reach the Mochi server. Check that the service is running.');
       } finally {
         if (submitBtn) {
           submitBtn.disabled = false;
-          submitBtn.textContent = 'Sign In';
+          submitBtn.textContent = 'Sign in';
         }
       }
     });
   }
 }
 
+function handleUnauthorized(reason, isInfo = false) {
+  setToken('');
+  hasCookieSession = false;
+  if (typeof fetch === 'function') {
+    fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+  }
+  disconnectWebSocket();
+  showLoginScreen(reason, isInfo);
+}
+
+async function signOut() {
+  setToken('');
+  hasCookieSession = false;
+  disconnectWebSocket();
+  try {
+    if (typeof fetch === 'function') {
+      await fetch('/api/auth/logout', { method: 'POST' });
+    }
+  } catch {
+    /* ignore */
+  }
+  showLoginScreen('Signed out.', true);
+}
+
 export async function fetchWithAuth(url, options = {}) {
   const token = getToken();
   const headers = new Headers(options.headers || {});
-
   if (token && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${token}`);
   }
@@ -275,21 +308,11 @@ export async function fetchWithAuth(url, options = {}) {
   const response = await fetch(url, { ...options, headers });
 
   if (response.status === 401) {
-    console.warn('[app] HTTP 401 Unauthorized for', url);
     setConnectionStatus('disconnected', 'Unauthorized');
-    handleUnauthorized('Your session expired or token was rejected. Please sign in again.');
+    handleUnauthorized('Your session expired or was rejected. Please sign in again.');
   }
 
   return response;
-}
-
-function handleUnauthorized(reason) {
-  setToken('');
-  if (typeof fetch === 'function') {
-    fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
-  }
-  disconnectWebSocket();
-  showLoginScreen(reason);
 }
 
 // ── WebSocket Lifecycle & Reconnection ───────────────────────────────────────
@@ -321,7 +344,8 @@ function disconnectWebSocket() {
 
 export function connectWebSocket() {
   if (isExplicitDisconnect) return;
-  if (!getToken()) return;
+  const token = getToken();
+  if (!token && !hasCookieSession) return;
   if (ws && (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN)) return;
 
   if (reconnectTimer) {
@@ -329,17 +353,17 @@ export function connectWebSocket() {
     reconnectTimer = null;
   }
 
-  setConnectionStatus('connecting', 'Connecting...');
+  setConnectionStatus('connecting', 'Connecting…');
 
-  const token = getToken();
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  // Open bare /ws when cookie-authenticated; attach ?token= ONLY when token is stored
   const queryParam = token ? `?token=${encodeURIComponent(token)}` : '';
   const wsUrl = `${protocol}//${window.location.host}/ws${queryParam}`;
 
   try {
     ws = new WebSocket(wsUrl);
-  } catch (err) {
-    console.error('[app] WebSocket constructor error:', err);
+  } catch {
+    setConnectionStatus('disconnected', 'Offline');
     scheduleReconnect();
     return;
   }
@@ -356,7 +380,6 @@ export function connectWebSocket() {
     try {
       msg = JSON.parse(event.data);
     } catch {
-      console.warn('[app] Received malformed WebSocket message:', event.data);
       return;
     }
     dispatchWebSocketEvent(msg);
@@ -365,33 +388,34 @@ export function connectWebSocket() {
   ws.onclose = (event) => {
     ws = null;
     if (event.code === 4401) {
-      console.error('[app] WebSocket authentication rejected by server (code 4401)');
       setConnectionStatus('disconnected', 'Auth failed');
       handleUnauthorized('Authentication rejected by server. Please sign in again.');
       return;
     }
 
     if (!isExplicitDisconnect) {
-      setConnectionStatus('disconnected', 'Disconnected');
+      chatMod.setResponding?.(false);
+      setConnectionStatus('disconnected', 'Offline');
       scheduleReconnect();
     }
   };
 
-  ws.onerror = (err) => {
-    console.error('[app] WebSocket error:', err);
+  ws.onerror = () => {
+    /* onclose handles reconnect cleanly without noisy console.error */
   };
 }
 
 function scheduleReconnect() {
-  if (reconnectTimer || isExplicitDisconnect || typeof document === 'undefined' || !getToken()) return;
+  if (reconnectTimer || isExplicitDisconnect || typeof document === 'undefined') return;
+  if (!getToken() && !hasCookieSession) return;
 
   const delay =
     Math.min(MAX_RECONNECT_DELAY_MS, INITIAL_RECONNECT_DELAY_MS * Math.pow(BACKOFF_FACTOR, reconnectAttempts)) +
     Math.floor(Math.random() * 500);
 
   reconnectAttempts++;
-  const seconds = Math.round(delay / 1000);
-  setConnectionStatus('disconnected', `Reconnecting (${seconds}s)...`);
+  const seconds = Math.max(1, Math.round(delay / 1000));
+  setConnectionStatus('disconnected', `Reconnecting (${seconds}s)…`);
 
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
@@ -404,11 +428,8 @@ export function sendWsMessage(payload) {
     ws.send(JSON.stringify(payload));
     return true;
   }
-  console.warn('[app] Cannot send WebSocket message: connection not open', payload);
   return false;
 }
-
-// ── WebSocket Event Dispatching ──────────────────────────────────────────────
 
 function dispatchWebSocketEvent(msg) {
   if (!msg || typeof msg !== 'object') return;
@@ -419,6 +440,7 @@ function dispatchWebSocketEvent(msg) {
       setConnectionStatus('connected', 'Ready');
       break;
     case 'token':
+      setConnectionStatus('connected', 'Streaming…');
       handleStreamToken(msg.sessionId, msg.delta);
       break;
     case 'tool_call':
@@ -429,34 +451,32 @@ function dispatchWebSocketEvent(msg) {
       break;
     case 'message':
       handleMessage(msg);
+      if (msg.role !== 'user') {
+        setConnectionStatus('connected', 'Ready');
+      }
       break;
     case 'switch_ok':
-      console.log('[app] Session switched to:', msg.sessionId);
       break;
     case 'error':
-      console.error('[app] Server error event:', msg.error);
+      chatMod.setResponding?.(false);
+      setConnectionStatus('connected', 'Ready');
       showToast(msg.error || 'Server error', 'error');
       break;
     default:
-      console.warn('[app] Unhandled WebSocket message type:', msg.type, msg);
+      break;
   }
 }
 
-// ── UI Connection State Indicator ────────────────────────────────────────────
-
 export function setConnectionStatus(state, label) {
   if (typeof document === 'undefined') return;
-  const badgeEl = document.getElementById('sessionStatus') || document.getElementById('connectionStatus');
-  const dot = document.querySelector('#sessionStatus .status-dot') || document.getElementById('connectionDot');
-  const text = document.getElementById('sessionStatusText') || document.getElementById('connectionText');
+  const badgeEl = document.getElementById('sessionStatus');
+  const dot = document.querySelector('#sessionStatus .status-dot');
+  const text = document.getElementById('sessionStatusText');
 
   if (dot) {
     dot.className = 'status-dot';
-    if (state === 'connecting') {
-      dot.classList.add('connecting');
-    } else if (state === 'disconnected') {
-      dot.classList.add('disconnected');
-    }
+    if (state === 'connecting') dot.classList.add('connecting');
+    else if (state === 'disconnected') dot.classList.add('disconnected');
   }
 
   if (text) {
@@ -468,12 +488,79 @@ export function setConnectionStatus(state, label) {
   }
 }
 
-// ── Panel Toggles (Right Workspace & Left Sidebar Collapse) ──────────────────
+// ── Panel Toggles, Sidebar Collapse & Mobile Drawers ─────────────────────────
 
-const WORKSPACE_PANEL_STORAGE_KEY = 'mochi-workspace-panel';
-const SIDEBAR_COLLAPSED_STORAGE_KEY = 'mochi-sidebar-collapsed';
+function syncPanelControls() {
+  const compact = typeof window !== 'undefined' && window.innerWidth <= 900;
+  const root = document.documentElement;
+  const sidebarOpen = compact
+    ? document.getElementById('sidebar')?.classList.contains('open')
+    : root.getAttribute('data-sidebar-collapsed') !== 'true';
+  const filesOpen = compact
+    ? document.getElementById('rightPanel')?.classList.contains('open')
+    : root.getAttribute('data-workspace-panel') !== 'closed';
+  for (const id of ['btnSidebarToggle', 'btnDesktopMenuToggle', 'btnMobileMenu', 'mobileDashMenuBtn']) {
+    document.getElementById(id)?.setAttribute('aria-expanded', String(Boolean(sidebarOpen)));
+  }
+  const files = document.getElementById('btnWorkspacePanelEdgeToggle');
+  if (files) {
+    files.classList.toggle('active', Boolean(filesOpen));
+    files.setAttribute('aria-expanded', String(Boolean(filesOpen)));
+  }
+}
+
+function toggleDesktopWorkspace() {
+  const current = document.documentElement.getAttribute('data-workspace-panel');
+  const next = current === 'closed' ? 'open' : 'closed';
+  document.documentElement.setAttribute('data-workspace-panel', next);
+  if (typeof localStorage !== 'undefined') writeStorage(localStorage, WORKSPACE_PANEL_STORAGE_KEY, next);
+
+  syncPanelControls();
+}
+
+function toggleMobileWorkspace() {
+  const rightPanel = document.getElementById('rightPanel');
+  const overlay = document.getElementById('mobileOverlay');
+  const sidebar = document.getElementById('sidebar');
+  if (!rightPanel) return;
+
+  const isOpen = rightPanel.classList.toggle('open');
+  if (overlay) overlay.classList.toggle('visible', isOpen);
+  if (sidebar && isOpen) sidebar.classList.remove('open');
+  syncPanelControls();
+}
+
+function closeMobileDrawers() {
+  if (typeof document === 'undefined') return;
+  const sidebar = document.getElementById('sidebar');
+  const rightPanel = document.getElementById('rightPanel');
+  const overlay = document.getElementById('mobileOverlay');
+  if (sidebar) sidebar.classList.remove('open');
+  if (rightPanel) rightPanel.classList.remove('open');
+  if (overlay) overlay.classList.remove('visible');
+  syncPanelControls();
+}
+
+function toggleDesktopSidebarCollapsed() {
+  if (typeof document === 'undefined') return;
+  const shell = document.getElementById('appShell');
+  const collapsed = document.documentElement.getAttribute('data-sidebar-collapsed') === 'true';
+  const next = !collapsed;
+  if (next) {
+    document.documentElement.setAttribute('data-sidebar-collapsed', 'true');
+    if (shell) shell.classList.add('sidebar-collapsed');
+  } else {
+    document.documentElement.removeAttribute('data-sidebar-collapsed');
+    if (shell) shell.classList.remove('sidebar-collapsed');
+  }
+  syncPanelControls();
+  if (typeof localStorage !== 'undefined') {
+    writeStorage(localStorage, SIDEBAR_COLLAPSED_STORAGE_KEY, String(next));
+  }
+}
 
 export function initWorkspacePanelToggle() {
+  if (typeof document === 'undefined') return;
   const isCompact = () => typeof window !== 'undefined' && window.innerWidth <= 900;
 
   const savedState = typeof localStorage !== 'undefined' ? readStorage(localStorage, WORKSPACE_PANEL_STORAGE_KEY) : '';
@@ -484,92 +571,31 @@ export function initWorkspacePanelToggle() {
   }
 
   const btnToggle = document.getElementById('btnWorkspacePanelEdgeToggle');
-  if (btnToggle) {
-    btnToggle.classList.toggle('active', savedState !== 'closed');
-    btnToggle.setAttribute('aria-pressed', savedState !== 'closed' ? 'true' : 'false');
+  if (btnToggle && !btnToggle.__mochiBound) {
+    btnToggle.__mochiBound = true;
     btnToggle.addEventListener('click', () => {
-      if (isCompact()) {
-        toggleMobileWorkspace();
-      } else {
-        toggleDesktopWorkspace();
-      }
+      if (isCompact()) toggleMobileWorkspace();
+      else toggleDesktopWorkspace();
     });
   }
 
-  const btnSidebarCollapse = document.getElementById('btnToggleSidebarCollapse');
-  if (btnSidebarCollapse) {
-    btnSidebarCollapse.addEventListener('click', () => {
-      const collapsed = document.documentElement.getAttribute('data-sidebar-collapsed') === 'true';
-      const next = collapsed ? 'false' : 'true';
-      document.documentElement.setAttribute('data-sidebar-collapsed', next);
-      if (typeof localStorage !== 'undefined') writeStorage(localStorage, SIDEBAR_COLLAPSED_STORAGE_KEY, next);
-    });
+  syncPanelControls();
+  const sidebarBtns = [
+    document.getElementById('btnSidebarToggle'),
+    document.getElementById('btnDesktopMenuToggle'),
+  ].filter(Boolean);
+  for (const btn of sidebarBtns) {
+    if (btn.__mochiBound) continue;
+    btn.__mochiBound = true;
+    btn.addEventListener('click', toggleDesktopSidebarCollapsed);
   }
-
-  const btnQuickMemories = document.getElementById('btnQuickMemories');
-  if (btnQuickMemories) {
-    btnQuickMemories.addEventListener('click', () => {
-      window.location.hash = '#memories';
-    });
-  }
-
-  const btnQuickSandbox = document.getElementById('btnQuickSandbox');
-  if (btnQuickSandbox) {
-    btnQuickSandbox.addEventListener('click', () => {
-      window.location.hash = '#sandbox';
-    });
-  }
-
-  document.querySelectorAll('[data-shortcut-page]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const target = btn.getAttribute('data-shortcut-page');
-      if (target) window.location.hash = `#${target}`;
-    });
-  });
-}
-
-function toggleDesktopWorkspace() {
-  const current = document.documentElement.getAttribute('data-workspace-panel');
-  const next = current === 'closed' ? 'open' : 'closed';
-  document.documentElement.setAttribute('data-workspace-panel', next);
-  if (typeof localStorage !== 'undefined') writeStorage(localStorage, WORKSPACE_PANEL_STORAGE_KEY, next);
-
-  const btn = document.getElementById('btnWorkspacePanelEdgeToggle');
-  if (btn) {
-    btn.classList.toggle('active', next === 'open');
-    btn.setAttribute('aria-pressed', next === 'open' ? 'true' : 'false');
-  }
-}
-
-function toggleMobileWorkspace() {
-  const rightPanel = document.getElementById('rightPanel');
-  const overlay = document.getElementById('mobileOverlay');
-  if (!rightPanel) return;
-
-  const isOpen = rightPanel.classList.toggle('open');
-  if (overlay) {
-    overlay.classList.toggle('visible', isOpen);
-  }
-
-  const sidebar = document.getElementById('sidebar');
-  if (sidebar && isOpen) {
-    sidebar.classList.remove('open');
-  }
-}
-
-// ── Mobile Drawers & Backdrop ────────────────────────────────────────────────
-
-function closeMobileDrawers() {
-  if (typeof document === 'undefined') return;
-  const sidebar = document.getElementById('sidebar');
-  const rightPanel = document.getElementById('rightPanel');
-  const overlay = document.getElementById('mobileOverlay');
-  if (sidebar) sidebar.classList.remove('open');
-  if (rightPanel) rightPanel.classList.remove('open');
-  if (overlay) overlay.classList.remove('visible');
 }
 
 export function initMobileDrawers() {
+  if (typeof document === 'undefined') return;
+  if (typeof window !== 'undefined') {
+    window.matchMedia?.('(max-width: 900px)')?.addEventListener?.('change', closeMobileDrawers);
+  }
   const btnMenu = document.getElementById('btnMobileMenu');
   const btnDashMenu = document.getElementById('mobileDashMenuBtn');
   const btnMobileNewChat = document.getElementById('btnMobileNewChat');
@@ -585,137 +611,36 @@ export function initMobileDrawers() {
       if (overlay) overlay.classList.toggle('visible', isOpen);
     }
     if (rightPanel) rightPanel.classList.remove('open');
+    syncPanelControls();
   };
 
-  if (btnMenu) btnMenu.addEventListener('click', toggleSidebarDrawer);
-  if (btnDashMenu) btnDashMenu.addEventListener('click', toggleSidebarDrawer);
-
-  if (btnMobileNewChat) {
-    btnMobileNewChat.addEventListener('click', () => {
-      document.getElementById('btnNewChat')?.click();
-    });
+  if (btnMenu && !btnMenu.__mochiBound) {
+    btnMenu.__mochiBound = true;
+    btnMenu.addEventListener('click', toggleSidebarDrawer);
   }
-
-  if (btnSidebarClose) btnSidebarClose.addEventListener('click', closeMobileDrawers);
-  if (btnWorkspaceClose) btnWorkspaceClose.addEventListener('click', closeMobileDrawers);
-  if (overlay) overlay.addEventListener('click', closeMobileDrawers);
-}
-
-export function triggerYotsubaMode() {
-  if (typeof document === 'undefined') return;
-  const active = document.documentElement.classList.toggle('yotsuba-mode');
-  showToast(
-    active
-      ? '🍀 Yotsuba Mode! Everything is gonna be fine, Uesugi-san! (428)'
-      : '🎀 Yotsuba Mode off — back to Mochi palette.',
-    active ? 'success' : 'info',
-  );
-  const prefersReduced =
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    (() => {
-      try {
-        return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      } catch {
-        return false;
-      }
-    })();
-  if (active && !prefersReduced && typeof document.body?.appendChild === 'function') {
-    const layer = document.createElement('div');
-    if (typeof layer.animate === 'function') {
-      layer.className = 'yotsuba-confetti-layer';
-      document.body.appendChild(layer);
-      const animations = [];
-      const easeOutQuad = 'cubic-bezier(0.25, 0.46, 0.45, 0.94)';
-      const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
-      for (let i = 0; i < 18; i++) {
-        const el = document.createElement('span');
-        el.className = 'yotsuba-confetti';
-        el.textContent = i % 3 === 0 ? '🎀' : '🍀';
-        el.style.left = `${Math.random() * 96 + 2}%`;
-        layer.appendChild(el);
-        if (typeof el.animate === 'function') {
-          const targetY = vh * (0.45 + Math.random() * 0.4);
-          const targetX = (Math.random() - 0.5) * 140;
-          const targetRot = (Math.random() - 0.5) * 360;
-          const anim = el.animate(
-            [
-              { opacity: 0, transform: 'translate3d(0, -30px, 0) scale(0.6) rotate(-30deg)' },
-              { opacity: 1, transform: `translate3d(${targetX}px, ${targetY}px, 0) scale(1.15) rotate(${targetRot}deg)` },
-            ],
-            { duration: 1800, delay: i * 40, easing: easeOutQuad, fill: 'forwards' },
-          );
-          if (anim?.finished) animations.push(anim.finished.catch(() => {}));
-        }
-      }
-      Promise.all(animations).then(() => {
-        const fade = layer.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 400, fill: 'forwards' });
-        if (fade?.finished) {
-          fade.finished.then(() => layer.remove(), () => layer.remove());
-        } else {
-          layer.remove();
-        }
-      });
-    }
+  if (btnDashMenu && !btnDashMenu.__mochiBound) {
+    btnDashMenu.__mochiBound = true;
+    btnDashMenu.addEventListener('click', toggleSidebarDrawer);
+  }
+  if (btnMobileNewChat && !btnMobileNewChat.__mochiBound) {
+    btnMobileNewChat.__mochiBound = true;
+    btnMobileNewChat.addEventListener('click', () => document.getElementById('btnNewChat')?.click());
+  }
+  if (btnSidebarClose && !btnSidebarClose.__mochiBound) {
+    btnSidebarClose.__mochiBound = true;
+    btnSidebarClose.addEventListener('click', closeMobileDrawers);
+  }
+  if (btnWorkspaceClose && !btnWorkspaceClose.__mochiBound) {
+    btnWorkspaceClose.__mochiBound = true;
+    btnWorkspaceClose.addEventListener('click', closeMobileDrawers);
+  }
+  if (overlay && !overlay.__mochiBound) {
+    overlay.__mochiBound = true;
+    overlay.addEventListener('click', closeMobileDrawers);
   }
 }
 
-function initYotsubaEasterEgg() {
-  if (typeof document === 'undefined') return;
-  if (typeof window !== 'undefined') window.triggerYotsubaMode = triggerYotsubaMode;
-  const ver = document.getElementById('appVersionBadge') || document.querySelector('.sidebar-version-badge');
-  if (!ver || ver.__yotsubaBound) return;
-  ver.__yotsubaBound = true;
-  let clicks = 0;
-  let timer = null;
-  ver.style.cursor = 'pointer';
-  ver.addEventListener('click', () => {
-    clicks += 1;
-    clearTimeout(timer);
-    timer = setTimeout(() => { clicks = 0; }, 1400);
-    if (clicks >= 4) {
-      clicks = 0;
-      triggerYotsubaMode();
-    }
-  });
-}
-
-function toggleDesktopSidebarCollapsed() {
-  if (typeof document === 'undefined') return;
-  const shell = document.getElementById('appShell');
-  const collapsed = document.documentElement.getAttribute('data-sidebar-collapsed') === 'true';
-  const next = !collapsed;
-  if (next) {
-    document.documentElement.setAttribute('data-sidebar-collapsed', 'true');
-    if (shell) shell.classList.add('sidebar-collapsed');
-  } else {
-    document.documentElement.removeAttribute('data-sidebar-collapsed');
-    if (shell) shell.classList.remove('sidebar-collapsed');
-  }
-  if (typeof window !== 'undefined') {
-    window.__mochiDashboardPrefs = { ...(window.__mochiDashboardPrefs || {}), sidebarCollapsed: next };
-  }
-  const btn = document.getElementById('btnSidebarToggle');
-  if (btn) btn.setAttribute('aria-expanded', String(!next));
-  writeStorage(localStorage, 'mochi-sidebar-collapsed', String(next));
-}
-
-function initDesktopSidebarToggle() {
-  if (typeof document === 'undefined') return;
-  const btns = [
-    document.getElementById('btnSidebarToggle'),
-    document.getElementById('btnDesktopMenuToggle'),
-  ].filter(Boolean);
-  const collapsed = document.documentElement.getAttribute('data-sidebar-collapsed') === 'true';
-  for (const btn of btns) {
-    if (btn.__mochiBound) continue;
-    btn.__mochiBound = true;
-    btn.setAttribute('aria-expanded', String(!collapsed));
-    btn.addEventListener('click', toggleDesktopSidebarCollapsed);
-  }
-}
-
-// ── Theme Switcher & Dashboard Preferences ───────────────────────────────────
+// ── Theme Switcher, Dashboard Prefs & Model Pill ─────────────────────────────
 
 const DARK_DASHBOARD_THEMES = new Set([
   'default',
@@ -726,17 +651,16 @@ const DARK_DASHBOARD_THEMES = new Set([
   'mono',
   'cyberpunk',
   'rose',
-  'yotsuba',
   'dark',
 ]);
 
-let updateThemeUIHelper = () => {};
-
 export function setActiveModelPill(modelId) {
-  if (typeof document === 'undefined' || !modelId) return;
+  if (typeof document === 'undefined') return;
   const pill = document.getElementById('activeModelPill');
-  if (pill) {
-    pill.textContent = String(modelId);
+  if (!pill) return;
+  const next = String(modelId || '').trim();
+  pill.textContent = next || 'not set';
+  if (next) {
     animatePulse(document.getElementById('btnModelSwitcher') || pill);
   }
 }
@@ -752,13 +676,15 @@ export function applyDashboardPrefs(prefs = {}, { persistLocal = false } = {}) {
   const root = document.documentElement;
   if (typeof next.theme === 'string' && next.theme) {
     const theme = next.theme.trim();
-    const isDark = theme === 'light' ? false : DARK_DASHBOARD_THEMES.has(theme) ? true : root.classList.contains('dark');
+    const isDark =
+      theme === 'light'
+        ? false
+        : theme === 'system'
+          ? Boolean(typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches)
+          : DARK_DASHBOARD_THEMES.has(theme)
+            ? true
+            : root.classList.contains('dark');
     root.classList.toggle('dark', isDark);
-    if (theme === 'default' || theme === 'dark' || theme === 'light') {
-      root.removeAttribute('data-dashboard-theme');
-    } else {
-      root.setAttribute('data-dashboard-theme', theme);
-    }
     if (persistLocal && typeof localStorage !== 'undefined') {
       writeStorage(localStorage, THEME_STORAGE_KEY, isDark ? 'dark' : 'light');
     }
@@ -766,13 +692,19 @@ export function applyDashboardPrefs(prefs = {}, { persistLocal = false } = {}) {
   }
 
   if (typeof next.font === 'string') {
-    if (!next.font || next.font === 'system') root.removeAttribute('data-dashboard-font');
-    else root.setAttribute('data-dashboard-font', next.font);
+    if (!next.font || next.font === 'system' || next.font === 'instrument') {
+      root.removeAttribute('data-dashboard-font');
+    } else {
+      root.setAttribute('data-dashboard-font', next.font);
+    }
   }
 
   if (typeof next.layout === 'string') {
-    if (!next.layout || next.layout === 'standard') root.removeAttribute('data-dashboard-layout');
-    else root.setAttribute('data-dashboard-layout', next.layout);
+    if (!next.layout || next.layout === 'standard') {
+      root.removeAttribute('data-dashboard-layout');
+    } else {
+      root.setAttribute('data-dashboard-layout', next.layout);
+    }
   }
 
   if (typeof next.sidebarCollapsed === 'boolean') {
@@ -784,15 +716,9 @@ export function applyDashboardPrefs(prefs = {}, { persistLocal = false } = {}) {
       root.removeAttribute('data-sidebar-collapsed');
       if (shell) shell.classList.remove('sidebar-collapsed');
     }
+    syncPanelControls();
     if (persistLocal && typeof localStorage !== 'undefined') {
-      writeStorage(localStorage, 'mochi-sidebar-collapsed', String(next.sidebarCollapsed));
-    }
-  }
-
-  if (typeof next.showTokenAnalytics === 'boolean') {
-    const logsNav = document.querySelector('#sidebar a[data-page="logs"] span');
-    if (logsNav) {
-      logsNav.textContent = next.showTokenAnalytics ? 'Logs & Analytics' : 'Logs';
+      writeStorage(localStorage, SIDEBAR_COLLAPSED_STORAGE_KEY, String(next.sidebarCollapsed));
     }
   }
 
@@ -809,8 +735,6 @@ export function applyDashboardPrefs(prefs = {}, { persistLocal = false } = {}) {
       styleEl.textContent = '';
     }
   }
-
-  refreshSmoothScroll();
 }
 
 export async function refreshDashboardConfig() {
@@ -820,29 +744,56 @@ export async function refreshDashboardConfig() {
       const cfg = res.data.config;
       if (cfg.dashboard) {
         const dash = { ...cfg.dashboard };
-        // Respect explicit localStorage light/dark choice if config.dashboard.theme is still 'default'
         const savedLocal = typeof localStorage !== 'undefined' ? readStorage(localStorage, THEME_STORAGE_KEY) : '';
         if (dash.theme === 'default' && (savedLocal === 'light' || savedLocal === 'dark')) {
           dash.theme = savedLocal;
         }
-        const savedSidebar = typeof localStorage !== 'undefined' ? readStorage(localStorage, 'mochi-sidebar-collapsed') : '';
+        const savedSidebar =
+          typeof localStorage !== 'undefined' ? readStorage(localStorage, SIDEBAR_COLLAPSED_STORAGE_KEY) : '';
         if (dash.sidebarCollapsed === false && (savedSidebar === 'true' || savedSidebar === 'false')) {
           dash.sidebarCollapsed = savedSidebar === 'true';
         }
         applyDashboardPrefs(dash, { persistLocal: false });
       }
-      if (cfg.models && typeof cfg.models.chatModel === 'string') {
-        const active = cfg.models.chatModel.trim();
-        if (active) {
-          setActiveModelPill(active);
-        } else if (typeof document !== 'undefined') {
-          const pill = document.getElementById('activeModelPill');
-          if (pill) pill.textContent = 'not set';
-        }
+      if (cfg.models && typeof cfg.models.chatModel === 'string' && cfg.models.chatModel.trim()) {
+        setActiveModelPill(cfg.models.chatModel.trim());
       }
     }
   } catch {
     /* ignore */
+  }
+}
+
+async function refreshActiveModelFromProvider() {
+  try {
+    const res = await apiRequest('/api/providers/models');
+    if (res.ok && res.data) {
+      if (res.data.activeModel) {
+        setActiveModelPill(res.data.activeModel);
+      } else {
+        const pill = document.getElementById('activeModelPill');
+        if (pill && pill.textContent === 'Model…') pill.textContent = 'not set';
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+function updateAppVersionBadge(statusPayload) {
+  if (!statusPayload || typeof document === 'undefined') return;
+  latestAppStatus = statusPayload;
+  const verEl = document.getElementById('appVersionBadge');
+  if (verEl && statusPayload.version) {
+    verEl.hidden = false;
+    const raw = String(statusPayload.version).trim();
+    verEl.textContent = raw.startsWith('v') ? raw : `v${raw}`;
+  }
+  const indicator = document.getElementById('navStatusIndicator');
+  if (indicator) indicator.hidden = statusPayload.storage?.healthy !== false;
+  const dot = document.getElementById('navStatusDot');
+  if (dot && statusPayload.storage) {
+    dot.classList.toggle('degraded', statusPayload.storage.healthy === false);
   }
 }
 
@@ -853,16 +804,15 @@ if (typeof window !== 'undefined') {
 }
 
 export function initThemeToggle() {
+  if (typeof document === 'undefined') return;
   const btnTheme = document.getElementById('btnThemeToggle');
   const themeLabel = document.getElementById('themeLabel');
 
   function updateThemeUI(isDark) {
-    if (themeLabel) {
-      themeLabel.textContent = isDark ? 'Dark Theme' : 'Light Theme';
-    }
+    if (themeLabel) themeLabel.textContent = isDark ? 'Dark Theme' : 'Light Theme';
     if (btnTheme) {
       btnTheme.setAttribute('aria-pressed', isDark ? 'true' : 'false');
-      btnTheme.setAttribute('title', isDark ? 'Switch to light theme' : 'Switch to Mochi Obsidian dark theme');
+      btnTheme.setAttribute('title', isDark ? 'Switch to Washi light theme' : 'Switch to Sumi & Pine dark theme');
     }
   }
   updateThemeUIHelper = updateThemeUI;
@@ -872,10 +822,10 @@ export function initThemeToggle() {
   document.documentElement.classList.toggle('dark', isInitiallyDark);
   updateThemeUI(isInitiallyDark);
 
-  if (btnTheme) {
+  if (btnTheme && !btnTheme.__mochiBound) {
+    btnTheme.__mochiBound = true;
     btnTheme.addEventListener('click', () => {
       const isDark = document.documentElement.classList.toggle('dark');
-      document.documentElement.removeAttribute('data-dashboard-theme');
       const nextTheme = isDark ? 'dark' : 'light';
       if (typeof localStorage !== 'undefined') writeStorage(localStorage, THEME_STORAGE_KEY, nextTheme);
       updateThemeUI(isDark);
@@ -883,7 +833,7 @@ export function initThemeToggle() {
   }
 }
 
-// ── Top-Left Model Hot-Swapper ───────────────────────────────────────────────
+// ── Topbar Model Switcher ────────────────────────────────────────────────────
 
 function initModelSwitcher() {
   if (typeof document === 'undefined') return;
@@ -895,7 +845,7 @@ function initModelSwitcher() {
 
   let isOpen = false;
   let cachedModels = [];
-  let activeModel = document.getElementById('activeModelPill')?.textContent?.trim() || '';
+  let activeModel = '';
   let providerMeta = { provider: 'openai', fetchedLive: false, note: '' };
 
   function closeMenu() {
@@ -927,11 +877,12 @@ function initModelSwitcher() {
     const searchInput = h('input', {
       type: 'search',
       class: 'model-switcher-search',
-      placeholder: 'Filter or type model ID...',
+      placeholder: 'Filter or type model ID…',
       value: filter,
       autocomplete: 'off',
       'aria-label': 'Filter provider models',
     });
+
     const refreshBtn = h(
       'button',
       {
@@ -945,15 +896,16 @@ function initModelSwitcher() {
       },
       icon('refresh', 14),
     );
+
     const header = h(
       'div',
       { class: 'model-switcher-head' },
       h(
         'div',
         { class: 'model-switcher-provider' },
-        h('span', { class: 'model-switcher-provider-name', text: `Provider: ${providerMeta.provider || 'openai'}` }),
+        h('span', { text: `Provider: ${providerMeta.provider || 'openai'}` }),
         h('span', {
-          class: `model-switcher-status ${providerMeta.fetchedLive ? 'live' : 'cached'}`,
+          class: `model-switcher-status${providerMeta.fetchedLive ? ' live' : ''}`,
           text: providerMeta.fetchedLive ? 'Live' : 'Configured',
         }),
       ),
@@ -964,44 +916,45 @@ function initModelSwitcher() {
     const drawList = (q) => {
       clear(listEl);
       const needle = q.trim().toLowerCase();
-      const filtered = cachedModels.filter((m) => !needle || m.id.toLowerCase().includes(needle));
+      const filtered = cachedModels.filter((m) => !needle || String(m.id || '').toLowerCase().includes(needle));
 
       if (filtered.length === 0 && !needle) {
         listEl.append(h('div', { class: 'model-switcher-empty', text: 'No models reported by provider.' }));
       } else {
         for (const m of filtered) {
           const isCurrent = m.id === activeModel;
-          const item = h(
-            'button',
-            {
-              type: 'button',
-              role: 'option',
-              class: `model-switcher-item${isCurrent ? ' active' : ''}`,
-              'aria-selected': isCurrent ? 'true' : 'false',
-              onclick: () => selectModel(m.id),
-            },
-            h(
-              'span',
-              { class: 'model-switcher-item-main' },
-              h('span', { class: 'model-switcher-item-id', text: m.id }),
-              m.source === 'configured'
-                ? h('span', { class: 'model-switcher-item-tag', text: 'configured' })
-                : m.ownedBy
-                  ? h('span', { class: 'model-switcher-item-tag', text: m.ownedBy })
-                  : null,
-            ),
-            isCurrent ? h('span', { class: 'model-switcher-check', text: '✓' }) : null,
-          );
-          listEl.append(item);
-        }
-        if (needle && !cachedModels.some((m) => m.id.toLowerCase() === needle)) {
           listEl.append(
             h(
               'button',
               {
                 type: 'button',
                 role: 'option',
-                class: 'model-switcher-item custom',
+                class: `model-switcher-item${isCurrent ? ' active' : ''}`,
+                'aria-selected': isCurrent ? 'true' : 'false',
+                onclick: () => selectModel(m.id),
+              },
+              h(
+                'span',
+                { class: 'model-switcher-item-main' },
+                h('span', { class: 'model-switcher-item-id', text: m.id }),
+                m.source === 'configured'
+                  ? h('span', { class: 'model-switcher-item-tag', text: 'configured' })
+                  : m.ownedBy
+                    ? h('span', { class: 'model-switcher-item-tag', text: m.ownedBy })
+                    : null,
+              ),
+              isCurrent ? icon('check', 14) : null,
+            ),
+          );
+        }
+        if (needle && !cachedModels.some((m) => String(m.id || '').toLowerCase() === needle)) {
+          listEl.append(
+            h(
+              'button',
+              {
+                type: 'button',
+                role: 'option',
+                class: 'model-switcher-item',
                 onclick: () => selectModel(q.trim()),
               },
               h('span', { class: 'model-switcher-item-id', text: `Use "${q.trim()}"` }),
@@ -1032,26 +985,19 @@ function initModelSwitcher() {
       listEl,
       providerMeta.note ? h('div', { class: 'model-switcher-note', text: providerMeta.note }) : null,
     );
-    setTimeout(() => searchInput.focus(), 10);
+    setTimeout(() => searchInput.focus?.(), 10);
   }
 
   async function fetchModels(force = false) {
     if (!force && cachedModels.length === 0) {
       clear(menu);
-      menu.append(h('div', { class: 'model-switcher-empty', text: 'Loading models from provider...' }));
+      menu.append(h('div', { class: 'model-switcher-empty', text: 'Loading models…' }));
     }
     const res = await apiRequest('/api/providers/models');
     if (res.ok && res.data) {
       cachedModels = Array.isArray(res.data.models) ? res.data.models : [];
-      if (res.data.activeModel) {
-        activeModel = res.data.activeModel;
-        const pill = document.getElementById('activeModelPill');
-        if (pill && pill.textContent !== activeModel) pill.textContent = activeModel;
-      } else {
-        activeModel = '';
-        const pill = document.getElementById('activeModelPill');
-        if (pill) pill.textContent = 'not set';
-      }
+      activeModel = res.data.activeModel || '';
+      setActiveModelPill(activeModel);
       providerMeta = {
         provider: res.data.provider || 'openai',
         fetchedLive: Boolean(res.data.fetchedLive),
@@ -1078,39 +1024,55 @@ function initModelSwitcher() {
   });
 
   document.addEventListener('click', (e) => {
-    if (isOpen && !wrap.contains(e.target)) {
-      closeMenu();
-    }
+    if (isOpen && !wrap.contains(e.target)) closeMenu();
   });
   document.addEventListener('keydown', (e) => {
     if (isOpen && e.key === 'Escape') closeMenu();
   });
 }
 
-// ── Notification / Toast Display ─────────────────────────────────────────────
+// ── Toasts ───────────────────────────────────────────────────────────────────
 
 export function showToast(message, type = 'info') {
-  if (typeof document === 'undefined') return;
+  if (typeof document === 'undefined' || !message) return;
   let toastContainer = document.getElementById('toastContainer');
   if (!toastContainer) {
     toastContainer = document.createElement('div');
     toastContainer.id = 'toastContainer';
-    toastContainer.className = 'toast-container';
-    document.body.appendChild(toastContainer);
+    toastContainer.className = 'toast-stack';
+    document.body?.appendChild(toastContainer);
   }
 
   const toast = document.createElement('div');
   toast.className = `toast-item toast-${type}`;
-  toast.textContent = message;
+  toast.textContent = String(message);
   toastContainer.appendChild(toast);
 
   setTimeout(() => {
     toast.classList.add('toast-fade-out');
-    setTimeout(() => toast.remove(), 300);
-  }, 4000);
+    setTimeout(() => toast.remove(), 220);
+  }, 3800);
 }
 
-// ── Profile Switcher ─────────────────────────────────────────────────────────
+// ── Profile Switcher & Query Scoping ─────────────────────────────────────────
+
+async function setActiveProfile(profileId) {
+  const nextId = String(profileId || 'default').trim() || 'default';
+  selectedProfileId = nextId;
+  const switcher = document.getElementById('profileSwitcher');
+  if (switcher && switcher.value !== nextId) {
+    switcher.value = nextId;
+  }
+  try {
+    await apiRequest('/api/profiles/active', { method: 'POST', body: { id: selectedProfileId } });
+  } catch {
+    /* ignore */
+  }
+  void refreshActiveModelFromProvider();
+  if (currentPage && currentPage !== 'chat') {
+    await showPage(currentPage);
+  }
+}
 
 function bindProfileSwitcherListener() {
   if (typeof document === 'undefined') return;
@@ -1118,16 +1080,8 @@ function bindProfileSwitcherListener() {
   if (!switcher || switcher.__mochiBound) return;
   switcher.__mochiBound = true;
 
-  switcher.addEventListener('change', async () => {
-    selectedProfileId = switcher.value || 'default';
-    try {
-      await apiRequest('/api/profiles/active', { method: 'POST', body: { id: selectedProfileId } });
-    } catch {
-      /* ignore */
-    }
-    if (currentPage && currentPage !== 'chat') {
-      showPage(currentPage);
-    }
+  switcher.addEventListener('change', () => {
+    void setActiveProfile(switcher.value || 'default');
   });
 }
 
@@ -1141,10 +1095,12 @@ export async function initProfileSwitcher() {
   try {
     const res = await apiRequest('/api/profiles');
     if (res.ok && res.data && Array.isArray(res.data.profiles)) {
-      const active = selectedProfileId && selectedProfileId !== 'default'
-        ? selectedProfileId
-        : (res.data.active || 'default');
-      const hasExplicitChange = switcher.value && switcher.value !== 'default' && switcher.value !== res.data.active;
+      const active =
+        selectedProfileId && selectedProfileId !== 'default'
+          ? selectedProfileId
+          : res.data.active || 'default';
+      const hasExplicitChange =
+        switcher.value && switcher.value !== 'default' && switcher.value !== res.data.active;
       const targetActive = hasExplicitChange ? switcher.value : active;
       selectedProfileId = targetActive;
 
@@ -1165,9 +1121,8 @@ export async function initProfileSwitcher() {
       }
 
       const activeProf = res.data.profiles.find((p) => p.id === targetActive);
-      const pill = document.getElementById('activeModelPill');
-      if (pill && activeProf && activeProf.model) {
-        pill.textContent = activeProf.model;
+      if (activeProf && activeProf.model) {
+        setActiveModelPill(activeProf.model);
       }
     }
   } catch {
@@ -1175,7 +1130,7 @@ export async function initProfileSwitcher() {
   }
 }
 
-// ── Dashboard Router ─────────────────────────────────────────────────────────
+// ── Dashboard Router & Context ───────────────────────────────────────────────
 
 export const DASHBOARD_PAGES = [
   'status',
@@ -1191,6 +1146,7 @@ export const DASHBOARD_PAGES = [
   'profiles',
   'skills',
   'mcp',
+  'plugins',
   'webhooks',
   'pairing',
   'channels',
@@ -1199,34 +1155,26 @@ export const DASHBOARD_PAGES = [
 ];
 export const DEFAULT_PAGE = 'chat';
 
-const PAIRED_PRIMARY = {
-  mcp: 'skills',
-  analytics: 'logs',
-  cron: 'sessions',
-  keys: 'config',
-  webhooks: 'channels',
-  pairing: 'system',
-};
-
 const PAGE_TITLES = {
-  status: 'Status',
   chat: 'Chat',
   memories: 'Memories',
-  sandbox: 'Sandbox Control',
-  config: 'Config',
-  keys: 'API Keys',
+  profiles: 'Profiles',
   sessions: 'Sessions',
+  skills: 'Skills',
+  mcp: 'MCP Servers',
+  plugins: 'Plugins & Store',
+  cron: 'Cron',
+  webhooks: 'Webhooks',
+  status: 'Status',
+  sandbox: 'Sandbox',
   logs: 'Logs',
   analytics: 'Analytics',
-  cron: 'Cron',
-  profiles: 'Profiles',
-  skills: 'Skills & MCP',
-  mcp: 'MCP Servers',
-  webhooks: 'Webhooks',
-  pairing: 'Pairing',
+  config: 'Config',
+  keys: 'API Keys',
   channels: 'Channels',
+  pairing: 'Pairing',
   system: 'System',
-  setup: 'First-Time Setup',
+  setup: 'First-Run Setup',
 };
 
 const PAGE_LOADERS = {
@@ -1242,6 +1190,7 @@ const PAGE_LOADERS = {
   profiles: () => import('./pages/profiles.js'),
   skills: () => import('./pages/skills.js'),
   mcp: () => import('./pages/mcp.js'),
+  plugins: () => import('./pages/plugins.js'),
   webhooks: () => import('./pages/webhooks.js'),
   pairing: () => import('./pages/pairing.js'),
   channels: () => import('./pages/channels.js'),
@@ -1254,17 +1203,32 @@ let navSeq = 0;
 let pageCleanup = null;
 
 export function parseRoute(hash) {
-  const raw = String(hash || '').replace(/^#\/?/, '').split(/[?/]/)[0].toLowerCase();
+  const raw = String(hash || '')
+    .replace(/^#\/?/, '')
+    .split(/[?/]/)[0]
+    .toLowerCase();
   return DASHBOARD_PAGES.includes(raw) ? raw : DEFAULT_PAGE;
 }
 
+const PROFILE_SCOPED_PREFIXES = [
+  '/api/config',
+  '/api/config/raw',
+  '/api/config/reset',
+  '/api/env',
+  '/api/providers/models',
+  '/api/providers/model',
+];
+
 function withProfileQuery(path) {
   const switcher = typeof document !== 'undefined' ? document.getElementById('profileSwitcher') : null;
-  const prof = (switcher && switcher.value && switcher.value !== 'default')
-    ? switcher.value
-    : (selectedProfileId || (switcher && switcher.value) || 'default');
+  const prof =
+    switcher && switcher.value && switcher.value !== 'default'
+      ? switcher.value
+      : selectedProfileId || (switcher && switcher.value) || 'default';
   if (!prof || prof === 'default') return path;
-  if (path === '/api/config' || path.startsWith('/api/config?') || path === '/api/env' || path.startsWith('/api/env?')) {
+
+  const basePath = String(path || '').split('?')[0];
+  if (PROFILE_SCOPED_PREFIXES.includes(basePath)) {
     if (path.includes('profile=')) return path;
     return path + (path.includes('?') ? '&' : '?') + `profile=${encodeURIComponent(prof)}`;
   }
@@ -1273,7 +1237,7 @@ function withProfileQuery(path) {
 
 export async function apiRequest(path, options = {}) {
   const scopedPath = withProfileQuery(path);
-  const init = { method: options.method || 'GET', headers: {} };
+  const init = { method: options.method || 'GET', headers: { ...(options.headers || {}) } };
   if (options.body !== undefined) {
     init.body = typeof options.body === 'string' ? options.body : JSON.stringify(options.body);
     init.headers['Content-Type'] = 'application/json';
@@ -1293,45 +1257,78 @@ export async function apiRequest(path, options = {}) {
   }
 }
 
-function downloadText(filename, text) {
+function downloadText(filename, text, mimeType = 'application/json') {
   try {
     if (typeof Blob === 'undefined' || !URL.createObjectURL) throw new Error('unsupported');
-    const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+    const url = URL.createObjectURL(new Blob([text], { type: mimeType }));
     const a = document.createElement('a');
     a.href = url;
     a.download = filename;
-    document.body.appendChild(a);
+    document.body?.appendChild(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return true;
   } catch {
-    showToast('Download is not supported in this environment', 'error');
+    return false;
   }
+}
+
+function exportChatToFile() {
+  const md = exportActiveChatMarkdown();
+  if (!md) {
+    showToast('No messages in active chat to export', 'info');
+    return;
+  }
+  if (downloadText(`mochi-chat-${Date.now()}.md`, md, 'text/markdown;charset=utf-8')) {
+    showToast('Exported conversation to Markdown', 'success');
+    return;
+  }
+  navigator.clipboard
+    ?.writeText(md)
+    .then(() => showToast('Copied Markdown conversation to clipboard', 'success'))
+    .catch(() => showToast('Export unavailable in this environment', 'error'));
+}
+
+function navigateToPage(pageId) {
+  const clean = parseRoute(pageId);
+  if (typeof window !== 'undefined') {
+    window.location.hash = `#${clean}`;
+    if (parseRoute(window.location.hash) !== clean) {
+      void showPage(clean);
+    }
+  }
+}
+
+async function openChatSession(sessionId) {
+  try {
+    await switchSession(sessionId);
+    syncSessionCountBadge();
+  } catch {
+    /* surfaced by sessions.js */
+  }
+  navigateToPage('chat');
 }
 
 const pageContext = {
   api: apiRequest,
+  toast: (message, kind = 'info') => showToast(message, kind),
+  navigate: (pageId) => navigateToPage(pageId),
+  getActiveProfile: () => selectedProfileId,
   activeProfile: () => selectedProfileId,
-  toast: (message, type) => showToast(message, type),
-  confirm: (message) => window.confirm(message),
+  setActiveProfile: (id) => setActiveProfile(id),
+  refreshProfiles: () => initProfileSwitcher(),
+  openChatSession: (sessionId) => openChatSession(sessionId),
+  openSession: (sessionId) => openChatSession(sessionId),
+  getAppStatus: () => latestAppStatus,
+  openModal: (config) => modalController?.openCustomModal(config),
+  closeModal: () => modalController?.closeModal(),
+  openDrawer: (config) => openDrawer(config),
+  signOut: () => signOut(),
   download: downloadText,
-  navigate: (page) => {
-    window.location.hash = `#${page}`;
-  },
-  setStatus: (text) => setConnectionStatus('connected', text),
-  openModal: (opts) => modalController && modalController.openCustomModal(opts),
-  closeModal: () => modalController && modalController.closeModal(),
-  theme: () => (typeof document !== 'undefined' && document.documentElement.classList.contains('dark') ? 'dark' : 'light'),
+  theme: () =>
+    typeof document !== 'undefined' && document.documentElement.classList.contains('dark') ? 'dark' : 'light',
   icon,
-  openSession: async (sessionId) => {
-    try {
-      await switchSession(sessionId);
-      syncSessionCountBadge();
-    } catch {
-      /* surfaced by sessions.js */
-    }
-    window.location.hash = '#chat';
-  },
 };
 
 function runPageCleanup() {
@@ -1361,18 +1358,22 @@ async function showPage(page) {
   const mainPanel = document.getElementById('mainPanel');
   const rightPanel = document.getElementById('rightPanel');
   const dashPage = document.getElementById('dashPage');
-  const subNavHost = document.getElementById('dashSubNavHost');
   const pageHost = document.getElementById('dashPageHost') || dashPage;
   const mobileTitle = document.getElementById('mobileDashTitle');
-  const mobileActions = document.getElementById('mobileDashActions');
   currentPage = page;
+  const reopen = document.getElementById('btnDesktopMenuToggle');
+  const slot = document.getElementById(page === 'chat' ? 'chatSidebarReopenSlot' : 'dashSidebarReopenSlot');
+  if (reopen && slot) slot.appendChild(reopen);
+  if (dashPage) dashPage.scrollTop = 0;
 
-  const primaryPage = PAIRED_PRIMARY[page] || page;
   document.querySelectorAll('.dash-nav-link').forEach((link) => {
-    const linkPage = link.getAttribute('data-page');
-    const active = linkPage === page || linkPage === primaryPage;
+    const active = link.getAttribute('data-page') === page;
     link.classList.toggle('active', active);
-    if (active) link.setAttribute('aria-current', 'page');
+    if (active) {
+      link.setAttribute('aria-current', 'page');
+      const group = link.closest?.('details');
+      if (group) group.open = true;
+    }
     else link.removeAttribute('aria-current');
   });
 
@@ -1383,19 +1384,14 @@ async function showPage(page) {
   closeMobileDrawers();
 
   document.title = page === 'chat' ? 'Mochi' : `Mochi — ${PAGE_TITLES[page] || page}`;
+  closeAllOverlays();
   runPageCleanup();
 
   if (page === 'chat' || !dashPage || !pageHost) {
     if (mainPanel) mainPanel.hidden = false;
     if (rightPanel) rightPanel.hidden = false;
     if (dashPage) dashPage.hidden = true;
-    if (subNavHost) {
-      clear(subNavHost);
-      subNavHost.hidden = true;
-    }
-    if (pageHost && pageHost !== dashPage) {
-      clear(pageHost);
-    }
+    if (pageHost && pageHost !== dashPage) clear(pageHost);
     return;
   }
 
@@ -1403,32 +1399,22 @@ async function showPage(page) {
   if (rightPanel) rightPanel.hidden = true;
   dashPage.hidden = false;
   dashPage.setAttribute('data-active-page', page);
-
   if (mobileTitle) mobileTitle.textContent = PAGE_TITLES[page] || page;
-  if (mobileActions) clear(mobileActions);
-
-  if (subNavHost) {
-    const pair = getPairedSubNav(page);
-    clear(subNavHost);
-    if (pair) {
-      const navEl = subNav(pair, page, (nextPage) => {
-        window.location.hash = `#${nextPage}`;
-      });
-      if (navEl) subNavHost.append(navEl);
-      subNavHost.hidden = false;
-    } else {
-      subNavHost.hidden = true;
-    }
-  }
 
   const root = document.createElement('div');
   root.className = `dash-page-inner dash-page-${page}`;
   pageHost.replaceChildren(root);
 
   try {
-    const mod = await PAGE_LOADERS[page]();
+    const loader = PAGE_LOADERS[page];
+    if (!loader) return;
+    const mod = await loader();
     if (seq !== navSeq || typeof document === 'undefined') return;
-    const cleanup = await mod.render(root, pageContext);
+    const mountFn = mod.mount || mod.render;
+    if (typeof mountFn !== 'function') {
+      throw new Error(`Page module "${page}" does not export mount()`);
+    }
+    const cleanup = await mountFn(root, pageContext);
     if (seq !== navSeq) {
       if (typeof cleanup === 'function') {
         try {
@@ -1464,10 +1450,10 @@ function initRouterListeners() {
       if (!page) return;
       if (event && event.preventDefault) event.preventDefault();
       if (parseRoute(window.location.hash) === page && window.location.hash) {
-        showPage(page);
+        void showPage(page);
       } else {
         window.location.hash = `#${page}`;
-        if (parseRoute(window.location.hash) !== page) showPage(page);
+        if (parseRoute(window.location.hash) !== page) void showPage(page);
       }
     });
   });
@@ -1476,7 +1462,7 @@ function initRouterListeners() {
     window.__mochiHashBound = true;
     window.addEventListener('hashchange', () => {
       if (isShellReady()) {
-        showPage(parseRoute(window.location.hash));
+        void showPage(parseRoute(window.location.hash));
       }
     });
   }
@@ -1487,13 +1473,25 @@ export function initRouter() {
   return showPage(parseRoute(window.location.hash));
 }
 
-// ── Command Palette (⌘K) & Settings Modal ────────────────────────────────────
+// ── Global Command Palette (⌘K), Modals & Real Keyboard Shortcuts ────────────
 
 export function initModalsAndShortcuts() {
-  const backdrop = document.getElementById('owuiModalBackdrop');
-  const dialog = document.getElementById('owuiModalDialog');
+  if (typeof document === 'undefined') return;
+  const backdrop = document.getElementById('modalBackdrop');
+  const dialog = document.getElementById('modalDialog');
   const btnCmd = document.getElementById('btnCommandPalette');
-  const btnSettings = document.getElementById('btnOpenSettingsModal');
+  const btnShortcuts = document.getElementById('btnShortcuts');
+  const btnSignOut = document.getElementById('btnSignOut');
+  const btnExport = document.getElementById('btnExportChat');
+  let unregisterModal = null;
+
+  function presentModal(label, initialFocus) {
+    dialog.setAttribute('aria-label', label);
+    backdrop.hidden = false;
+    unregisterModal ??= registerOverlay({ trapEl: dialog, dismiss: closeModal });
+    animateModalOpen(backdrop, dialog);
+    initialFocus.focus?.();
+  }
 
   function closeModal() {
     if (backdrop) backdrop.hidden = true;
@@ -1501,19 +1499,47 @@ export function initModalsAndShortcuts() {
       dialog.classList.remove('cmd-palette');
       clear(dialog);
     }
+    unregisterModal?.();
+    unregisterModal = null;
   }
 
   function openCustomModal(opts = {}) {
     if (!backdrop || !dialog) return;
     dialog.classList.remove('cmd-palette');
     clear(dialog);
-    const closeBtn = button('Close', closeModal);
-    dialog.append(
-      h('div', { class: 'owui-modal-header' }, h('h3', { text: opts.title || 'Dialog' }), closeBtn),
-      h('div', { class: 'owui-modal-body' }, opts.body || null),
+    const closeBtn = h(
+      'button',
+      { type: 'button', class: 'panel-icon-btn', 'aria-label': 'Close', onclick: closeModal },
+      icon('close', 16),
     );
-    backdrop.hidden = false;
-    animateModalOpen(backdrop, dialog);
+    dialog.append(
+      h('div', { class: 'modal-header' }, h('h3', { class: 'modal-title', text: opts.title || 'Dialog' }), closeBtn),
+      h('div', { class: 'modal-body' }, opts.body || null),
+    );
+    if (opts.footer) dialog.append(h('div', { class: 'modal-footer' }, opts.footer));
+    presentModal(opts.title || 'Dialog', closeBtn);
+  }
+
+  function openShortcutsModal() {
+    if (!isShellReady()) return;
+    const rows = [
+      ['⌘K / Ctrl+K', 'Open or close Command Palette'],
+      ['⌘B / Ctrl+B', 'Collapse or expand left sidebar'],
+      ['⌘\\ / Ctrl+\\', 'Toggle Workspace Files inspector'],
+      ['⌘/ / ?', 'Open Keyboard Shortcuts'],
+      ['Esc', 'Close active modal, drawer, popover, or menu'],
+      ['Enter / Shift+Enter', 'Send message / insert newline in composer'],
+    ];
+    openCustomModal({
+      title: 'Keyboard Shortcuts',
+      body: h(
+        'div',
+        { class: 'shortcuts-grid' },
+        rows.map(([k, desc]) =>
+          h('div', { class: 'shortcut-row' }, h('span', { text: desc }), h('kbd', { class: 'cmd-kbd', text: k })),
+        ),
+      ),
+    });
   }
 
   function openCommandPalette() {
@@ -1523,244 +1549,208 @@ export function initModalsAndShortcuts() {
 
     const input = h('input', {
       id: 'cmdPaletteInput',
+      role: 'combobox',
+      'aria-controls': 'cmdResults',
+      'aria-expanded': 'true',
       type: 'search',
       class: 'cmd-search-input',
-      placeholder: 'Jump to chat, module, or command...',
+      placeholder: 'Jump to page, session, or action…',
       autocomplete: 'off',
       'aria-label': 'Command palette search',
     });
 
     const escBtn = h('button', {
       type: 'button',
-      class: 'cmd-kbd cmd-esc-btn',
-      text: 'ESC',
+      class: 'cmd-kbd',
+      text: 'Esc',
       onclick: closeModal,
     });
 
-    const searchBar = h(
-      'div',
-      { class: 'cmd-search-bar' },
-      icon('search', 20, 'cmd-search-icon'),
-      input,
-      escBtn,
-    );
+    const searchBar = h('div', { class: 'cmd-search-bar' }, icon('search', 16, 'cmd-search-icon'), input, escBtn);
+    const list = h('div', { id: 'cmdResults', class: 'cmd-list', role: 'listbox', 'aria-label': 'Command results' });
 
-    const list = h('div', { class: 'owui-cmd-list', role: 'listbox', 'aria-label': 'Command results' });
-
-    const quickActions = [
+    const actions = [
       {
-        group: 'Quick Actions',
-        icon: 'add_comment',
-        title: 'New Chat Session',
-        kbd: '⌘N',
+        group: 'Actions',
+        icon: 'plus',
+        title: 'New Chat',
         run: () => {
           closeModal();
-          window.location.hash = '#chat';
-          createSession('New Chat');
+          navigateToPage('chat');
+          void createSession('New Chat');
         },
       },
       {
-        group: 'Quick Actions',
-        icon: 'terminal',
-        title: 'Probe Docker Sandbox',
-        kbd: '⌘⇧P',
-        run: () => {
-          closeModal();
-          window.location.hash = '#sandbox';
-        },
-      },
-      {
-        group: 'Quick Actions',
-        icon: 'refresh',
-        title: 'Reload Runtime Config',
-        kbd: '⌘R',
-        run: () => {
-          closeModal();
-          window.location.hash = '#config';
-        },
-      },
-      {
-        group: 'Quick Actions',
+        group: 'Actions',
         icon: 'sun',
-        title: 'Toggle Dark / Light Theme',
-        kbd: 'Theme',
+        title: 'Toggle Light / Dark Theme',
         run: () => {
           closeModal();
           document.getElementById('btnThemeToggle')?.click();
         },
       },
       {
-        group: 'Quick Actions',
-        icon: 'folder_open',
-        title: 'Toggle Workspace Files Panel',
-        kbd: '⌘\\',
-        run: () => {
+        group: 'Actions',
+        icon: 'sandbox',
+        title: 'Probe Docker Sandbox',
+        run: async () => {
           closeModal();
-          document.getElementById('btnWorkspacePanelEdgeToggle')?.click();
-        },
-      },
-      {
-        group: 'Quick Actions',
-        icon: 'tune',
-        title: 'Run First-Time Setup Wizard',
-        kbd: 'Setup',
-        run: () => {
-          closeModal();
-          openSetupWizard({ apiRequest, showToast, getToken });
-        },
-      },
-      {
-        group: 'Quick Actions',
-        icon: 'receipt_long',
-        title: 'Export Active Chat as Markdown',
-        kbd: 'Export',
-        run: () => {
-          closeModal();
-          const md = exportActiveChatMarkdown();
-          if (!md) {
-            showToast('No messages in active chat to export', 'info');
-            return;
+          const res = await apiRequest('/api/sandbox/actions', { method: 'POST', body: { action: 'probe' } });
+          if (res.ok) {
+            const avail = res.data?.dockerAvailable ? 'Docker available' : 'Docker unavailable';
+            showToast(`Sandbox probe: ${avail}`, res.data?.dockerAvailable ? 'success' : 'warning');
+          } else {
+            showToast(res.data?.error || 'Sandbox probe failed', 'error');
           }
-          try {
-            const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = `mochi-chat-${Date.now()}.md`;
-            a.click();
-            URL.revokeObjectURL(url);
-            showToast('Exported conversation to Markdown', 'success');
-          } catch {
-            navigator.clipboard?.writeText(md).then(() => showToast('Copied Markdown chat to clipboard', 'success')).catch(() => {});
+          navigateToPage('sandbox');
+        },
+      },
+      {
+        group: 'Actions',
+        icon: 'system',
+        title: 'Run Storage Health Check',
+        run: async () => {
+          closeModal();
+          const res = await apiRequest('/api/system/actions', {
+            method: 'POST',
+            body: { action: 'storage-check' },
+          });
+          if (res.ok) {
+            const ok = res.data?.healthy !== false && res.data?.ok !== false;
+            showToast(ok ? 'Storage health check passed' : 'Storage health check reported issues', ok ? 'success' : 'warning');
+          } else {
+            showToast(res.data?.error || 'Storage health check failed', 'error');
           }
         },
       },
       {
-        group: 'Quick Actions',
-        icon: 'neurology',
-        title: 'Keyboard Shortcuts Cheatsheet',
+        group: 'Actions',
+        icon: 'download',
+        title: 'Export Active Chat Markdown',
+        run: () => {
+          closeModal();
+          exportChatToFile();
+        },
+      },
+      {
+        group: 'Actions',
+        icon: 'sliders',
+        title: 'First-Run Setup Wizard',
+        run: () => {
+          closeModal();
+          openSetupWizard();
+        },
+      },
+      {
+        group: 'Actions',
+        icon: 'keyboard',
+        title: 'Keyboard Shortcuts',
         kbd: '⌘/',
+        run: () => openShortcutsModal(),
+      },
+      {
+        group: 'Actions',
+        icon: 'logout',
+        title: 'Sign Out',
         run: () => {
-          openShortcutsModal();
+          closeModal();
+          void signOut();
         },
       },
     ];
 
-    const moduleLinks = [
-      { page: 'status', icon: 'monitoring', title: 'Status & Telemetry', kbd: '⌘1' },
-      { page: 'memories', icon: 'memory', title: 'Memories Browser', kbd: '⌘2' },
-      { page: 'config', icon: 'tune', title: 'Config & API Keys', kbd: '⌘,' },
-      { page: 'logs', icon: 'receipt_long', title: 'Live Logs', kbd: '⌘L' },
-      { page: 'chat', icon: 'chat_bubble', title: 'Chat Workspace', kbd: '#chat' },
-      { page: 'profiles', icon: 'group', title: 'Personas & Profiles', kbd: '#profiles' },
-      { page: 'skills', icon: 'bolt', title: 'Skills & MCP', kbd: '#skills' },
-      { page: 'mcp', icon: 'hub', title: 'MCP Servers', kbd: '#mcp' },
-      { page: 'sandbox', icon: 'terminal', title: 'Sandbox Control', kbd: '#sandbox' },
-      { page: 'analytics', icon: 'monitoring', title: 'Analytics', kbd: '#analytics' },
-      { page: 'sessions', icon: 'schedule', title: 'Sessions', kbd: '#sessions' },
-      { page: 'cron', icon: 'schedule', title: 'Cron Routines', kbd: '#cron' },
-      { page: 'keys', icon: 'passkey', title: 'API Keys', kbd: '#keys' },
-      { page: 'channels', icon: 'hub', title: 'Channels', kbd: '#channels' },
-      { page: 'webhooks', icon: 'sensors', title: 'Webhooks', kbd: '#webhooks' },
-      { page: 'pairing', icon: 'passkey', title: 'Pairing', kbd: '#pairing' },
-      { page: 'system', icon: 'shield', title: 'System', kbd: '#system' },
-    ].map((m) => ({
-      group: 'Go To Module',
-      icon: m.icon,
-      title: m.title,
-      kbd: m.kbd,
+    const pageItems = [
+      ['chat', 'chat', 'Chat'],
+      ['memories', 'memories', 'Memories'],
+      ['profiles', 'profiles', 'Profiles'],
+      ['sessions', 'sessions', 'Sessions'],
+      ['skills', 'skills', 'Skills'],
+      ['mcp', 'mcp', 'MCP Servers'],
+      ['cron', 'cron', 'Cron'],
+      ['webhooks', 'webhooks', 'Webhooks'],
+      ['status', 'status', 'Status'],
+      ['sandbox', 'sandbox', 'Sandbox'],
+      ['logs', 'logs', 'Logs'],
+      ['analytics', 'analytics', 'Analytics'],
+      ['config', 'config', 'Config'],
+      ['keys', 'keys', 'API Keys'],
+      ['channels', 'channels', 'Channels'],
+      ['pairing', 'pairing', 'Pairing'],
+      ['system', 'system', 'System'],
+      ['setup', 'sliders', 'First-Run Setup'],
+    ].map(([page, ic, title]) => ({
+      group: 'Pages',
+      icon: ic,
+      title,
+      kbd: `#${page}`,
       run: () => {
         closeModal();
-        window.location.hash = `#${m.page}`;
+        navigateToPage(page);
       },
     }));
 
-    const activeModelText = document.getElementById('activeModelPill')?.textContent || '';
-    const threadItems = getSessions().slice(0, 6).map((s) => ({
-      group: 'Recent Threads',
-      icon: 'chat_bubble',
+    const sessionItems = (getSessions() || []).slice(0, 8).map((s) => ({
+      group: 'Recent Sessions',
+      icon: 'chat',
       title: s.title || 'New Chat',
-      meta: activeModelText,
       kbd: formatRelativeTime(s.lastAt || s.createdAt),
-      run: async () => {
+      run: () => {
         closeModal();
-        await switchSession(s.id);
-        syncSessionCountBadge();
-        window.location.hash = '#chat';
+        void openChatSession(s.id);
       },
     }));
 
-    const allItems = [...quickActions, ...moduleLinks, ...threadItems];
-    const yotsubaAction = {
-      group: 'Easter Egg',
-      icon: 'neurology',
-      title: '428 — Yotsuba Mode (Ribbon & Clover)',
-      kbd: 'TQQ',
-      run: () => {
-        closeModal();
-        triggerYotsubaMode();
-      },
-    };
+    const allItems = [...actions, ...pageItems, ...sessionItems];
     let selectedIndex = 0;
     let currentEntries = [];
 
-    function updateSelectionHighlight() {
+    function updateHighlight() {
       currentEntries.forEach((entry, idx) => {
-        const isSel = idx === selectedIndex;
-        entry.el.classList.toggle('is-selected', isSel);
-        entry.el.setAttribute('aria-selected', isSel ? 'true' : 'false');
+        const sel = idx === selectedIndex;
+        entry.el.classList.toggle('is-selected', sel);
+        entry.el.setAttribute('aria-selected', sel ? 'true' : 'false');
+        if (sel) {
+          input.setAttribute('aria-activedescendant', entry.el.id);
+          entry.el.scrollIntoView?.({ block: 'nearest' });
+        }
       });
     }
 
     function renderItems(q = '') {
       clear(list);
+      input.removeAttribute('aria-activedescendant');
+      list.scrollTop = 0;
       currentEntries = [];
       const needle = q.trim().toLowerCase();
-      const pool = needle === '428' || needle.includes('yotsuba') || needle.includes('tqq')
-        ? [yotsubaAction, ...allItems]
-        : allItems;
-      const matched = pool.filter(
-        (it) => !needle || `${it.title} ${it.kbd || ''} ${it.meta || ''} ${it.group}`.toLowerCase().includes(needle),
+      const matched = allItems.filter(
+        (it) => !needle || `${it.title} ${it.kbd || ''} ${it.group}`.toLowerCase().includes(needle),
       );
 
       if (matched.length === 0) {
-        list.append(h('div', { class: 'cmd-empty', text: 'No matching commands, modules, or threads' }));
+        list.append(h('div', { class: 'cmd-empty', text: 'No matching pages, sessions, or actions.' }));
         return;
       }
 
       selectedIndex = 0;
-      const groupOrder = ['Easter Egg', 'Quick Actions', 'Go To Module', 'Recent Threads'];
-      for (const groupName of groupOrder) {
+      for (const groupName of ['Actions', 'Pages', 'Recent Sessions']) {
         const subset = matched.filter((it) => it.group === groupName);
         if (subset.length === 0) continue;
-
-        const visibleSubset = needle
-          ? subset
-          : groupName === 'Quick Actions'
-            ? subset.slice(0, 3)
-            : groupName === 'Go To Module'
-              ? subset.slice(0, 4)
-              : subset;
+        const shown = needle ? subset : groupName === 'Pages' ? subset.slice(0, 6) : subset.slice(0, 5);
         const groupEl = h('div', { class: 'cmd-group' }, h('span', { class: 'cmd-group-label', text: groupName }));
 
-        for (const it of visibleSubset) {
-          const itemIdx = currentEntries.length;
+        for (const it of shown) {
+          const idx = currentEntries.length;
           const btn = h(
             'button',
             {
               type: 'button',
               role: 'option',
-              class: `owui-cmd-item${itemIdx === selectedIndex ? ' is-selected' : ''}`,
-              'aria-selected': itemIdx === selectedIndex ? 'true' : 'false',
-              onclick: it.run,
+              id: `cmdOption-${idx}`,
+              class: `cmd-item${idx === selectedIndex ? ' is-selected' : ''}`,
+              'aria-selected': idx === selectedIndex ? 'true' : 'false',
+              onclick: () => it.run(),
             },
-            h(
-              'span',
-              { class: 'cmd-item-left' },
-              icon(it.icon, 18, 'cmd-item-icon'),
-              h('span', { class: 'owui-cmd-title', text: it.title }),
-              it.meta ? h('span', { class: 'owui-cmd-sub', text: it.meta }) : null,
-            ),
+            h('span', { class: 'cmd-item-left' }, icon(it.icon, 15), h('span', { class: 'cmd-item-title', text: it.title })),
             it.kbd ? h('kbd', { class: 'cmd-kbd', text: it.kbd }) : null,
           );
           currentEntries.push({ el: btn, item: it });
@@ -1768,217 +1758,116 @@ export function initModalsAndShortcuts() {
         }
         list.append(groupEl);
       }
+      updateHighlight();
     }
 
     input.addEventListener('input', () => renderItems(input.value));
     input.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') {
-        if (e.preventDefault) e.preventDefault();
-        closeModal();
-      } else if (e.key === 'ArrowDown') {
-        if (e.preventDefault) e.preventDefault();
+      if (e.key === 'ArrowDown') {
+        e.preventDefault?.();
         if (currentEntries.length > 0) {
           selectedIndex = (selectedIndex + 1) % currentEntries.length;
-          updateSelectionHighlight();
+          updateHighlight();
         }
       } else if (e.key === 'ArrowUp') {
-        if (e.preventDefault) e.preventDefault();
+        e.preventDefault?.();
         if (currentEntries.length > 0) {
           selectedIndex = (selectedIndex - 1 + currentEntries.length) % currentEntries.length;
-          updateSelectionHighlight();
+          updateHighlight();
         }
       } else if (e.key === 'Enter') {
-        if (e.preventDefault) e.preventDefault();
-        const activeEntry = currentEntries[selectedIndex] || currentEntries[0];
-        if (activeEntry) activeEntry.item.run();
+        e.preventDefault?.();
+        const active = currentEntries[selectedIndex] || currentEntries[0];
+        if (active) active.item.run();
       }
     });
 
+    const verLabel = latestAppStatus?.version ? `Mochi v${String(latestAppStatus.version).replace(/^v/, '')}` : 'Mochi';
     const footer = h(
       'div',
       { class: 'cmd-footer' },
-      h(
-        'div',
-        { class: 'cmd-footer-hints' },
-        h('span', { text: '↑↓ Navigate' }),
-        h('span', { text: '↵ Open' }),
-      ),
-      h('span', { class: 'dp-mono', text: `Mochi ${APP_VERSION}` }),
+      h('div', { class: 'cmd-footer-hints' }, h('span', { text: '↑↓ Navigate' }), h('span', { text: '↵ Select' })),
+      h('span', { class: 'dp-mono', text: verLabel }),
     );
 
     dialog.append(searchBar, list, footer);
     renderItems();
-    backdrop.hidden = false;
-    input.focus();
+    presentModal('Command palette', input);
   }
 
-  function openShortcutsModal() {
-    if (!isShellReady() || !backdrop || !dialog) return;
-    const shortcuts = [
-      ['⌘K / Ctrl+K', 'Open Command Palette'],
-      ['⌘B / Ctrl+B', 'Toggle Left Navigation Sidebar'],
-      ['⌘\\ / Ctrl+\\', 'Toggle Right Workspace Files Panel'],
-      ['⌘/ / ?', 'Open Keyboard Shortcuts'],
-      ['Esc', 'Close Active Modal / Popover'],
-      ['/', 'Slash Commands in Chat Composer'],
-    ];
-    openCustomModal({
-      title: 'Keyboard Shortcuts',
-      body: h(
-        'div',
-        { class: 'shortcuts-grid' },
-        shortcuts.map(([k, d]) =>
-          h('div', { class: 'shortcut-row' }, h('span', { text: d }), h('kbd', { class: 'cmd-kbd', text: k })),
-        ),
-      ),
-    });
+  modalController = { closeModal, openCustomModal, openCommandPalette, openShortcutsModal };
+
+  if (btnCmd && !btnCmd.__mochiBound) {
+    btnCmd.__mochiBound = true;
+    btnCmd.addEventListener('click', openCommandPalette);
   }
-
-  function openSettingsModal() {
-    if (!isShellReady() || !backdrop || !dialog) return;
-    dialog.classList.remove('cmd-palette', 'setup-wizard-dialog');
-    clear(dialog);
-    const isDark = document.documentElement.classList.contains('dark');
-    const token = getToken();
-    const accessUrl = token ? `${window.location.origin}/?token=${encodeURIComponent(token)}` : window.location.origin;
-    dialog.append(
-      h(
-        'div',
-        { class: 'owui-modal-header' },
-        h('h3', { text: 'Mochi Workspace Settings' }),
-        button('Close', closeModal, { icon: 'close', size: 'sm' }),
-      ),
-      h(
-        'div',
-        { class: 'owui-modal-body' },
-        h(
-          'div',
-          { class: 'dp-grid' },
-          h(
-            'div',
-            { class: 'dp-card' },
-            h('h4', { class: 'dp-card-title', text: 'Appearance & Setup' }),
-            h('p', { class: 'dp-muted', text: `Current theme: ${isDark ? 'Mochi Obsidian (Dark)' : 'Apple Light'}` }),
-            h(
-              'div',
-              { class: 'dp-row', style: 'margin-top:12px;' },
-              button('Toggle Theme', () => {
-                document.getElementById('btnThemeToggle')?.click();
-                openSettingsModal();
-              }, { icon: isDark ? 'sun' : 'moon' }),
-              button('Setup Wizard', () => {
-                closeModal();
-                openSetupWizard({ apiRequest, showToast, getToken });
-              }, { primary: true }),
-              button('Full Dashboard Config', () => {
-                closeModal();
-                window.location.hash = '#config';
-              }),
-            ),
-          ),
-          h(
-            'div',
-            { class: 'dp-card' },
-            h('h4', { class: 'dp-card-title', text: 'Productivity & Shortcuts' }),
-            h('p', { class: 'dp-muted', text: 'Quickly copy your authenticated Web UI URL, view shortcuts, or open Memories.' }),
-            h(
-              'div',
-              { class: 'dp-row', style: 'margin-top:12px;' },
-              button('Copy Web UI URL', async () => {
-                try {
-                  await navigator.clipboard.writeText(accessUrl);
-                  showToast('Web UI URL copied', 'success');
-                } catch {
-                  showToast('Clipboard unavailable', 'error');
-                }
-              }),
-              button('Keyboard Shortcuts', () => openShortcutsModal()),
-              button('Open Memories', () => {
-                closeModal();
-                window.location.hash = '#memories';
-              }, { primary: true }),
-            ),
-          ),
-          h(
-            'div',
-            { class: 'dp-card' },
-            h('h4', { class: 'dp-card-title', text: 'Sandbox & Security' }),
-            h('p', { class: 'dp-muted', text: 'Configure container limits, API keys, and browser session access.' }),
-            h(
-              'div',
-              { class: 'dp-row', style: 'margin-top:12px;' },
-              button('Open Sandbox Control', () => {
-                closeModal();
-                window.location.hash = '#sandbox';
-              }, { primary: true }),
-              button('API Keys & Secrets', () => {
-                closeModal();
-                window.location.hash = '#keys';
-              }),
-              button('Sign Out', () => {
-                closeModal();
-                handleUnauthorized('Signed out. Enter your access token to reconnect.');
-              }, { danger: true }),
-            ),
-          ),
-        ),
-      ),
-    );
-    backdrop.hidden = false;
-    animateModalOpen(backdrop, dialog);
+  if (btnShortcuts && !btnShortcuts.__mochiBound) {
+    btnShortcuts.__mochiBound = true;
+    btnShortcuts.addEventListener('click', openShortcutsModal);
   }
-
-  modalController = { closeModal, openCustomModal, openCommandPalette, openSettingsModal, openShortcutsModal };
-
-  if (btnCmd) btnCmd.addEventListener('click', openCommandPalette);
-  if (btnSettings) btnSettings.addEventListener('click', openSettingsModal);
-  if (backdrop) {
+  if (btnSignOut && !btnSignOut.__mochiBound) {
+    btnSignOut.__mochiBound = true;
+    btnSignOut.addEventListener('click', () => void signOut());
+  }
+  if (btnExport && !btnExport.__mochiBound) {
+    btnExport.__mochiBound = true;
+    btnExport.addEventListener('click', exportChatToFile);
+  }
+  if (backdrop && !backdrop.__mochiBound) {
+    backdrop.__mochiBound = true;
     backdrop.addEventListener('click', (e) => {
       if (e.target === backdrop) closeModal();
     });
   }
 
-  window.addEventListener('keydown', (e) => {
-    const mod = e.metaKey || e.ctrlKey;
-    const key = String(e.key || '').toLowerCase();
-    const tag = (e.target && e.target.tagName ? e.target.tagName.toLowerCase() : '');
-    const inField = tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable;
+  if (typeof window !== 'undefined' && !window.__mochiShortcutsBound) {
+    window.__mochiShortcutsBound = true;
+    window.addEventListener('keydown', (e) => {
+      const mod = e.metaKey || e.ctrlKey;
+      const key = String(e.key || '').toLowerCase();
+      const tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : '';
+      const inField = tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable;
 
-    if (mod && key === 'k') {
-      if (!isShellReady()) return;
-      if (e.preventDefault) e.preventDefault();
-      openCommandPalette();
-    } else if (mod && key === 'b') {
-      if (!isShellReady()) return;
-      if (e.preventDefault) e.preventDefault();
-      toggleDesktopSidebarCollapsed();
-    } else if (mod && e.key === '\\') {
-      if (!isShellReady()) return;
-      if (e.preventDefault) e.preventDefault();
-      document.getElementById('btnWorkspacePanelEdgeToggle')?.click();
-    } else if ((mod && key === '/') || (!inField && !mod && e.key === '?')) {
-      if (!isShellReady()) return;
-      if (e.preventDefault) e.preventDefault();
-      openShortcutsModal();
-    } else if (e.key === 'Escape' && backdrop && !backdrop.hidden) {
-      closeModal();
-    }
-  });
+      if (mod && key === 'k') {
+        if (!isShellReady()) return;
+        e.preventDefault?.();
+        if (backdrop && !backdrop.hidden && dialog?.classList.contains('cmd-palette')) {
+          closeModal();
+        } else {
+          openCommandPalette();
+        }
+      } else if (mod && key === 'b') {
+        if (!isShellReady()) return;
+        e.preventDefault?.();
+        toggleDesktopSidebarCollapsed();
+      } else if (mod && e.key === '\\') {
+        if (!isShellReady()) return;
+        e.preventDefault?.();
+        document.getElementById('btnWorkspacePanelEdgeToggle')?.click();
+      } else if ((mod && key === '/') || (!inField && !mod && e.key === '?')) {
+        if (!isShellReady()) return;
+        e.preventDefault?.();
+        openShortcutsModal();
+      } else if (e.key === 'Escape' && !hasOpenOverlay() && !e.defaultPrevented) {
+        closeMobileDrawers();
+      }
+    });
+  }
 }
 
 // ── Application Bootstrapper ─────────────────────────────────────────────────
 
-async function verifySessionToken(token) {
+async function fetchStatusAndVerify() {
   try {
-    const res = await fetch('/api/status', {
-      method: 'GET',
-      headers: { Authorization: `Bearer ${token}` },
-    });
+    const token = getToken();
+    const headers = token ? { Authorization: `Bearer ${token}` } : {};
+    const res = await fetch('/api/status', { method: 'GET', headers });
     if (res.status === 401) {
       return { ok: false, reason: 'Your session expired or token was rejected. Please sign in again.' };
     }
-    if (!res.ok) {
-      return { ok: false, reason: `Authentication failed (HTTP ${res.status}).` };
+    if (res.ok) {
+      const data = await res.json().catch(() => null);
+      if (data) updateAppVersionBadge(data);
     }
     return { ok: true };
   } catch {
@@ -1993,12 +1882,14 @@ async function bootAuthenticatedApp({ skipVerify = false, cookieSession = false 
     return;
   }
 
-  if (!skipVerify && token) {
-    const check = await verifySessionToken(token);
+  if (!skipVerify) {
+    const check = await fetchStatusAndVerify();
     if (!check.ok) {
-      handleUnauthorized(check.reason || 'Your session expired or token was rejected. Please sign in again.');
+      handleUnauthorized(check.reason || 'Your session expired. Please sign in again.');
       return;
     }
+  } else {
+    void fetchStatusAndVerify();
   }
 
   hideLoginScreen();
@@ -2006,12 +1897,30 @@ async function bootAuthenticatedApp({ skipVerify = false, cookieSession = false 
 
   await initProfileSwitcher();
   await refreshDashboardConfig();
+  void refreshActiveModelFromProvider();
   initModelSwitcher();
   initRouter();
 
   if (!workspaceInitialized) {
     workspaceInitialized = true;
-    initWorkspace({ fetchWithAuth });
+    initWorkspace({
+      fetchWithAuth,
+      onAskAboutFile: (filePath) => {
+        if (!filePath) return;
+        const prefix = `Inspect \`${filePath}\`: `;
+        closeMobileDrawers();
+        if (currentPage !== 'chat') navigateToPage('chat');
+        if (typeof chatMod.insertPromptPrefix === 'function') {
+          chatMod.insertPromptPrefix(prefix);
+        } else {
+          const input = document.getElementById('messageInput');
+          if (input) {
+            input.value = input.value ? `${prefix}${input.value}` : prefix;
+            input.focus?.();
+          }
+        }
+      },
+    });
   } else {
     document.getElementById('btnRefreshFiles')?.click();
   }
@@ -2024,12 +1933,12 @@ async function bootAuthenticatedApp({ skipVerify = false, cookieSession = false 
 }
 
 async function bootstrap() {
+  const hint = document.getElementById('cmdTriggerKbd');
+  if (hint && !/Mac|iPhone|iPad/.test(globalThis.navigator?.platform || '')) hint.textContent = 'Ctrl K';
   initAuth();
   initWorkspacePanelToggle();
-  initDesktopSidebarToggle();
   initMobileDrawers();
   initThemeToggle();
-  initYotsubaEasterEgg();
   initModalsAndShortcuts();
   initLoginUI();
   bindProfileSwitcherListener();
@@ -2039,22 +1948,23 @@ async function bootstrap() {
     fetchWithAuth,
     sendWsMessage,
     onSessionSelected: (sessionId, sessionTitle, userInitiated) => {
-      updateActiveSessionTitle(sessionTitle);
+      sessionsMod.updateActiveSessionTitle?.(sessionTitle);
+      chatMod.setActiveSession?.(sessionId);
       syncSessionCountBadge();
       loadSessionMessages(sessionId);
       if (userInitiated && currentPage !== 'chat') {
-        window.location.hash = '#chat';
+        navigateToPage('chat');
       }
     },
     onSessionCreated: (sessionId, sessionTitle) => {
-      updateActiveSessionTitle(sessionTitle);
+      sessionsMod.updateActiveSessionTitle?.(sessionTitle);
+      chatMod.setActiveSession?.(sessionId);
       syncSessionCountBadge();
       clearMessages();
       if (currentPage !== 'chat') {
-        window.location.hash = '#chat';
+        navigateToPage('chat');
       }
-      const input = document.getElementById('messageInput');
-      if (input) input.focus();
+      document.getElementById('messageInput')?.focus?.();
     },
   });
 
@@ -2064,31 +1974,44 @@ async function bootstrap() {
     getActiveSessionId,
   });
 
-  if (getToken()) {
-    const appShell = document.getElementById('appShell');
-    if (appShell) appShell.hidden = true;
-    await bootAuthenticatedApp({ skipVerify: false });
-  } else {
-    let hasCookieSession = false;
-    try {
-      const authRes = await fetch('/api/auth/status');
-      if (authRes.ok) {
-        const st = await authRes.json().catch(() => null);
-        hasCookieSession = Boolean(st?.passwordConfigured && st?.sessionAuthenticated);
+  const bootStatus = document.getElementById('bootStatus');
+  const delay = setTimeout(() => {
+    if (bootStatus) bootStatus.hidden = false;
+  }, 180);
+  // Always check /api/auth/status first (public endpoint, reads cookies)
+  try {
+    const authRes = await fetch('/api/auth/status', { signal: AbortSignal.timeout(10000) });
+    if (authRes.ok) {
+      const st = await authRes.json().catch(() => null);
+      if (st && typeof st === 'object') {
+        authStatusCache = st;
+        hasCookieSession = Boolean(st.sessionAuthenticated);
       }
-    } catch {
-      /* ignore */
     }
-    if (hasCookieSession) {
-      await bootAuthenticatedApp({ skipVerify: true, cookieSession: true });
-    } else {
-      showLoginScreen();
-    }
+  } catch {
+    /* ignore */
+  }
+
+  clearTimeout(delay);
+  if (bootStatus) bootStatus.hidden = true;
+  syncLoginFormLabels();
+
+  if (hasCookieSession || getToken()) {
+    const appShell = document.getElementById('appShell');
+    if (appShell && !hasCookieSession) appShell.hidden = true;
+    await bootAuthenticatedApp({
+      skipVerify: Boolean(hasCookieSession && !getToken()),
+      cookieSession: hasCookieSession,
+    });
+  } else {
+    showLoginScreen();
   }
 }
 
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', bootstrap);
-} else {
-  bootstrap();
+if (typeof document !== 'undefined') {
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', bootstrap);
+  } else {
+    bootstrap();
+  }
 }
