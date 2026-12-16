@@ -196,6 +196,8 @@ export const config = {
   webSearch: flag('ENABLE_WEB_SEARCH', false),
   // A guard against a spam loop in a WhatsApp or Discord group, not a budget: each guest turn costs a fraction of a cent.
   whatsappGroupGuestTurnsPerHour: number('WHATSAPP_GROUP_GUEST_TURNS_PER_HOUR', 60, 1, 1000),
+  /** Non-owner Discord user IDs, WhatsApp +E.164 numbers/JIDs, or canonical guest senderIds the agent is not allowed to mute. */
+  groupMuteProtected: list('GROUP_MUTE_PROTECTED'),
   searxngUrl: process.env.SEARXNG_URL || 'http://searxng:8080',
   // Measured from the owner's host: brave is current and relevant, yahoo a working backup (deploy/searxng/settings.yml).
   searxngEngines: (process.env.SEARXNG_ENGINES || 'brave,yahoo,wikipedia').split(',').map(e => e.trim()).filter(e => /^[a-z0-9_ -]{1,40}$/.test(e)).join(','),

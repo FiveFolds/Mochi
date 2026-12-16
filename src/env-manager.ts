@@ -440,6 +440,7 @@ export const ENV_CATALOG: readonly EnvCatalogEntry[] = [
   entry('ENABLE_REACTIONS', 'channels', 'Allow emoji reaction tool in chat', { advanced: true, restartRequired: false, defaultValue: 'true' }),
   entry('WHATSAPP_AUTH_DIR', 'channels', 'Private absolute WhatsApp auth volume path', { advanced: true, restartRequired: true, defaultValue: '/run/kamakura-whatsapp' }),
   entry('WHATSAPP_LID_BINDINGS', 'channels', 'JSON map of <digits>@lid to +E.164', { advanced: true, restartRequired: true, defaultValue: '{}' }),
+  entry('GROUP_MUTE_PROTECTED', 'channels', 'Comma-separated Discord IDs, WhatsApp +E.164 numbers/JIDs, or guest sender IDs the agent cannot mute', { advanced: true, restartRequired: false }),
   entry('DATA_DIR', 'storage', 'Persistent data directory', { advanced: true, restartRequired: true, defaultValue: './data' }),
   entry('HISTORY_LIMIT', 'general', 'Retained messages per chat window (2..200)', { advanced: true, restartRequired: true, defaultValue: '40' }),
   entry('HISTORY_CONTEXT_MESSAGES', 'general', 'Same-owner chronological neighbor messages (0..10)', { advanced: true, restartRequired: false, defaultValue: '3' }),

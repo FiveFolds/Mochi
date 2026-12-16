@@ -248,6 +248,8 @@ const SENSITIVE_CONFIG_KEYS = new Set([
   'owner_numbers',
   'lidbindings',
   'lid_bindings',
+  'groupmuteprotected',
+  'group_mute_protected',
   'sandboxallowed',
   'localdevices',
 ]);
@@ -262,6 +264,7 @@ const CHANNEL_EXACT_ENV_KEYS = new Set([
   'SANDBOX_ALLOWED_USERS',
   'LEARNING_OWNER_IDS',
   'OWNER_TIMEZONES',
+  'GROUP_MUTE_PROTECTED',
   'SEARXNG_SECRET',
 ]);
 

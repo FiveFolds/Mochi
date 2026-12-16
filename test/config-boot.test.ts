@@ -57,6 +57,7 @@ function cloneRuntimeConfig(): typeof liveConfigSingleton {
       owners: new Map(c.discord.owners),
     },
     telegramAllowed: new Set(c.telegramAllowed),
+    groupMuteProtected: new Set(c.groupMuteProtected),
     webTools: { ...c.webTools },
     localDevices: { ...c.localDevices },
     desktopTrustedProxies: new Set(c.desktopTrustedProxies),
