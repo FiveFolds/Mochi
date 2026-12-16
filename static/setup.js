@@ -1,5 +1,8 @@
 /**
  * static/setup.js - First-Run Setup Routing Helper
+ *
+ * Keeps local completion flags and cleanly routes first-run sessions to #setup.
+ * Safe under Node MockDocument tests (guards document, window, and localStorage).
  */
 
 const SETUP_STORAGE_KEY = 'mochi-setup-complete';
@@ -14,23 +17,27 @@ export function isSetupCompletedLocally() {
 
 export function markSetupCompletedLocally() {
   try {
-    if (typeof localStorage !== 'undefined') localStorage.setItem(SETUP_STORAGE_KEY, '1');
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(SETUP_STORAGE_KEY, '1');
+    }
   } catch {
-    /* ignore */
+    /* ignore storage errors */
   }
 }
 
-export async function maybeAutoOpenSetup({ apiRequest }) {
-  if (typeof document === 'undefined' || isSetupCompletedLocally()) return false;
+export async function maybeAutoOpenSetup({ apiRequest } = {}) {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return false;
+  if (isSetupCompletedLocally() || typeof apiRequest !== 'function') return false;
   try {
     const [cfgRes, envRes] = await Promise.all([apiRequest('/api/config'), apiRequest('/api/env')]);
-    const cfg = cfgRes.ok && cfgRes.data?.config ? cfgRes.data.config : {};
-    if (cfg?.dashboard?.setupCompleted === true) {
+    if (!cfgRes || !cfgRes.ok) return false;
+    const cfg = cfgRes.data && cfgRes.data.config ? cfgRes.data.config : {};
+    if (cfg && cfg.dashboard && cfg.dashboard.setupCompleted === true) {
       markSetupCompletedLocally();
       return false;
     }
-    const envVars = envRes.ok && Array.isArray(envRes.data?.keys) ? envRes.data.keys : [];
-    const apiKeyVar = envVars.find((v) => v.key === 'OPENAI_API_KEY');
+    const envVars = envRes && envRes.ok && Array.isArray(envRes.data && envRes.data.keys) ? envRes.data.keys : [];
+    const apiKeyVar = envVars.find((v) => v && v.key === 'OPENAI_API_KEY');
     if (apiKeyVar && apiKeyVar.isSet) {
       markSetupCompletedLocally();
       return false;

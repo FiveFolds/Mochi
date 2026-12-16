@@ -1,362 +1,560 @@
+/**
+ * static/pages/skills.js - Dedicated Agent Skills & Runtime Toolsets Page
+ *
+ * Wired 100% to /api/skills* and /api/tools/toolsets (MCP lives on #mcp).
+ * Divided list layout, separate labeled Enabled & Locked controls (toggling
+ * lock preserves enabled state), lock reason displayed in editor, and zero
+ * inline style attributes (strict CSP safe).
+ */
+
 import {
   h,
   clear,
-  pageHeader,
-  loadInto,
-  getOrThrow,
-  errMsg,
-  emptyBox,
-  button,
-  pillBadge,
   icon,
-  act,
+  pageHeader,
+  toolbar,
+  card,
+  metricGrid,
+  metricTile,
+  button,
+  badge,
+  pillBadge,
+  segmentedTabs,
   table,
   field,
-  card,
+  toggleSwitch,
+  banner,
+  openDrawer,
+  confirmDialog,
+  loadingState,
+  emptyBox,
+  loadInto,
+  getOrThrow,
+  act,
+  errMsg,
   listOf,
+  fmtNum,
+  fmtRelative,
+  debounce,
 } from './_ui.js';
 
-function parseLines(text) {
-  return String(text || '')
-    .split('\n')
-    .map((s) => s.trim())
-    .filter(Boolean);
+const SKILL_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+
+function isActionOk(res) {
+  return Boolean(res && res.ok && !(res.data && res.data.ok === false));
 }
 
-export async function renderSkillsMcpView(root, ctx, primaryMode = 'skills') {
-  const body = h('div', { class: 'dp-body' });
-  const connectSlot = h('div');
-  const skillCreateSlot = h('div');
-  const detailSlot = h('div');
-  let showConnect = false;
-  let showNewSkill = false;
+export async function mount(container, ctx) {
+  const wrap = h('div', { class: 'dp-body' });
+  const metricsHost = h('div');
+  const tabsHost = h('div', { class: 'dp-toolbar-tabs' });
+  const resultsEl = h('div', { class: 'dp-section' });
 
-  const header = pageHeader(
-    'Skills & MCP',
-    'Installed agent skills, Model Context Protocol servers, and tool permissions',
-    button('Reload Registry', () => load()),
-    button('Connect MCP Server', () => {
-      showConnect = !showConnect;
-      renderConnectPanel();
-    }, { primary: true, icon: 'add' }),
+  let activeTab = 'skills';
+  let searchQuery = '';
+  let statusFilter = 'all';
+  let latestData = null;
+  let loader = null;
+
+  const searchInput = h('input', {
+    type: 'search',
+    class: 'dp-input dp-search-input',
+    placeholder: 'Filter skills or toolsets…',
+    'aria-label': 'Filter skills or toolsets',
+    autocomplete: 'off',
+  });
+
+  const statusSelect = h(
+    'select',
+    { class: 'dp-select', 'aria-label': 'Filter by state' },
+    [
+      { v: 'all', l: 'All states' },
+      { v: 'enabled', l: 'Enabled only' },
+      { v: 'disabled', l: 'Disabled only' },
+      { v: 'locked', l: 'Locked only' },
+    ].map((o) => h('option', { value: o.v, text: o.l })),
   );
 
-  root.append(header, body);
+  const applyFilter = debounce(() => {
+    searchQuery = searchInput.value.trim().toLowerCase();
+    if (latestData) drawActivePane(resultsEl, latestData);
+  }, 150);
 
-  let cachedCatalog = [];
+  searchInput.addEventListener('input', applyFilter);
+  statusSelect.addEventListener('change', () => {
+    statusFilter = statusSelect.value;
+    if (latestData) drawActivePane(resultsEl, latestData);
+  });
 
-  function renderConnectPanel() {
-    clear(connectSlot);
-    if (!showConnect) return;
-    const name = h('input', { type: 'text', class: 'dp-input dp-mono', placeholder: 'server-name', autocomplete: 'off' });
-    const transport = h('select', { class: 'dp-input' }, ['stdio', 'http'].map((t) => h('option', { value: t, text: t })));
-    transport.value = 'stdio';
-    const command = h('input', { type: 'text', class: 'dp-input dp-mono', placeholder: 'npx or binary path (stdio)' });
-    const args = h('textarea', { class: 'dp-input dp-mono', rows: '2', placeholder: 'args, one per line (stdio)' });
-    const url = h('input', { type: 'text', class: 'dp-input dp-mono', placeholder: 'https://… (http)' });
-    const submit = async () => {
-      if (!name.value.trim()) {
-        ctx.toast('Server name is required', 'error');
-        return;
-      }
-      const payload = { name: name.value.trim(), transport: transport.value, enabled: true };
-      if (transport.value === 'stdio') {
-        payload.command = command.value.trim();
-        payload.args = parseLines(args.value);
-      } else {
-        payload.url = url.value.trim();
-      }
-      const r = await act(ctx, ctx.api('/api/mcp/servers', { method: 'POST', body: payload }), 'MCP server added');
-      if (r.ok) {
-        showConnect = false;
-        clear(connectSlot);
-        load();
-      }
-    };
-
-    const formCard = h(
-      'form',
-      {
-        class: 'dp-card dp-form',
-        onsubmit: (e) => {
-          e.preventDefault();
-          submit();
-        },
-      },
-      h('div', { class: 'dp-card-header', style: 'margin-bottom:14px' },
-        h('h3', { class: 'dp-card-title', style: 'margin:0', text: 'Connect MCP Server' }),
-        button('Close', () => { showConnect = false; clear(connectSlot); }, { size: 'sm' })),
-      h('div', { class: 'dp-grid-2' }, field('Name', name), field('Transport', transport), field('Command', command), field('URL', url)),
-      field('Args', args),
-      h('div', { class: 'dp-row' }, button('Connect server', submit, { primary: true })),
-    );
-    connectSlot.append(formCard);
-
-    if (cachedCatalog.length) {
-      connectSlot.append(
-        card(
-          'Built-in MCP Catalog',
-          table([
-            { label: 'Name', render: (c) => c.name || c.id },
-            { label: 'Description', render: (c) => c.description },
-            {
-              label: 'Action',
-              render: (c) =>
-                button('Install', async () => {
-                  const r = await act(ctx, ctx.api('/api/mcp/catalog/install', { method: 'POST', body: { id: c.id || c.name, name: c.name || c.id } }), 'Installed');
-                  if (r.ok) {
-                    showConnect = false;
-                    clear(connectSlot);
-                    load();
-                  }
-                }, { size: 'sm' }),
-            },
-          ], cachedCatalog),
-        ),
-      );
-    }
+  function clearFiltersAndFocus() {
+    searchInput.value = '';
+    searchQuery = '';
+    statusFilter = 'all';
+    statusSelect.value = 'all';
+    if (typeof applyFilter.cancel === 'function') applyFilter.cancel();
+    if (latestData) drawActivePane(resultsEl, latestData);
+    if (typeof searchInput.focus === 'function') searchInput.focus();
   }
 
-  function renderSkillCreateForm() {
-    clear(skillCreateSlot);
-    if (!showNewSkill) return;
-    const id = h('input', { type: 'text', class: 'dp-input dp-mono', placeholder: 'skill-id', autocomplete: 'off' });
-    const content = h('textarea', { class: 'dp-input dp-mono', rows: '4', placeholder: '# Skill instructions (markdown)' });
+  function renderTabs(data) {
+    clear(tabsHost);
+    const skills = listOf(data, 'skills');
+    const toolsets = listOf(data, 'toolsets');
+    tabsHost.append(
+      segmentedTabs(
+        [
+          { id: 'skills', label: 'Installed Skills', count: skills.length },
+          { id: 'toolsets', label: 'Toolsets', count: toolsets.length },
+        ],
+        activeTab,
+        (next) => {
+          activeTab = next;
+          statusSelect.hidden = activeTab !== 'skills';
+          if (latestData) drawActivePane(resultsEl, latestData);
+        },
+      ),
+    );
+    statusSelect.hidden = activeTab !== 'skills';
+  }
+
+  function renderMetrics(data) {
+    clear(metricsHost);
+    const skills = listOf(data, 'skills');
+    const toolsets = listOf(data, 'toolsets');
+    const enabledCount = skills.filter((s) => s.enabled !== false).length;
+    const lockedCount = skills.filter((s) => Boolean(s.locked)).length;
+    const activeToolsets = toolsets.filter((t) => Boolean(t.active)).length;
+    metricsHost.append(
+      metricGrid(
+        metricTile('Installed skills', fmtNum(skills.length), `${fmtNum(enabledCount)} enabled`),
+        metricTile('Locked skills', fmtNum(lockedCount), 'Protected from agent edits'),
+        metricTile('Runtime toolsets', fmtNum(toolsets.length), `${fmtNum(activeToolsets)} active`),
+        metricTile('Categories', fmtNum(new Set(skills.map((s) => s.category || 'general')).size), 'Skill namespaces'),
+      ),
+    );
+  }
+
+  function openCreateSkillDrawer() {
+    const errHost = h('div');
+    const idInput = h('input', { type: 'text', class: 'dp-input dp-mono', placeholder: 'e.g. code-review-checklist', autocomplete: 'off' });
+    const nameInput = h('input', { type: 'text', class: 'dp-input', placeholder: 'Display name', autocomplete: 'off' });
+    const categoryInput = h('input', { type: 'text', class: 'dp-input dp-mono', value: 'general', placeholder: 'general', autocomplete: 'off' });
+    const descInput = h('input', { type: 'text', class: 'dp-input', placeholder: 'Concise description of when to apply this skill' });
+    const tagsInput = h('input', { type: 'text', class: 'dp-input', placeholder: 'Comma-separated tags (optional)' });
+    const contentInput = h('textarea', {
+      class: 'dp-textarea dp-mono',
+      rows: '12',
+      placeholder: '# Skill Instructions\n\nDescribe the workflow, constraints, and checks…',
+    });
+    let enabled = true;
+    let locked = false;
+
+    let drawerHandle = null;
     const submit = async () => {
-      if (!id.value.trim() || !content.value.trim()) {
-        ctx.toast('Skill id and content are required', 'error');
+      clear(errHost);
+      const id = idInput.value.trim();
+      const category = categoryInput.value.trim() || 'general';
+      const content = contentInput.value;
+      if (!SKILL_ID_RE.test(id)) {
+        errHost.append(banner('Skill ID must be lowercase alphanumeric, dashes, or underscores (1–64 chars).', 'danger'));
         return;
       }
-      const r = await act(ctx, ctx.api('/api/skills', { method: 'POST', body: { id: id.value.trim(), content: content.value } }), 'Skill created');
-      if (r.ok) {
-        showNewSkill = false;
-        clear(skillCreateSlot);
-        load();
+      if (!SKILL_ID_RE.test(category)) {
+        errHost.append(banner('Category must be lowercase alphanumeric, dashes, or underscores.', 'danger'));
+        return;
+      }
+      if (!content.trim()) {
+        errHost.append(banner('Skill Markdown content is required.', 'danger'));
+        return;
+      }
+      const tags = tagsInput.value
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean);
+
+      const res = await act(
+        ctx,
+        ctx.api('/api/skills', {
+          method: 'POST',
+          body: {
+            id,
+            name: nameInput.value.trim() || id,
+            category,
+            description: descInput.value.trim(),
+            content,
+            tags,
+            enabled,
+            locked,
+          },
+        }),
+        `Skill "${nameInput.value.trim() || id}" created`,
+      );
+      if (isActionOk(res)) {
+        drawerHandle?.close();
+        activeTab = 'skills';
+        await reload(true);
+      } else {
+        errHost.append(banner(errMsg(res, 'Could not create skill'), 'danger'));
       }
     };
-    skillCreateSlot.append(
-      h(
+
+    drawerHandle = openDrawer({
+      title: 'Create skill',
+      subtitle: 'Store a Markdown SKILL.md under DATA_DIR/skills',
+      body: h(
         'form',
         {
-          class: 'dp-card dp-form',
+          class: 'dp-form',
           onsubmit: (e) => {
             e.preventDefault();
             submit();
           },
         },
-        h('div', { class: 'dp-card-header', style: 'margin-bottom:12px' },
-          h('h3', { class: 'dp-card-title', style: 'margin:0', text: 'Create Agent Skill' }),
-          button('Close', () => { showNewSkill = false; clear(skillCreateSlot); }, { size: 'sm' })),
-        field('Skill ID', id),
-        field('Markdown Instructions', content),
-        h('div', { class: 'dp-row' }, button('Create skill', submit, { primary: true })),
+        errHost,
+        h('div', { class: 'dp-grid-2' }, field('Skill ID', idInput), field('Category', categoryInput)),
+        field('Display name', nameInput),
+        field('Description', descInput),
+        field('Tags', tagsInput, 'Comma-separated keywords.'),
+        field('Markdown content (SKILL.md)', contentInput, 'Max 128 KiB. Scanned for credentials and unsafe directives.'),
+        h(
+          'div',
+          { class: 'dp-row' },
+          toggleSwitch(enabled, (v) => { enabled = v; }, 'Enabled'),
+          toggleSwitch(locked, (v) => { locked = v; }, 'Locked'),
+        ),
       ),
-    );
+      footer: h(
+        'div',
+        { class: 'dp-row' },
+        button('Cancel', () => drawerHandle?.close(), { ghost: true }),
+        button('Create skill', submit, { primary: true, icon: 'plus' }),
+      ),
+    });
   }
 
-  function configureServer(s) {
-    clear(detailSlot);
-    const testOutput = h('div');
-    const enabled = s.enabled !== false;
-    detailSlot.append(
-      card(
-        `Configure MCP Server: ${s.name}`,
-        h('p', { class: 'dp-mono dp-muted', style: 'margin-bottom:12px', text: `${s.transport || 'stdio'} · ${s.transport === 'http' ? s.url || '—' : [s.command, ...(s.args || [])].filter(Boolean).join(' ') || '—'}` }),
-        h('div', { class: 'dp-row' },
-          button(enabled ? 'Disable server' : 'Enable server', async () => {
-            const r = await act(ctx, ctx.api(`/api/mcp/servers/${encodeURIComponent(s.name)}/enabled`, { method: 'PUT', body: { enabled: !enabled } }));
-            if (r.ok) load();
-          }),
-          button('Test connection', async () => {
-            clear(testOutput).append(h('div', { class: 'dp-state dp-loading', text: `Probing ${s.name}…` }));
-            const r = await ctx.api(`/api/mcp/servers/${encodeURIComponent(s.name)}/test`, { method: 'POST', body: {} });
-            clear(testOutput);
-            if (!r.ok) {
-              ctx.toast(errMsg(r, 'Test failed'), 'error');
-              testOutput.append(h('div', { class: 'dp-state dp-error', text: errMsg(r, 'Test failed') }));
-              return;
-            }
-            const d = r.data || {};
-            const tools = listOf(d, 'tools');
-            testOutput.append(
-              h('div', { style: 'margin-top:12px' },
-                h('p', null, pillBadge(d.ok ? 'Connected' : 'Failed', d.ok ? 'ok' : 'bad'), ' ', d.error || `${tools.length} tools discovered`),
-                tools.length ? h('ul', { class: 'dp-list', style: 'margin-top:8px' }, tools.map((t) => h('li', null, h('span', { class: 'dp-mono', text: t.name }), t.description ? ` — ${t.description}` : ''))) : null),
-            );
-          }, { primary: true }),
-          button('Delete', async () => {
-            if (!ctx.confirm(`Delete MCP server "${s.name}"?`)) return;
-            const r = await act(ctx, ctx.api(`/api/mcp/servers/${encodeURIComponent(s.name)}`, { method: 'DELETE' }), 'Server deleted');
-            if (r.ok) load();
-          }, { danger: true }),
-          button('Close', () => clear(detailSlot))),
-        testOutput,
-      ),
-    );
-  }
+  async function openEditSkillDrawer(skill) {
+    const bodyHost = h('div', { class: 'dp-section' }, loadingState(`Loading ${skill.name || skill.id}…`));
+    const footerHost = h('div', { class: 'dp-row' });
+    let drawerHandle = null;
+    drawerHandle = openDrawer({
+      title: skill.name || skill.id,
+      subtitle: `${skill.category || 'general'}/${skill.id}/SKILL.md · ${skill.provenance || 'user'}`,
+      body: bodyHost,
+      footer: footerHost,
+    });
 
-  async function viewSkill(s) {
-    clear(detailSlot).append(h('div', { class: 'dp-state dp-loading', text: `Loading ${s.id}…` }));
-    const res = await ctx.api(`/api/skills/${encodeURIComponent(s.id)}`);
-    clear(detailSlot);
+    const res = await ctx.api(`/api/skills/${encodeURIComponent(skill.id)}`);
+    clear(bodyHost);
+    clear(footerHost);
     if (!res.ok) {
-      detailSlot.append(h('div', { class: 'dp-state dp-error', text: errMsg(res) }));
+      bodyHost.append(banner(errMsg(res, 'Failed to load skill'), 'danger'));
+      footerHost.append(button('Close', () => drawerHandle.close()));
       return;
     }
+
     const d = res.data || {};
-    const content = h('textarea', { class: 'dp-input dp-mono', rows: '10' });
-    content.value = d.content || '';
-    content.disabled = Boolean(d.locked);
+    const errHost = h('div');
+    const contentInput = h('textarea', {
+      class: 'dp-textarea dp-mono',
+      rows: '16',
+    });
+    contentInput.value = d.content || '';
+    contentInput.disabled = Boolean(d.locked);
+
     const save = async () => {
-      const r = await act(ctx, ctx.api(`/api/skills/${encodeURIComponent(s.id)}/content`, { method: 'PUT', body: { content: content.value, actor: 'user' } }), 'Skill saved');
-      if (r.ok) load();
+      clear(errHost);
+      if (!contentInput.value.trim()) {
+        errHost.append(banner('Skill content cannot be empty.', 'danger'));
+        return;
+      }
+      const saveRes = await act(
+        ctx,
+        ctx.api(`/api/skills/${encodeURIComponent(skill.id)}/content`, {
+          method: 'PUT',
+          body: { content: contentInput.value, actor: 'user' },
+        }),
+        `Saved "${skill.name || skill.id}"`,
+      );
+      if (isActionOk(saveRes)) {
+        drawerHandle.close();
+        await reload(true);
+      } else {
+        errHost.append(banner(errMsg(saveRes, 'Failed to save content'), 'danger'));
+      }
     };
-    detailSlot.append(
-      card(
-        `Skill: ${s.name || s.id}`,
-        d.locked ? h('p', { class: 'dp-muted', style: 'margin-bottom:8px', text: 'Locked skills cannot be edited by the agent.' }) : null,
-        content,
-        h('div', { class: 'dp-row', style: 'margin-top:10px' },
-          d.locked ? null : button('Save', save, { primary: true }),
-          button(s.locked ? 'Unlock' : 'Lock', async () => {
-            const r = await act(ctx, ctx.api(`/api/skills/${encodeURIComponent(s.id)}/lock`, { method: 'PUT', body: { locked: !s.locked } }));
-            if (r.ok) load();
-          }),
-          button('Delete', async () => {
-            if (!ctx.confirm(`Delete skill "${s.id}"?`)) return;
-            const r = await act(ctx, ctx.api(`/api/skills/${encodeURIComponent(s.id)}`, { method: 'DELETE' }), 'Skill deleted');
-            if (r.ok) load();
-          }, { danger: true }),
-          button('Close', () => clear(detailSlot))),
-      ),
+
+    const lockReason =
+      d.provenance === 'bundled'
+        ? 'This bundled skill is locked to protect its Markdown instructions from automated or accidental edits. Unlock it to modify SKILL.md (its enabled state will stay unchanged).'
+        : 'This skill is locked so automated agent turns cannot overwrite SKILL.md. Unlock it to edit its Markdown content (its enabled state will stay unchanged).';
+
+    bodyHost.append(
+      errHost,
+      d.locked ? banner(lockReason, 'warn') : null,
+      d.description ? h('p', { class: 'dp-muted', text: d.description }) : null,
+      field('SKILL.md content', contentInput),
+    );
+
+    footerHost.append(
+      button('Close', () => drawerHandle.close(), { ghost: true }),
+      d.locked
+        ? button(
+            'Unlock skill',
+            async () => {
+              const r = await act(
+                ctx,
+                ctx.api(`/api/skills/${encodeURIComponent(skill.id)}/lock`, { method: 'PUT', body: { locked: false } }),
+                'Skill unlocked',
+              );
+              if (isActionOk(r)) {
+                drawerHandle.close();
+                await reload(true);
+                openEditSkillDrawer({ ...skill, locked: false });
+              }
+            },
+            { icon: 'unlock' },
+          )
+        : button('Save content', save, { primary: true }),
     );
   }
 
-  async function load() {
-    clear(detailSlot);
-    await loadInto(
-      body,
-      async () => {
-        if (primaryMode === 'mcp') {
-          const [mcpData, catalogRes, skillsRes] = await Promise.all([
-            getOrThrow(ctx, '/api/mcp/servers'),
-            ctx.api('/api/mcp/catalog'),
-            ctx.api('/api/skills'),
-          ]);
-          return {
-            servers: listOf(mcpData, 'servers'),
-            catalog: catalogRes.ok ? listOf(catalogRes.data, 'catalog', 'servers') : [],
-            skills: skillsRes.ok ? listOf(skillsRes.data, 'skills') : [],
-          };
-        }
-        const [skillsData, toolsetsRes, mcpRes, catalogRes] = await Promise.all([
-          getOrThrow(ctx, '/api/skills'),
-          ctx.api('/api/tools/toolsets'),
-          ctx.api('/api/mcp/servers'),
-          ctx.api('/api/mcp/catalog'),
-        ]);
-        return {
-          skills: listOf(skillsData, 'skills'),
-          toolsets: toolsetsRes.ok ? listOf(toolsetsRes.data, 'toolsets') : [],
-          servers: mcpRes.ok ? listOf(mcpRes.data, 'servers') : [],
-          catalog: catalogRes.ok ? listOf(catalogRes.data, 'catalog', 'servers') : [],
-        };
-      },
-      (el, { servers, catalog, skills, toolsets = [] }) => {
-        cachedCatalog = catalog;
-        el.append(connectSlot, detailSlot);
+  function drawSkillsPane(target, skills) {
+    const filtered = skills.filter((s) => {
+      if (statusFilter === 'enabled' && !s.enabled) return false;
+      if (statusFilter === 'disabled' && s.enabled) return false;
+      if (statusFilter === 'locked' && !s.locked) return false;
+      if (searchQuery) {
+        const hay = [s.id, s.name, s.description, s.category, s.provenance, ...(s.tags || [])].join(' ').toLowerCase();
+        if (!hay.includes(searchQuery)) return false;
+      }
+      return true;
+    });
 
-        // Section 1: MCP Servers
-        const mcpSection = h('section', { class: 'dp-section', 'aria-label': 'MCP Servers' },
-          h('div', { class: 'dp-section-header' },
-            h('h2', { class: 'dp-section-title', text: 'MCP Servers' }),
-            h('span', { class: 'dp-mono dp-muted tabular-nums', text: `${servers.length} configured` })));
+    if (!filtered.length) {
+      target.append(
+        emptyBox(
+          skills.length ? 'No skills match your current filter.' : 'No agent skills installed yet.',
+          skills.length
+            ? button('Clear filters', clearFiltersAndFocus, { size: 'sm' })
+            : button('Create skill', () => openCreateSkillDrawer(), { primary: true, size: 'sm', icon: 'plus' }),
+        ),
+      );
+      return;
+    }
 
-        if (servers.length) {
-          const grid = h('div', { class: 'dp-grid-3' });
-          for (const s of servers) {
-            const connected = s.enabled !== false;
-            const target = s.transport === 'http' ? (s.url || 'http') : `${s.transport || 'stdio'} · ${s.command || 'cmd'}`;
-            const toolCountText = Number.isFinite(Number(s.toolCount))
-              ? `${Number(s.toolCount)} tools`
-              : Array.isArray(s.tools)
-                ? `${s.tools.length} tools`
-                : `${s.transport || 'stdio'} transport`;
-            grid.append(
-              h('article', { class: 'dp-card dp-card-flex' },
-                h('div', { class: 'dp-kv-list', style: 'gap:8px' },
-                  h('header', { class: 'dp-card-header' },
-                    h('h3', { class: 'dp-card-title', text: s.name }),
-                    pillBadge(connected ? 'Connected' : 'Standby', connected ? 'ok' : 'warn')),
-                  h('code', { class: 'dp-mono dp-muted', text: target })),
-                h('footer', { class: 'dp-card-footer' },
-                  h('span', { class: 'dp-mono dp-muted tabular-nums', text: toolCountText }),
-                  h('button', { type: 'button', class: 'dp-action-link', text: 'Configure', onclick: () => configureServer(s) }))),
-            );
-          }
-          mcpSection.append(grid);
-        } else {
-          mcpSection.append(emptyBox('No MCP servers configured. Click Connect MCP Server to add one or install from the catalog.'));
-        }
-        el.append(mcpSection);
-
-        // Section 2: Agent Skills
-        const activeCount = skills.filter((s) => s.enabled !== false).length;
-        const skillsSection = h('section', { class: 'dp-section', 'aria-label': 'Agent Skills' },
-          h('div', { class: 'dp-section-header' },
-            h('h2', { class: 'dp-section-title', text: 'Agent Skills' }),
-            h('div', { class: 'dp-row', style: 'margin:0;align-items:center' },
-              h('span', { class: 'dp-mono dp-muted tabular-nums', text: `${activeCount} active` }),
-              button('New Skill', () => { showNewSkill = !showNewSkill; renderSkillCreateForm(); }, { size: 'sm', icon: 'add' }))),
-          skillCreateSlot);
-
-        if (skills.length) {
-          const listEl = h('div', { class: 'dp-divided-list' });
-          for (const s of skills) {
-            const toggle = h('input', {
-              type: 'checkbox',
-              checked: Boolean(s.enabled),
-              onchange: async () => {
-                const r = await act(ctx, ctx.api(`/api/skills/${encodeURIComponent(s.id)}/toggle`, { method: 'PUT', body: { enabled: Boolean(toggle.checked) } }));
-                if (r.ok) load();
-                else toggle.checked = Boolean(s.enabled);
-              },
-            });
-            listEl.append(
-              h('div', { class: 'dp-divided-item', style: 'align-items:center' },
-                h('div', { class: 'dp-kv-list', style: 'gap:4px;min-width:0;flex:1' },
-                  h('div', { class: 'dp-row', style: 'margin:0;align-items:center;gap:8px' },
-                    h('span', { style: 'font-size:15px;font-weight:600;color:var(--on-surface)', text: s.name || s.id }),
-                    h('span', { class: 'dp-chip', text: s.scope || s.category || 'sandbox' }),
-                    s.locked ? pillBadge('Locked', 'warn', { dot: false }) : null),
-                  h('span', { class: 'dp-muted', text: s.description || 'Reusable markdown agent instruction skill' })),
-                h('div', { class: 'dp-row-actions', style: 'flex-shrink:0' },
-                  h('button', { type: 'button', class: 'dp-action-link', style: 'color:var(--on-surface-variant);margin-right:8px', text: 'Inspect', onclick: () => viewSkill(s) }),
-                  h('label', { class: 'dp-inline', style: 'cursor:pointer;color:var(--on-surface);font-weight:500' }, toggle, h('span', { text: 'Enabled' })))),
-            );
-          }
-          skillsSection.append(listEl);
-        } else {
-          skillsSection.append(emptyBox('No agent skills installed.'));
-        }
-        el.append(skillsSection);
-
-        if (toolsets.length) {
-          el.append(
-            card('Runtime Toolsets', table([
-              { label: 'Toolset', render: (t) => t.label || t.name },
-              { label: 'Description', render: (t) => t.description },
-              { label: 'State', render: (t) => pillBadge(t.active ? 'Active' : (t.configured ? 'Configured' : 'Inactive'), t.active ? 'ok' : 'neutral') },
-            ], toolsets)),
+    const listEl = h('div', { class: 'dp-divided-list' });
+    for (const s of filtered) {
+      const displayTitle = s.name || s.id;
+      const pathHint = `skills/${s.category || 'general'}/${s.id}/SKILL.md`;
+      const enabledSwitch = toggleSwitch(
+        Boolean(s.enabled),
+        async (next, e) => {
+          const res = await act(
+            ctx,
+            ctx.api(`/api/skills/${encodeURIComponent(s.id)}/toggle`, { method: 'PUT', body: { enabled: next } }),
+            next ? `Enabled "${displayTitle}"` : `Disabled "${displayTitle}"`,
           );
-        }
-      },
-    );
+          if (isActionOk(res)) {
+            s.enabled = next;
+            await reload(true);
+          } else if (e && e.target) {
+            e.target.checked = Boolean(s.enabled);
+          }
+        },
+        'Enabled',
+      );
+      const lockedSwitch = toggleSwitch(
+        Boolean(s.locked),
+        async (next, e) => {
+          const preservedEnabled = Boolean(s.enabled);
+          const res = await act(
+            ctx,
+            ctx.api(`/api/skills/${encodeURIComponent(s.id)}/lock`, { method: 'PUT', body: { locked: next } }),
+            next ? `Locked "${displayTitle}"` : `Unlocked "${displayTitle}"`,
+          );
+          if (isActionOk(res)) {
+            s.locked = next;
+            s.enabled = preservedEnabled;
+            await reload(true);
+          } else if (e && e.target) {
+            e.target.checked = Boolean(s.locked);
+          }
+        },
+        'Locked',
+      );
+
+      listEl.append(
+        h(
+          'article',
+          { class: 'dp-divided-item' },
+          h(
+            'div',
+            { class: 'dp-between' },
+            h(
+              'div',
+              { class: 'dp-stack' },
+              h(
+                'div',
+                { class: 'dp-row' },
+                h('strong', { text: displayTitle }),
+                badge(s.category || 'general', 'mono'),
+                badge(s.provenance || 'user', 'info'),
+                s.locked ? pillBadge('Locked', 'warn', { dot: false }) : null,
+                ...(s.tags || []).slice(0, 4).map((t) => badge(`#${t}`)),
+              ),
+              h('p', { class: 'dp-muted dp-wrap-text', text: s.description || 'Reusable Markdown instruction skill.' }),
+              h(
+                'div',
+                { class: 'dp-row' },
+                h('code', { class: 'dp-mono dp-muted', text: pathHint }),
+                h('span', { class: 'dp-muted tabular-nums', text: `Used ${fmtNum(s.usageCount || 0)}×` }),
+                s.updatedAt ? h('span', { class: 'dp-muted tabular-nums', text: `Updated ${fmtRelative(s.updatedAt)}` }) : null,
+              ),
+            ),
+            h(
+              'div',
+              { class: 'dp-row-actions' },
+              enabledSwitch,
+              lockedSwitch,
+              button('Edit', () => openEditSkillDrawer(s), { size: 'sm', icon: 'edit' }),
+              button(
+                'Delete',
+                async () => {
+                  const ok = await confirmDialog({
+                    title: `Delete ${displayTitle}`,
+                    message: `Permanently delete skill "${displayTitle}" (${s.id})?`,
+                    confirmLabel: 'Delete skill',
+                    danger: true,
+                  });
+                  if (!ok) return;
+                  const res = await act(ctx, ctx.api(`/api/skills/${encodeURIComponent(s.id)}`, { method: 'DELETE' }), `Deleted "${displayTitle}"`);
+                  if (isActionOk(res)) await reload(true);
+                },
+                { size: 'sm', danger: true, icon: 'trash' },
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    target.append(card({ title: 'Installed skills', subtitle: `${fmtNum(filtered.length)} shown` }, listEl));
   }
 
-  await load();
+  function drawToolsetsPane(target, toolsets) {
+    const filtered = toolsets.filter((t) => {
+      if (!searchQuery) return true;
+      const toolNames = (t.tools || []).map((x) => `${x.name} ${x.description || ''}`).join(' ');
+      const hay = `${t.name || ''} ${t.label || ''} ${t.description || ''} ${toolNames}`.toLowerCase();
+      return hay.includes(searchQuery);
+    });
+
+    if (!filtered.length) {
+      target.append(
+        emptyBox(
+          toolsets.length ? 'No toolsets match your search.' : 'No runtime toolsets reported.',
+          toolsets.length ? button('Clear search', clearFiltersAndFocus, { size: 'sm' }) : null,
+        ),
+      );
+      return;
+    }
+
+    for (const ts of filtered) {
+      const tools = Array.isArray(ts.tools) ? ts.tools : [];
+      const stateBadge = ts.active
+        ? pillBadge('Active', 'ok')
+        : ts.configured
+          ? pillBadge('Configured', 'info')
+          : pillBadge('Inactive', 'neutral', { dot: false });
+
+      target.append(
+        card(
+          {
+            title: ts.label || ts.name,
+            subtitle: ts.description || '',
+            action: stateBadge,
+          },
+          ts.statusReason ? h('p', { class: 'dp-muted', text: ts.statusReason }) : null,
+          Array.isArray(ts.requirements) && ts.requirements.length
+            ? h(
+                'div',
+                { class: 'dp-row' },
+                h('span', { class: 'dp-muted', text: 'Requirements:' }),
+                ...ts.requirements.map((r) => badge(r, 'mono')),
+              )
+            : null,
+          tools.length
+            ? table(
+                [
+                  { label: 'Tool', render: (tool) => h('code', { class: 'dp-mono', text: tool.name }) },
+                  { label: 'Scope', render: (tool) => badge(tool.scope || 'both', 'mono') },
+                  { label: 'Description', render: (tool) => h('span', { class: 'dp-wrap-text', text: tool.description || '—' }) },
+                ],
+                tools,
+              )
+            : emptyBox('No individual tools exposed by this toolset.'),
+        ),
+      );
+    }
+  }
+
+  function drawActivePane(target, data) {
+    clear(target);
+    if (activeTab === 'skills') {
+      drawSkillsPane(target, listOf(data, 'skills'));
+    } else {
+      drawToolsetsPane(target, listOf(data, 'toolsets'));
+    }
+  }
+
+  const filterBar = toolbar(
+    tabsHost,
+    h('label', { class: 'dp-search-box' }, icon('search', 16, 'dp-search-icon'), searchInput),
+    statusSelect,
+  );
+
+  wrap.append(metricsHost, filterBar, resultsEl);
+  container.append(
+    pageHeader(
+      'Skills & Toolsets',
+      'Reusable Markdown instruction skills and active runtime toolsets',
+      button('Refresh', () => reload(true), { ghost: true, icon: 'refresh' }),
+      button('New skill', () => openCreateSkillDrawer(), { primary: true, icon: 'plus' }),
+    ),
+    wrap,
+  );
+
+  const fetchAll = async () => {
+    const [skillsData, toolsetsRes] = await Promise.all([
+      getOrThrow(ctx, '/api/skills'),
+      ctx.api('/api/tools/toolsets'),
+    ]);
+    return {
+      skills: listOf(skillsData, 'skills'),
+      toolsets: toolsetsRes.ok ? listOf(toolsetsRes.data, 'toolsets') : [],
+    };
+  };
+
+  const drawAll = (el, data) => {
+    latestData = data;
+    renderMetrics(data);
+    renderTabs(data);
+    drawActivePane(el, data);
+  };
+
+  async function reload(silent = false) {
+    if (loader && typeof loader.refresh === 'function') {
+      await loader.refresh(silent);
+    } else {
+      loader = await loadInto(resultsEl, fetchAll, drawAll);
+    }
+  }
+
+  await reload(false);
+
+  return () => {
+    if (typeof applyFilter.cancel === 'function') applyFilter.cancel();
+  };
 }
 
-export async function render(root, ctx) {
-  return renderSkillsMcpView(root, ctx, 'skills');
-}
+export const render = mount;

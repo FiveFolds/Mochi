@@ -1612,7 +1612,8 @@ describe('Tier 1 — F12: Web UI Auth, Security & Existing Preservation', () => 
       }
       const css = await (await fetch(`${h.base}/static/style.css`)).text();
       assert(checkCssBalancedBraces(css), 'style.css must have balanced braces');
-      assert.match(css, /:root\.dark\s*\{[^}]*--bg:\s*#000000[^}]*--text:/s);
+      assert.match(css, /:root\.dark\s*\{[^}]*--bg(?:-canvas)?:/s);
+      assert.match(css, /:root\.dark\s*\{[^}]*--text(?:-primary)?:/s);
       assert.match(css, /\.tool-card/);
       assert.match(css, /@media\s*\(max-width:\s*900px\)/);
       assert.match(css, /@media\s*\(max-width:\s*640px\)/);
@@ -1760,11 +1761,89 @@ describe('Tier 1 — F13: Dashboard Navigation Shell & Themes', () => {
       btnMenu.click();
       await shim.settle(30);
       assert(sidebar.classList.contains('open'));
+      assert.equal(btnMenu.getAttribute('aria-expanded'), 'true');
       assert(overlay.classList.contains('visible'));
       overlay.click();
       await shim.settle(30);
       assert(!sidebar.classList.contains('open'));
+      assert.equal(btnMenu.getAttribute('aria-expanded'), 'false');
       shim.assertNoRuntimeErrors('mobile drawer');
+    } finally {
+      shim.dispose();
+      await h.cleanup();
+    }
+  });
+
+  test('Global dialogs take keyboard focus, restore it on Escape and close on navigation', async () => {
+    const h = await createDashboardHarness();
+    const shim = await createBrowserShim(h.base, h.token);
+    try {
+      await shim.bootApp(h.staticDir);
+      const doc = shim.document;
+      const shortcuts = doc.getElementById('btnShortcuts')!;
+      const dialog = doc.getElementById('modalDialog')!;
+      const backdrop = doc.getElementById('modalBackdrop')!;
+      shortcuts.focus();
+      shortcuts.click();
+      assert(dialog.contains(doc.activeElement));
+      shim.window.dispatchEvent({ type: 'keydown', key: 'Escape' });
+      assert.equal(backdrop.hidden, true);
+      assert.equal(doc.activeElement?.id, 'btnShortcuts');
+      doc.getElementById('btnCommandPalette')!.click();
+      assert.equal(doc.activeElement?.id, 'cmdPaletteInput');
+      assert.equal(doc.activeElement?.getAttribute('aria-activedescendant'), 'cmdOption-0');
+      await shim.navigateTo('status');
+      assert.equal(backdrop.hidden, true);
+      shim.assertNoRuntimeErrors('global dialogs');
+    } finally {
+      shim.dispose();
+      await h.cleanup();
+    }
+  });
+
+  test('Dashboard navigation remains reachable after collapsing the desktop sidebar', async () => {
+    const h = await createDashboardHarness();
+    const shim = await createBrowserShim(h.base, h.token, { innerWidth: 1280 });
+    try {
+      await shim.bootApp(h.staticDir);
+      await shim.navigateTo('status');
+      const doc = shim.document;
+      doc.getElementById('btnSidebarToggle')!.click();
+      const reopen = doc.getElementById('btnDesktopMenuToggle');
+      assert(reopen && doc.getElementById('dashSidebarReopenSlot')?.contains(reopen));
+      assert.equal(reopen.getAttribute('aria-expanded'), 'false');
+      reopen.click();
+      assert.equal(reopen.getAttribute('aria-expanded'), 'true');
+      await shim.navigateTo('chat');
+      assert(doc.getElementById('chatSidebarReopenSlot')?.contains(reopen));
+      shim.assertNoRuntimeErrors('desktop sidebar');
+    } finally {
+      shim.dispose();
+      await h.cleanup();
+    }
+  });
+
+  test('Workspace preview switches between rendered Markdown, source and file tree', async () => {
+    const h = await createDashboardHarness();
+    const shim = await createBrowserShim(h.base, h.token);
+    try {
+      await shim.bootApp(h.staticDir);
+      await shim.navigateTo('chat');
+      const doc = shim.document;
+      const readme = Array.from(doc.querySelectorAll('.file-tree-item')).find(item => item.textContent.includes('README.md'));
+      assert(readme);
+      readme.click();
+      await shim.settle(80);
+      assert.equal(doc.getElementById('previewArea')?.hidden, false);
+      assert.equal(doc.getElementById('previewMd')?.hidden, false);
+      assert.equal(doc.getElementById('previewCodeWrap')?.hidden, true);
+      doc.getElementById('btnToggleMarkdownView')!.click();
+      assert.equal(doc.getElementById('previewMd')?.hidden, true);
+      assert.equal(doc.getElementById('previewCodeWrap')?.hidden, false);
+      doc.getElementById('btnBackToTree')!.click();
+      assert.equal(doc.getElementById('previewArea')?.hidden, true);
+      assert.equal(doc.getElementById('fileTree')?.hidden, false);
+      shim.assertNoRuntimeErrors('workspace preview');
     } finally {
       shim.dispose();
       await h.cleanup();
