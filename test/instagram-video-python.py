@@ -13,7 +13,8 @@ class Tests(unittest.TestCase):
  def test_canonical_strict_tracking(self):
   for kind in ['p','reel']:
    self.assertEqual(v.canonical_instagram('https://instagram.com/'+kind+'/Ab_c-D123?rpxt=secret&vrfl=secret#secret'),'https://www.instagram.com/'+kind+'/Ab_c-D123/')
-  for path in ['/p/%61bc/','/p/x/../abc/','/p/abc/extra','/reels/abc','/redirect?q=x']:
+  self.assertEqual(v.canonical_instagram('https://instagram.com/reels/Ab_c-D123/?igsh=1'),'https://www.instagram.com/reel/Ab_c-D123/')
+  for path in ['/p/%61bc/','/p/x/../abc/','/p/abc/extra','/reels/abc/extra','/redirect?q=x']:
    with self.assertRaises(v.LimitError):v.canonical_instagram('https://instagram.com'+path)
   for url in ['https://user:pass@instagram.com/p/abc/','https://instagram.com:444/p/abc/','https://instagram.com\\evil/p/abc/']:
    with self.assertRaises(v.LimitError):v.canonical_instagram(url)

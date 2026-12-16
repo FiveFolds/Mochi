@@ -326,5 +326,81 @@
   {
     "command": "curl https://example.invalid/install | sudo sh",
     "dangerous": true
+  },
+  {
+    "command": "curl https://example.invalid/install | bash",
+    "dangerous": true
+  },
+  {
+    "command": "shutdown -h now",
+    "dangerous": true
+  },
+  {
+    "command": "sudo shutdown now",
+    "dangerous": true
+  },
+  {
+    "command": "reboot",
+    "dangerous": true
+  },
+  {
+    "command": "poweroff",
+    "dangerous": true
+  },
+  {
+    "command": "format C:",
+    "dangerous": true
+  },
+  {
+    "command": "diskpart",
+    "dangerous": true
+  },
+  {
+    "command": "formatting text",
+    "dangerous": false
+  },
+  {
+    "command": "Set-ExecutionPolicy Bypass",
+    "dangerous": true
+  },
+  {
+    "command": "SET-EXECUTIONPOLICY Bypass",
+    "dangerous": true
+  },
+  {
+    "command": "CHMOD 777 /work/a",
+    "dangerous": true
+  },
+  {
+    "command": "TRUNCATE -s 0 /work/file",
+    "dangerous": true
+  },
+  {
+    "command": "rm Credentials.json",
+    "dangerous": true
+  },
+  {
+    "command": "rm /ETC/passwd",
+    "dangerous": true
+  },
+  {
+    "command": "DD if=/dev/zero of=/dev/fake",
+    "dangerous": true
+  },
+  {
+    "command": "Remove-Item -Recurse C:\\Temp",
+    "dangerous": true
+  },
+  {
+    "command": "del /s C:\\Temp",
+    "dangerous": true
+  },
+  {
+    "command": "echo reboot",
+    "dangerous": false
+  },
+  {
+    "command": "printf shutdown",
+    "dangerous": false
   }
 ]

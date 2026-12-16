@@ -305,6 +305,8 @@ describe('Tier 1 — F2: Secret Masking & API Keys Manager', () => {
   test('T1-F2-5: POST /api/providers/validate validates against local mock /v1/models without echoing apiKey', async () => {
     const h = await createDashboardHarness();
     const apiKey = 'sk-local-valid-99990000';
+    const prevAllowPrivate = process.env.ALLOW_PRIVATE_PROVIDER_URLS;
+    process.env.ALLOW_PRIVATE_PROVIDER_URLS = '1';
     try {
       const mockSrv = await startMockHttpServer((req, res) => {
         if (req.url === '/v1/models') {
@@ -333,6 +335,8 @@ describe('Tier 1 — F2: Secret Masking & API Keys Manager', () => {
       assert.equal(mockSrv.requests.length, 1);
       assert.equal(mockSrv.requests[0]!.headers.authorization, `Bearer ${apiKey}`);
     } finally {
+      if (prevAllowPrivate === undefined) delete process.env.ALLOW_PRIVATE_PROVIDER_URLS;
+      else process.env.ALLOW_PRIVATE_PROVIDER_URLS = prevAllowPrivate;
       await h.cleanup();
     }
   });
@@ -1164,6 +1168,8 @@ describe('Tier 1 — F8: Config & API Keys REST Wiring', () => {
   test('T1-F8-5: POST /api/providers/validate supports worker role without leaking key in logs', async () => {
     const h = await createDashboardHarness();
     const workerSecret = 'sk-worker-val-55556666';
+    const prevAllowPrivate = process.env.ALLOW_PRIVATE_PROVIDER_URLS;
+    process.env.ALLOW_PRIVATE_PROVIDER_URLS = '1';
     try {
       const mockSrv = await startMockHttpServer((_req, res) => {
         res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -1179,6 +1185,8 @@ describe('Tier 1 — F8: Config & API Keys REST Wiring', () => {
       assert(!res.rawText.includes(workerSecret));
       assert.equal(res.json<{ valid: boolean; provider: string }>().valid, true);
     } finally {
+      if (prevAllowPrivate === undefined) delete process.env.ALLOW_PRIVATE_PROVIDER_URLS;
+      else process.env.ALLOW_PRIVATE_PROVIDER_URLS = prevAllowPrivate;
       await h.cleanup();
     }
   });

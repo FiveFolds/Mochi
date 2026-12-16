@@ -1,4 +1,4 @@
-import {historyProvenance,boundedOwnerMessages,stableOwnerWindow,ownerHistoryLimit,type HistoryProvenance} from './owner-history.js';
+import {historyProvenance,boundedOwnerMessages,stableOwnerWindow,ownerHistoryLimit,ownerHistoryBytes,type HistoryProvenance} from './owner-history.js';
 import { DurableBuffer } from './storage-buffer.js';
 import { embedText, embeddingConfig, validatedVector, cosine, EmbeddingUnavailable, type StoredEmbedding } from './embeddings.js';
 import { config } from './config.js';
@@ -51,13 +51,16 @@ export class HistoryStore {
   }catch(error){if(!isStorageUnavailable(error))throw error;return this.snapshot(key,session);}
  }
  async add(key:string,m:StoredMessage,incoming?:IncomingMessage,captured?:HistoryProvenance):Promise<void>{const provenance=incoming&&chatKey(incoming)===key?historyProvenance(incoming):captured?.version===1&&captured.chat===key&&captured.owner===m.senderId&&captured.channel===key.split(':')[0]?captured:undefined;m={...m,provenance};// A verified owner message without an incoming one (reminders, her own check-ins) belongs to that owner's session, like the rest of their conversation.
- const scope=incoming&&chatKey(incoming)===key?this.scopeOf(incoming):provenance?'owner:'+provenance.owner:key;const session=await this.activeSession(scope);const owner=provenance?.owner??m.senderId??(key.startsWith('telegram:')&&!key.startsWith('telegram:-')?key.slice(9):'');const doc:Row={...clean(m),session,_id:(m.role==='user'||m.voiceCall)&&m.id?hash(JSON.stringify([this.ns,key,owner,m.role,m.id])):randomUUID(),ns:this.ns,chat:key,owner,sequence:this.sequence=Math.max(this.sequence+1,Date.now()*1000)};this.buffer.append(doc);if(this.sessions)void this.sessions.touch(scope,session,m.at,m.role==='user'?m.text:undefined).catch(()=>{});try{await this.recover();}catch(error){if(!isStorageUnavailable(error)&&!(error instanceof EmbeddingUnavailable))throw error;/* Accepted only after durable journal fsync; background recovery retries, so an embedding outage never costs a reply. */}}
+ const scope=incoming&&chatKey(incoming)===key?this.scopeOf(incoming):provenance?'owner:'+provenance.owner:key;const session=await this.activeSession(scope);const owner=provenance?.owner??m.senderId??(key.startsWith('telegram:')&&!key.startsWith('telegram:-')?key.slice(9):'');const sessionTitle=m.role==='user'?redactCredentials(m.text):undefined;const doc:Row={...clean(m),session,_id:(m.role==='user'||m.voiceCall)&&m.id?hash(JSON.stringify([this.ns,key,owner,m.role,m.id])):randomUUID(),ns:this.ns,chat:key,owner,sequence:this.sequence=Math.max(this.sequence+1,Date.now()*1000)};this.buffer.append(doc);if(this.sessions)void this.sessions.touch(scope,session,m.at,sessionTitle).catch(()=>{});try{await this.recover();}catch(error){if(!isStorageUnavailable(error)&&!(error instanceof EmbeddingUnavailable))throw error;/* Accepted only after durable journal fsync; background recovery retries, so an embedding outage never costs a reply. */}}
  async ownerLookup(incoming:IncomingMessage,options:HistoryQuery={}) {
   const owner=contextOwner(incoming);if(!owner)throw new Error("Authenticated private owner context required");
   return this.lookup(chatKey(incoming),owner,options,true);
  }
  async ownerRecent(incoming:IncomingMessage):Promise<StoredMessage[]> {
-  const result=await this.ownerLookup(incoming,{limit:Math.min(ownerHistoryLimit*2,this.limit),role:"all",session:await this.sessionFor(incoming)});return stableOwnerWindow(result.messages).reverse();
+  // Fetch the configured history budget (at least the stable window's maximum) before windowing: a hard 20 here
+  // dropped the oldest fetched message every turn and moved the prompt-cache boundary with it.
+  const limit=Math.max(ownerHistoryLimit*2,this.limit);
+  const result=await this.ownerLookup(incoming,{limit,role:"all",session:await this.sessionFor(incoming)});return stableOwnerWindow(result.messages,ownerHistoryLimit,limit).reverse();
  }
  async lookup(key:string,owner:string,options:HistoryQuery={},shared=false){
   try{return await this.lookupOnline(key,owner,options,shared);}catch(error){
@@ -77,7 +80,7 @@ export class HistoryStore {
   if(options.role&&options.role!=='all')base.role=options.role;
   if(options.from!==undefined)base.from=options.from;if(options.to!==undefined)base.to=options.to;
   const direction=options.order==='earliest'?1:-1;
-  const limit=Math.min(20,Math.max(1,options.limit??8));
+  const limit=Math.min(Math.max(1,this.limit),Math.max(1,options.limit??8));
   let matched=0,selected:Row[]=[],retrieval=options.query?'semantic':'chronological';
   let semanticCoverage:unknown;
   if(options.query&&!missingAnchor){
@@ -107,7 +110,8 @@ export class HistoryStore {
   }}
   const hitIds=new Set(selected.map(row=>row._id));const timestamp=(row:Row)=>({...message(row),timestamp:new Date(row.at).toISOString()});
   const context=[...contextRows.values()].sort((a,b)=>a.at-b.at||a.sequence-b.sequence).map(row=>({...timestamp(row),matched:hitIds.has(row._id)}));
-  return {messages:shared?boundedOwnerMessages(selected.map(timestamp)):selected.map(timestamp),context:shared?boundedOwnerMessages(context):context,matched,retrieval,semanticCoverage,degraded:false,missingAnchor,earliestAvailable:earliest?.at??null,latestAvailable:latest?.at??null,coverage:'Retained messages only. Legacy recent-window caps may have discarded older messages. Earliest available is not proof of first-ever. Text is exact except credential redaction; never infer missing messages.'};
+  const ownerBound=limit,ownerBytes=limit>ownerHistoryLimit?ownerHistoryBytes*2:ownerHistoryBytes;
+  return {messages:shared?boundedOwnerMessages(selected.map(timestamp),ownerBound,ownerBytes):selected.map(timestamp),context:shared?boundedOwnerMessages(context,ownerBound,ownerBytes):context,matched,retrieval,semanticCoverage,degraded:false,missingAnchor,earliestAvailable:earliest?.at??null,latestAvailable:latest?.at??null,coverage:'Retained messages only. Legacy recent-window caps may have discarded older messages. Earliest available is not proof of first-ever. Text is exact except credential redaction; never infer missing messages.'};
  }
  /** The owner's own verified messages across their chats since `from`, oldest first; for the owner profile only. */
  async ownerMessages(owner:string,from:number,limit=600):Promise<{text:string;at:number;chat:string}[]>{await this.ready();return (await this.repository.select({ns:this.ns,owner,role:'user',verified:true,from},'newest',limit)).reverse().map(r=>({text:redactCredentials(r.text),at:r.at,chat:r.chat}));}

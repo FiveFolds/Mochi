@@ -92,12 +92,14 @@ func execute(ctx context.Context, mcp *MCP, r Request) (any, error) {
 }
 
 type MCP struct {
-	mu    sync.Mutex
-	cmd   *exec.Cmd
-	input io.WriteCloser
-	lines chan []byte
-	stop  chan struct{}
-	seq   int
+	mu         sync.Mutex
+	cmd        *exec.Cmd
+	output     io.ReadCloser
+	readerDone chan struct{}
+	input      io.WriteCloser
+	lines      chan []byte
+	stop       chan struct{}
+	seq        int
 }
 
 func (m *MCP) Close() { m.mu.Lock(); defer m.mu.Unlock(); m.close() }
@@ -105,8 +107,10 @@ func (m *MCP) close() {
 	if m.cmd != nil {
 		_ = m.input.Close() // Release a blocked stdin writer before waiting for the child.
 		_ = m.cmd.Process.Kill()
-		_ = m.cmd.Wait()
 		close(m.stop)
+		_ = m.output.Close()
+		<-m.readerDone
+		_ = m.cmd.Wait()
 		m.cmd = nil
 	}
 }
@@ -129,6 +133,9 @@ func (m *MCP) start() error {
 	if e = c.Start(); e != nil {
 		return errors.New("driver could not start; inspect local OS permissions")
 	}
+	m.output = output
+	m.readerDone = make(chan struct{})
+	done := m.readerDone
 	m.cmd = c
 	m.input = input
 	m.lines = make(chan []byte, 16)
@@ -136,6 +143,7 @@ func (m *MCP) start() error {
 	stop := m.stop
 	lines := m.lines
 	go func() {
+		defer close(done)
 		defer close(lines)
 		scanner := bufio.NewScanner(output)
 		scanner.Buffer(make([]byte, 4096), maxDriverMessage)

@@ -1,4 +1,4 @@
-import base64,importlib.util,json,os,tempfile,unittest
+import base64,importlib.util,json,os,socket,tempfile,unittest
 from unittest.mock import patch
 spec=importlib.util.spec_from_file_location('video_link','deploy/video-link.py');v=importlib.util.module_from_spec(spec);spec.loader.exec_module(v)
 class Tests(unittest.TestCase):
@@ -12,6 +12,16 @@ class Tests(unittest.TestCase):
    with self.assertRaises(v.LimitError):v.public_url('https://example.com/v')
   for url in ['file:///etc/passwd','https://a:b@example.com','https://example.com:22','https://example.com/\nx']:
    with self.assertRaises((v.LimitError,ValueError)):v.public_url(url)
+ def test_nat64_header_injection_and_redirect(self):
+  for address in ['64:ff9b::7f00:1','64:ff9b::a00:1','64:ff9b:1::1']:
+   with patch.object(v.socket,'getaddrinfo',return_value=[(socket.AF_INET6,socket.SOCK_STREAM,6,'',(address,443,0,0))]):
+    with self.assertRaises(v.LimitError):v.public_url('https://example.com/v')
+  for headers in ({'X-Test':'a\r\nb'},{'Cookie':'x'},{'Authorization':'Bearer x'}):
+   with self.assertRaises(v.LimitError):v.check_media_headers(headers)
+  v.check_media_headers({'X-Test':'safe'})
+  with self.assertRaises(v.LimitError):v.validate_response_url('https://example.com/a','http://127.0.0.1/secret')
+  v.validate_response_url('https://example.com/a','https://example.com/a')
+
  def test_artifacts(self):
   with tempfile.TemporaryDirectory() as d:
    with open(d+'/x','wb') as f:f.write(b'good')

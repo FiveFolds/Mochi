@@ -1,51 +1,41 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile, utimes } from 'node:fs/promises';
+import { mkdtemp, readFile, unlink, rm, writeFile, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { privateAuth } from '../src/whatsapp-auth.js';
+import { acquireWhatsAppLock } from '../src/whatsapp-auth.js';
 
-// Nov 18: a core crash left process.lock naming pid 6, and every container start runs as pid 6 again, so the stale
-// lock looked alive and core crash-looped on "WhatsApp auth is already in use". Probe both the checkout cache
-// (when tmpdir sits under a symlinked or world-writable ancestor, e.g. macOS/sandboxes) and tmpdir() (when the
-// checkout itself sits under an untrusted workspace mount, e.g. Linux CI containers where /tmp is explicitly trusted).
-test('a stale lock naming our own pid is taken over; a lock held by another live process is not', async () => {
-  let root: string | undefined;
-  let dir = '';
-  let first: Awaited<ReturnType<typeof privateAuth>> | undefined;
-  for (const base of [join(process.cwd(), 'node_modules', '.cache'), tmpdir()]) {
-    await mkdir(base, { recursive: true });
-    const candidateRoot = await mkdtemp(join(base, 'wa-lock-'));
-    const candidateDir = join(candidateRoot, 'auth');
-    try {
-      first = await privateAuth(candidateDir, true);
-      root = candidateRoot;
-      dir = candidateDir;
-      break;
-    } catch (err) {
-      await rm(candidateRoot, { recursive: true, force: true });
-      if (
-        !(err instanceof Error) ||
-        !/^(Untrusted auth ancestor|Untrusted root|Unsafe auth directory)$/.test(err.message)
-      ) {
-        throw err;
-      }
-    }
-  }
-  assert.ok(first && root, 'Expected a trusted directory for privateAuth');
+test('WhatsApp lock reclaims dead owners and preserves live or replaced locks', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'wa-lock-'));
   try {
-    await first.saveCreds();
-    await first.close();
     const lock = join(dir, 'process.lock');
     const old = new Date(Date.now() - 120000);
     await writeFile(lock, String(process.pid), { mode: 0o600 });
     await utimes(lock, old, old);
-    const second = await privateAuth(dir);
-    await second.close();
+    const second = await acquireWhatsAppLock(dir);
+    await second();
+    await writeFile(lock, '2147483647');
+    const started = performance.now();
+    const reclaimed = await acquireWhatsAppLock(dir);
+    assert.ok(performance.now() - started < 1000);
+    await assert.rejects(acquireWhatsAppLock(dir), /already in use/);
+    const metadata = JSON.parse(await readFile(lock, 'utf8'));
+    assert.equal(metadata.pid, process.pid);
+    await unlink(lock);
+    await writeFile(lock, JSON.stringify({...metadata, token: 'replacement'}));
+    await reclaimed();
+    assert.equal(JSON.parse(await readFile(lock, 'utf8')).token, 'replacement');
+    if (process.platform === 'linux') {
+      for (const field of ['startTicks', 'bootId']) {
+        assert.ok(metadata[field]);
+        await writeFile(lock, JSON.stringify({pid: process.ppid, [field]: 'previous-instance'}));
+        await (await acquireWhatsAppLock(dir))();
+      }
+    }
     await writeFile(lock, String(process.ppid), { mode: 0o600 });
     await utimes(lock, old, old);
-    await assert.rejects(privateAuth(dir), /already in use/);
+    await assert.rejects(acquireWhatsAppLock(dir), /already in use/);
   } finally {
-    await rm(root, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true });
   }
 });

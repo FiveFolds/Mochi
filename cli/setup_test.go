@@ -128,7 +128,7 @@ func TestLaunchAgentPlistEscapesValues(t *testing.T) {
 			t.Fatalf("plist missing %q:\n%s", want, plist)
 		}
 	}
-	if unit := systemdUnit("/home/a/kamakura", "/usr/bin:/a b"); !strings.Contains(unit, "Environment=\"PATH=/usr/bin:/a b\"") || !strings.Contains(unit, "ExecStart=/home/a/kamakura start") {
+	if unit := systemdUnit("/home/a/kamakura", "/usr/bin:/a b"); !strings.Contains(unit, "Environment=\"PATH=/usr/bin:/a b\"") || !strings.Contains(unit, `ExecStart=":/home/a/kamakura" start`) {
 		t.Fatalf("unit:\n%s", unit)
 	}
 }

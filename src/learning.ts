@@ -39,7 +39,8 @@ export function reusableStyle(text: string): boolean {
 
 /** Only transport-marked direct owner text is eligible, never quoted/forwarded/media or old history. */
 export function ownerEvidence(incoming: IncomingMessage, owners: Set<string>): string | undefined {
-  if (incoming.transport !== 'telegram' || !incoming.senderId || !owners.has(incoming.senderId) || incoming.learningEligible !== true || incoming.media?.length) return;
+  // The owner reaches her by DM on Telegram, WhatsApp and Discord; web has no verified owner identity here.
+  if (incoming.transport === 'web' || incoming.isGroup || !incoming.senderId || !owners.has(incoming.senderId) || incoming.learningEligible !== true || incoming.media?.length) return;
   const text = incoming.text.trim();
   if (!text || text.length > 8000 || unsafeLesson(text) || /```|^\s*>|[“”"«»]|https?:\/\/|\b(?:webpage|website|attachment|transcript|tool output|file says|page says|quoted|forwarded)\b/imu.test(text)) return;
   return text;

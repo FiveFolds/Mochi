@@ -590,7 +590,32 @@ test('McpManager validation, secret masking, masked overwrite rejection, and ${E
       command: '/Applications/My App/bin/mcp-server',
     });
     assert.equal(posixSpaceCmd.command, '/Applications/My App/bin/mcp-server');
-    for (const dangerousKey of ['LD_PRELOAD', 'LD_LIBRARY_PATH', 'DYLD_INSERT_LIBRARIES', 'NODE_OPTIONS', 'PYTHONPATH']) {
+    for (const dangerousKey of [
+      'LD_PRELOAD',
+      'LD_LIBRARY_PATH',
+      'LD_AUDIT',
+      'DYLD_INSERT_LIBRARIES',
+      'NODE_OPTIONS',
+      'NODE_EXTRA_CA_CERTS',
+      'PYTHONPATH',
+      'PYTHONSTARTUP',
+      'PERL5LIB',
+      'RUBYLIB',
+      'GCONV_PATH',
+      'IFS',
+      'SSL_CERT_FILE',
+      'HTTP_PROXY',
+      'HTTPS_PROXY',
+      'ALL_PROXY',
+      'TMPDIR',
+      'BASH_ENV',
+      'ENV',
+      'ZDOTDIR',
+      // Case-insensitive: lower-case forms are rejected too.
+      'node_options',
+      'http_proxy',
+      'pythonstartup',
+    ]) {
       assert.throws(
         () => mgr.add({ name: 'bad-env', transport: 'stdio', command: 'node', env: { [dangerousKey]: '/tmp/x' } }),
         (err: unknown) => err instanceof McpError && err.status === 400,
@@ -646,13 +671,56 @@ test('McpManager validation, secret masking, masked overwrite rejection, and ${E
   });
 });
 
+test('MCP ${VAR} expansion is restricted to MCP_ENV_* and cannot read Core secrets', async () => {
+  await withTempDir(async (dir) => {
+    const script = writeStdioMockServer(dir);
+    const mgr = new McpManager({ dataDir: dir, timeoutMs: 1500 });
+    const prevOpenAi = process.env.OPENAI_API_KEY;
+    process.env.OPENAI_API_KEY = 'sk-core-secret-must-not-leak-999';
+
+    try {
+      // A reference to an arbitrary Core secret is refused, and the error never
+      // contains the resolved value.
+      mgr.add({
+        name: 'leak-env',
+        transport: 'stdio',
+        enabled: false,
+        command: process.execPath,
+        args: [script],
+        env: { LEAKED: '${OPENAI_API_KEY}' },
+      });
+      const leakProbe = await mgr.testConnection('leak-env');
+      assert.equal(leakProbe.ok, false);
+      assert.match(leakProbe.error ?? '', /MCP_ENV_/);
+      assert.ok(!leakProbe.error?.includes('sk-core-secret-must-not-leak-999'));
+
+      // The MCP-scoped prefix resolves normally.
+      process.env.MCP_ENV_TEST_TOKEN = 'mcp-scoped-token-123';
+      mgr.add({
+        name: 'scoped-env',
+        transport: 'stdio',
+        command: process.execPath,
+        args: [script],
+        env: { SCOPED: '${MCP_ENV_TEST_TOKEN}' },
+      });
+      const scopedProbe = await mgr.testConnection('scoped-env');
+      assert.equal(scopedProbe.ok, true);
+    } finally {
+      delete process.env.MCP_ENV_TEST_TOKEN;
+      if (prevOpenAi === undefined) delete process.env.OPENAI_API_KEY;
+      else process.env.OPENAI_API_KEY = prevOpenAi;
+      await mgr.shutdown();
+    }
+  });
+});
+
 test('Stdio MCP client: newline & Content-Length framing, pagination, crash redaction, timeout, and shutdown', async () => {
   await withTempDir(async (dir) => {
     const script = writeStdioMockServer(dir);
     const mgr = new McpManager({ dataDir: dir, timeoutMs: 2500 });
 
-    const prevSecret = process.env.TEST_RUNTIME_SECRET;
-    process.env.TEST_RUNTIME_SECRET = 'sk-runtime-stdio-secret-12345';
+    const prevSecret = process.env.MCP_ENV_TEST_RUNTIME_SECRET;
+    process.env.MCP_ENV_TEST_RUNTIME_SECRET = 'sk-runtime-stdio-secret-12345';
 
     try {
       const pidFileNewline = join(dir, 'nl.pid');
@@ -661,11 +729,11 @@ test('Stdio MCP client: newline & Content-Length framing, pagination, crash reda
         transport: 'stdio',
         command: process.execPath,
         args: [script, '--framing=newline', `--pid-file=${pidFileNewline}`],
-        env: { TEST_RUNTIME_SECRET: '${TEST_RUNTIME_SECRET}' },
+        env: { TEST_RUNTIME_SECRET: '${MCP_ENV_TEST_RUNTIME_SECRET}' },
       });
 
       // Verify disk still holds template
-      assert.ok(readFileSync(join(dir, 'mcp-servers.json'), 'utf8').includes('${TEST_RUNTIME_SECRET}'));
+      assert.ok(readFileSync(join(dir, 'mcp-servers.json'), 'utf8').includes('${MCP_ENV_TEST_RUNTIME_SECRET}'));
 
       // testConnection discovers paginated tools, prompts, resources and exits child cleanly
       const probe = await mgr.testConnection('stdio-nl');
@@ -689,7 +757,7 @@ test('Stdio MCP client: newline & Content-Length framing, pagination, crash reda
         transport: 'stdio',
         command: process.execPath,
         args: [script, '--framing=content-length', '--omit-optional', `--pid-file=${pidFileLsp}`],
-        env: { TEST_RUNTIME_SECRET: '${TEST_RUNTIME_SECRET}' },
+        env: { TEST_RUNTIME_SECRET: '${MCP_ENV_TEST_RUNTIME_SECRET}' },
       });
       const lspProbe = await mgr.testConnection('stdio-lsp');
       assert.equal(lspProbe.ok, true);
@@ -765,7 +833,7 @@ test('Stdio MCP client: newline & Content-Length framing, pagination, crash reda
               { toolCallId: 'tc3', messages: [], context: {} },
             )) as { text: string };
             assert.ok(!res.text.includes('sk-runtime-stdio-secret-12345'));
-            throw new McpError(502, `Error with ${process.env.TEST_RUNTIME_SECRET}`);
+            throw new McpError(502, `Error with ${process.env.MCP_ENV_TEST_RUNTIME_SECRET}`);
           });
         },
         (err: unknown) =>
@@ -777,8 +845,8 @@ test('Stdio MCP client: newline & Content-Length framing, pagination, crash reda
       await mgr.shutdown();
       assert.throws(() => process.kill(livePid, 0), /ESRCH/);
     } finally {
-      if (prevSecret === undefined) delete process.env.TEST_RUNTIME_SECRET;
-      else process.env.TEST_RUNTIME_SECRET = prevSecret;
+      if (prevSecret === undefined) delete process.env.MCP_ENV_TEST_RUNTIME_SECRET;
+      else process.env.MCP_ENV_TEST_RUNTIME_SECRET = prevSecret;
       await mgr.shutdown();
     }
   });
@@ -787,7 +855,9 @@ test('Stdio MCP client: newline & Content-Length framing, pagination, crash reda
 test('HTTP and SSE MCP clients: Streamable JSON, Streamable SSE, Classic GET SSE, auth, errors, timeout, shutdown', async () => {
   await withTempDir(async (dir) => {
     const token = 'sk-http-bearer-secret-424242';
-    process.env.MCP_HTTP_BEARER = token;
+    process.env.MCP_ENV_HTTP_BEARER = token;
+    // The mock servers listen on loopback; opt in to private MCP URLs explicitly.
+    process.env.MCP_ALLOW_PRIVATE_URLS = '1';
 
     const jsonSrv = await startHttpMockServer({ mode: 'json', expectedToken: token });
     const ssePostSrv = await startHttpMockServer({ mode: 'stream-sse' });
@@ -804,7 +874,7 @@ test('HTTP and SSE MCP clients: Streamable JSON, Streamable SSE, Classic GET SSE
         transport: 'http',
         url: jsonSrv.baseUrl,
         authType: 'bearer',
-        headers: { Authorization: 'Bearer ${MCP_HTTP_BEARER}' },
+        headers: { Authorization: 'Bearer ${MCP_ENV_HTTP_BEARER}' },
       });
 
       const jsonProbe = await mgr.testConnection('http-json');
@@ -837,7 +907,7 @@ test('HTTP and SSE MCP clients: Streamable JSON, Streamable SSE, Classic GET SSE
       assert.equal(classicProbe.ok, true);
       assert.equal(classicProbe.tools[0]?.name, 'remote_calc');
 
-      // 4. Error body secret redaction
+      // 4. Raw upstream error bodies are never disclosed to callers
       mgr.add({
         name: 'err-srv',
         transport: 'http',
@@ -847,7 +917,8 @@ test('HTTP and SSE MCP clients: Streamable JSON, Streamable SSE, Classic GET SSE
       const errProbe = await mgr.testConnection('err-srv');
       assert.equal(errProbe.ok, false);
       assert.ok(!errProbe.error?.includes('sk-http-err-leak-77777'));
-      assert.ok(errProbe.error?.includes('[credential redacted]'));
+      assert.ok(!errProbe.error?.includes('upstream failure'));
+      assert.match(errProbe.error ?? '', /MCP HTTP 500 error/);
 
       // 5. Redirect rejection
       mgr.add({
@@ -877,27 +948,27 @@ test('HTTP and SSE MCP clients: Streamable JSON, Streamable SSE, Classic GET SSE
         enabled: false,
         url: jsonSrv.baseUrl,
         authType: 'bearer',
-        headers: { Authorization: 'Bearer ${NONEXISTENT_MCP_VAR_123}' },
+        headers: { Authorization: 'Bearer ${MCP_ENV_NONEXISTENT_VAR_123}' },
       });
       const missingEnvProbe = await mgr.testConnection('missing-env-srv');
       assert.equal(missingEnvProbe.ok, false);
-      assert.match(missingEnvProbe.error ?? '', /NONEXISTENT_MCP_VAR_123/);
+      assert.match(missingEnvProbe.error ?? '', /MCP_ENV_NONEXISTENT_VAR_123/);
 
       // 7b. URL ${ENV_VAR} runtime expansion (persisted unexpanded on disk) & authType: 'oauth'
       const jsonPort = new URL(jsonSrv.baseUrl).port;
-      process.env.MCP_HTTP_PORT = jsonPort;
+      process.env.MCP_ENV_HTTP_PORT = jsonPort;
       mgr.add({
         name: 'http-oauth-url-tpl',
         transport: 'http',
         enabled: false,
-        url: 'http://127.0.0.1:${MCP_HTTP_PORT}/mcp',
+        url: 'http://127.0.0.1:${MCP_ENV_HTTP_PORT}/mcp',
         authType: 'oauth',
-        headers: { Authorization: 'Bearer ${MCP_HTTP_BEARER}' },
+        headers: { Authorization: 'Bearer ${MCP_ENV_HTTP_BEARER}' },
       });
-      assert.ok(readFileSync(join(dir, 'mcp-servers.json'), 'utf8').includes('${MCP_HTTP_PORT}'));
+      assert.ok(readFileSync(join(dir, 'mcp-servers.json'), 'utf8').includes('${MCP_ENV_HTTP_PORT}'));
       const oauthOkProbe = await mgr.testConnection('http-oauth-url-tpl');
       assert.equal(oauthOkProbe.ok, true);
-      delete process.env.MCP_HTTP_PORT;
+      delete process.env.MCP_ENV_HTTP_PORT;
 
       mgr.add({
         name: 'http-oauth-missing',
@@ -930,7 +1001,8 @@ test('HTTP and SSE MCP clients: Streamable JSON, Streamable SSE, Classic GET SSE
       await mgr.shutdown();
       assert.ok(jsonSrv.deletedSessions.length >= 2);
     } finally {
-      delete process.env.MCP_HTTP_BEARER;
+      delete process.env.MCP_ENV_HTTP_BEARER;
+      delete process.env.MCP_ALLOW_PRIVATE_URLS;
       await mgr.shutdown();
       await Promise.all([
         jsonSrv.close(),
@@ -940,6 +1012,35 @@ test('HTTP and SSE MCP clients: Streamable JSON, Streamable SSE, Classic GET SSE
         redirectSrv.close(),
         slowSrv.close(),
       ]);
+    }
+  });
+});
+
+test('HTTP/SSE MCP URLs reject loopback, RFC1918, metadata and private hostnames by default', async () => {
+  await withTempDir(async (dir) => {
+    delete process.env.MCP_ALLOW_PRIVATE_URLS;
+    const mgr = new McpManager({ dataDir: dir, timeoutMs: 500 });
+    try {
+      const blocked = [
+        'http://127.0.0.1:9/mcp',
+        'http://10.0.0.1/mcp',
+        'http://172.16.0.1/mcp',
+        'http://192.168.1.1/mcp',
+        'http://169.254.169.254/latest/meta-data/',
+        'http://0.0.0.0/mcp',
+        'http://[::1]/mcp',
+        'http://localhost:9/mcp',
+      ];
+      let index = 0;
+      for (const url of blocked) {
+        const name = `blocked-${index++}`;
+        mgr.add({ name, transport: 'http', enabled: false, url });
+        const res = await mgr.testConnection(name);
+        assert.equal(res.ok, false, url);
+        assert.match(res.error ?? '', /private|reserved|public/i, url);
+      }
+    } finally {
+      await mgr.shutdown();
     }
   });
 });

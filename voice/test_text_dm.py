@@ -102,6 +102,17 @@ class TextTests(unittest.IsolatedAsyncioTestCase):
     async def test_disabled_no_reader_or_messages(self):
         a=self.make();a.enabled=False;await a.ready();await a.message(self.msg());self.assertEqual(a.write.await_count,0)
 
+    async def test_expired_requests_are_pruned_so_commands_never_permanently_lock_out(self):
+        a = self.make(); channel = DM(); await a.message(self.msg(channel))
+        # 4,096 long-finished requests must be pruned, never counted against the budget (they used to lock out sends).
+        a.requests = {format(i, '032x'): time.monotonic() - 1 for i in range(4096)}
+        m = {'request': 'e' * 32, 'type': 'send', 'account': '11', 'owner': '91', 'channel': '44', 'self': '33', 'text': 'still works'}
+        await a.command(m)
+        channel.send.assert_awaited_once()
+        # A still-live claim is retained and rejects a replay.
+        self.assertIn('e' * 32, a.requests)
+        with self.assertRaises(ValueError): await a.command(m)
+
     async def test_chunked_upload_exact_owner_ack_and_no_retry(self):
         import base64
         a=self.make();channel=DM();await a.message(self.msg(channel))

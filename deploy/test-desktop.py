@@ -32,7 +32,7 @@ class DesktopTest(unittest.TestCase):
         from unittest.mock import patch
         import json
         def fake_run(argv, **kwargs):
-            self.assertEqual(argv, ['cua-driver', 'call', 'get_window_state', '--socket', worker.CUA_SOCKET])
+            self.assertEqual(argv, ['/opt/cua-driver/cua-driver', 'call', 'get_window_state', '--socket', worker.CUA_SOCKET])
             payload = json.loads(kwargs['input'])
             self.assertEqual(payload['session'], 'kamakura')
             self.assertEqual(payload['pid'], 123)

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { otherChatTools, pickChat, registerChatTransports, type ChatChoice } from '../src/other-chats.js';
 import { discordGroups } from '../src/whatsapp-groups.js';
 import type { IncomingMessage, Transport } from '../src/types.js';
@@ -45,4 +46,52 @@ test('the message goes to that chat and into its history; a DM turn reaches a gr
   assert.match(String((await dmTools.message_other_chat!.execute({ chat: 'Dev Chat', text: 'private stuff' }, call)).reason), /only when he asks/);
   const asked = otherChatTools({ ...fromDM, text: 'tell the gc i said hi' }, history, owner, async () => {}) as typeof tools;
   assert.equal((await asked.message_other_chat!.execute({ chat: 'Dev Chat', text: 'alice says hi' }, call)).sent, true);
+});
+
+test('an unrecognized or malformed chat id fails closed instead of being routed to another chat', async () => {
+  const groupChat = 'channel:777777777777777777';
+  discordGroups().enable(groupChat, owner);
+  const sent: [string, string][] = [];
+  const discord = { name: 'discord', send: async (chat: string, text: string) => { sent.push([chat, text]); }, groupTitle: (chat: string) => chat === groupChat ? 'Solo Group' : undefined } as unknown as Transport;
+  registerChatTransports(new Map([['discord', discord]]));
+  // Exactly one reachable chat: an unknown id must not fall back to it.
+  const history = { ownerChats: async () => [{ chat: 'discord:' + groupChat, lastAt: Date.now() - 60000, people: ['Dan'], last: '' }] } as never;
+  const group = { transport: 'discord', chatId: 'channel:888888888888888888', senderId: owner, sender: 'owner', id: 'm', text: 'send it', isGroup: true, authenticatedOwner: true, timestamp: 0 } as IncomingMessage;
+  const tools = otherChatTools(group, history, owner, async () => {}) as Record<string, { execute: (i: object, o: object) => Promise<Record<string, unknown>> }>;
+  const only = choice('discord:' + groupChat, 'group', 'Discord', ['Dan'], 'Solo Group');
+  for (const chat of ['discord:channel:999999999999999999', 'whatsapp:999@g.us', randomUUID(), 'telegram:12345678', '-1001234567890']) {
+    assert.equal(pickChat([only], chat), undefined, chat);
+    const r = await tools.message_other_chat!.execute({ chat, text: 'x' }, call);
+    assert.equal(r.sent, false, chat);
+    assert.match(String(r.reason), /not an id of a chat|Not clear which chat/, chat);
+  }
+  assert.deepEqual(sent, [], 'nothing was sent to the fallback chat');
+  // A name or description still resolves, and profiles the id path did not swallow it.
+  assert.equal((await tools.message_other_chat!.execute({ chat: 'Solo Group', text: 'hi' }, call)).sent, true);
+});
+
+test('from a DM only an explicit group request opens a group; generic "there"/"them" and unjoined groups do not', async () => {
+  const groupChat = 'channel:666666666666666666', joined = 'channel:555555555555555555';
+  discordGroups().enable(groupChat, owner);
+  const sent: [string, string][] = [];
+  const discord = { name: 'discord', send: async (chat: string, text: string) => { sent.push([chat, text]); }, groupTitle: (chat: string) => chat === groupChat ? 'Friends' : undefined } as unknown as Transport;
+  registerChatTransports(new Map([['discord', discord]]));
+  const history = { ownerChats: async () => [
+    { chat: 'discord:' + groupChat, lastAt: Date.now() - 60000, people: ['Ann'], last: '' },
+    { chat: 'discord:' + joined, lastAt: Date.now() - 50000, people: ['Bob'], last: '' },
+  ] } as never;
+  const dm = { transport: 'discord', chatId: 'dm:1', senderId: owner, sender: 'owner', id: 'm', text: '', isGroup: false, authenticatedOwner: true, timestamp: 0 } as IncomingMessage;
+  for (const text of ['send this there', 'tell them hi', 'post it in the other chat', 'put it everywhere']) {
+    const tools = otherChatTools({ ...dm, text }, history, owner, async () => {}) as Record<string, { execute: (i: object, o: object) => Promise<Record<string, unknown>> }>;
+    assert.equal((await tools.message_other_chat!.execute({ chat: 'Friends', text: 'x' }, call)).sent, false, text);
+  }
+  // A group she was never joined to is not in the choices at all, even when its id is exact.
+  const tools = otherChatTools(dm, history, owner, async () => {}) as Record<string, { execute: (i: object, o: object) => Promise<Record<string, unknown>> }>;
+  assert.equal((await tools.message_other_chat!.execute({ chat: 'discord:' + joined, text: 'x' }, call)).sent, false);
+  // The owner naming the group or the group kind is an explicit request.
+  for (const text of ['drop this in the gc', 'send it to Friends']) {
+    const asked = otherChatTools({ ...dm, text }, history, owner, async () => {}) as typeof tools;
+    assert.equal((await asked.message_other_chat!.execute({ chat: 'Friends', text: 'hi' }, call)).sent, true, text);
+  }
+  assert.deepEqual(sent.map(([chat]) => chat), [groupChat, groupChat]);
 });

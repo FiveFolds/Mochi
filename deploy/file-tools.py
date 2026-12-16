@@ -143,6 +143,25 @@ def paths(pattern):
         os.close(root)
 
 
+NAT64_NETWORKS = (ipaddress.ip_network('64:ff9b::/96'), ipaddress.ip_network('64:ff9b:1::/48'))
+
+
+def is_public_address(value):
+    try:
+        address = ipaddress.ip_address(str(value).split('%')[0])
+    except ValueError:
+        return False
+    if address.version == 6:
+        # NAT64 translations embed an IPv4 destination but report as globally routable,
+        # so an embedded 127.0.0.1 or 169.254.169.254 would otherwise pass is_global.
+        if any(address in network for network in NAT64_NETWORKS):
+            return False
+        mapped = address.ipv4_mapped
+        if mapped is not None:
+            address = mapped
+    return address.is_global
+
+
 def public_target(url):
     p = urlsplit(url)
     if p.scheme not in ('http', 'https') or not p.hostname or p.username is not None or p.password is not None or '\\' in url or any(ord(c) < 32 for c in url):
@@ -154,8 +173,7 @@ def public_target(url):
     if not addresses:
         raise ValueError('No DNS addresses')
     for address in addresses:
-        ip = ipaddress.ip_address(address[4][0])
-        if not ip.is_global or (getattr(ip, 'ipv4_mapped', None) and not ip.ipv4_mapped.is_global):
+        if not is_public_address(address[4][0]):
             raise ValueError('Non-public network address forbidden')
     return p, port, addresses[0]
 

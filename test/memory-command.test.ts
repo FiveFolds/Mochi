@@ -8,13 +8,29 @@ import {handleMemoryCommand} from '../src/memory-command.js';
 import {facts} from '../src/brain.js';
 import {lessons} from '../src/learning-runtime.js';
 import {learningScope} from '../src/learning.js';
-import type {IncomingMessage} from '../src/types.js';
+import {chatKey,type IncomingMessage} from '../src/types.js';
 
 const owner='discord-999999999999999999',account='999999999999999999',chat='discord:dm:'+account;
 function message(text:string):IncomingMessage{
  return {transport:'discord',chatId:'dm:'+account,senderId:owner,sender:owner,authenticatedOwner:true,authenticatedAccountId:account,isGroup:false,id:randomUUID(),text,timestamp:Date.now(),learningEligible:true,credentialEligible:true};
 }
 function trusted(text:string,out:string[]){const m=message(text);bindDiscordDM(m,account,owner,()=>true);bindLocalDM(m,()=>true,async t=>{out.push(t);});return m;}
+
+test('/memories answers in the Web UI through the transport callback',async()=>{
+ const webOwner='2000102';config.sandbox.allowed.add(webOwner);
+ const web=(text:string):IncomingMessage=>({transport:'web',chatId:webOwner,senderId:webOwner,sender:'Debug owner',authenticatedOwner:true,isGroup:false,id:randomUUID(),text,timestamp:Date.now()});
+ try{
+  const seed=web('you prefer metric units');
+  await facts.update(chatKey(seed),undefined,'you prefer metric units',false,seed);
+  const out:string[]=[];
+  assert.equal(await handleMemoryCommand(web('/memories'),async t=>{out.push(t);}),true);
+  assert.match(out.at(-1)!,/you prefer metric units/);
+  // Without a reply callback the command is still consumed silently.
+  const before=out.length;
+  assert.equal(await handleMemoryCommand(web('/memories')),true);
+  assert.equal(out.length,before);
+ }finally{config.sandbox.allowed.delete(webOwner);}
+});
 
 test('/memories lists, rewrites and forgets facts and lessons, owner-only',async()=>{
  config.sandbox.allowed.add(owner);

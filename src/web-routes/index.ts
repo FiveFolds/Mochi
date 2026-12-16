@@ -10,6 +10,7 @@ import { routes as logsAnalytics } from './logs-analytics.js';
 import { routes as cronPairingChannels } from './cron-pairing-channels.js';
 import { routes as memories } from './memories.js';
 import { routes as sandbox } from './sandbox.js';
+import { routes as plugins } from './plugins.js';
 
 export * from './types.js';
 
@@ -17,7 +18,7 @@ export * from './types.js';
 export const PUBLIC_PREFIXES = ['/api/webhooks/in/'];
 
 const HANDLERS: RouteHandler[] = [
-  statusSystem, configEnv, profiles, skills, mcp, webhooks, sessionsExtra, logsAnalytics, cronPairingChannels, memories, sandbox,
+  statusSystem, configEnv, profiles, skills, mcp, webhooks, sessionsExtra, logsAnalytics, cronPairingChannels, memories, sandbox, plugins,
 ];
 
 export async function handleDashboardRoute(ctx: RouteContext): Promise<boolean> {

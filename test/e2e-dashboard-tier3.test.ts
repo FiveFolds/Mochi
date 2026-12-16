@@ -25,7 +25,7 @@ describe('Tier 3 — Cross-Feature Pairwise Combinations', () => {
     try {
       const putEnv = await h.api(ENDPOINTS.env, {
         method: 'PUT',
-        body: JSON.stringify({ key: 'MY_MCP_TOKEN', value: tokenVal }),
+        body: JSON.stringify({ key: 'MCP_ENV_MY_MCP_TOKEN', value: tokenVal }),
       });
       assert.equal(putEnv.status, 200);
 
@@ -41,7 +41,7 @@ describe('Tier 3 — Cross-Feature Pairwise Combinations', () => {
           transport: 'stdio',
           command: process.execPath,
           args: [script],
-          env: { TOKEN: '${MY_MCP_TOKEN}' },
+          env: { TOKEN: '${MCP_ENV_MY_MCP_TOKEN}' },
           enabled: true,
         }),
       });
@@ -437,6 +437,8 @@ describe('Tier 3 — Cross-Feature Pairwise Combinations', () => {
   test('T3-16: Env Provider Key + Provider Validate + Config/Env Consistency', async () => {
     const h = await createDashboardHarness();
     const apiKey = 'sk-sync-valid-88889999';
+    const prevPrivate = process.env.ALLOW_PRIVATE_PROVIDER_URLS;
+    process.env.ALLOW_PRIVATE_PROVIDER_URLS = '1';
     try {
       const mockSrv = await startMockHttpServer((_req, res) => {
         res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -459,6 +461,8 @@ describe('Tier 3 — Cross-Feature Pairwise Combinations', () => {
       assert(!envRes.rawText.includes(apiKey));
       assert(!cfgRes.rawText.includes(apiKey));
     } finally {
+      if (prevPrivate === undefined) delete process.env.ALLOW_PRIVATE_PROVIDER_URLS;
+      else process.env.ALLOW_PRIVATE_PROVIDER_URLS = prevPrivate;
       await h.cleanup();
     }
   });

@@ -1,7 +1,7 @@
 import { request as httpRequest, type IncomingMessage as HttpResponse } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { lookup } from 'node:dns';
-import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
+import { brotliDecompress, gunzip, inflate } from 'node:zlib';
 import { parse } from 'parse5';
 import { publicAttachmentAddress } from './attachment-download.js';
 import { cleanText } from './incoming-text.js';
@@ -28,9 +28,41 @@ export function readableUrl(raw: string): URL {
   return url;
 }
 
-// Text a visitor never sees, a common place for instructions aimed at whoever reads the page for them.
-const hidden = (node: Node) => node.attrs?.some(a => a.name === 'hidden' || (a.name === 'aria-hidden' && a.value === 'true') || (a.name === 'style' && /display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0(?![.\d])/i.test(a.value))) ?? false;
 type Node = { nodeName: string; tagName?: string; value?: string; childNodes?: Node[]; attrs?: { name: string; value: string }[] };
+
+// Text a visitor never sees, a common place for instructions aimed at whoever reads the page for them.
+const INLINE_HIDDEN_RE = /display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?![\d.])|font-size\s*:\s*0(?![\d.])|(?:left|top|text-indent)\s*:\s*-\s*\d{3,}(?:\.\d+)?(?:px|em|rem|%)?|clip\s*:\s*rect\(\s*0\s*[,)]|clip-path\s*:\s*inset\(\s*100%/i;
+function styleHides(style: string): boolean {
+  if (INLINE_HIDDEN_RE.test(style)) return true;
+  const zero = (prop: string) => new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*0(?:\\.0+)?(?:px)?\\s*(?:;|$)`, 'i').test(style);
+  return /overflow\s*:\s*hidden/i.test(style) && zero('width') && zero('height');
+}
+/** Class names a stylesheet hides, so elements styled by class are dropped like inline-hidden ones. */
+function hiddenClasses(doc: Node): Set<string> {
+  const classes = new Set<string>();
+  const collect = (node: Node) => {
+    if (node.tagName === 'style') {
+      const css = (node.childNodes ?? []).map(c => c.value ?? '').join('');
+      for (const rule of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        if (!styleHides(rule[2] ?? '')) continue;
+        for (const match of (rule[1] ?? '').matchAll(/\.([A-Za-z0-9_-]+)/g)) classes.add(match[1]!);
+      }
+      return;
+    }
+    for (const child of node.childNodes ?? []) collect(child);
+  };
+  collect(doc);
+  return classes;
+}
+function hidden(node: Node, classes: Set<string>): boolean {
+  for (const a of node.attrs ?? []) {
+    if (a.name === 'hidden') return true;
+    if (a.name === 'aria-hidden' && (a.value ?? '').trim().toLowerCase() === 'true') return true;
+    if (a.name === 'style' && styleHides(a.value ?? '')) return true;
+    if (a.name === 'class' && (a.value ?? '').split(/\s+/).some(c => classes.has(c))) return true;
+  }
+  return false;
+}
 /** Readable text of an HTML document: its title and the main content (article or main when present), without scripts, menus and footers. */
 export function htmlText(html: string): { title: string; text: string } {
   const doc = parse(html) as unknown as Node;
@@ -41,9 +73,10 @@ export function htmlText(html: string): { title: string; text: string } {
     for (const child of node.childNodes ?? []) find(child);
   };
   find(doc);
+  const classes = hiddenClasses(doc);
   const out: string[] = [];
   const walk = (node: Node) => {
-    if (node.tagName && (SKIP.has(node.tagName) || hidden(node))) return;
+    if (node.tagName && (SKIP.has(node.tagName) || hidden(node, classes))) return;
     if (node.nodeName === '#text') { out.push(node.value ?? ''); return; }
     if (node.tagName && BLOCK.has(node.tagName)) out.push('\n');
     for (const child of node.childNodes ?? []) walk(child);
@@ -54,13 +87,78 @@ export function htmlText(html: string): { title: string; text: string } {
   return { title: cleanText(title).replace(/\s+/g, ' ').slice(0, 300), text: cleanText(text) };
 }
 
-function decoded(res: HttpResponse): NodeJS.ReadableStream {
+// The compressed input is bounded too, so a huge body cannot be buffered before
+// decompression. A legitimately readable page compresses well below this.
+const MAX_COMPRESSED_BYTES = MAX_BYTES;
+
+type Decoder = (
+  input: Buffer,
+  options: { maxOutputLength: number },
+  callback: (error: Error | null, result?: Buffer) => void,
+) => void;
+
+function decompress(decoder: Decoder, input: Buffer): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    decoder(input, { maxOutputLength: MAX_BYTES + 1 }, (error, result) => {
+      if (error) reject(error);
+      else resolve(result ?? Buffer.alloc(0));
+    });
+  });
+}
+
+function readRawBody(res: HttpResponse, maxBytes: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let bytes = 0;
+    let settled = false;
+    const fail = (error: WebReadError) => {
+      if (settled) return;
+      settled = true;
+      res.destroy();
+      reject(error);
+    };
+    res.on('data', (chunk: Buffer) => {
+      bytes += chunk.length;
+      if (bytes > maxBytes) {
+        fail(new WebReadError('The page is too large to read'));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    res.on('end', () => {
+      if (settled) return;
+      settled = true;
+      resolve(Buffer.concat(chunks));
+    });
+    res.on('error', () => fail(new WebReadError('The page could not be read')));
+  });
+}
+
+/**
+ * Read and decompress a response body with a hard output cap. zlib's streaming
+ * transforms ignore `maxOutputLength`, so the bounded body is passed to the
+ * async convenience decoders, which stop at MAX_BYTES + 1 and throw instead of
+ * letting a gzip/deflate/brotli bomb expand unbounded.
+ */
+export async function decodeResponseBody(res: HttpResponse): Promise<Buffer> {
   const encoding = String(res.headers['content-encoding'] ?? 'identity').toLowerCase();
-  if (encoding === 'gzip' || encoding === 'x-gzip') return res.pipe(createGunzip());
-  if (encoding === 'deflate') return res.pipe(createInflate());
-  if (encoding === 'br') return res.pipe(createBrotliDecompress());
-  if (encoding !== 'identity') throw new WebReadError(`Unsupported content encoding ${encoding}`);
-  return res;
+  if (encoding !== 'identity' && encoding !== 'gzip' && encoding !== 'x-gzip' && encoding !== 'deflate' && encoding !== 'br') {
+    throw new WebReadError(`Unsupported content encoding ${encoding}`);
+  }
+
+  const raw = await readRawBody(res, encoding === 'identity' ? MAX_BYTES : MAX_COMPRESSED_BYTES);
+  if (encoding === 'identity') return raw;
+
+  try {
+    if (encoding === 'gzip' || encoding === 'x-gzip') return await decompress(gunzip, raw);
+    if (encoding === 'deflate') return await decompress(inflate, raw);
+    return await decompress(brotliDecompress, raw);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ERR_BUFFER_TOO_LARGE') {
+      throw new WebReadError('The page is too large to read');
+    }
+    throw new WebReadError('The page could not be read');
+  }
 }
 
 type Fetched = { status: number; location?: string; type: string; body: string };
@@ -81,12 +179,10 @@ function fetchOnce(url: URL, signal: AbortSignal): Promise<Fetched> {
       const type = String(res.headers['content-type'] ?? '');
       if (status !== 200) { res.resume(); reject(new WebReadError(`The site answered ${status}${status === 403 || status === 429 ? ' (it blocks automated reading)' : ''}`)); return; }
       if (!TEXT_TYPES.test(type)) { res.resume(); reject(new WebReadError(`Not a readable page (${type.split(';')[0] || 'unknown type'})`)); return; }
-      let stream: NodeJS.ReadableStream;
-      try { stream = decoded(res); } catch (error) { res.resume(); reject(error); return; }
-      const chunks: Buffer[] = []; let bytes = 0;
-      stream.on('data', (chunk: Buffer) => { bytes += chunk.length; if (bytes > MAX_BYTES) { res.destroy(); reject(new WebReadError('The page is too large to read')); } else chunks.push(chunk); });
-      stream.on('end', () => resolve({ status, type, body: Buffer.concat(chunks).toString('utf8') }));
-      stream.on('error', () => reject(new WebReadError('The page could not be read')));
+      decodeResponseBody(res).then(
+        (body) => resolve({ status, type, body: body.toString('utf8') }),
+        (error) => { res.resume(); reject(error); },
+      );
     });
     req.on('error', error => reject(error instanceof WebReadError ? error : new WebReadError(signal.aborted ? 'Reading the page timed out' : 'The site could not be reached')));
     req.end();

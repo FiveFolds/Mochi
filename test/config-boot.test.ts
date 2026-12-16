@@ -386,9 +386,9 @@ test('8. Wave F: boot mirrors applied overrides to process.env, resetConfig rest
       assert.equal(process.env.OPENAI_MODEL, 'stored-model');
       assert.ok(bootRes.applied.includes('models.chatModel'));
 
-      // Unbound field skipped & does not mutate process.env
-      assert.ok(bootRes.skipped.includes('providers.embeddingBaseUrl'));
-      assert.equal(process.env.EMBEDDING_BASE_URL, undefined);
+      // Unbound field with envVar (FIND-075) is applied & mirrored to process.env at boot
+      assert.ok(bootRes.applied.includes('providers.embeddingBaseUrl'));
+      assert.equal(process.env.EMBEDDING_BASE_URL, 'http://127.0.0.1:11434');
 
       // Multiline prompt applied to runtime object, skipped from env mirror, logged at debug (not warn)
       assert.equal(runtime.personality, 'First line\nSecond line');

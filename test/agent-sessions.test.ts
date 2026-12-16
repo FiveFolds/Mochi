@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { agentCommand, classify, excerpt, parseCapture, sq, sessionStore, startAgentWatch, type AgentSession } from '../src/agent-sessions.js';
+import { agentCommand, agentSessionTools, classify, excerpt, parseCapture, sq, sessionStore, startAgentWatch, type AgentSession } from '../src/agent-sessions.js';
+import { bindLocalDM } from '../src/local-dm-context.js';
+import { config } from '../src/config.js';
 import type { LocalDevices } from '../src/local-devices.js';
+import type { IncomingMessage } from '../src/types.js';
 
 test('agent commands: resume and modes map to each CLI, ids are quoted', () => {
   assert.equal(agentCommand('claude'), 'claude');
@@ -45,6 +48,45 @@ test('the watcher tells the owner once per change: a permission prompt, then don
     assert.match(told[1]!, /^claude's done in claude-t1: /);
     assert.match(told[2]!, /^claude in claude-t1 closed: /);
   } finally { watch.stop(); sessionStore().remove(owner, name); }
+});
+
+test('agent_session_start reports a failed tmux start instead of recording a dead session', async () => {
+  const owner = 'agent-start-owner';
+  config.sandbox.allowed.add(owner);
+  const incoming: IncomingMessage = { transport: 'telegram', chatId: owner, senderId: owner, sender: 'owner', authenticatedOwner: true, isGroup: false, id: 'm1', text: 'start', timestamp: Date.now(), learningEligible: false, credentialEligible: true };
+  bindLocalDM(incoming, () => true, async () => {});
+  const devices = {
+    list: async () => [{ deviceId: 'd1', name: 'pc', connected: true, createdAt: 0 }],
+    execute: async () => ({ output: 'tmux: create failed', exitCode: 1, structuredContent: { output: 'tmux: create failed', exitCode: 1 } }),
+  } as unknown as LocalDevices;
+  try {
+    const tools = agentSessionTools(incoming, devices, () => true);
+    await assert.rejects(() => tools.agent_session_start!.execute!({ agent: 'shell', dir: '~' }, { toolCallId: '1', messages: [] }), /Could not start shell/);
+    assert.equal(sessionStore().all().filter(s => s.owner === owner).length, 0, 'no session is recorded');
+  } finally {
+    config.sandbox.allowed.delete(owner);
+  }
+});
+
+test('a slow watcher tick is not re-entered by the next interval', async () => {
+  const owner = 'agent-owner-3', name = 'kamakura-claude-t3';
+  const record: AgentSession = { name, agent: 'claude', owner, deviceId: 'd1', transport: 'discord', chat: 'dm:1', dir: '~', startedAt: 0, state: 'working', changedAt: 0, sentAt: 1 };
+  sessionStore().upsert(record);
+  let polls = 0, release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const screen = 'Edited main.ts; all 12 tests pass.\n> ';
+  const devices = { execute: async () => { polls++; await gate; return { output: `node\n__VISIBLE__\n${screen}\n__SCREEN__\n${screen}\n`, exitCode: 0 }; } } as unknown as LocalDevices;
+  const watch = startAgentWatch(devices, { notify: async () => {}, now: () => 1000 }, 1e9);
+  try {
+    const first = watch.tick(), second = watch.tick();
+    await second;
+    assert.equal(polls, 1, 'the overlapping tick returned without polling');
+    release();
+    await first;
+  } finally {
+    watch.stop();
+    sessionStore().remove(owner, name);
+  }
 });
 
 test('the watcher saves state before telling, never re-notifies on a failed notice, skips sessions quiet for 3 hours and backs off failures', async () => {

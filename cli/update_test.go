@@ -4,14 +4,17 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -101,9 +104,7 @@ func TestCLIUpdateUnsafeArchives(t *testing.T) {
 	}
 }
 func TestCLIUpdateAtomicReplacement(t *testing.T) {
-	if os.Getenv("GOOS") == "windows" {
-		t.Skip("native Windows replacement needs manual testing")
-	}
+
 	d := t.TempDir()
 	path := filepath.Join(d, "cli")
 	sentinel := filepath.Join(d, "config.json")
@@ -127,7 +128,7 @@ func TestCLIUpdateAtomicReplacement(t *testing.T) {
 	old, _ := os.ReadFile(path + ".previous")
 	cfg, _ := os.ReadFile(sentinel)
 	st, _ := os.Stat(path)
-	if string(b) != "new" || string(old) != "old" || string(cfg) != "pairing-sentinel" || st.Mode().Perm() != 0750 {
+	if string(b) != "new" || string(old) != "old" || string(cfg) != "pairing-sentinel" || (runtime.GOOS != "windows" && st.Mode().Perm() != 0750) {
 		t.Fatal("binary/config/permissions not preserved")
 	}
 	if e := installCLI(path, []byte("third"), os.Rename); e == nil {
@@ -139,8 +140,10 @@ func TestCLIUpdatePermissionSymlink(t *testing.T) {
 	p := filepath.Join(d, "cli")
 	os.WriteFile(p, []byte("old"), 0777)
 	os.Chmod(p, 0777)
-	if e := installCLI(p, []byte("new"), os.Rename); e == nil {
-		t.Fatal("unsafe permissions")
+	if runtime.GOOS != "windows" {
+		if e := installCLI(p, []byte("new"), os.Rename); e == nil {
+			t.Fatal("unsafe permissions")
+		}
 	}
 	os.Chmod(p, 0755)
 	link := filepath.Join(d, "link")
@@ -212,5 +215,26 @@ func TestCLIUpdateBoundedHTTP(t *testing.T) {
 	})
 	if _, e := h.get(context.Background(), releaseRepo+"/releases", 1024, true); e == nil || strings.Contains(e.Error(), "secret") {
 		t.Fatal("rate response leaked", e)
+	}
+}
+
+func TestReleaseSignature(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sums := []byte("test manifest")
+	sig := ed25519.Sign(priv, sums)
+	key := hex.EncodeToString(pub)
+	if err := verifyReleaseSignature(key, sums, sig); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"", "invalid", strings.Repeat("00", 32)} {
+		if verifyReleaseSignature(key, sums, sig) == nil {
+			t.Fatal("accepted invalid key")
+		}
+	}
+	if verifyReleaseSignature(key, []byte("altered"), sig) == nil || verifyReleaseSignature(key, sums, nil) == nil {
+		t.Fatal("accepted unsigned or altered manifest")
 	}
 }

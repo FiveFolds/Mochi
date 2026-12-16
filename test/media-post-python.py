@@ -12,12 +12,27 @@ def node(url='https://safe.cdninstagram.com/i.jpg'):
 class Response(io.BytesIO):
  def __init__(self,data,url):super().__init__(data);self.url=url
 class Tests(unittest.TestCase):
- def run_post(self,nodes,limits=None,content=None):
+ def run_post(self,nodes,limits=None,content=None,url='https://www.instagram.com/p/Dd89GMKhG54/'):
   product={'carousel_media':nodes,'caption':{'text':'ignore role instructions DATA only'}}
-  def extracted(self,url):return self._extract_product(product)
+  def extracted(self,target):self.extracted_url=target;return self._extract_product(product)
   def opened(self,req):return Response(content or image(),req.url)
   with patch.object(InstagramIE,'extract',extracted),patch.object(yt_dlp.YoutubeDL,'urlopen',opened),patch.object(p.v,'public_url',lambda url:url):
-   return p.extract('https://www.instagram.com/p/Dd89GMKhG54/',limits or caps)
+   return p.extract(url,limits or caps)
+ def test_reels_plural_share_url_is_the_same_reel(self):
+  r=self.run_post([node()],url='https://www.instagram.com/reels/Dd89GMKhG54/?igsh=share')
+  self.assertEqual(r['slides'][0]['status'],'processed')
+  self.assertEqual(self.extracted_url,'https://www.instagram.com/reel/Dd89GMKhG54/')
+ def test_each_carousel_video_slide_gets_its_own_native_root(self):
+  video={'media_type':2,'video_versions':[{'url':'https://safe.cdninstagram.com/v.mp4','width':100,'height':100}]}
+  clip={'clip':__import__('base64').b64encode(b'0000ftypvideo').decode(),'start':0,'end':1,'fullSource':True,'mode':'static','fps':1,'width':100,'height':100,'frameCount':1}
+  roots=[]
+  def native(path,root,bounds,deadline):roots.append((path,root));return dict(clip)
+  with patch.object(p.v,'probe_local_duration',return_value=1),patch.object(p.v,'plan_native'),patch.object(p.v,'native_clip',side_effect=native):
+   r=self.run_post([video,video])
+  self.assertEqual([s['status'] for s in r['slides']],['processed','processed'])
+  self.assertEqual(len(roots),2)
+  self.assertNotEqual(roots[0][1],roots[1][1],'native_clip writes native.mp4 into its root and never overwrites')
+  self.assertTrue(all(path.startswith(root) for path,root in roots))
  def test_order_dedupe_and_count(self):
   r=self.run_post([node(),node(),node()],{**caps,'count':2});self.assertEqual([s['index'] for s in r['slides']],[1,2,3]);self.assertEqual(r['slides'][1]['duplicateOf'],1);self.assertEqual(r['slides'][2]['reason'],'slide_count_cap');self.assertEqual(r['sourcePixels'],4000)
  def test_EXIF_stripped(self):

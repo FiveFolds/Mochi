@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"debug/elf"
 	"debug/macho"
@@ -25,6 +26,20 @@ import (
 
 	"github.com/gofrs/flock"
 )
+
+// Hex-encoded Ed25519 public key, pinned at build time with -X main.releasePublicKeyHex.
+var releasePublicKeyHex string
+
+func verifyReleaseSignature(keyHex string, sums, signature []byte) error {
+	key, err := hex.DecodeString(keyHex)
+	if err != nil || len(key) != ed25519.PublicKeySize {
+		return errors.New("release signing public key missing or invalid")
+	}
+	if !ed25519.Verify(ed25519.PublicKey(key), sums, signature) {
+		return errors.New("invalid SHA256SUMS signature")
+	}
+	return nil
+}
 
 var buildRevision = "unknown"
 var buildTimestamp = "0"
@@ -290,8 +305,11 @@ func installCLI(path string, data []byte, replace func(string, string) error) er
 	if e != nil {
 		return e
 	}
-	if !st.Mode().IsRegular() || st.Mode().Perm()&0022 != 0 || st.Size() > maxBinary {
-		return errors.New("installed binary must be regular and not group/world-writable")
+	if !st.Mode().IsRegular() || st.Size() > maxBinary {
+		return errors.New("installed binary must be a regular file within the size limit")
+	}
+	if e = verifyExecutablePermissions(path, st); e != nil {
+		return e
 	}
 	dir := filepath.Dir(path)
 	lock := flock.New(path + ".update-lock")
@@ -328,12 +346,14 @@ func installCLI(path string, data []byte, replace func(string, string) error) er
 	if e != nil {
 		return e
 	}
-	defer old.Close()
+
 	b, e := os.OpenFile(backup, os.O_WRONLY|os.O_CREATE|os.O_EXCL, st.Mode().Perm())
 	if e != nil {
+		old.Close()
 		return errors.New("cannot create previous-binary backup")
 	}
 	_, e = io.Copy(b, io.LimitReader(old, maxBinary+1))
+	old.Close()
 	if e == nil {
 		e = b.Sync()
 	}
@@ -433,6 +453,13 @@ func cliUpdate(args []string) error {
 	}
 	sums, e := h.get(ctx, sumURL, 65536, false)
 	if e != nil {
+		return e
+	}
+	signature, e := h.get(ctx, sumURL+".sig", ed25519.SignatureSize, false)
+	if e != nil {
+		return e
+	}
+	if e = verifyReleaseSignature(releasePublicKeyHex, sums, signature); e != nil {
 		return e
 	}
 	archive, e := h.get(ctx, archiveURL, maxArchive, false)

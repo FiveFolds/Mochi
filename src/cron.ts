@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { dueTimeError } from './reminders.js';
 import { preventCredentialStorage } from './credentials.js';
 import { MIN_INTERVAL_MINUTES, nextRun, parseAt, type Routine } from './routines.js';
 
@@ -74,7 +75,8 @@ export class CronStore {
     const job: CronJob = { id: randomUUID().slice(0, 8), label, every, tz, transport, text, due: 0, paused: false, createdAt: now };
     if (every === 'once') {
       const due = Number(input.due);
-      if (!Number.isSafeInteger(due) || due < now + 1000 || due > now + 366 * 86400000) throw new CronError(400, 'due must be within the next year');
+      const error = dueTimeError(due, now);
+      if (error) throw new CronError(400, error);
       job.due = due;
     } else {
       if (every === 'interval') {

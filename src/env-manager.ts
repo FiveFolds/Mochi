@@ -805,23 +805,23 @@ function isFallbackFsError(err: unknown): boolean {
 
 /**
  * Formats a single-line value so dotenv@17.0.0 parses it back identically
- * without hitting dotenv's "..." backslash-unescaping omission.
+ * without silently corrupting quotes, backslashes, or escape sequences.
  */
 function formatEnvValue(value: string): string {
   if (value === '') return '';
-  if (!/[\s"'`#$\\]/.test(value)) {
-    return value;
+  const candidates: string[] = [];
+  if (!/[\s"'`#$\\]/.test(value)) candidates.push(value);
+  if (!value.includes("'")) candidates.push(`'${value}'`);
+  if (!value.includes('`')) candidates.push(`\`${value}\``);
+  if (!value.includes('"')) candidates.push(`"${value}"`);
+  for (const candidate of candidates) {
+    if (parseDotenv(`K=${candidate}`).K === value) return candidate;
   }
-  if (!value.includes("'") && !value.endsWith('\\')) {
-    return `'${value}'`;
-  }
-  if (!value.includes('"')) {
-    return `"${value}"`;
-  }
-  if (!value.includes('`')) {
-    return `\`${value}\``;
-  }
-  return `"${value.replace(/"/g, '\\"')}"`;
+  throw new EnvManagerError(
+    400,
+    'ENV_VALIDATION_ERROR',
+    'Value contains an unrepresentable combination of quote characters for .env format.',
+  );
 }
 
 function scanDotenvSpans(normalized: string): DotenvSpan[] {

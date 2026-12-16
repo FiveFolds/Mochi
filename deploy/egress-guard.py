@@ -87,7 +87,7 @@ def canonical(value):
     return value
 
 def snapshot():
-    data = json.loads(subprocess.check_output(['nft', '-j', 'list', 'table', 'inet', 'kamakura_egress'], text=True))
+    data = json.loads(subprocess.check_output(['/usr/sbin/nft', '-j', 'list', 'table', 'inet', 'kamakura_egress'], text=True))
     # Version information isn't part of the ruleset.
     data['nftables'] = [x for x in data['nftables'] if 'metainfo' not in x]
     return json.dumps(canonical(data), sort_keys=True, separators=(',', ':'))
@@ -120,7 +120,7 @@ def main():
             except ValueError as error:
                 raise RuntimeError('Invalid Tailscale UDP port') from error
             policy = rules(os.environ.get('CORE_IPS', ''), os.environ.get('DENIED_IPS', ''), tailscale_udp_port, os.environ.get('HOST_SSH', ''))
-            subprocess.run(['nft', '-f', '-'], input=policy, text=True, check=True)
+            subprocess.run(['/usr/sbin/nft', '-f', '-'], input=policy, text=True, check=True)
             Path('/run/policy.json').write_text(snapshot())
             Path('/run/namespace').write_text(namespace())
             check()

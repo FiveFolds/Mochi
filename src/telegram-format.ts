@@ -20,13 +20,20 @@ export function telegramText(raw: string): { text: string; entities: MessageEnti
   const stack: { tag: string; offset: number; type: 'bold' | 'italic' | 'strikethrough' | 'text_link'; url?: string }[] = [];
   const append = (value: string) => { text += value; };
   const walk = (tokens: Token[]) => {
+    let tableCell = false;
     for (const token of tokens) {
       switch (token.type) {
         case 'inline': walk(token.children ?? []); break;
         case 'text': append(token.content.replace(/https?:\/\/[^\s<>]+/g, value=>cleanUrl(value)||value)); break;
         case 'softbreak': case 'hardbreak': append('\n'); break;
         case 'code_inline': { const offset=text.length; append(token.content); entities.push({type:'code',offset,length:token.content.length}); break; }
-        case 'fence': case 'code_block': { const offset=text.length; append(token.content.replace(/\n$/, '')); entities.push({type:'pre',offset,length:text.length-offset}); append('\n'); break; }
+        case 'fence': case 'code_block': {
+          // Strip every trailing newline, not just one: a code block ending with a blank line used to carry that
+          // newline into its `pre` length, and `trimEnd()` then made the entity run past the text and drop it.
+          const content = token.content.replace(/\n+$/, '');
+          if (content) { const offset=text.length; append(content); entities.push({type:'pre',offset,length:content.length}); }
+          append('\n'); break;
+        }
         case 'strong_open': case 'em_open': case 's_open': case 'link_open': {
           const type = token.type === 'strong_open' ? 'bold' : token.type === 'em_open' ? 'italic' : token.type === 's_open' ? 'strikethrough' : 'text_link';
           const url = type === 'text_link' ? cleanUrl(String(token.attrGet('href') ?? '')) : undefined;
@@ -42,6 +49,11 @@ export function telegramText(raw: string): { text: string; entities: MessageEnti
         case 'paragraph_close': case 'heading_close': append('\n'); break;
         case 'list_item_open': append('- '); break;
         case 'image': append(token.content); break;
+        case 'table_open': if (text && !text.endsWith('\n')) append('\n'); break;
+        case 'thead_open': case 'tbody_open': case 'thead_close': case 'tbody_close': case 'table_close': case 'th_close': case 'td_close': break;
+        case 'tr_open': tableCell = false; break;
+        case 'th_open': case 'td_open': if (tableCell) append(' | '); tableCell = true; break;
+        case 'tr_close': append('\n'); break;
         default: if(token.nesting===0 && token.content) append(token.content);
       }
     }

@@ -20,15 +20,21 @@ export interface LocalDeviceStore {
 const hash=(text:string)=>createHash('sha256').update(text).digest('hex');
 const secret=()=>randomBytes(32).toString('hex');
 export interface ApprovalNotice { approvalId:string;deviceId:string;action:LocalAction;preview:string;digest:string }
+/**
+ * Characters that can conceal or spoof what the owner reads: ASCII controls, C1 controls, soft hyphen, Arabic Letter
+ * Mark, line/paragraph separators, zero-width joiners, bidi embeddings/overrides/isolates, and Unicode Tag characters
+ * (an entire invisible alphabet). The approval preview must not carry any of them.
+ */
+export const concealedText=/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u2029\u202a-\u202e\u2060-\u206f\ufeff\u{e0000}-\u{e007f}]/u;
 export function exactLocalActionPreview(action:LocalAction,args:unknown):string {
  const serialized=JSON.stringify(args);
  const inspect=(value:unknown):void=>{
    if(typeof value==='string'){
-     if(redactCredentials(value)!==value||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/u.test(value))throw new Error('Exact action approval unavailable: concealed or invisible text');
+     if(redactCredentials(value)!==value||concealedText.test(value))throw new Error('Exact action approval unavailable: concealed or invisible text');
    }else if(value&&typeof value==='object')for(const [key,item] of Object.entries(value)){inspect(key);inspect(item);}
  };
  inspect(args);
- if(!serialized||redactCredentials(serialized)!==serialized)throw new Error('Exact action approval unavailable: concealed text');
+ if(!serialized||redactCredentials(serialized)!==serialized||concealedText.test(serialized))throw new Error('Exact action approval unavailable: concealed text');
  return serialized;
 }
 export interface LocalDevicesOptions { dataDir:string; authorized:(owner:string)=>boolean;store?:LocalDeviceStore;approvalTtlMs?:number;requestTtlMs?:number }

@@ -127,3 +127,13 @@ test('worker status surfaces the latest tool errors so chat can report blockers'
   release();
   await jobs.drain();
 });
+
+test('a synchronous activity() throw releases the slot and records the failure', async () => {
+  let throws = true; const outcomes: string[] = [];
+  const jobs = new BackgroundJobs(async () => 'ok', async () => {}, authorize, { concurrency: 1, timeoutMs: 100, activity: { record: entry => outcomes.push(entry.outcome) } }, () => {}, () => { if (throws) throw new Error('boom'); return () => {}; });
+  assert.throws(() => jobs.start(incoming(), 'task'), /boom/);
+  throws = false;
+  assert.equal(jobs.start(incoming(), 'next').status, 'started');
+  await jobs.drain();
+  assert.deepEqual(outcomes, ['failed', 'done']);
+});

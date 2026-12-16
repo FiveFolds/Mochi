@@ -59,6 +59,18 @@ test('actual network helper rejects private IPv4 IPv6 credentials schemes and po
   }
 }));
 
+test('network helper rejects NAT64 well-known and local-use IPv6 prefixes', async () => {
+  const code = `import importlib.util,socket,sys
+spec=importlib.util.spec_from_file_location('files',sys.argv[1]);m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+m.socket.getaddrinfo=lambda host,port,**kw:[(socket.AF_INET6,socket.SOCK_STREAM,6,'',(host,port,0,0))]
+for address in ('64:ff9b::7f00:1','64:ff9b::a00:1','64:ff9b:1::1'):
+ try: m.public_target('http://['+address+']/')
+ except ValueError: pass
+ else: raise AssertionError('NAT64 accepted: '+address)
+print('ok')`;
+  assert.equal((await exec('python3', ['-c', code, helper])).stdout.trim(), 'ok');
+});
+
 test('network DNS rebinding and private redirects fail before private connection', async () => {
   const code = `import importlib.util,socket\ns=importlib.util.spec_from_file_location('files',${JSON.stringify(helper)});m=importlib.util.module_from_spec(s);s.loader.exec_module(m)\ncalls=[]\ndef dns(host,port,**kw):\n calls.append(host)\n return [(socket.AF_INET,socket.SOCK_STREAM,6,'',(('93.184.216.34' if host=='public.test' else '127.0.0.1'),port))]\nm.socket.getaddrinfo=dns\nclass Sock:\n def __init__(self,*a): pass\n def settimeout(self,*a): pass\n def connect(self,a):\n  assert a[0]=='93.184.216.34'\n def close(self): pass\nclass Resp:\n status=302\n def getheader(self,k): return 'http://private.test/'\nclass Conn:\n def __init__(self,*a,**kw): pass\n def request(self,*a,**kw): pass\n def getresponse(self): return Resp()\n def close(self): pass\nm.socket.socket=Sock;m.http.client.HTTPConnection=Conn\ntry: m.fetch('http://public.test/')\nexcept ValueError as e: assert 'Non-public' in str(e)\nelse: raise AssertionError('private redirect accepted')\nassert calls==['public.test','private.test']\nprint('ok')`;
   assert.equal((await exec('python3', ['-c', code])).stdout.trim(), 'ok');

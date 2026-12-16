@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { generateText } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { withUsage } from '../src/model-usage.js';
-import { fallbackFor, healOnce, healingState, noteSearch, resetHealing, searchPaused } from '../src/self-healing.js';
+import { fallbackFor, healOnce, healingState, noteSearch, outOfCreditsText, resetHealing, searchPaused } from '../src/self-healing.js';
 import { recentProblems } from '../src/self-status.js';
 
 const refusing = (status: number, body: string) => new MockLanguageModelV4({ doGenerate: async () => { throw Object.assign(new Error(body), { statusCode: status, responseBody: body }); } });
@@ -45,6 +45,41 @@ test('an empty provider balance is told once a day, never routed to a fallback',
   assert.equal(told.length, 1); assert.match(told[0]!, /out of credits/);
   assert.equal(fallbackFor('review:z-ai/glm-5.3-flash'), undefined);
   assert.match(healingState(now).providerCredits, /empty since/);
+});
+
+test('an idle credit outage stops the daily reminder, and Anthropic billing errors count as credits', async () => {
+  resetHealing();
+  const detail = 'Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.';
+  assert.equal(outOfCreditsText(detail), true);
+  for (let i = 0; i < 5; i++) await call(refusing(400, detail), 'review:z-ai/glm-5.3-flash');
+  const told: string[] = []; let now = Date.now();
+  const deps = { probe: async () => {}, tell: async (_k: string, text: string) => { told.push(text); }, now: () => now };
+  await healOnce(deps);
+  assert.equal(told.length, 1);
+  // Past the outcome window and the 24-hour throttle, with no fresh failure: no repeat alert.
+  now += 25 * 3600000; await healOnce(deps);
+  assert.equal(told.length, 1);
+});
+
+test('a role stays on the chat fallback while its recovery probe is in flight', async () => {
+  resetHealing();
+  const model = refusing(400, 'bad');
+  for (let i = 0; i < 4; i++) await call(model, 'summary');
+  let now = Date.now(), probes = 0, release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const deps = { probe: async () => { probes++; await gate; }, tell: async () => {}, now: () => now };
+  await healOnce(deps);
+  assert.equal(fallbackFor('summary'), 'chat');
+  now += 61 * 60000;
+  const run = healOnce(deps);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(probes, 1);
+  assert.equal(fallbackFor('summary'), 'chat', 'the fallback is preserved during the probe');
+  await healOnce(deps);
+  assert.equal(probes, 1, 'an overlapping pass does not start a second probe');
+  release();
+  await run;
+  assert.equal(fallbackFor('summary'), undefined);
 });
 
 test('web search that keeps failing is paused for an hour; a success lifts it', () => {

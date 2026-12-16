@@ -1146,6 +1146,7 @@ export const DASHBOARD_PAGES = [
   'profiles',
   'skills',
   'mcp',
+  'plugins',
   'webhooks',
   'pairing',
   'channels',
@@ -1161,6 +1162,7 @@ const PAGE_TITLES = {
   sessions: 'Sessions',
   skills: 'Skills',
   mcp: 'MCP Servers',
+  plugins: 'Plugins & Store',
   cron: 'Cron',
   webhooks: 'Webhooks',
   status: 'Status',
@@ -1188,6 +1190,7 @@ const PAGE_LOADERS = {
   profiles: () => import('./pages/profiles.js'),
   skills: () => import('./pages/skills.js'),
   mcp: () => import('./pages/mcp.js'),
+  plugins: () => import('./pages/plugins.js'),
   webhooks: () => import('./pages/webhooks.js'),
   pairing: () => import('./pages/pairing.js'),
   channels: () => import('./pages/channels.js'),
@@ -1209,6 +1212,8 @@ export function parseRoute(hash) {
 
 const PROFILE_SCOPED_PREFIXES = [
   '/api/config',
+  '/api/config/raw',
+  '/api/config/reset',
   '/api/env',
   '/api/providers/models',
   '/api/providers/model',

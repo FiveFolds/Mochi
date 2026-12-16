@@ -61,7 +61,8 @@ export class TelegramTransport implements Transport {
       const message = ctx.message;
       // Only real user IDs can own workspaces. Anonymous admins/channel posts are ignored.
       if (!message.from || message.from.is_bot || message.sender_chat) return;
-      const chatId = String(message.chat.id);
+      const chatId = String(message.chat.id), senderId = String(message.from.id);
+      const ownerSender = config.sandbox.allowed.has(senderId);
       if (!allowed(config.telegramAllowed, chatId)) return;
       const isGroup = message.chat.type !== 'private';
       const addressed = !isGroup || isAddressed(message, this.bot.botInfo.id, this.bot.botInfo.username);
@@ -129,11 +130,11 @@ export class TelegramTransport implements Transport {
       }
       }
       const incoming:IncomingMessage={ transport: 'telegram', chatId, id: String(message.message_id),
-        ...(message.reply_to_message ? {replyContext:{id:String(message.reply_to_message.message_id),text:redactCredentials(message.reply_to_message.text??message.reply_to_message.caption??'').slice(0,2000),senderId:message.reply_to_message.from?String(message.reply_to_message.from.id):undefined}}:{}), senderId: String(message.from.id),
+        ...(message.reply_to_message ? {replyContext:{id:String(message.reply_to_message.message_id),text:redactCredentials(message.reply_to_message.text??message.reply_to_message.caption??'').slice(0,2000),senderId:message.reply_to_message.from?String(message.reply_to_message.from.id):undefined}}:{}), senderId,
         sender: [message.from.first_name, message.from.last_name].filter(Boolean).join(' '),
         text: (text || `[${kind} attachment]`) + attachmentError, media, isGroup, addressed,
-        credentialEligible: Boolean(config.sandbox.allowed.has(String(message.from.id)) && !message.forward_origin && !message.quote && !message.external_reply && !message.via_bot && !kind && !message.entities?.some(entity => entity.type === 'blockquote' || entity.type === 'expandable_blockquote')),
-        learningEligible: Boolean(message.text && !message.forward_origin && !message.quote && !message.external_reply && !kind && !message.via_bot && !message.entities?.some(entity => entity.type === 'blockquote' || entity.type === 'expandable_blockquote' || entity.type === 'pre' || entity.type === 'code')),
+        credentialEligible: Boolean(ownerSender && !message.forward_origin && !message.quote && !message.external_reply && !message.via_bot && !kind && !message.entities?.some(entity => entity.type === 'blockquote' || entity.type === 'expandable_blockquote')),
+        learningEligible: Boolean(ownerSender && (isGroup || chatId === senderId) && message.text && !message.reply_to_message && !message.forward_origin && !message.quote && !message.external_reply && !kind && !message.via_bot && !message.entities?.some(entity => entity.type === 'blockquote' || entity.type === 'expandable_blockquote' || entity.type === 'pre' || entity.type === 'code')),
         timestamp: message.date * 1000 };
       if(trustedLocalOwner(message)&&!kind&&!message.reply_to_message&&!message.entities?.some(e=>['blockquote','expandable_blockquote'].includes(e.type))&&!/^\s*>/m.test(text)){
         incoming.authenticatedOwner=true;

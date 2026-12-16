@@ -55,6 +55,8 @@ services:
       - "${DEBUG_WEBCHAT_BIND_ADDRESS:-127.0.0.1}:${DEBUG_WEBCHAT_PORT:-47863}:${DEBUG_WEBCHAT_PORT:-47863}"
     user: "${KAMAKURA_UID:-1000}:${KAMAKURA_GID:-1000}"
     group_add:
+      # Docker socket group. Default 0 matches Docker Desktop's root-owned socket; on Linux set
+      # this to `stat -c '%g' /var/run/docker.sock` rather than joining the container's root group.
       - "${DOCKER_GID:-0}"
     volumes:
       - ./data:/app/data

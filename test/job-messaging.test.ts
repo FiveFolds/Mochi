@@ -35,6 +35,19 @@ test('owner-scoped two-way messages have bounded inbox, progress and cancellatio
   assert.equal(sent.length, 4, 'four progress notes and no cancel notice: the owner asked for the cancel and was already told');
 });
 
+test('a finished worker refuses follow-up messages instead of accepting and dropping them', async () => {
+  let release!: () => void;
+  const delivering = new Promise<void>(resolve => { release = resolve; });
+  const jobs = new BackgroundJobs(async () => 'done', async () => { await delivering; }, authorize);
+  const started = jobs.start(incoming(), 'task');
+  for (let i = 0; i < 20 && jobs.status(incoming()).workers[0]?.status !== 'finished, delivering its result'; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(jobs.status(incoming()).workers[0]?.status, 'finished, delivering its result');
+  const result = jobs.message(incoming(), started.id, 'one more thing');
+  assert.equal(result.queued, false);
+  assert.match(result.reason ?? '', /finished/);
+  release(); await jobs.drain();
+});
+
 test('a worker whose run ended is reported as delivering its result, not still running', async () => {
   let release!: () => void;
   const delivering = new Promise<void>(resolve => { release = resolve; });

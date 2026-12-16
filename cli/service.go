@@ -77,8 +77,13 @@ func launchAgentPlist(label, exe, logPath, path string) string {
 }
 
 func systemdUnit(exe string, path string) string {
+	// Quote each directive value as one word. C escapes keep CR/LF inside the
+	// word and %% preserves a literal percent during specifier expansion.
+	quote := func(s string) string {
+		return "\"" + strings.NewReplacer("\\", "\\\\", "\"", "\\\"", "\r", "\\r", "\n", "\\n", "%", "%%").Replace(s) + "\""
+	}
 	// kamakura start detaches its connector and exits, so the unit is a oneshot that stays "active".
-	return "[Unit]\nDescription=kamakura local connector\nAfter=network-online.target\n\n[Service]\nType=oneshot\nRemainAfterExit=yes\nEnvironment=\"PATH=" + strings.ReplaceAll(path, "\"", "") + "\"\nExecStart=" + exe + " start\nExecStop=" + exe + " stop\n\n[Install]\nWantedBy=default.target\n"
+	return "[Unit]\nDescription=kamakura local connector\nAfter=network-online.target\n\n[Service]\nType=oneshot\nRemainAfterExit=yes\nEnvironment=" + quote("PATH="+path) + "\nExecStart=" + quote(":"+exe) + " start\nExecStop=" + quote(":"+exe) + " stop\n\n[Install]\nWantedBy=default.target\n"
 }
 
 // installService writes the login item and starts it now. It returns a short description.

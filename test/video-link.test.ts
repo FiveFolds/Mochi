@@ -1,7 +1,34 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { resolve } from 'node:path';
 import {videoLimits,publicVideoURL,videoArtifacts,videoLinkTools} from '../src/video-link.js';
 import {SandboxManager} from '../src/sandbox.js';
+const pythonAvailable=await (async()=>{try{execFileSync('python3',['--version'],{stdio:'ignore'});return true}catch{return false}})();
+test('python video helper blocks NAT64, header injection and private redirects',{
+ skip: process.platform==='win32'?'helper is Linux-only':(pythonAvailable?false:'python3 unavailable'),
+},()=>{
+ const helper=resolve('deploy/video-link.py');
+ const script=`import importlib.util,socket,sys
+spec=importlib.util.spec_from_file_location('v',sys.argv[1]);v=importlib.util.module_from_spec(spec);spec.loader.exec_module(v)
+def dns(host,port,**kw): return [(socket.AF_INET6,socket.SOCK_STREAM,6,'',(host,port,0,0))]
+v.socket.getaddrinfo=dns
+for address in ('64:ff9b::7f00:1','64:ff9b::a00:1','64:ff9b:1::1'):
+ try: v.public_url('http://['+address+']/')
+ except v.LimitError: pass
+ else: raise AssertionError('NAT64 accepted: '+address)
+for headers in ({'X-Test':'a\\r\\nb'},{'Cookie':'x'},{'Authorization':'Bearer x'}):
+ try: v.check_media_headers(headers)
+ except v.LimitError: pass
+ else: raise AssertionError('unsafe media header accepted')
+v.check_media_headers({'X-Test':'safe'})
+try: v.validate_response_url('https://example.com/a','http://127.0.0.1/secret')
+except v.LimitError: pass
+else: raise AssertionError('private redirect accepted')
+v.validate_response_url('https://example.com/a','https://example.com/a')
+print('ok')`;
+ assert.equal(execFileSync('python3',['-c',script,helper],{encoding:'utf8'}).trim(),'ok');
+});
 const limits=videoLimits({});
 const frame=Buffer.from([255,216,1,255,217]).toString('base64');
 const good={ok:true,frames:[frame],audio:null,seconds:5,transferBytes:5,start:0,processedSeconds:5,duration:60};
