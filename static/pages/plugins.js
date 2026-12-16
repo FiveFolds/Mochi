@@ -1,88 +1,154 @@
 /**
  * static/pages/plugins.js — Mochi Plugin Store & Plugin Creator
  *
- * Three tabs:
- * 1. Installed Plugins — enable/disable built-in (anime, services, example) and custom plugins.
- * 2. Plugin Store — browse & 1-click scaffold curated plugin templates.
- * 3. Plugin Creator — build & scan a new custom Kamakura plugin with generated TypeScript code.
+ * Three segments:
+ * 1. Installed — enable/disable built-in (anime, services, example) and manage custom plugins.
+ * 2. Plugin Store — search, filter by category, and 1-click scaffold curated plugin templates.
+ * 3. Plugin Creator — scaffold & scan a custom Kamakura plugin with generated TypeScript output.
  */
 
-import { h, clear, pageHeader, button, pillBadge, field, act, emptyBox } from './_ui.js';
+import {
+  h,
+  clear,
+  pageHeader,
+  toolbar,
+  card,
+  button,
+  badge,
+  pillBadge,
+  segmentedTabs,
+  field,
+  codeBlock,
+  banner,
+  openDrawer,
+  confirmDialog,
+  loadingState,
+  emptyState,
+  errorState,
+  act,
+} from './_ui.js';
 
-export async function render(root, ctx) {
+export async function mount(root, ctx) {
   let activeTab = 'installed';
   let storeCategory = 'all';
   let storeSearch = '';
   let data = { enabledPlugins: [], installed: [], store: [] };
+  let loadError = '';
+  let loading = true;
   let generatedCode = '';
 
   const wrap = h('div', { class: 'dp-body' });
-  const tabsBar = h('div', { class: 'setup-preset-row', role: 'tablist', style: 'margin-bottom:14px' });
+  const tabsHost = h('div', { class: 'dp-toolbar-tabs' });
   const content = h('div', { class: 'dp-section' });
 
-  wrap.append(tabsBar, content);
+  wrap.append(tabsHost, content);
   root.append(
     pageHeader(
       'Plugins & Store',
-      'Enable built-in plugins (anime, services, example), install templates from the store, or scaffold custom plugins',
-      button('Create Plugin', () => {
-        activeTab = 'create';
-        draw();
-      }, { primary: true, icon: 'add' }),
-      button('Refresh', () => load(), { icon: 'refresh' }),
+      'Enable built-in plugins, install curated templates, or scaffold custom TypeScript plugins',
+      button(
+        'Refresh',
+        () => load(),
+        { ghost: true, icon: 'refresh' },
+      ),
+      button(
+        'Create Plugin',
+        () => {
+          activeTab = 'create';
+          draw();
+        },
+        { primary: true, icon: 'plus' },
+      ),
     ),
     wrap,
   );
 
   async function load() {
-    const res = await ctx.api('/api/plugins');
-    if (res.ok && res.data) {
-      data = res.data;
-    } else {
-      ctx.toast(res.data?.error || 'Could not load plugins', 'error');
+    loading = true;
+    loadError = '';
+    if (!data.installed.length && !data.store.length) {
+      clear(content);
+      content.append(loadingState('Loading plugins…'));
     }
-    draw();
+    try {
+      const res = await ctx.api('/api/plugins');
+      if (res && res.ok && res.data) {
+        data = {
+          enabledPlugins: Array.isArray(res.data.enabledPlugins) ? res.data.enabledPlugins : [],
+          installed: Array.isArray(res.data.installed) ? res.data.installed : [],
+          store: Array.isArray(res.data.store) ? res.data.store : [],
+        };
+      } else {
+        loadError = (res && res.data && res.data.error) || 'Could not load plugins.';
+        ctx.toast(loadError, 'error');
+      }
+    } catch (err) {
+      loadError = (err && err.message) || 'Could not load plugins.';
+      ctx.toast(loadError, 'error');
+    } finally {
+      loading = false;
+      draw();
+    }
   }
 
   function renderTabs() {
-    clear(tabsBar);
-    const tabs = [
-      { id: 'installed', label: `Installed (${data.installed.length})` },
-      { id: 'store', label: `Plugin Store (${data.store.length})` },
-      { id: 'create', label: 'Plugin Creator' },
-    ];
-    for (const t of tabs) {
-      tabsBar.append(
-        h('button', {
-          type: 'button',
-          role: 'tab',
-          'aria-selected': activeTab === t.id ? 'true' : 'false',
-          class: `dp-cat-pill${activeTab === t.id ? ' active' : ''}`,
-          text: t.label,
-          onclick: () => {
-            activeTab = t.id;
-            draw();
-          },
-        }),
-      );
-    }
+    clear(tabsHost);
+    tabsHost.append(
+      segmentedTabs(
+        [
+          { id: 'installed', label: 'Installed', count: data.installed.length },
+          { id: 'store', label: 'Plugin Store', count: data.store.length },
+          { id: 'create', label: 'Plugin Creator' },
+        ],
+        activeTab,
+        (nextId) => {
+          activeTab = nextId;
+          draw();
+        },
+      ),
+    );
+  }
+
+  function openCodeDrawer(plugin) {
+    openDrawer({
+      title: `${plugin.displayName || plugin.name}`,
+      subtitle: `${plugin.name}/index.ts`,
+      body: codeBlock(plugin.code || '', { lang: 'typescript', copy: true }),
+    });
   }
 
   function renderInstalled() {
     if (!data.installed.length) {
-      content.append(emptyBox('No plugins found.'));
+      content.append(
+        emptyState(
+          'No plugins installed',
+          'Browse the Plugin Store or scaffold a custom plugin to get started.',
+          button(
+            'Browse Plugin Store',
+            () => {
+              activeTab = 'store';
+              draw();
+            },
+            { primary: true },
+          ),
+        ),
+      );
       return;
     }
-    const grid = h('div', { class: 'plugins-grid' });
+
+    const grid = h('div', { class: 'dp-grid' });
     for (const p of data.installed) {
       const badges = [
-        pillBadge(p.builtin ? 'Built-in' : 'Custom', p.builtin ? 'info' : 'ok'),
-        pillBadge(p.enabled ? 'Enabled' : 'Disabled', p.enabled ? 'ok' : 'warn'),
-        ...(p.workerOnly ? [pillBadge('Worker-only', 'info')] : []),
+        badge(p.builtin ? 'Built-in' : 'Custom', p.builtin ? 'info' : 'accent'),
+        pillBadge(p.enabled ? 'Enabled' : 'Disabled', p.enabled ? 'ok' : 'neutral'),
+        ...(p.workerOnly ? [badge('Worker-only', 'mono')] : []),
       ];
-      const missingNote = p.missingRequires?.length
-        ? h('div', { class: 'dp-muted', style: 'font-size:12px;color:#f59e0b;margin-top:6px', text: `Missing env: ${p.missingRequires.join(', ')}` })
-        : null;
+
+      const missingBanner =
+        Array.isArray(p.missingRequires) && p.missingRequires.length
+          ? banner(`Missing env: ${p.missingRequires.join(', ')}`, 'warn')
+          : null;
+
       const actions = [];
       if (p.builtin) {
         actions.push(
@@ -102,82 +168,97 @@ export async function render(root, ctx) {
             { primary: !p.enabled, size: 'sm' },
           ),
         );
-      }
-      if (!p.builtin) {
+      } else {
         if (p.code) {
           actions.push(
-            button('Copy TS', async () => {
-              try {
-                await navigator.clipboard.writeText(p.code);
-                ctx.toast(`Copied ${p.name}/index.ts`, 'success');
-              } catch {
-                ctx.toast('Clipboard unavailable', 'error');
-              }
-            }, { size: 'sm' }),
+            button('View Source', () => openCodeDrawer(p), { size: 'sm', icon: 'code' }),
           );
         }
         actions.push(
-          button('Delete', async () => {
-            const res = await act(ctx, ctx.api(`/api/plugins/${encodeURIComponent(p.name)}`, { method: 'DELETE' }), `Deleted ${p.name}`);
-            if (res.ok) await load();
-          }, { size: 'sm', danger: true }),
+          button(
+            'Delete',
+            async () => {
+              const confirmed = await confirmDialog({
+                title: `Delete plugin "${p.name}"?`,
+                message: 'This removes the custom plugin files from disk. Built-in plugins are unaffected.',
+                confirmLabel: 'Delete plugin',
+                danger: true,
+              });
+              if (!confirmed) return;
+              const res = await act(
+                ctx,
+                ctx.api(`/api/plugins/${encodeURIComponent(p.name)}`, { method: 'DELETE' }),
+                `Deleted ${p.name}`,
+              );
+              if (res.ok) await load();
+            },
+            { size: 'sm', danger: true, icon: 'trash' },
+          ),
         );
       }
 
-      grid.append(
+      const perms = Array.isArray(p.permissions) && p.permissions.length ? p.permissions.join(', ') : 'none';
+      const guestMeta =
+        Array.isArray(p.guestTools) && p.guestTools.length ? ` · Guest tools: ${p.guestTools.join(', ')}` : '';
+
+      const pluginCard = h(
+        'section',
+        { class: `dp-card dp-card-flex${p.enabled ? ' dp-card-active' : ''}` },
         h(
           'div',
-          { class: 'plugin-card' },
-          h('div', { class: 'dp-row dp-between', style: 'margin:0 0 6px;gap:8px;align-items:flex-start' },
-            h('div', null,
-              h('strong', { text: p.displayName || p.name }),
-              h('span', { class: 'dp-mono dp-muted', style: 'font-size:11.5px;margin-left:8px', text: `${p.name} v${p.version}` }),
-            ),
-            h('div', { class: 'dp-row', style: 'margin:0;gap:4px;flex-wrap:wrap;justify-content:flex-end' }, ...badges),
+          { class: 'dp-card-header' },
+          h(
+            'div',
+            { class: 'dp-stack-xs' },
+            h('h2', { class: 'dp-card-title', text: p.displayName || p.name }),
+            h('span', { class: 'dp-mono dp-muted', text: `${p.name}${p.version ? ` v${p.version}` : ''}` }),
           ),
-          h('p', { class: 'dp-muted', style: 'font-size:12.5px;margin:4px 0 8px;line-height:1.45', text: p.description || '' }),
-          h('div', { class: 'dp-mono dp-muted', style: 'font-size:11.5px', text: `Permissions: ${(p.permissions || []).join(', ')}${p.guestTools?.length ? ` · Guest tools: ${p.guestTools.join(', ')}` : ''}` }),
-          ...(missingNote ? [missingNote] : []),
-          h('div', { class: 'dp-row', style: 'margin-top:auto;padding-top:10px;gap:6px' }, ...actions),
+          h('div', { class: 'dp-card-actions' }, ...badges),
         ),
+        p.description ? h('p', { class: 'dp-muted dp-wrap-text', text: p.description }) : null,
+        h('div', { class: 'dp-mono dp-muted dp-wrap-text', text: `Permissions: ${perms}${guestMeta}` }),
+        missingBanner,
+        h('div', { class: 'dp-card-footer dp-row-actions' }, ...actions),
       );
+      grid.append(pluginCard);
     }
     content.append(grid);
   }
 
   function renderStore() {
     const categories = ['all', ...Array.from(new Set(data.store.map((t) => (t.category || 'custom').toLowerCase())))];
+
     const searchInput = h('input', {
       type: 'search',
-      class: 'dp-input',
-      style: 'max-width:300px',
+      class: 'dp-input dp-search-input',
       placeholder: 'Search plugin templates…',
+      'aria-label': 'Search plugin templates',
       value: storeSearch,
       oninput: (e) => {
         storeSearch = e.target.value;
         renderStoreGrid();
       },
     });
-    const catRow = h('div', { class: 'dp-row', style: 'gap:6px;flex-wrap:wrap;margin:0' });
-    const gridHost = h('div');
 
-    function renderCategoryPills() {
-      clear(catRow);
-      for (const cat of categories) {
-        const label = cat === 'all' ? 'All' : cat.charAt(0).toUpperCase() + cat.slice(1);
-        catRow.append(
-          h('button', {
-            type: 'button',
-            class: `dp-cat-pill${storeCategory === cat ? ' active' : ''}`,
-            text: label,
-            onclick: () => {
-              storeCategory = cat;
-              renderCategoryPills();
-              renderStoreGrid();
-            },
-          }),
-        );
-      }
+    const catHost = h('div', { class: 'dp-toolbar-tabs' });
+    const gridHost = h('div', { class: 'dp-section' });
+
+    function renderCategoryTabs() {
+      clear(catHost);
+      catHost.append(
+        segmentedTabs(
+          categories.map((cat) => ({
+            id: cat,
+            label: cat === 'all' ? 'All' : cat.charAt(0).toUpperCase() + cat.slice(1),
+          })),
+          storeCategory,
+          (nextCat) => {
+            storeCategory = nextCat;
+            renderCategoryTabs();
+            renderStoreGrid();
+          },
+        ),
+      );
     }
 
     function renderStoreGrid() {
@@ -189,35 +270,64 @@ export async function render(root, ctx) {
         if (!q) return true;
         return `${tpl.name} ${tpl.displayName} ${tpl.description} ${cat}`.toLowerCase().includes(q);
       });
+
       if (!filtered.length) {
-        gridHost.append(emptyBox('No templates match your filter.'));
+        gridHost.append(
+          emptyState(
+            'No templates match your filter',
+            'Clear the search or switch category to view all available templates.',
+            storeSearch || storeCategory !== 'all'
+              ? button('Clear filters', () => {
+                  storeSearch = '';
+                  storeCategory = 'all';
+                  searchInput.value = '';
+                  renderCategoryTabs();
+                  renderStoreGrid();
+                })
+              : null,
+          ),
+        );
         return;
       }
-      const grid = h('div', { class: 'plugins-grid' });
+
+      const grid = h('div', { class: 'dp-grid' });
       for (const tpl of filtered) {
+        const toolsText =
+          Array.isArray(tpl.tools) && tpl.tools.length
+            ? tpl.tools.map((t) => t.name).join(', ')
+            : 'none';
+
         grid.append(
           h(
-            'div',
-            { class: 'plugin-card' },
-            h('div', { class: 'dp-row dp-between', style: 'margin:0 0 6px;gap:8px;align-items:flex-start' },
-              h('strong', { text: tpl.displayName }),
-              pillBadge(tpl.installed ? 'Installed' : tpl.category, tpl.installed ? 'ok' : 'info'),
+            'section',
+            { class: `dp-card dp-card-flex${tpl.installed ? ' dp-card-active' : ''}` },
+            h(
+              'div',
+              { class: 'dp-card-header' },
+              h('h2', { class: 'dp-card-title', text: tpl.displayName || tpl.name }),
+              pillBadge(tpl.installed ? 'Installed' : tpl.category || 'Custom', tpl.installed ? 'ok' : 'info'),
             ),
-            h('p', { class: 'dp-muted', style: 'font-size:12.5px;margin:4px 0 8px;line-height:1.45', text: tpl.description }),
-            h('div', { class: 'dp-mono dp-muted', style: 'font-size:11.5px', text: `Tools: ${(tpl.tools || []).map((t) => t.name).join(', ') || 'none'}` }),
-            h('div', { class: 'dp-row', style: 'margin-top:auto;padding-top:10px' },
-              button(tpl.installed ? 'Re-scaffold' : 'Install Template', async () => {
-                const res = await act(
-                  ctx,
-                  ctx.api('/api/plugins/create', { method: 'POST', body: { template: tpl.name } }),
-                  `Scaffolded plugin "${tpl.name}"`,
-                );
-                if (res.ok) {
-                  generatedCode = res.data?.plugin?.code || '';
-                  activeTab = 'installed';
-                  await load();
-                }
-              }, { primary: !tpl.installed, size: 'sm' }),
+            h('p', { class: 'dp-muted dp-wrap-text', text: tpl.description || '' }),
+            h('div', { class: 'dp-mono dp-muted dp-wrap-text', text: `Tools: ${toolsText}` }),
+            h(
+              'div',
+              { class: 'dp-card-footer dp-row-actions' },
+              button(
+                tpl.installed ? 'Re-scaffold' : 'Install Template',
+                async () => {
+                  const res = await act(
+                    ctx,
+                    ctx.api('/api/plugins/create', { method: 'POST', body: { template: tpl.name } }),
+                    `Scaffolded plugin "${tpl.name}"`,
+                  );
+                  if (res.ok) {
+                    generatedCode = (res.data && res.data.plugin && res.data.plugin.code) || '';
+                    activeTab = 'installed';
+                    await load();
+                  }
+                },
+                { primary: !tpl.installed, size: 'sm', icon: 'plus' },
+              ),
             ),
           ),
         );
@@ -225,40 +335,81 @@ export async function render(root, ctx) {
       gridHost.append(grid);
     }
 
-    renderCategoryPills();
+    renderCategoryTabs();
     renderStoreGrid();
     content.append(
-      h('div', { class: 'dp-row dp-between', style: 'margin:0 0 12px;gap:10px;flex-wrap:wrap' }, catRow, searchInput),
+      toolbar(h('div', { class: 'dp-search-box' }, searchInput), catHost),
       gridHost,
     );
   }
 
   function renderCreator() {
-    const nameInput = h('input', { type: 'text', class: 'dp-input dp-mono', placeholder: 'my-plugin (lowercase, hyphens)' });
-    const displayInput = h('input', { type: 'text', class: 'dp-input', placeholder: 'My Custom Plugin' });
-    const descInput = h('input', { type: 'text', class: 'dp-input', placeholder: 'What does this plugin do?' });
-    const toolNameInput = h('input', { type: 'text', class: 'dp-input dp-mono', placeholder: 'my_tool_action' });
-    const toolDescInput = h('input', { type: 'text', class: 'dp-input', placeholder: 'Describe when Mochi should call this tool' });
-    const requiresInput = h('input', { type: 'text', class: 'dp-input dp-mono', placeholder: 'OPTIONAL_API_KEY, SECOND_KEY' });
-    const workerOnlyCb = h('input', { type: 'checkbox', checked: true });
+    const nameInput = h('input', {
+      type: 'text',
+      class: 'dp-input dp-mono',
+      placeholder: 'my-plugin (lowercase, hyphens)',
+      required: true,
+    });
+    const displayInput = h('input', {
+      type: 'text',
+      class: 'dp-input',
+      placeholder: 'My Custom Plugin',
+    });
+    const descInput = h('input', {
+      type: 'text',
+      class: 'dp-input',
+      placeholder: 'What does this plugin do?',
+    });
+    const toolNameInput = h('input', {
+      type: 'text',
+      class: 'dp-input dp-mono',
+      placeholder: 'my_tool_action',
+    });
+    const toolDescInput = h('input', {
+      type: 'text',
+      class: 'dp-input',
+      placeholder: 'Describe when Mochi should call this tool',
+    });
+    const requiresInput = h('input', {
+      type: 'text',
+      class: 'dp-input dp-mono',
+      placeholder: 'OPTIONAL_API_KEY, SECOND_KEY',
+    });
+
     const permTools = h('input', { type: 'checkbox', checked: true });
     const permContext = h('input', { type: 'checkbox' });
     const permHooks = h('input', { type: 'checkbox' });
+    const workerOnlyCb = h('input', { type: 'checkbox', checked: true });
 
-    const codeOut = h('pre', {
-      class: 'dp-code-block',
-      style: 'margin:0;min-height:320px;max-height:540px;overflow:auto;font-size:12px;line-height:1.5',
-      text: generatedCode || '// Generated TypeScript plugin code will appear here after creation.\n// Includes strict PluginManifest, Zod schema, and security-scanned tool handler.',
-    });
+    const codeHost = h('div', { class: 'dp-section' });
+    function renderGeneratedPreview() {
+      clear(codeHost);
+      codeHost.append(
+        codeBlock(
+          generatedCode ||
+            '// Generated TypeScript plugin code will appear here after creation.\n// Includes strict PluginManifest, Zod schema, and security-scanned tool handler.',
+          { lang: 'typescript', copy: Boolean(generatedCode) },
+        ),
+      );
+    }
+    renderGeneratedPreview();
 
     const onSubmit = async (e) => {
       e.preventDefault();
+      const slug = nameInput.value.trim();
+      if (!slug) {
+        ctx.toast('Plugin slug is required', 'warning');
+        return;
+      }
       const permissions = [
         ...(permTools.checked ? ['tools'] : []),
         ...(permContext.checked ? ['context'] : []),
         ...(permHooks.checked ? ['hooks'] : []),
       ];
-      const requires = requiresInput.value.split(',').map((s) => s.trim()).filter(Boolean);
+      const requires = requiresInput.value
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
       const tools = toolNameInput.value.trim()
         ? [{ name: toolNameInput.value.trim(), description: toolDescInput.value.trim() || descInput.value.trim() }]
         : [];
@@ -267,8 +418,8 @@ export async function render(root, ctx) {
         ctx.api('/api/plugins/create', {
           method: 'POST',
           body: {
-            name: nameInput.value.trim(),
-            displayName: displayInput.value.trim() || nameInput.value.trim(),
+            name: slug,
+            displayName: displayInput.value.trim() || slug,
             description: descInput.value.trim(),
             permissions,
             workerOnly: workerOnlyCb.checked,
@@ -276,59 +427,63 @@ export async function render(root, ctx) {
             tools,
           },
         }),
-        `Created custom plugin "${nameInput.value.trim()}"`,
+        `Created custom plugin "${slug}"`,
       );
-      if (res.ok && res.data?.plugin) {
+      if (res.ok && res.data && res.data.plugin) {
         generatedCode = res.data.plugin.code || '';
-        codeOut.textContent = generatedCode;
+        renderGeneratedPreview();
         await load();
       }
     };
 
-    const formPanel = h(
+    const formEl = h(
       'form',
-      { class: 'dp-card dp-form', onsubmit: onSubmit },
-      h('h3', { class: 'dp-card-title', style: 'margin:0 0 12px', text: 'Create a New Mochi Plugin' }),
+      { class: 'dp-form', onsubmit: onSubmit },
       h('div', { class: 'dp-grid-2' }, field('Plugin Slug', nameInput), field('Display Name', displayInput)),
       field('Description', descInput),
-      h('div', { class: 'dp-grid-2' }, field('Primary Tool Name', toolNameInput), field('Tool Description', toolDescInput)),
+      h(
+        'div',
+        { class: 'dp-grid-2' },
+        field('Primary Tool Name', toolNameInput),
+        field('Tool Description', toolDescInput),
+      ),
       field('Required Env Keys (optional, comma-separated)', requiresInput),
-      h('div', { class: 'dp-row', style: 'gap:16px;margin:8px 0 12px;flex-wrap:wrap' },
+      h(
+        'div',
+        { class: 'dp-card-actions' },
         h('label', { class: 'dp-inline' }, permTools, h('span', { text: 'tools' })),
         h('label', { class: 'dp-inline' }, permContext, h('span', { text: 'context' })),
         h('label', { class: 'dp-inline' }, permHooks, h('span', { text: 'hooks' })),
         h('label', { class: 'dp-inline' }, workerOnlyCb, h('span', { text: 'Worker-only (sandbox safe)' })),
       ),
-      h('div', { class: 'dp-row' }, button('Generate & Save Plugin', () => {}, { primary: true, type: 'submit' })),
-    );
-
-    const previewPanel = h(
-      'div',
-      { class: 'dp-card' },
-      h('div', { class: 'dp-row dp-between', style: 'margin:0 0 10px' },
-        h('h3', { class: 'dp-card-title', style: 'margin:0', text: 'Generated TypeScript Output' }),
-        button('Copy TS', async () => {
-          if (!generatedCode) {
-            ctx.toast('Generate a plugin first', 'info');
-            return;
-          }
-          try {
-            await navigator.clipboard.writeText(generatedCode);
-            ctx.toast('Copied generated TypeScript', 'success');
-          } catch {
-            ctx.toast('Clipboard unavailable', 'error');
-          }
-        }, { size: 'sm' }),
+      h(
+        'div',
+        { class: 'dp-row-actions' },
+        button('Generate & Save Plugin', () => {}, { primary: true, type: 'submit', icon: 'plus' }),
       ),
-      codeOut,
     );
 
-    content.append(h('div', { class: 'plugin-creator-split' }, formPanel, previewPanel));
+    content.append(
+      h(
+        'div',
+        { class: 'dp-grid-2' },
+        card({ title: 'Create a New Plugin', subtitle: 'Generates a scanned TypeScript scaffold under src/plugins/.' }, formEl),
+        card({ title: 'Generated TypeScript Output', subtitle: 'Read-only preview of the scaffolded plugin.' }, codeHost),
+      ),
+    );
   }
 
   function draw() {
     renderTabs();
     clear(content);
+    if (loading && !data.installed.length && !data.store.length) {
+      content.append(loadingState('Loading plugins…'));
+      return;
+    }
+    if (loadError && !data.installed.length && !data.store.length) {
+      content.append(errorState(loadError, () => load()));
+      return;
+    }
     if (activeTab === 'installed') renderInstalled();
     else if (activeTab === 'store') renderStore();
     else renderCreator();
@@ -336,3 +491,5 @@ export async function render(root, ctx) {
 
   await load();
 }
+
+export const render = mount;
