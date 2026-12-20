@@ -5,7 +5,7 @@ import sys
 import unittest
 from types import SimpleNamespace
 from latency import InputPacer, mark, duration
-from protocol import AudioGate, ReceiveGate, authorize, authorize_guests, call_owner, decode_pcm
+from protocol import AudioGate, ReceiveGate, authorize, authorize_guests, authorize_group_callers, call_owner, decode_pcm, group_call_authorized, mix_pcm_frames, read_guest_file
 
 SELF = "222222222222222222"
 USER = "111111111111111111"
@@ -38,6 +38,33 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(call_owner(USER, owners, {guest}), "discord-" + USER)
         self.assertEqual(call_owner(guest, owners, {guest}), "discord-guest:" + guest)
         self.assertIsNone(call_owner("444444444444444444", owners, {guest}))
+        import json, tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "guests.json")
+            with open(path, "w") as handle:
+                json.dump({"version": 1, "guests": [guest, USER, SELF, "bad"]}, handle)
+            self.assertEqual(read_guest_file(path, owners, SELF), {guest})
+            self.assertEqual(read_guest_file(os.path.join(tmp, "missing.json"), owners, SELF), set())
+
+    def test_group_callers_and_mixing(self):
+        owners = {USER: "discord-" + USER}
+        makeify = "1112392784117235752"
+        self.assertEqual(authorize_group_callers({"DISCORD_VOICE_GROUP_CALLERS": " " + makeify + " "}, owners, SELF), {makeify})
+        self.assertEqual(authorize_group_callers({}, owners, SELF), set())
+        for bad in (USER, SELF, "Itsukinskano"):
+            with self.assertRaises(ValueError):
+                authorize_group_callers({"DISCORD_VOICE_GROUP_CALLERS": bad}, owners, SELF)
+        self.assertTrue(group_call_authorized([makeify, "555555555555555555"], owners, {makeify}))
+        self.assertTrue(group_call_authorized([USER], owners, set()))
+        self.assertFalse(group_call_authorized(["555555555555555555"], owners, {makeify}))
+        a = __import__("array").array("h", [100, -100, 30000] + [0] * 477).tobytes()
+        b = __import__("array").array("h", [200, -50, 10000] + [0] * 477).tobytes()
+        out = __import__("array").array("h")
+        out.frombytes(mix_pcm_frames([a, b]))
+        self.assertEqual(len(out), 480)
+        self.assertEqual(list(out[:3]), [300, -150, 32767])
+        self.assertEqual(len(mix_pcm_frames([a])), 960)
+        self.assertEqual(mix_pcm_frames([]), bytes(960))
 
     def test_pcm(self):
         self.assertEqual(decode_pcm(base64.b64encode(bytes(960)).decode()), bytes(960))
@@ -45,19 +72,23 @@ class ProtocolTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 decode_pcm(value)
 
-    def test_playback_overflow_is_irreversible(self):
+    def test_playback_overflow_drops_oldest_without_closing(self):
         gate = AudioGate()
-        for _ in range(8):
-            self.assertTrue(gate.put(bytes(960), now=1))
-        self.assertFalse(gate.put(bytes(960), now=1))
-        self.assertEqual(gate.read(now=1), b"")
+        for i in range(8):
+            self.assertTrue(gate.put(bytes([i]) * 960, now=1))
+        self.assertTrue(gate.put(bytes([8]) * 960, now=1))
+        self.assertFalse(gate.closed)
+        self.assertEqual(gate.counts["output_dropped_frames"], 1)
+        self.assertEqual(gate.read(now=1), bytes([1]) * 960)
+        gate.close()
         self.assertFalse(gate.put(bytes(960)))
 
-    def test_playback_stale_mutes(self):
+    def test_playback_stale_frame_is_dropped_without_closing(self):
         gate = AudioGate()
         gate.put(bytes(960), now=1)
-        self.assertEqual(gate.read(now=1.3), b"")
-        self.assertTrue(gate.closed)
+        self.assertEqual(gate.read(now=1.3), bytes(960))
+        self.assertFalse(gate.closed)
+        self.assertEqual(gate.counts["output_stale_frames"], 1)
 
     def test_silence_then_frame_then_close(self):
         gate = AudioGate()
@@ -178,22 +209,23 @@ class WholeConnectDeadline(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await bounded_connect(connect, asyncio.Event(), 1), "connected")
 
 class BestEffortBargeIn(unittest.TestCase):
-    def test_flush_debounce_resume_repeat_and_teardown(self):
+    def test_flush_debounce_and_new_audio_plays_immediately(self):
         gate = AudioGate()
         gate.put(b"x" * 960, now=1)
         self.assertTrue(gate.speech(True, now=1.01))
         self.assertFalse(gate.output_seen)
         self.assertEqual(gate.read(now=1.02), bytes(960))
+        # New model audio right after an interruption is not dropped for 300 ms.
         self.assertTrue(gate.put(b"o" * 960, now=1.03))
         self.assertFalse(gate.speech(True, now=1.1))
-        self.assertEqual(gate.read(now=1.4), bytes(960))
-        self.assertTrue(gate.put(b"n" * 960, now=1.41))
-        self.assertEqual(gate.read(now=1.42), b"n" * 960)
+        self.assertEqual(gate.read(now=1.04), b"o" * 960)
+        self.assertTrue(gate.put(b"n" * 960, now=1.11))
+        self.assertEqual(gate.read(now=1.12), b"n" * 960)
         self.assertTrue(gate.speech(True, now=1.5))
         gate.flush(now=1.51)
         self.assertFalse(gate.closed)
-        gate.put(b"z" * 960, now=1.82)
-        self.assertEqual(gate.read(now=1.83), b"z" * 960)
+        self.assertTrue(gate.put(b"z" * 960, now=1.52))
+        self.assertEqual(gate.read(now=1.53), b"z" * 960)
         gate.close()
         self.assertEqual(gate.read(now=2), b"")
 
@@ -218,13 +250,15 @@ class RejectedPacketDoesNotHangUp(unittest.TestCase):
         sink = next(x for x in ast.walk(tree) if isinstance(x, ast.ClassDef) and x.name == "Sink")
         write = next(x for x in sink.body if isinstance(x, ast.FunctionDef) and x.name == "write")
         calls = []
-        ns = {"mark": mark, "duration": duration, "time": time, "math": __import__("math"), "audioop": audioop, "diagnostic": lambda *a, **k: calls.append((a,k))}
+        ns = {"mark": mark, "duration": duration, "time": time, "math": __import__("math"), "audioop": audioop, "ReceiveGate": ReceiveGate, "diagnostic": lambda *a, **k: calls.append((a,k))}
         exec(compile(ast.fix_missing_locations(ast.Module(body=[write], type_ignores=[])), "<actual-sink-write>", "exec"), ns)
         connection = SimpleNamespace(dave_session=SimpleNamespace(ready=True, can_passthrough=lambda user: False), can_encrypt=True)
         counts = dict.fromkeys(("sink_packets", "receive_dropped", "opus_decoded", "pcm_queued", "speech_frames"), 0)
-        state = {"counts": counts, "gate": AudioGate(), "failed": threading.Event(), "voice": SimpleNamespace(_connection=connection), "identity": {"user": USER}, "input": queue.Queue(maxsize=8)}
-        instance = SimpleNamespace(state=state, verify=ReceiveGate(USER), decoder=Mock())
-        instance.decoder.decode.return_value = (1000).to_bytes(2, "little", signed=True) * 1920
+        state = {"counts": counts, "gate": AudioGate(), "failed": threading.Event(), "voice": SimpleNamespace(_connection=connection), "identity": {"user": USER}, "input": queue.Queue(maxsize=8), "speakers": {int(USER)}}
+        decoder = Mock()
+        instance = SimpleNamespace(state=state, gates={}, decoders={int(USER): decoder})
+        instance.decoder = decoder
+        decoder.decode.return_value = (1000).to_bytes(2, "little", signed=True) * 1920
         def packet(**kw):
             return SimpleNamespace(**dict(user_id=int(USER), media_type="audio", codec="opus", received_at=time.perf_counter(), ssrc=10, sequence=1, timestamp=960, payload=b"x", **kw))
         # Unknown identity and stale datagrams never reach Opus or PCM.
@@ -258,9 +292,9 @@ class RejectedPacketDoesNotHangUp(unittest.TestCase):
         # Persistent malformed Opus/PCM is still fail-closed, not a dropped
         # freshness packet disguised as successful receive.
         for bad_pcm in (False, True):
-            fresh = dict(state, counts=dict.fromkeys(counts, 0), gate=AudioGate(), failed=threading.Event(), input=queue.Queue(maxsize=8))
+            fresh = dict(state, counts=dict.fromkeys(counts, 0), gate=AudioGate(), failed=threading.Event(), input=queue.Queue(maxsize=8), speakers={int(USER)})
             instance.state = fresh
-            instance.verify = ReceiveGate(USER)
+            instance.gates = {}
             instance.decoder.reset_mock()
             q = packet()
             if bad_pcm:
@@ -467,7 +501,7 @@ class DaveReceiveStartup(unittest.TestCase):
               "diagnostic": lambda *a, **kw: events.append((a,kw))}
         exec(compile(ast.fix_missing_locations(ast.Module(body=[node],type_ignores=[])), "<actual-native-wrapper>", "exec"),ns)
         voice = ns["ObservedVoiceClient"]()
-        voice.user_expected = USER
+        voice.speakers = {int(USER)}
         voice.receive_counts = {}
         voice.decrypt_attempts = 0
         voice._connection = SimpleNamespace(dave_session=None,can_encrypt=False,ssrc_user_ids={10:int(USER)})

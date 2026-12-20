@@ -64,7 +64,7 @@ export class TelegramTransport implements Transport {
       const chatId = String(message.chat.id);
       if (!allowed(config.telegramAllowed, chatId)) return;
       const isGroup = message.chat.type !== 'private';
-      const addressed = !isGroup || isAddressed(message, this.bot.botInfo.id, this.bot.botInfo.username);
+      const addressed = !isGroup || isAddressed(message, this.bot.botInfo.id, this.bot.botInfo.username ?? '');
       if (isGroup && config.groupMode === 'mentions' && !addressed) return;
       const text = cleanText(message.text ?? message.caption ?? '');
       const localCommand = /^\/(pair|devices|revoke)(?:@[a-zA-Z0-9_]+)?(?:\s+(.*))?$/i.exec(text.trim());

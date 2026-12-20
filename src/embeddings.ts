@@ -38,9 +38,10 @@ async function embedTextUncached(text:string,config=embeddingConfig()):Promise<S
    const batch=chunks.slice(offset,offset+16);
    const result=await client.embeddings.create({model:config.model,input:batch,encoding_format:'float'});
    if(result.model!==config.model||!Array.isArray(result.data)||result.data.length!==batch.length)throw new EmbeddingUnavailable('Invalid embedding response metadata');
-   const ordered=[...result.data].sort((a,b)=>a.index-b.index);
+   // Some OpenAI-compatible servers (Gemini) omit index 0 as the protobuf default.
+   const ordered=[...result.data].sort((a,b)=>(a.index??0)-(b.index??0));
    for(const [i,row]of ordered.entries()){
-    if(row.index!==i)throw new EmbeddingUnavailable('Invalid embedding response indices');
+    if((row.index??0)!==i)throw new EmbeddingUnavailable('Invalid embedding response indices');
     const vector=unitVector(row.embedding,config.dimensions),w=Array.from(batch[i]!).length;
     for(let j=0;j<sum.length;j++)sum[j]!+=vector[j]!*w;weight+=w;
    }

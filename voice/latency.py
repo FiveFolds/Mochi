@@ -33,3 +33,13 @@ class InputPacer:
     def advance(self, now):
         # Only the schedule rebases after a long pause; queued PCM is never skipped.
         self.next = max(self.next + .02, now)
+
+    def take(self, now, cap=4):
+        """How many 20 ms slots are due now, up to cap; keeps the deadline schedule."""
+        slots = 0
+        while slots < cap and self.next <= now + .002:
+            self.next += .02
+            slots += 1
+        if slots and self.next < now - .2:
+            self.next = now + .02
+        return slots

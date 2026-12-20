@@ -8,6 +8,7 @@ import time
 import io
 import base64
 import re
+from types import SimpleNamespace
 
 class TextDM:
     def __init__(self, client, discord, owners, self_id):
@@ -113,6 +114,40 @@ class TextDM:
         kinds = tuple(k for k in (getattr(d, "GroupChannel", None), getattr(d, "TextChannel", None), getattr(d, "Thread", None)) if k)
         return bool(kinds) and isinstance(channel, kinds)
 
+    def allowed_mentions(self, channel, text, group):
+        none = self.discord.AllowedMentions.none()
+        if not group:
+            return none
+        ids = []
+        for match in re.finditer(r"<@!?([1-9][0-9]{16,19})>", text):
+            if match.group(1) not in ids:
+                ids.append(match.group(1))
+        if not ids:
+            return none
+        known = set()
+        for user in getattr(channel, "recipients", None) or []:
+            uid = str(getattr(user, "id", "") or "")
+            if uid:
+                known.add(uid)
+        guild = getattr(channel, "guild", None)
+        for member in getattr(guild, "members", None) or []:
+            uid = str(getattr(member, "id", "") or "")
+            if uid:
+                known.add(uid)
+        if known:
+            ids = [i for i in ids if i in known]
+        if not ids:
+            return none
+        return self.discord.AllowedMentions(everyone=False, roles=False, users=[SimpleNamespace(id=int(i)) for i in ids], replied_user=False)
+
+    def group_title(self, channel):
+        clean = lambda s: re.sub(r"[\x00-\x1f\[\]]", "", str(s or "")).strip()
+        name = clean(getattr(channel, "name", None))
+        if not name:
+            recipients = [u for u in (getattr(channel, "recipients", None) or []) if str(getattr(u, "id", "")) != self.self_id]
+            name = ", ".join(clean(getattr(u, "display_name", None) or getattr(u, "name", "")) for u in recipients[:4])
+        return name[:60]
+
     async def group_message(self, m):
         cid, account, text = str(m.channel.id), str(m.author.id), m.content or ""
         joined = cid in self.groups
@@ -139,7 +174,7 @@ class TextDM:
         attachments = [{"url": a.url, "mime": a.content_type or "", "size": a.size,
                         "filename": str(getattr(a, "filename", "") or "attachment")[:255]}
                        for a in m.attachments[:4]] + self.embed_media(m) if joined else []
-        title = re.sub(r"[\x00-\x1f\[\]]", "", str(getattr(m.channel, "name", None) or "")).strip()[:60]
+        title = self.group_title(m.channel)
         await self.write({"type": "group_message", "self": self.self_id, "channel": cid, "id": mid, "title": title,
                           "author": account, "owner": self.owners.get(account), "name": name or "someone",
                           "text": text, "at": at,
@@ -223,7 +258,7 @@ class TextDM:
             # every reply in a group DM failed before it was sent (Nov 13). A deleted target sends as a plain message.
             m["_sent"] = True
             reference = self.discord.MessageReference(message_id=int(reply), channel_id=int(cid), fail_if_not_exists=False) if reply else None
-            sent = await channel.send(text, allowed_mentions=self.discord.AllowedMentions.none(),
+            sent = await channel.send(text, allowed_mentions=self.allowed_mentions(channel, text, m.get("group") is True),
                                       **({"reference": reference, "mention_author": False} if reference else {}))
             # Core reacts to this same message to offer the owner a thumbs-up/thumbs-down answer.
             sent_id = str(getattr(sent, "id", "") or "")
@@ -327,15 +362,18 @@ class TextDM:
                             channel = self.group_channels.get(cid)
                             if channel is None:
                                 channel = self.client.get_channel(int(cid))
+                            if channel is None:
+                                channel = next((c for c in (getattr(self.client, "private_channels", None) or []) if str(getattr(c, "id", "")) == cid), None)
                             if channel is not None and self.group_channel(channel):
-                                name = re.sub(r"[\x00-\x1f\[\]]", "", str(getattr(channel, "name", None) or "")).strip()[:60]
+                                name = self.group_title(channel)
                                 if name:
                                     titles[cid] = name
                         await self.write({"type": "group_titles", "self": self.self_id, "titles": titles})
                     continue
                 reason = None
                 try:
-                    await asyncio.wait_for(self.command(m), 12)
+                    # A file upload waits on Discord's network; 12s timed out multi-MB videos and made them look unconfirmed.
+                    await asyncio.wait_for(self.command(m), 120 if m.get("type") == "file_finish" else 12)
                     ok, refused = True, False
                 except Exception as error:
                     # Certain that nothing was posted: it failed before any network call, or Discord answered with a

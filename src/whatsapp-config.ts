@@ -2,6 +2,7 @@ import {ownerId} from "./owner-id.js";
 import { isAbsolute, resolve, sep } from "node:path";
 export interface WhatsAppConfig {
   enabled: boolean;
+  callsEnabled?: boolean;
   authDir: string;
   owners: Map<string, string>;
   lidBindings: Map<string, string>;
@@ -16,6 +17,7 @@ export function whatsappConfig(
     throw new Error("Invalid WhatsApp flag");
   const result: WhatsAppConfig = {
     enabled,
+    callsEnabled: enabled && env.WHATSAPP_CALLS_ENABLED === "true",
     authDir: env.WHATSAPP_AUTH_DIR ?? "",
     owners: new Map(),
     lidBindings: new Map(),

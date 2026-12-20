@@ -25,7 +25,11 @@ class DM:
 
 class TextTests(unittest.IsolatedAsyncioTestCase):
     def make(self):
-        d=SimpleNamespace(DMChannel=DM,GroupChannel=Group,AllowedMentions=SimpleNamespace(none=lambda:'none'),MessageReference=lambda **kw:('ref',kw['message_id'],kw['channel_id'],kw['fail_if_not_exists']))
+        class Allowed:
+            def __init__(self, **kw): self.kw = kw
+            @staticmethod
+            def none(): return 'none'
+        d=SimpleNamespace(DMChannel=DM,GroupChannel=Group,AllowedMentions=Allowed,MessageReference=lambda **kw:('ref',kw['message_id'],kw['channel_id'],kw['fail_if_not_exists']))
         adapter=TextDM(SimpleNamespace(user=SimpleNamespace(id=33)),d,{'11':'91','22':'92'},'33')
         adapter.enabled=True;adapter.writer=object();adapter.write=AsyncMock()
         return adapter
@@ -191,6 +195,20 @@ class GroupTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):await a.command({**m,'request':'1'*32})
         with self.assertRaises(ValueError):await a.command({**m,'request':'2'*32,'group':False})
 
+    async def test_group_pings_only_explicit_members_never_everyone_or_roles(self):
+        a=self.make();g=Group();g.recipients=[SimpleNamespace(id=111111111111111111),SimpleNamespace(id=222222222222222222)]
+        a.groups={'777777777777777777'}
+        await a.message(self.gmsg(111111111111111111,'kamakura',g))
+        m={'request':'a'*32,'type':'send','group':True,'channel':'777777777777777777','self':'33','text':'hey <@222222222222222222> and <@999999999999999999>','replyTo':'55'}
+        await a.command(m)
+        mentions=g.send.call_args.kwargs['allowed_mentions']
+        self.assertEqual(mentions.kw, {'everyone': False, 'roles': False, 'users': [SimpleNamespace(id=222222222222222222)], 'replied_user': False})
+        await a.command({'request':'b'*32,'type':'send','group':True,'channel':'777777777777777777','self':'33','text':'no ping here'})
+        self.assertEqual(g.send.call_args.kwargs['allowed_mentions'],'none')
+        dm=DM();await a.message(self.msg(dm))
+        await a.command({'request':'c'*32,'type':'send','account':'11','owner':'91','channel':'44','self':'33','text':'hey <@222222222222222222>'})
+        self.assertEqual(dm.send.call_args.kwargs['allowed_mentions'],'none','DMs still never ping')
+
     async def test_unsend_deletes_only_her_own_newest_messages(self):
         a=self.make();g=Group();a.groups={'777777777777777777'}
         await a.message(self.gmsg(99,'kamakura',g))
@@ -206,6 +224,14 @@ class GroupTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([r.delete.await_count for r in rows],[1,0,1,1,0])
         with self.assertRaises(ValueError):await a.command({**m,'request':'c'*32,'count':1,'contains':'nothing like this'})
         with self.assertRaises(ValueError):await a.command({**m,'request':'d'*32,'count':50})
+
+    async def test_unnamed_group_dm_titles_fall_back_to_recipient_names(self):
+        a=self.make();g=Group();g.name=None
+        g.recipients=[SimpleNamespace(id=33,name='self',display_name='self'),SimpleNamespace(id=11,display_name='Ann'),SimpleNamespace(id=22,name='bob')]
+        a.groups={str(g.id)}
+        await a.message(self.gmsg(99,'kamakura',g))
+        self.assertEqual(a.write.call_args.args[0]['title'],'Ann, bob')
+        self.assertNotIn('self',a.write.call_args.args[0]['title'])
 
     async def test_results_say_when_nothing_was_sent(self):
         a=self.make();g=Group();a.groups={'777777777777777777'}

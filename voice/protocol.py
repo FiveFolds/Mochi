@@ -34,11 +34,51 @@ def authorize_guests(env, owners, self_id):
         raise ValueError("Invalid guest list")
     return guests
 
+def read_guest_file(path, owners, self_id):
+    """Runtime guest additions written by core: unknown/bad entries are ignored, never an owner or herself."""
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+        ids = data.get("guests") if isinstance(data, dict) else data
+        if not isinstance(ids, list):
+            return set()
+        return {g for g in ids if isinstance(g, str) and snowflake(g) and g != self_id and g not in owners}
+    except Exception:
+        return set()
+
+def authorize_group_callers(env, owners, self_id):
+    """Non-owner Discord users whose presence lets her join a group call (e.g. Makeify)."""
+    callers = set(filter(None, (g.strip() for g in env.get("DISCORD_VOICE_GROUP_CALLERS", "").split(","))))
+    if any(not snowflake(g) or g == self_id or g in owners for g in callers):
+        raise ValueError("Invalid group caller list")
+    return callers
+
 def call_owner(user, owners, guests):
     """The identity a call runs under: the owner's mapping, a guest's own id that no owner check accepts, or None."""
     if user in owners:
         return owners[user]
     return "discord-guest:" + user if user in guests else None
+
+def group_call_authorized(present_ids, owners, group_callers):
+    """A group call is allowed when the owner or a configured group caller is in the voice channel."""
+    present = {str(uid) for uid in present_ids}
+    return bool(present & (set(owners) | set(group_callers)))
+
+def mix_pcm_frames(chunks):
+    """Mix same-length 20 ms PCM frames from several speakers into one, clipping to int16."""
+    if not chunks:
+        return bytes(FRAME)
+    if len(chunks) == 1:
+        return chunks[0]
+    import array
+    mixed = [0] * (FRAME // 2)
+    for chunk in chunks:
+        samples = array.array("h")
+        samples.frombytes(chunk)
+        for index, value in enumerate(samples):
+            total = mixed[index] + value
+            mixed[index] = 32767 if total > 32767 else (-32768 if total < -32768 else total)
+    return array.array("h", mixed).tobytes()
 
 def decode_pcm(value):
     if not isinstance(value, str) or len(value) != 1280:
@@ -61,7 +101,6 @@ class AudioGate:
         self.close_reason = None
         self.output_seen = False
         self.last_speech = float("-inf")
-        self.resume_at = 0
 
     def speech(self, active, now=None):
         """Best-effort interruption, not a provider-generation boundary."""
@@ -71,7 +110,6 @@ class AudioGate:
                 return False
             onset = now - self.last_speech > .2
             self.last_speech = now
-            self.resume_at = now + .3
             if onset:
                 self.flush_locked()
             return onset
@@ -85,7 +123,6 @@ class AudioGate:
     def flush(self, now=None):
         with self.lock:
             self.flush_locked()
-            self.resume_at = max(self.resume_at, (time.monotonic() if now is None else now) + .3)
 
 
     def put(self, frame, now=None):
@@ -94,34 +131,40 @@ class AudioGate:
         with self.lock:
             if self.closed:
                 return False
-            if (time.monotonic() if now is None else now) < self.resume_at:
-                self.counts["output_flushed_frames"] = self.counts.get("output_flushed_frames", 0) + 1
-                return True
             self.output_seen = True
             try:
                 self.frames.put_nowait((time.monotonic() if now is None else now, frame))
                 self.counts["output_enqueued_frames"] = self.counts.get("output_enqueued_frames", 0) + 1
             except queue.Full:
-                self.close_locked('playback_queue_full')
-                return False
+                # A small clock-rate mismatch or timer jitter must not hang up the call.
+                try:
+                    self.frames.get_nowait()
+                    self.counts["output_dropped_frames"] = self.counts.get("output_dropped_frames", 0) + 1
+                except queue.Empty:
+                    pass
+                try:
+                    self.frames.put_nowait((time.monotonic() if now is None else now, frame))
+                    self.counts["output_enqueued_frames"] = self.counts.get("output_enqueued_frames", 0) + 1
+                except queue.Full:
+                    self.counts["output_dropped_frames"] = self.counts.get("output_dropped_frames", 0) + 1
             return True
 
     def read(self, now=None):
         with self.lock:
             if self.closed:
                 return b""
-            if (time.monotonic() if now is None else now) < self.resume_at:
-                return bytes(FRAME)
-            try:
-                at, data = self.frames.get_nowait()
-            except queue.Empty:
-                return bytes(FRAME)
-            if (time.monotonic() if now is None else now) - at > .2:
-                self.close_locked('playback_frame_stale')
-                return b""
-            duration(self.counts, "output_queue", at, time.monotonic() if now is None else now)
-            self.counts["output_dequeued_frames"] = self.counts.get("output_dequeued_frames", 0) + 1
-            return data
+            current = time.monotonic() if now is None else now
+            while True:
+                try:
+                    at, data = self.frames.get_nowait()
+                except queue.Empty:
+                    return bytes(FRAME)
+                if current - at > .2:
+                    self.counts["output_stale_frames"] = self.counts.get("output_stale_frames", 0) + 1
+                    continue
+                duration(self.counts, "output_queue", at, current)
+                self.counts["output_dequeued_frames"] = self.counts.get("output_dequeued_frames", 0) + 1
+                return data
 
     def close_locked(self, reason='playback_gate_closed'):
         if not self.closed:

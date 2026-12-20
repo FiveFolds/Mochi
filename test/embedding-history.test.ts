@@ -64,3 +64,11 @@ test('cosine normalization and metadata are strict, including zero and nonfinite
   await assert.rejects(embedText('query',config),EmbeddingUnavailable);
  }}finally{globalThis.fetch=fetch;}
 });
+test('an omitted index 0 from Gemini-style responses is accepted',async()=>{
+ const config=embeddingConfig(),fetch=globalThis.fetch;
+ try{
+  globalThis.fetch=async()=>new Response(JSON.stringify({model:config.model,data:[{embedding:Array(64).fill(1)}]}),{headers:{'content-type':'application/json'}});
+  const out=await embedText('omitted-index-check',config);
+  assert.equal(out.vector.length,64);
+ }finally{globalThis.fetch=fetch;}
+});

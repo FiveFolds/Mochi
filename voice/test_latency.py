@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from latency import InputPacer, mark, duration, METRIC_KEYS
+from protocol import mix_pcm_frames
 
 class LatencyTests(unittest.TestCase):
     def test_work_does_not_accumulate_deadline_drift(self):
@@ -61,7 +62,7 @@ class LatencyTests(unittest.TestCase):
                 forwarded.append(message)
                 if len(forwarded) == 4: client.active = None
             ns=dict(time=time, asyncio=asyncio, InputPacer=InputPacer, duration=duration, mark=mark,
-                    queue=queue, base64=__import__('base64'), send=send, writer=None)
+                    queue=queue, base64=__import__('base64'), send=send, writer=None, mix_pcm_frames=mix_pcm_frames)
             exec(compile(ast.fix_missing_locations(ast.Module(body=[fn],type_ignores=[])),'<pump>','exec'),ns)
             asyncio.run(ns['pump'](client,state))
             decoded=[__import__('base64').b64decode(m['pcm']) for m in forwarded]

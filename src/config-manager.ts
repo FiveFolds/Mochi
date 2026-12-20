@@ -437,7 +437,7 @@ export const CONFIG_SCHEMA_FIELDS: readonly ConfigFieldDescriptor[] = [
   // === 8. voice ===
   f('voice', 'discordVoiceEnabled', 'Discord Voice Enabled', 'Enable Discord voice sidecar', 'boolean', false, { envVar: 'DISCORD_VOICE_ENABLED', hotReloadable: false }),
   f('voice', 'provider', 'Voice Provider', 'Discord voice realtime provider', 'enum', 'gpt-live', { options: ['gpt-live', 'xai'], envVar: 'DISCORD_VOICE_PROVIDER', hotReloadable: false }),
-  f('voice', 'backendProvider', 'Voice Backend Provider', 'Discord voice delegation backend provider', 'enum', 'openai', { options: ['openai', 'xai'], envVar: 'DISCORD_VOICE_BACKEND_PROVIDER', hotReloadable: false }),
+  f('voice', 'backendProvider', 'Voice Backend Provider', 'Discord voice delegation backend provider', 'enum', 'openai', { options: ['openai', 'xai', 'gemini'], envVar: 'DISCORD_VOICE_BACKEND_PROVIDER', hotReloadable: false }),
   f('voice', 'voice', 'Discord Voice Speaker', 'Discord voice speaker name', 'string', 'marin', { envVar: 'DISCORD_VOICE_VOICE', hotReloadable: false, maxBytes: 128 }),
   f('voice', 'maxSeconds', 'Voice Max Seconds', 'Max voice call duration seconds', 'integer', 300, { min: 10, max: 300, envVar: 'DISCORD_VOICE_MAX_SECONDS', hotReloadable: false }),
   f('voice', 'selfId', 'Discord Voice Self ID', 'Discord self-account snowflake for voice/DM', 'string', '', { envVar: 'DISCORD_VOICE_SELF_ID', pattern: '^(?:|[1-9]\\d{16,19})$', hotReloadable: false }),

@@ -187,7 +187,10 @@ export class DiscordSelfTransport implements Transport {
   const attachments=Array.isArray(m.attachments)?m.attachments.slice(0,4):[];
   if(!text&&!attachments.length)return;
   // A reply to someone else, or an @mention of someone else, is their conversation unless she is explicitly called vocatively.
-  const toOthers=(m.reference===true&&m.repliedToSelf!==true)||m.mentionsOthers===true;
+  // An owner message that mentions someone else but speaks to her ("let <@X> call you") stays eligible as a follow-up;
+  // a mention at the very start ("@Urosh can you ...") is still addressed to that person.
+  const ownerYouMention=Boolean(owner)&&m.mentionsOthers===true&&m.reference!==true&&!/^\s*<@!?\d+>/.test(text)&&/\b(?:you|your|yourself|u|ur)\b/i.test(text);
+  const toOthers=(m.reference===true&&m.repliedToSelf!==true)||(m.mentionsOthers===true&&!ownerYouMention);
   const addressed=m.mentioned===true||m.repliedToSelf===true||(toOthers?addressesHerVocatively(text,config.botName):namesHer(text,config.botName));
   // Within a few minutes of her last message a plain message may be an answer to her; the turn decides, silence is fine.
   // Skip messages explicitly naming another group member (e.g. "what reasoning level is yours tray").
@@ -260,6 +263,17 @@ export class DiscordSelfTransport implements Transport {
   const account=chat.startsWith('dm:')?chat.slice(3):'';
   return snowflake(account)&&this.cfg.owners.get(account)===owner&&config.sandbox.allowed.has(owner);
  }
+ /** This owner's private Discord DM chat, when the text sidecar is connected. */
+ ownerPrivateChat(owner:string):string|undefined{
+  if(this.stopped||!this.authenticated||!config.sandbox.allowed.has(owner))return undefined;
+  const hit=[...this.cfg.owners].find(([,mapped])=>mapped===owner);
+  return hit?`dm:${hit[0]}`:undefined;
+ }
+ /** Whether an owner's Discord message in this channel still counts (owner DM or an active joined group). */
+ ownerVisibleChannel(chat:string,owner:string):boolean{
+  if(DISCORD_GROUP.test(chat))return !this.stopped&&this.groups.has(chat)&&config.sandbox.allowed.has(owner);
+  return this.ownerChat(chat,owner);
+ }
  preflight(chat:string,kind:'send'|'react'|'voice',id?:string){
   if(DISCORD_GROUP.test(chat)){
    if(this.stopped||!this.authenticated||!this.groups.has(chat))throw new Error('Discord group not joined');
@@ -271,11 +285,11 @@ export class DiscordSelfTransport implements Transport {
   if(kind==='voice')throw new Error('DM voice notes unsupported');
   if((kind==='react'||id)&&(!id||(this.accepted.get(chat+':'+id)??0)<=Date.now()))throw new Error('DM target unavailable');
  }
- private async command(chat:string,type:string,data:Record<string,unknown>):Promise<Record<string,unknown>|undefined>{
+ private async command(chat:string,type:string,data:Record<string,unknown>,timeoutMs=15000):Promise<Record<string,unknown>|undefined>{
   const d=DISCORD_GROUP.test(chat)?{group:true,channel:chat.slice(8)}:this.destinations.get(chat)!;const request=randomBytes(16).toString('hex');
   return new Promise<Record<string,unknown>|undefined>((resolve,reject)=>{
    const fail=(refused?:boolean)=>reject(refused===true?new DeliveryRefusedError('Discord refused the message; nothing was sent'):new Error('Discord delivery unconfirmed, do not retry'));
-   const timer=setTimeout(()=>{this.pending.delete(request);fail();},15000);this.pending.set(request,{resolve,reject:fail,timer});
+   const timer=setTimeout(()=>{this.pending.delete(request);fail();},timeoutMs);this.pending.set(request,{resolve,reject:fail,timer});
    try{this.write({type,request,self:this.self,...d,...data});}catch{clearTimeout(timer);this.pending.delete(request);fail();}
   });
  }
@@ -316,7 +330,7 @@ export class DiscordSelfTransport implements Transport {
   for(let offset=0;offset<file.data.length;offset+=24576){
    check();await this.command(chat,'file_chunk',{upload,offset,data:file.data.subarray(offset,offset+24576).toString('base64')});
   }
-  check();await this.command(chat,'file_finish',{upload});check();
+  check();await this.command(chat,'file_finish',{upload},150000);check();
   return {receipt:upload}; // final ack only after SDK returned a single attachment message
  }
  async react(message:IncomingMessage,emoji:string){if(message.transport!=='discord'||emoji.length>16)throw new Error('Reaction unavailable');this.preflight(message.chatId,'react',message.id);await this.command(message.chatId,'react',{id:message.id,emoji});}

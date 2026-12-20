@@ -520,6 +520,7 @@ export const ENV_CATALOG: readonly EnvCatalogEntry[] = [
   entry('DISCORD_VOICE_USER_TOKEN', 'voice', 'Discord user-account token for voice/self-DM', { isPassword: true, advanced: true, restartRequired: true }),
   entry('DISCORD_VOICE_ALLOWED_USERS', 'voice', 'Comma-separated Discord caller snowflakes', { advanced: true, restartRequired: true }),
   entry('DISCORD_VOICE_GUEST_IDS', 'voice', 'Comma-separated Discord snowflakes of non-owners she picks up for voice only', { advanced: true, restartRequired: true }),
+  entry('DISCORD_VOICE_GROUP_CALLERS', 'voice', 'Discord user IDs whose presence lets her join a group DM call (owner always allowed)', { advanced: true, restartRequired: true }),
   entry('DISCORD_VOICE_OWNER_IDS', 'voice', 'JSON map of voice caller snowflake to owner ID', { advanced: true, restartRequired: true, defaultValue: '{}' }),
   entry('DISCORD_VOICE_PYTHON', 'voice', 'Python binary path for voice sidecar', { advanced: true, restartRequired: true, defaultValue: '/app/voice-venv/bin/python' }),
   entry('DISCORD_VOICE_IPC_DIR', 'voice', 'Private IPC directory for voice/self-DM', { advanced: true, restartRequired: true, defaultValue: '/tmp/kamakura-discord-voice' }),
@@ -529,7 +530,7 @@ export const ENV_CATALOG: readonly EnvCatalogEntry[] = [
   entry('XAI_VOICE_MODEL', 'voice', 'Discord voice xAI model', { advanced: true, restartRequired: true }),
   entry('XAI_VOICE_VOICE', 'voice', 'Discord voice xAI speaker name', { advanced: true, restartRequired: true, defaultValue: 'Eve' }),
   entry('XAI_VOICE_ENDPOINT', 'voice', 'Optional xAI Realtime WS override', { advanced: true, restartRequired: true }),
-  entry('DISCORD_VOICE_BACKEND_PROVIDER', 'voice', 'Discord voice delegation backend provider (openai or xai)', { advanced: true, restartRequired: true, defaultValue: 'openai' }),
+  entry('DISCORD_VOICE_BACKEND_PROVIDER', 'voice', 'Discord voice delegation backend provider (openai, xai or gemini)', { advanced: true, restartRequired: true, defaultValue: 'openai' }),
   entry('OPENAI_LIVE_API_KEY', 'voice', 'Discord voice GPT Live API key', { isPassword: true, advanced: true, restartRequired: true }),
   entry('OPENAI_LIVE_MODEL', 'voice', 'Discord voice GPT Live model', { advanced: true, restartRequired: true }),
   entry('OPENAI_LIVE_BASE_URL', 'voice', 'Discord voice GPT Live HTTP(S) root', { advanced: true, restartRequired: true, defaultValue: 'https://api.openai.com/v1' }),
@@ -660,6 +661,12 @@ export const ENV_CATALOG: readonly EnvCatalogEntry[] = [
   entry('GEMINI_DECISIONS_API_KEY', 'providers', 'Gemini Decisions API key (optional; falls back to GEMINI_* keys)', { isPassword: true, advanced: true, restartRequired: false }),
   entry('GEMINI_DECISIONS_MODEL', 'models', 'Gemini Decisions model ID', { advanced: true, restartRequired: false, defaultValue: 'gemini-decision-1' }),
   entry('GEMINI_DECISIONS_TIMEOUT_MS', 'providers', 'Gemini Decisions HTTP timeout ms (1000..30000)', { advanced: true, restartRequired: false, defaultValue: '8000' }),
+  entry('GEMINI_IMAGE_ENABLED', 'media', 'Enable Gemini Nano Banana image generation tool', { advanced: true, restartRequired: false, defaultValue: 'true' }),
+  entry('GEMINI_IMAGE_BASE_URL', 'providers', 'Gemini image HTTPS API origin', { advanced: true, restartRequired: false, defaultValue: 'https://generativelanguage.googleapis.com' }),
+  entry('GEMINI_IMAGE_API_KEY', 'providers', 'Gemini image API key (optional; falls back to GEMINI_* keys)', { isPassword: true, advanced: true, restartRequired: false }),
+  entry('GEMINI_IMAGE_MODEL', 'models', 'Gemini image model ID', { advanced: true, restartRequired: false, defaultValue: 'gemini-nano-banana-3' }),
+  entry('GEMINI_IMAGE_SIZE', 'models', 'Default Gemini image output size (1K, 2K or 4K)', { advanced: true, restartRequired: false, defaultValue: '1K' }),
+  entry('GEMINI_IMAGE_TIMEOUT_SECONDS', 'providers', 'Gemini image generation timeout seconds (10..300)', { advanced: true, restartRequired: false, defaultValue: '120' }),
 ];
 
 const CATALOG_MAP = new Map<string, EnvCatalogEntry>(

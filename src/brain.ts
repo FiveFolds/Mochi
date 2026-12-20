@@ -2,6 +2,7 @@ import {groupControl} from './local-dm-context.js';
 import {ownerAskedFor} from './group-intent.js';
 import {bareGifLink,gifLinks} from './image-search.js';
 import {otherChatTools} from './other-chats.js';
+import {voiceCallerTools,discordMentionHint} from './voice-caller-tools.js';
 import {isGroupChat} from './history.js';
 import {imageRequested} from './chat-tools.js';
 import {namesHer,ownedGroup} from './whatsapp-groups.js';
@@ -14,7 +15,7 @@ import { cleanName, storedText } from './incoming-text.js';
 import { peopleContext, selfContext } from './people.js';
 import { chatRegister, registerLine } from './register.js';
 import { expressionNote, feelingOf, messageRoll, peopleExpressions } from './expression.js';
-import { stripHistoryLabels } from './outgoing-text.js';
+import { stripHistoryLabels, controlOnlyReply } from './outgoing-text.js';
 import { DeliveryRefusedError } from './delivery-preflight.js';
 import {sandboxes} from './sandbox.js';
 import {cacheIncoming} from './cost-cache.js';
@@ -450,7 +451,8 @@ Before you contradict or demand something in a group, check your own last few me
 If a recent message shows [Attachment not opened.], you did NOT see that picture or video: never guess or invent what is in it, and if people are just reacting to an unopened attachment without asking you, stay quiet (end_turn) instead of blurting "cant see it". Only say you can't see it if someone actually asks you about it.`
     : '';
   const turnAddressing = `Addressed to you: ${Boolean(incoming.addressed)}${incoming.followUp?' (not by name, but it came right after your last message in this group: if it reacts to what you said, continues the topic you were just talking about, or gives you a natural opening to chime in with the group, reply casually; if it is an unrelated side conversation between other people, end_turn and stay quiet)':''}${(incoming.exchangeStreak??0)>=3?` You have gone back and forth with ${incoming.sender} ${incoming.exchangeStreak} times in the last few minutes: a person lets it die. Unless this adds something genuinely new, end_turn (or mute_person if they will not stop).`:''}.${senderNote}${groupTurnRules}`;
-  const turnInstructions = `${turnStyle}\n${turnAddressing}${config.replyReview.enabled?'\n'+replyLengthHint(incoming.text):''}${moodNote?'\n'+moodNote:''}${groupPace?'\n'+groupPace:''}${humanRegister?'\n'+humanRegister:''}${moveNote?'\n'+moveNote:''}${feelNote?'\n'+feelNote:''}${callNote?'\n'+callNote:''}${quickReply?'\n'+brevityHint(incoming.text):'\nRELAYING: when you pass on what a tool, worker, coding agent or web page said, give the gist in one short sentence of your own (two at most), the way a person would tell a friend ("it\'s basically an ai companion, runs on your computer and chats over discord"). No lists, file paths, stacks, ids or session names unless the owner asks for the full thing; offer more if it matters.'}`;
+  const mentionHint = incoming.transport === 'discord' && incoming.isGroup ? discordMentionHint(incoming.chatId, history.slice(-20)) : '';
+  const turnInstructions = `${turnStyle}\n${turnAddressing}${config.replyReview.enabled?'\n'+replyLengthHint(incoming.text):''}${moodNote?'\n'+moodNote:''}${groupPace?'\n'+groupPace:''}${humanRegister?'\n'+humanRegister:''}${moveNote?'\n'+moveNote:''}${feelNote?'\n'+feelNote:''}${callNote?'\n'+callNote:''}${mentionHint?'\n'+mentionHint:''}${quickReply?'\n'+brevityHint(incoming.text):'\nRELAYING: when you pass on what a tool, worker, coding agent or web page said, give the gist in one short sentence of your own (two at most), the way a person would tell a friend ("it\'s basically an ai companion, runs on your computer and chats over discord"). No lists, file paths, stacks, ids or session names unless the owner asks for the full thing; offer more if it matters.'}`;
   // Quick things on the owner's paired computer run here, at chat speed; long work still goes to a worker.
   const generationWork:ToolSet={...chatWork(workTools(incoming,conversation?.signal)),...macTools};
   // A successful handoff answers a task request; the turn may end after a short note.
@@ -566,6 +568,7 @@ If a recent message shows [Attachment not opened.], you did NOT see that picture
       ...pluginTools(incoming),
       ...messaging,
       ...(conversation&&ownedGroup(incoming)?muteTools(incoming):{}),
+      ...voiceCallerTools(incoming,conversation?.history),
       // Posting into another of her chats with the owner: his own turns only, never a guest's.
       ...(conversation&&canWork(incoming)&&(Boolean(contextOwner(incoming))||incoming.isGroup&&incoming.authenticatedOwner===true)&&typeof conversation.history.ownerChats==='function'?otherChatTools(incoming,conversation.history,owner,async(key,text)=>{const channel=key.slice(0,key.indexOf(':')) as IncomingMessage['transport'];await conversation.history.add(key,{role:'assistant',senderId:owner,text,at:Date.now()},undefined,isGroupChat(key)?undefined:{version:1,owner,channel,chat:key,author:owner});}):{}),
       ...(conversation ? {} : progress.tools),
@@ -610,7 +613,7 @@ If a recent message shows [Attachment not opened.], you did NOT see that picture
         }),
       } : {}),
       ...(incoming.transport==='telegram'||discordDMOwner(incoming)||(incoming.transport==='whatsapp'&&contextOwner(incoming))?{schedule_reminder: tool({
-        description: 'Schedule a one-time reminder in this chat for the current sender. Only when requested. ISO time must include timezone offset.',
+        description: 'Schedule a one-time reminder for the current sender. Only when requested. ISO time must include timezone offset. Delivery goes to their primary WhatsApp, or Discord only when they have been active on Discord in the last 5 minutes.',
         inputSchema: z.object({ at: z.string().datetime({ offset: true }), text: z.string().min(1).max(1200) }),
         execute: async ({ at, text }) => ({ id: await reminders.schedule(incoming.transport, incoming.chatId, owner, text, Date.parse(at)), at }),
       }),
@@ -707,7 +710,8 @@ If a recent message shows [Attachment not opened.], you did NOT see that picture
   // Every send the platform refused and nothing got through: fail the turn so the owner hears "something broke" instead of
   // silence (Nov 13: a refused quote left a group without any answer and no notice).
   if(conversation&&!sentIntent&&result.steps.some(step=>step.content.some(part=>part.type==='tool-error'&&deliveryTools.includes(part.toolName)&&(part.error as Error)?.name==='DeliveryRefusedError')))throw new DeliveryRefusedError('Reply could not be delivered');
-  const finalStepText=result.steps.at(-1)?.text.trim()??'';
+  const rawFinalStepText=result.steps.at(-1)?.text.trim()??'';
+  const finalStepText=controlOnlyReply(rawFinalStepText)?'':rawFinalStepText;
   if(ignoresForcedToolChoice&&conversation&&!deliveredAnswer&&finalStepText&&unsentFinalText(result.steps)){
     // After an earlier note the bubble budget may be spent; that must not turn a delivered turn into a failure.
     const earlier=result.steps.some(step=>step.toolCalls.some(call=>deliveryTools.includes(call.toolName)));
@@ -722,7 +726,8 @@ If a recent message shows [Attachment not opened.], you did NOT see that picture
         const retry=await generateText<ToolSet>({...options,messages:[...options.messages,...result.response.messages,{role:'system',content:`Your draft reply was not sent: ${refusal} Rewrite it plainly in character and send with send_message (or end_turn if silence fits).`}]});
         result=retry;
         const delivered=retry.steps.some(step=>step.toolCalls.some(call=>deliveryTools.includes(call.toolName)));
-        const text=retry.steps.at(-1)?.text.trim()??'';
+        const rawText=retry.steps.at(-1)?.text.trim()??'';
+        const text=controlOnlyReply(rawText)?'':rawText;
         if(!delivered&&!deliveredAnswer&&text)await deliverFallback?.(text,options.messages,options.abortSignal,false);
       }
       else if(!earlier&&/^Unsupported claim/.test(refusal)&&conversation.delivery.current()){
@@ -730,8 +735,9 @@ If a recent message shows [Attachment not opened.], you did NOT see that picture
         const retry=await generateText<ToolSet>({...options,messages:[...options.messages,...result.response.messages,{role:(trailingSystem?'system':'user') as 'system'|'user',content:`Your reply above was not sent: ${refusal} Do what it says with your tools first (or start a worker for it), then send the outcome with send_message; if you cannot do it, send a short honest reply saying so.`}]});
         result=retry;
         const delivered=retry.steps.some(step=>step.toolCalls.some(call=>deliveryTools.includes(call.toolName)));
-        const text=retry.steps.at(-1)?.text.trim()??'';
-        if(!delivered&&!deliveredAnswer){if(!text)throw error;await deliverFallback?.(text,options.messages,options.abortSignal,false);}
+        const rawText=retry.steps.at(-1)?.text.trim()??'';
+        const text=controlOnlyReply(rawText)?'':rawText;
+        if(!delivered&&!deliveredAnswer){if(!text&&!controlOnlyReply(rawText))throw error;if(text)await deliverFallback?.(text,options.messages,options.abortSignal,false);}
       }
       else if(!earlier)throw error;
       else logger.warn({event:'final_text_undelivered',err:errorType(error)},'Final reply text could not be delivered');

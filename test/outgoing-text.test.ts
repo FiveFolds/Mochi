@@ -16,6 +16,11 @@ test('strips echoed history metadata and internal identifiers from a reply',()=>
  assert.equal(outgoingText('<tool_call> <function=local_shell> <parameter=command> ls </parameter> </tool_call> on it'),'on it');
  assert.equal(outgoingText('<function=exec_py> done'),'done');
  assert.equal(outgoingText('NOTHING_TO_REPORT'),'');
+ assert.equal(outgoingText('<end_turn>'),'');
+ assert.equal(outgoingText('end_turn'),'');
+ assert.equal(outgoingText('</end_turn>'),'');
+ assert.equal(outgoingText('done <end_turn>'),'done');
+ assert.equal(outgoingText('use end_turn to finish'),'use end_turn to finish');
  assert.equal(outgoingText('all done. UNAVAILABLE'),'all done.');
  // Code and links keep their own text.
  assert.equal(outgoingText('`[message x]` https://example.com/discord-111111111111111111'),'`[message x]` https://example.com/discord-111111111111111111');

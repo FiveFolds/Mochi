@@ -96,6 +96,19 @@ test('Discord groups: after she speaks, only her exchange or someone she named g
   } finally { f.done(); }
 });
 
+test('Discord groups: owner mentioning someone else while speaking to her stays a follow-up', async () => {
+  config.sandbox.allowed.add(owner); const f = fixture();
+  try {
+    f.groups.enable(chat, owner);
+    await f.say(a, `${bot} you up`);
+    await f.tr.send(chat, 'still here');
+    await f.say(a, 'let <@' + guest + '> call you', { mentionsOthers: true });
+    assert.deepEqual([f.received.at(-1)!.addressed, f.received.at(-1)!.followUp], [false, true]);
+    await f.say(a, `<@${guest}> can you send it`, { mentionsOthers: true });
+    assert.equal(f.received.at(-1)!.followUp, undefined, 'a leading @mention still addresses that person');
+  } finally { f.done(); }
+});
+
 test('Discord groups: a line about her in the third person is not a follow-up to her', async () => {
   config.sandbox.allowed.add(owner); const f = fixture();
   try {

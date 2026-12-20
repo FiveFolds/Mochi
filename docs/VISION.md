@@ -1,6 +1,10 @@
 # Image input
 
-Telegram photos/image documents, WhatsApp image messages and Discord DM image attachments use the existing media-to-model pipeline. Input is enabled with `VISION_ENABLED=true` (default); it is separate from image generation, which is not implemented.
+Telegram photos/image documents, WhatsApp image messages and Discord DM image attachments use the existing media-to-model pipeline. Input is enabled with `VISION_ENABLED=true` (default).
+
+## Image generation
+
+The owner can ask her to generate a picture; the `generate_image` chat tool calls Gemini Nano Banana 3 (`gemini-nano-banana-3`) through the v1beta Interactions REST API (`POST /v1beta/interactions`, `Api-Revision: 2026-05-20`) and sends the returned PNG/JPEG/WebP as a chat picture bubble. It is owner-only (never guests or unsolicited), capped at `MAX_IMAGES_PER_TURN` like `send_image`, and only available when `GEMINI_IMAGE_ENABLED` is not off and a Gemini key is configured (`GEMINI_IMAGE_API_KEY`, falling back to `GEMINI_API_KEY` / `GEMINI_VIDEO_KEY` / `GEMINI_LIVE_API_KEY`). Settings: `GEMINI_IMAGE_MODEL` (default `gemini-nano-banana-3`), `GEMINI_IMAGE_SIZE` (`1K` default, `2K`, `4K`), `GEMINI_IMAGE_BASE_URL`, `GEMINI_IMAGE_TIMEOUT_SECONDS`. Image bytes are validated (size cap 8 MiB, base64 canonical, magic bytes matching the declared type) before upload and never enter text history; history records only a `[sent a picture: ... (generated)]` label. Prompts are sent to Google's API as text; no image bytes are attached.
 
 JPEG, PNG, WebP and GIF are accepted after decoding/sniffing, not solely by filename or MIME. An animated GIF, WebP or PNG (a reaction GIF, an animated sticker) is shown as its first, middle and last frames, each decoded on its own under the same pixel and time bounds, with a note saying it is animated. Limit is `MAX_MEDIA_BYTES` (default/hard ceiling 20 MiB), 20 million decoded pixels and four attachments per batch. Normalized images are JPEG, at most 1280×1280. SVG, TIFF, HEIC/HEIF and AVIF images are declined. Native decoder work is serialized with timeout limits. Keep the core container's memory/CPU limits and dependencies patched; image decoding still handles untrusted input.
 

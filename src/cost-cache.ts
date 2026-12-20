@@ -5,10 +5,11 @@ import {config,allowed} from './config.js';
 import {contextOwner} from './owner-context.js';
 import {chatKey,type IncomingMessage} from './types.js';
 import {providerUrl,type ProviderSettings} from './provider-settings.js';
+import {withProviderSession} from './provider-session.js';
 export type CacheRole='chat'|'fast'|'worker'|'summary'|'learning'|'review';
 export interface CacheScope {owner:string;chat:string;role:CacheRole}
 const scopes=new AsyncLocalStorage<CacheScope>();
-export function cacheScope<T>(scope:CacheScope|undefined,fn:()=>T):T {return scopes.run(scope as CacheScope,fn);}
+export function cacheScope<T>(scope:CacheScope|undefined,fn:()=>T):T {return withProviderSession(scope?`${scope.owner}\0${scope.chat}`:undefined,()=>scopes.run(scope as CacheScope,fn));}
 export function cacheIncoming<T>(m:IncomingMessage,role:CacheRole,fn:()=>T):T {
  const existing=scopes.getStore();
  const groupOwner=m.transport==='telegram'&&m.isGroup&&m.senderId&&config.sandbox.allowed.has(m.senderId)&&allowed(config.telegramAllowed,m.chatId)?m.senderId:undefined;

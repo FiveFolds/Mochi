@@ -3,12 +3,13 @@ import {ownerId,discordOwner} from './owner-id.js';
 import {snowflake} from './discord-config.js';
 export interface VoiceBridgeConfig {context:boolean;delegate:boolean;transcript:boolean;chats:Map<string,string>;contextBytes:number;transcriptBytes:number}
 import {isAbsolute} from 'node:path';
-export interface VoiceConfig {bridge?:VoiceBridgeConfig;provider?:'gpt-live'|'xai'|'gemini';backendProvider?:'openai'|'xai';enabled:boolean;voiceEnabled:boolean;owners:Map<string,string>;guests:Set<string>;selfId:string;token:string;python:string;directory:string;apiKey:string;baseUrl:string;endpoint:string;model:string;backendModel:string;backendBaseUrl:string;backendApiKey:string;voice:string;durationMs:number}
+import {extraVoiceGuests} from './voice-guests.js';
+export interface VoiceConfig {bridge?:VoiceBridgeConfig;provider?:'gpt-live'|'xai'|'gemini';backendProvider?:'openai'|'xai'|'gemini';enabled:boolean;voiceEnabled:boolean;owners:Map<string,string>;guests:Set<string>;groupCallers:Set<string>;selfId:string;token:string;python:string;directory:string;apiKey:string;baseUrl:string;endpoint:string;model:string;backendModel:string;backendBaseUrl:string;backendApiKey:string;voice:string;durationMs:number}
 export function voiceConfig(env:NodeJS.ProcessEnv=process.env):VoiceConfig {
  if(env.DISCORD_VOICE_ENABLED&&!['true','false'].includes(env.DISCORD_VOICE_ENABLED))throw new Error('Invalid voice flag');
  if(env.DISCORD_SELF_DM_ENABLED&&!['true','false'].includes(env.DISCORD_SELF_DM_ENABLED))throw new Error('Invalid self DM flag');
  const voiceEnabled=env.DISCORD_VOICE_ENABLED==='true',selfDm=env.DISCORD_SELF_DM_ENABLED==='true';
- const cfg:VoiceConfig={enabled:voiceEnabled||selfDm,voiceEnabled,owners:new Map(),guests:new Set(),selfId:env.DISCORD_VOICE_SELF_ID??'',token:env.DISCORD_VOICE_USER_TOKEN??'',python:env.DISCORD_VOICE_PYTHON??'/app/voice-venv/bin/python',directory:env.DISCORD_VOICE_IPC_DIR??'/tmp/kamakura-discord-voice',apiKey:env.OPENAI_LIVE_API_KEY??'',baseUrl:env.OPENAI_LIVE_BASE_URL??'',endpoint:env.OPENAI_LIVE_ENDPOINT??'',model:env.OPENAI_LIVE_MODEL??'',backendModel:env.DISCORD_VOICE_BACKEND_MODEL??'',backendBaseUrl:env.DISCORD_VOICE_BACKEND_BASE_URL??'',backendApiKey:env.DISCORD_VOICE_BACKEND_API_KEY??'',voice:env.DISCORD_VOICE_VOICE??'marin',durationMs:Number(env.DISCORD_VOICE_MAX_SECONDS??300)*1000};
+ const cfg:VoiceConfig={enabled:voiceEnabled||selfDm,voiceEnabled,owners:new Map(),guests:new Set(),groupCallers:new Set(),selfId:env.DISCORD_VOICE_SELF_ID??'',token:env.DISCORD_VOICE_USER_TOKEN??'',python:env.DISCORD_VOICE_PYTHON??'/app/voice-venv/bin/python',directory:env.DISCORD_VOICE_IPC_DIR??'/tmp/kamakura-discord-voice',apiKey:env.OPENAI_LIVE_API_KEY??'',baseUrl:env.OPENAI_LIVE_BASE_URL??'',endpoint:env.OPENAI_LIVE_ENDPOINT??'',model:env.OPENAI_LIVE_MODEL??'',backendModel:env.DISCORD_VOICE_BACKEND_MODEL??'',backendBaseUrl:env.DISCORD_VOICE_BACKEND_BASE_URL??'',backendApiKey:env.DISCORD_VOICE_BACKEND_API_KEY??'',voice:env.DISCORD_VOICE_VOICE??'marin',durationMs:Number(env.DISCORD_VOICE_MAX_SECONDS??300)*1000};
  if(!cfg.enabled)return cfg;
  if(voiceEnabled){
   cfg.provider=(env.DISCORD_VOICE_PROVIDER??'gpt-live') as VoiceConfig['provider'];
@@ -39,6 +40,13 @@ export function voiceConfig(env:NodeJS.ProcessEnv=process.env):VoiceConfig {
   if(!snowflake(id)||id===cfg.selfId||allowed.has(id))throw new Error('Invalid voice guest list');
   cfg.guests.add(id);
  }
+ if(voiceEnabled)for(const id of extraVoiceGuests()){
+  if(snowflake(id)&&id!==cfg.selfId&&!allowed.has(id))cfg.guests.add(id);
+ }
+ if(voiceEnabled)for(const id of (env.DISCORD_VOICE_GROUP_CALLERS??'').split(',').map(s=>s.trim()).filter(Boolean)){
+  if(!snowflake(id)||id===cfg.selfId||allowed.has(id))throw new Error('Invalid voice group caller list');
+  cfg.groupCallers.add(id);
+ }
  const flag=(name:string)=>{const v=env[name];if(v!==undefined&&!['true','false'].includes(v))throw new Error('Invalid voice bridge flag');return v==='true';};
  const context=flag('DISCORD_VOICE_CONTEXT_ENABLED'),delegate=flag('DISCORD_VOICE_MAIN_AGENT_ENABLED'),transcript=flag('DISCORD_VOICE_TRANSCRIPT_ENABLED');
  const chats=new Map<string,string>();
@@ -65,7 +73,7 @@ export function voiceConfig(env:NodeJS.ProcessEnv=process.env):VoiceConfig {
 export function validateVoiceProviders(cfg:VoiceConfig):void {
  if(!cfg.enabled||!cfg.voiceEnabled)return;
  if(!['gpt-live','xai','gemini'].includes(cfg.provider??'gpt-live'))throw new ProviderConfigError('DISCORD_VOICE_PROVIDER');
- if(!['openai','xai'].includes(cfg.backendProvider??'openai'))throw new ProviderConfigError('DISCORD_VOICE_BACKEND_PROVIDER');
+ if(!['openai','xai','gemini'].includes(cfg.backendProvider??'openai'))throw new ProviderConfigError('DISCORD_VOICE_BACKEND_PROVIDER');
  if(cfg.provider==='gemini'){
   try{cfg.baseUrl=validateProvider('live',{baseUrl:cfg.baseUrl,apiKey:cfg.apiKey,model:cfg.model}).baseUrl;}catch(error){
    if(error instanceof ProviderConfigError)throw new ProviderConfigError(error.message.replace('OPENAI_LIVE','GEMINI_LIVE'));throw error;

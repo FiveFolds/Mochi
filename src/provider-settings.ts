@@ -1,3 +1,4 @@
+import {commandcodeSessionId} from './provider-session.js';
 /** Configuration errors contain operator field names only, never supplied values. */
 export class ProviderConfigError extends Error {
  constructor(field:string){super(field);this.name='ProviderConfigError';}
@@ -41,4 +42,15 @@ export function providerBody(url:string,body:unknown):unknown{
   return body.replace('"reasoning_effort":"none"',`"reasoning_effort":"${/glm/i.test(model)?'low':'off'}"`);
  }catch{return body;}
 }
-export const providerFetch:typeof fetch=(input,init)=>globalThis.fetch(input,{...init,...(init?.body!==undefined?{body:providerBody(String(input instanceof Request?input.url:input),init.body) as BodyInit}:{}),redirect:'error'});
+/** Command Code requires a CommandCode-Session-Id header on Provider API requests; one per conversation. */
+export function commandcodeHeaders(input:RequestInfo|URL,headers:HeadersInit|undefined):HeadersInit|undefined{
+ let url:string;try{url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url).href;}catch{return headers;}
+ if(new URL(url).hostname!=='api.commandcode.ai')return headers;
+ const out=new Headers(headers??(input instanceof Request?input.headers:undefined));
+ if(!out.has('CommandCode-Session-Id'))out.set('CommandCode-Session-Id',commandcodeSessionId());
+ return out;
+}
+export const providerFetch:typeof fetch=(input,init)=>{
+ const url=String(input instanceof Request?input.url:input),headers=commandcodeHeaders(input,init?.headers);
+ return globalThis.fetch(input,{...init,...(headers?{headers}:{}),...(init?.body!==undefined?{body:providerBody(url,init.body) as BodyInit}:{}),redirect:'error'});
+};

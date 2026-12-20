@@ -43,9 +43,13 @@ function stripStrayClosingBrackets(part: string): string {
   }
   return out;
 }
+/** A reply that is only a control/tool marker the model printed instead of calling: never a chat message. */
+export function controlOnlyReply(text: string): boolean {
+  return /^(?:end_turn|<\s*\/?\s*end_turn\s*\/?\s*>|<\s*\/?\s*skip\s*>|<\|[^|]*\|>|\[end_turn\])$/i.test(text.trim());
+}
 export function outgoingText(text: string): string {
   // Terminal colour codes (fastfetch, ls --color) show as junk in a chat message.
-  return stripHistoryLabels(text.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '')).split(/(```[\s\S]*?```|`[^`\n]*`|https?:\/\/[^\s<>]+|\[[^\]\n]*\]\([^\s)]*\))/g).map((part, index) => index % 2 ? part : stripStrayClosingBrackets(part
+  const cleaned = stripHistoryLabels(text.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '')).split(/(```[\s\S]*?```|`[^`\n]*`|https?:\/\/[^\s<>]+|\[[^\]\n]*\]\([^\s)]*\))/g).map((part, index) => index % 2 ? part : stripStrayClosingBrackets(part
     .replace(/\uE200cite\uE202[^\uE201]*\uE201/g, '')
     .replace(/\bcite(?:turn\d+(?:search|news|fetch|view)\d+)+\b/g, '')
     // The clock and history stamps the model can echo even when it does not copy the whole label.
@@ -62,6 +66,8 @@ export function outgoingText(text: string): string {
     .replace(/<\s*\/?\s*(?:tool_call|function|parameter)\b[^>]*>/gi, '')
     // DeepSeek's own tool markup, printed instead of called ("<｜DSML｜ invoke name=\"end_turn\" />" reached a group, Nov 12).
     .replace(/<\s*\/?\s*[｜|]\s*DSML\s*[｜|][^>]*>/gi, '')
+    // Leaked control tags printed as text ("<end_turn>" / "end_turn" reached a group, Dec 19).
+    .replace(/<\s*\/?\s*end_turn\s*\/?\s*>/gi, '')
     // Stray BBCode tags leaked by models on Discord/WhatsApp ("[i]aegis?[/i]", Nov 25).
     .replace(/\[([biu])\]([^\]\n]{1,120})\[\/\1\]/gi, '$2')
     // Internal routine sentinels are control words, never a reply.
@@ -69,6 +75,7 @@ export function outgoingText(text: string): string {
     .replace(/[ \t]{2,}/g, ' ')
     .replace(/[ \t]+([,.!?;:])/g, '$1')
   )).join('').trim().replace(WHOLE_QUOTED, '$1');
+  return controlOnlyReply(cleaned) ? '' : cleaned;
 }
 /** A whole message in quotes, as if reading out a line: '"the shower's not big enough for me and your ego"' (Nov 27). */
 const WHOLE_QUOTED = /^["“]([^"“”\n]+)["”]$/u;

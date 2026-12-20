@@ -20,7 +20,7 @@ import contextvars
 from handshake_trace import bounded_connect, traced_voice_class, STEPS
 
 from latency import InputPacer, mark, duration
-from protocol import AudioGate, ReceiveGate, authorize, authorize_guests, call_owner, decode_pcm, LINE
+from protocol import AudioGate, ReceiveGate, authorize, authorize_guests, authorize_group_callers, call_owner, decode_pcm, group_call_authorized, mix_pcm_frames, read_guest_file, LINE
 from gateway_watchdog import Watchdog, DOWN_AFTER
 
 # How long a failed cleanup keeps new calls out. Long enough for the library to drop a stale voice client, short
@@ -116,7 +116,28 @@ async def main():
     if not voice_enabled and not self_dm_enabled:
         return
     owners, self_id = authorize(os.environ)
-    guests = authorize_guests(os.environ, owners, self_id) if voice_enabled else set()
+    base_guests = authorize_guests(os.environ, owners, self_id) if voice_enabled else set()
+    group_callers = authorize_group_callers(os.environ, owners, self_id) if voice_enabled else set()
+    owner_ids = {int(user) for user in owners}
+    group_caller_ids = {int(user) for user in group_callers}
+    guests = set(base_guests)
+    guests_file = os.environ.get("DISCORD_VOICE_GUESTS_FILE", "")
+    guests_stamp = [None]
+
+    def refresh_guests():
+        if not voice_enabled or not guests_file:
+            return guests
+        try:
+            stamp = os.stat(guests_file).st_mtime_ns
+        except OSError:
+            stamp = None
+        if stamp != guests_stamp[0]:
+            extra = read_guest_file(guests_file, owners, self_id) if stamp is not None else set()
+            guests.clear()
+            guests.update(base_guests)
+            guests.update(extra)
+            guests_stamp[0] = stamp
+        return guests
     path, secret = os.environ["DISCORD_VOICE_IPC_PATH"], os.environ["DISCORD_VOICE_IPC_TOKEN"]
     for name, mode in ((os.path.dirname(path), 0o700), (path, 0o600)):
         info = os.lstat(name)
@@ -156,7 +177,8 @@ async def main():
             def __init__(self, client, channel):
                 super().__init__(client, channel)
                 self.receive_counts = client.active["counts"]
-                self.user_expected = client.active["identity"]["user"]
+                # Speaker IDs currently in the call (one for a DM call, everyone for a group call).
+                self.speakers = client.active["speakers"]
                 self.metric_origin = client.active["metric_origin"]
 
             def send_audio_packet(self, data, *, encode=True):
@@ -181,11 +203,10 @@ async def main():
                 # plaintext (including SFU silence). Never buffer stale ciphertext.
                 try:
                     connection = self._connection
-                    expected = int(self.user_expected)
                     user = connection.ssrc_user_ids.get(decoded.ssrc)
                     session = connection.dave_session
                     reason = None
-                    if user != expected:
+                    if user not in self.speakers:
                         reason = "dave_identity_dropped"
                     elif not session or not session.ready or not connection.can_encrypt:
                         reason = "dave_unready_dropped"
@@ -247,8 +268,9 @@ async def main():
             def __init__(self, state):
                 super().__init__()
                 self.state = state
-                self.verify = ReceiveGate(state["identity"]["user"])
-                self.decoder = discord.opus.Decoder()
+                # Per-speaker ordering gates and decoders: a group call mixes several SSRC streams.
+                self.gates = {}
+                self.decoders = {}
 
             def wants_media(self, media_type, codec):
                 return media_type == "audio" and codec == "opus"
@@ -263,11 +285,22 @@ async def main():
                     # Native receive authenticates/decrypts upstream. Readiness may
                     # change at an epoch boundary, so uncertainty drops this packet.
                     connection = s["voice"]._connection
-                    if not connection.dave_session or not connection.dave_session.ready or not connection.can_encrypt or connection.dave_session.can_passthrough(int(s["identity"]["user"])):
+                    user = packet.user_id
+                    passthrough_target = int(user) if user is not None else int(s["identity"]["user"])
+                    if not connection.dave_session or not connection.dave_session.ready or not connection.can_encrypt or connection.dave_session.can_passthrough(passthrough_target):
                         raise ValueError("DAVE state unknown")
                     stage = "packet_identity_freshness"
                     now = time.perf_counter()
-                    reason = self.verify.reject_reason(packet, now)
+                    gate = None
+                    if user is None:
+                        reason = "identity_unmapped"
+                    elif int(user) not in s["speakers"]:
+                        reason = "identity_wrong_caller"
+                    else:
+                        gate = self.gates.get(int(user))
+                        if gate is None:
+                            gate = self.gates[int(user)] = ReceiveGate(str(user))
+                        reason = gate.reject_reason(packet, now)
                     if reason is not None:
                         # Fixed counters and the first stack per reason, no datagram content.
                         # Rejected packets never update ordering state or reach Opus/PCM.
@@ -276,18 +309,18 @@ async def main():
                         s["counts"][key] = s["counts"].get(key, 0) + 1
                         if packet.received_at is not None and math.isfinite(packet.received_at):
                             s["counts"]["reject_age_ms"] = min(2147483647, max(0, int((now - packet.received_at) * 1000)))
-                        if self.verify.sequence is not None:
-                            s["counts"]["reject_sequence_delta"] = (packet.sequence - self.verify.sequence) & 0xffff
-                        if self.verify.timestamp is not None:
-                            s["counts"]["reject_timestamp_delta"] = (packet.timestamp - self.verify.timestamp) & 0xffffffff
+                        if gate is not None and gate.sequence is not None:
+                            s["counts"]["reject_sequence_delta"] = (packet.sequence - gate.sequence) & 0xffff
+                        if gate is not None and gate.timestamp is not None:
+                            s["counts"]["reject_timestamp_delta"] = (packet.timestamp - gate.timestamp) & 0xffffffff
                         if s["counts"][key] == 1:
                             try:
                                 raise ValueError(key)
                             except ValueError as rejection:
                                 diagnostic(stage, s["counts"], rejection, gate="packet_dropped", attempt=s.get("diagnostic_id"))
                         return
-                    self.verify.check(packet, now)
-                    s["counts"]["receive_resyncs"] = self.verify.resyncs
+                    gate.check(packet, now)
+                    s["counts"]["receive_resyncs"] = sum(g.resyncs for g in self.gates.values())
                     stage = "opus_packet_size"
                     if not 0 < len(packet.payload) <= 4096:
                         s["counts"]["invalid_opus_packets"] = s["counts"].get("invalid_opus_packets", 0) + 1
@@ -296,7 +329,10 @@ async def main():
                     stage = "opus_decode"
                     origin = s.get("metric_origin", now)
                     mark(s["counts"], "recv", origin, packet.received_at)
-                    pcm = self.decoder.decode(packet.payload, fec=False)
+                    decoder = self.decoders.get(int(user))
+                    if decoder is None:
+                        decoder = self.decoders[int(user)] = discord.opus.Decoder()
+                    pcm = decoder.decode(packet.payload, fec=False)
                     s["counts"]["opus_decoded"] += 1
                     mark(s["counts"], "decode", origin)
                     duration(s["counts"], "recv_decode", packet.received_at)
@@ -321,7 +357,7 @@ async def main():
                     if s["gate"].speech(speech):
                         diagnostic(stage, s["counts"], gate="best_effort_flush")
                     stage = "receive_queue"
-                    s["input"].put_nowait((packet.received_at, converted, speech))
+                    s["input"].put_nowait((packet.received_at, converted, speech, int(user)))
                     s["counts"]["pcm_queued"] += 1
                     if speech:
                         s["counts"]["speech_frames"] += 1
@@ -479,6 +515,7 @@ async def main():
                     self.active["departed"].set()
                 else:
                     diagnostic("call_gate", caller=caller, gate="active_update_valid")
+                    self.sync_speakers(after)
             else:
                 await self.accept(after)
 
@@ -493,22 +530,42 @@ async def main():
             if not voice_enabled:
                 return
             self.event_entry("voice_state_entry", self.active["call"] if self.active else None)
-            if self.active and not self.valid(self.active["call"], ringing=False):
-                self.active["gate"].close()
-                self.active["failed"].set()
-                self.active["departed"].set()
+            if self.active:
+                if not self.valid(self.active["call"], ringing=False):
+                    self.active["gate"].close()
+                    self.active["failed"].set()
+                    self.active["departed"].set()
+                else:
+                    self.sync_speakers(self.active["call"])
+                return
+            channel = getattr(after, "channel", None)
+            if channel is None:
+                return
+            try:
+                call = getattr(self._connection, "_calls", {}).get(int(channel.id))
+            except Exception:
+                call = None
+            if call is not None:
+                await self.accept(call)
 
         def valid_reason(self, call, ringing=True):
             if not self.user or str(self.user.id) != self_id:
                 return "self_identity"
-            if not isinstance(call.channel, discord.DMChannel):
-                return "not_dm"
+            channel = call.channel
+            if isinstance(channel, discord.GroupChannel):
+                if call.unavailable:
+                    return "call_unavailable"
+                if not group_call_authorized(call.voice_states.keys(), owners, group_callers):
+                    return "group_not_allowed"
+                return "valid"
+            if not isinstance(channel, discord.DMChannel):
+                return "not_call_channel"
             if call.unavailable:
                 return "call_unavailable"
-            recipient = call.channel.recipient
+            recipient = channel.recipient
             if not recipient:
                 return "missing_recipient"
-            if call_owner(str(recipient.id), owners, guests) is None:
+            if call_owner(str(recipient.id), owners, refresh_guests()) is None:
                 return "allowlist_miss"
             if ringing:
                 if not call.initiator:
@@ -545,6 +602,15 @@ async def main():
             self.voice_blocked_reason = ""
             return False
 
+        def sync_speakers(self, call):
+            if not self.active:
+                return
+            try:
+                self.active["speakers"].clear()
+                self.active["speakers"].update(int(uid) for uid in call.voice_states if int(uid) != int(self_id))
+            except Exception:
+                pass
+
         async def accept(self, call):
             caller = self.event_entry("accept_entry", call)
             blocked = self.voice_block_active()
@@ -552,9 +618,37 @@ async def main():
             diagnostic("call_gate", caller=caller, gate=gate)
             if gate != "valid":
                 return
-            user = str(call.channel.recipient.id)
-            identity = {"call": secrets.token_hex(16), "user": user, "owner": call_owner(user, owners, guests), "self": self_id, "channel": str(call.channel.id)}
-            s = self.active = {"identity": identity, "call": call, "gate": AudioGate(), "input": queue.Queue(maxsize=8), "failed": threading.Event(), "voice": None, "diagnostic_id": diagnostic_attempt.get(), "departed": asyncio.Event()}
+            channel = call.channel
+            participants = []
+            if isinstance(channel, discord.GroupChannel):
+                present = [int(uid) for uid in call.voice_states if int(uid) != int(self_id)]
+                owner_here = [uid for uid in present if uid in owner_ids]
+                eligible = owner_here or [uid for uid in present if uid in group_caller_ids]
+                user = str(eligible[0])
+                owner_identity = "discord-group:" + str(channel.id)
+                speakers = set(present)
+                users = {getattr(u, "id", None): u for u in getattr(channel, "recipients", []) or []}
+                for uid in present:
+                    if uid not in users:
+                        found = self.get_user(uid)
+                        if found:
+                            users[uid] = found
+                for uid in present:
+                    target = users.get(uid)
+                    if not target:
+                        continue
+                    name = getattr(target, "display_name", None) or getattr(target, "global_name", None) or getattr(target, "name", None)
+                    if isinstance(name, str):
+                        name = " ".join("".join(ch for ch in name if ch.isprintable()).split())[:32]
+                        if name and name not in participants:
+                            participants.append(name)
+                participants = participants[:20]
+            else:
+                user = str(channel.recipient.id)
+                owner_identity = call_owner(user, owners, refresh_guests())
+                speakers = {int(user)}
+            identity = {"call": secrets.token_hex(16), "user": user, "owner": owner_identity, "self": self_id, "channel": str(channel.id)}
+            s = self.active = {"identity": identity, "call": call, "gate": AudioGate(), "input": queue.Queue(maxsize=8), "failed": threading.Event(), "voice": None, "diagnostic_id": diagnostic_attempt.get(), "departed": asyncio.Event(), "speakers": speakers, "participants": participants}
             s["metric_origin"] = time.perf_counter()
             s["counts"] = dict.fromkeys(("rtp_packets", "native_media", "decrypt_errors", "transport_decode_errors", "NoValidCryptorFound", "NoDecryptorForUser", "UnencryptedWhenPassthroughDisabled", "sink_packets", "receive_dropped", "opus_decoded", "pcm_queued", "speech_frames", "ipc_frames", "ipc_speech_frames"), 0)
             s["gate"].counts = s["counts"]
@@ -579,9 +673,12 @@ async def main():
                 s["voice"].receive_counts = s["counts"]
                 stage = "provider_ready"
                 diagnostic(stage)
-                await send(writer, {**identity, "type": "begin", "diagnosticAttempt": s["diagnostic_id"]})
+                begin = {**identity, "type": "begin", "diagnosticAttempt": s["diagnostic_id"]}
+                if s.get("participants"):
+                    begin["participants"] = s["participants"]
+                await send(writer, begin)
                 begun = True
-                ready = await asyncio.wait_for(receive(reader), 10)
+                ready = await asyncio.wait_for(receive(reader), 20)
                 check_identity(ready, identity)
                 if ready.get("type") != "ready":
                     raise ValueError("Model not ready")
@@ -673,10 +770,13 @@ async def main():
         async def pump(self, s):
             sequence, last = 0, time.monotonic()
             pacer = InputPacer(last)
+            pending = []
             while self.active is s:
                 await asyncio.sleep(pacer.delay(time.monotonic()))
                 now = time.monotonic()
-                pacer.advance(now)
+                slots = pacer.take(now)
+                if not slots:
+                    continue
                 if now - last > .2:
                     raise ValueError("pump_tick_stale")
                 if s["failed"].is_set():
@@ -689,40 +789,60 @@ async def main():
                 if not s["voice"].is_connected():
                     raise ValueError("pump_voice_disconnected")
                 last = now
-                real_input = False
-                try:
-                    at, data, speech = s["input"].get_nowait()
-                    real_input = True
-                    if time.perf_counter() - at > .2:
-                        s["counts"]["input_queue_age_ms"] = min(2147483647, max(0, int((time.perf_counter() - at) * 1000)))
-                        raise ValueError("input_queue_stale")
-                except queue.Empty:
-                    data, speech = bytes(960), False
-                send_at = time.perf_counter()
-                if real_input:
-                    duration(s["counts"], "input_queue", at, send_at)
-                try:
-                    await send(writer, {**s["identity"], "type": "audio", "seq": sequence, "pcm": base64.b64encode(data).decode(), "speech": speech})
-                except Backpressure:
-                    # The pipe is full this tick. Skip the frame and keep the call; a dropped 20ms of microphone is
-                    # exactly what a busy encoder does, and hanging up over it is what ended calls mid-conversation.
-                    s["counts"]["ipc_dropped_frames"] = s["counts"].get("ipc_dropped_frames", 0) + 1
+                for _ in range(slots):
+                    if self.active is not s:
+                        break
+                    while len(pending) < 32:
+                        try:
+                            pending.append(s["input"].get_nowait())
+                        except queue.Empty:
+                            break
+                    frames = []
+                    rest = []
+                    seen = set()
+                    for frame in pending:
+                        speaker = frame[3] if len(frame) >= 4 else 0
+                        if speaker not in seen and len(frames) < 8:
+                            frames.append(frame)
+                            seen.add(speaker)
+                        else:
+                            rest.append(frame)
+                    pending = rest
+                    real_input = bool(frames)
+                    if real_input:
+                        at = min(frame[0] for frame in frames)
+                        if time.perf_counter() - at > .2:
+                            s["counts"]["input_queue_age_ms"] = min(2147483647, max(0, int((time.perf_counter() - at) * 1000)))
+                            raise ValueError("input_queue_stale")
+                        speech = any(frame[2] for frame in frames)
+                        data = mix_pcm_frames([frame[1] for frame in frames])
+                    else:
+                        data, speech = bytes(960), False
+                    send_at = time.perf_counter()
+                    if real_input:
+                        duration(s["counts"], "input_queue", at, send_at)
+                    try:
+                        await send(writer, {**s["identity"], "type": "audio", "seq": sequence, "pcm": base64.b64encode(data).decode(), "speech": speech})
+                    except Backpressure:
+                        # The pipe is full this tick. Skip the frame and keep the call; a dropped 20ms of microphone is
+                        # exactly what a busy encoder does, and hanging up over it is what ended calls mid-conversation.
+                        s["counts"]["ipc_dropped_frames"] = s["counts"].get("ipc_dropped_frames", 0) + 1
+                        sequence += 1
+                        continue
+                    duration(s["counts"], "ipc_send", send_at)
+                    if real_input:
+                        mark(s["counts"], "input_send", s["metric_origin"])
+                    s["counts"]["ipc_frames"] += 1
+                    input_kind = "ipc_decoded_frames" if real_input else "ipc_synthetic_silence_frames"
+                    s["counts"][input_kind] = s["counts"].get(input_kind, 0) + 1
+                    if speech:
+                        s["counts"]["ipc_speech_frames"] += 1
                     sequence += 1
-                    continue
-                duration(s["counts"], "ipc_send", send_at)
-                if real_input:
-                    mark(s["counts"], "input_send", s["metric_origin"])
-                s["counts"]["ipc_frames"] += 1
-                input_kind = "ipc_decoded_frames" if real_input else "ipc_synthetic_silence_frames"
-                s["counts"][input_kind] = s["counts"].get(input_kind, 0) + 1
-                if speech:
-                    s["counts"]["ipc_speech_frames"] += 1
-                sequence += 1
 
         async def playback(self, s):
             while self.active is s:
                 try:
-                    msg = await asyncio.wait_for(receive(reader), .3)
+                    msg = await asyncio.wait_for(receive(reader), 10)
                 except asyncio.TimeoutError as exc:
                     raise ValueError("playback_heartbeat_timeout") from exc
                 check_identity(msg, s["identity"])

@@ -50,15 +50,18 @@ def traced_voice_class(base, emit):
     from discord.utils import MISSING
 
     async def run(step, action, counters=None):
-        emit(step, "start", counters or {})
+        counters = counters if counters is not None else {}
+        emit(step, "start", counters)
         start = time.monotonic()
         try:
             result = await action()
         except BaseException as error:
+            counters["elapsed_ms"] = int((time.monotonic()-start)*1000)
             emit(step, "cancelled" if isinstance(error, asyncio.CancelledError) else "error",
-                 {"elapsed_ms": int((time.monotonic()-start)*1000)}, error)
+                 counters, error)
             raise
-        emit(step, "done", {"elapsed_ms": int((time.monotonic()-start)*1000)})
+        counters["elapsed_ms"] = int((time.monotonic()-start)*1000)
+        emit(step, "done", counters)
         return result
 
     class WS(_VoiceWebSocket):
@@ -162,12 +165,32 @@ def traced_voice_class(base, emit):
                 ("_recover_from_invalid_commit", "mls_recovery"),
             ):
                 original = getattr(state, method)
-                async def wrapped(*args, _original=original, _step=step, **kwargs):
+                async def wrapped(*args, _original=original, _step=step, _method=method, **kwargs):
                     counts = {}
+                    tracked = _method in ("voice_state_update", "voice_server_update", "_wait_for_state")
+                    if tracked:
+                        counts["flow_state"] = int(state.state.value)
                     if _step == "voice_server_update" and args:
                         counts["endpoint_present"] = int(bool(args[0].get("endpoint")))
+                    async def action():
+                        try:
+                            if _step == "wait_voice_updates":
+                                # Poll the flow state directly; the library's event can lose a wakeup and
+                                # strand the connect until the 10s deadline even after both updates arrive.
+                                target, *others = args
+                                timeout = kwargs.get("timeout")
+                                deadline = time.monotonic() + timeout if timeout is not None else None
+                                while state.state not in (target, *others):
+                                    if deadline is not None and time.monotonic() >= deadline:
+                                        raise asyncio.TimeoutError()
+                                    await asyncio.sleep(.02)
+                                return None
+                            return await _original(*args, **kwargs)
+                        finally:
+                            if tracked:
+                                counts["flow_state_after"] = int(state.state.value)
                     return await asyncio.create_task(
-                        run(_step, lambda: _original(*args, **kwargs), counts),
+                        run(_step, action, counts),
                         context=call_context.copy())
                 setattr(state, method, wrapped)
 

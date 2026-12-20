@@ -24,6 +24,10 @@ import { redactCredentials } from "../credentials.js";
 import { privateAuth } from "../whatsapp-auth.js";
 import { whatsappConfig, type WhatsAppConfig } from "../whatsapp-config.js";
 import type { IncomingMessage, Transport, MediaInput } from "../types.js";
+import type { IncomingCall } from "baileys-voip";
+import type { VoiceConfig } from "../discord-voice-config.js";
+import type { VoiceBridge } from "../discord-voice-bridge.js";
+import { WhatsAppVoiceCalls, type WhatsAppVoiceHost } from "../whatsapp-voice.js";
 import { atomic, insert, remove, rows } from "../sqlite.js";
 import { logger } from "../logger.js";
 import { cleanName, cleanText, guestText, noteHidden, plainTokens } from "../incoming-text.js";
@@ -107,6 +111,8 @@ export class WhatsAppTransport implements Transport {
   private sentMine(chat: string, id: string, text: string) { const list = this.mine.get(chat) ?? []; list.push({ id, text }); while (list.length > 40) list.shift(); this.mine.delete(chat); this.mine.set(chat, list); while (this.mine.size > 200) this.mine.delete(this.mine.keys().next().value!); }
   /** The chat each owner's private messages last arrived on: where group approvals and private output go. */
   private ownerDM = new Map<string, string>();
+  private voiceRuntime?: { cfg: VoiceConfig; bridge?: VoiceBridge };
+  private voiceCalls?: WhatsAppVoiceCalls;
   /** Group members' labels by group and JID (both the LID and phone forms), to say whose message a reply quotes. */
   private groupNames = new Map<string, string>();
   constructor(
@@ -120,6 +126,22 @@ export class WhatsAppTransport implements Transport {
     private groups:Pick<WhatsAppGroups,'has'|'enable'|'disable'>=whatsappGroups(),
   ) {}
   private event(event: Parameters<typeof this.operatorEvent>[0]) { try { this.operatorEvent(event); } catch {} }
+  /** Voice calls reuse the already configured live-voice provider and owner bridge. */
+  setVoiceRuntime(cfg: VoiceConfig, bridge?: VoiceBridge): void {
+    this.voiceRuntime = { cfg, bridge };
+  }
+  private async resolveVoiceOwner(offer: IncomingCall, socket: WASocket) {
+    for (const candidate of [offer.callerPn, offer.caller]) {
+      if (typeof candidate !== "string") continue;
+      const pn = await this.phone(candidate, socket).catch(() => null);
+      if (!pn) continue;
+      const owner = this.cfg.owners.get(pn);
+      if (!owner || !config.sandbox.allowed.has(owner)) continue;
+      const chat = this.ownerPrivateChat(owner) ?? jidNormalizedUser(pn);
+      return { owner, chat };
+    }
+    return undefined;
+  }
   async start(onMessage: (m: IncomingMessage) => void) {
     if (!this.cfg.enabled) return;
     if (this.closing) await this.closing;
@@ -141,6 +163,17 @@ export class WhatsAppTransport implements Transport {
     this.mediaAbort = new AbortController();
     this.stopped = false;
     this.onMessage = onMessage;
+    if (this.cfg.callsEnabled && this.voiceRuntime?.cfg.voiceEnabled) {
+      try {
+        this.voiceCalls = new WhatsAppVoiceCalls(this.voiceRuntime.cfg, this.voiceRuntime.bridge);
+        await this.voiceCalls.prepare();
+      } catch (error) {
+        this.voiceCalls = undefined;
+        logger.warn({ event: "whatsapp_calls_unavailable", err: error instanceof Error ? error.message.slice(0, 120) : "unknown" }, "WhatsApp voice calls unavailable");
+      }
+    } else {
+      this.voiceCalls = undefined;
+    }
     try {
       this.connect();
     } catch (error) {
@@ -159,6 +192,16 @@ export class WhatsAppTransport implements Transport {
       generateHighQualityLinkPreview: false,
     });
     this.socket = socket;
+    if (this.voiceCalls) {
+      const host: WhatsAppVoiceHost = {
+        resolveOwner: (offer, sock) => this.resolveVoiceOwner(offer, sock),
+        send: (chat, text) => this.send(chat, text),
+        upload: (chat, file) => this.uploadFile(chat, file),
+        connected: () => !this.stopped && this.connected,
+      };
+      try { this.voiceCalls.attach(socket, host); }
+      catch (error) { logger.warn({ event: "whatsapp_call_attach_failed", err: error instanceof Error ? error.message.slice(0, 120) : "unknown" }, "WhatsApp calls unavailable"); }
+    }
     socket.ev.on("creds.update", () => {
       if (this.stopped || this.socket !== socket) return;
       void this.auth?.saveCreds().catch(() => {
@@ -531,6 +574,13 @@ export class WhatsAppTransport implements Transport {
   mayOwnChat(chat: string, owner: string): boolean {
     return /^[0-9]+(?::[0-9]+)?@(s[.]whatsapp[.]net|lid)$/.test(chat) && [...this.cfg.owners.values()].includes(owner) && config.sandbox.allowed.has(owner);
   }
+  /** The owner's primary private WhatsApp chat, when WhatsApp is connected and mapped for this owner. */
+  ownerPrivateChat(owner: string): string | undefined {
+    if (this.stopped || !this.connected || !this.cfg.enabled || !config.sandbox.allowed.has(owner)) return undefined;
+    const seen = this.ownerDM.get(owner);
+    if (seen && this.destinations.get(seen) && this.cfg.owners.get(this.destinations.get(seen)!) === owner) return seen;
+    return [...this.cfg.owners].find(([, mapped]) => mapped === owner)?.[0];
+  }
   /** Private owner chat message for a scheduler-fired task (follow-ups, routines). No credentials or learning; tied to this connection. */
   scheduledOwnerMessage(chat: string, owner: string, text: string, id: string): IncomingMessage | undefined {
     if (this.stopped || !this.connected || !this.ownerChat(chat, owner)) return undefined;
@@ -661,6 +711,9 @@ export class WhatsAppTransport implements Transport {
     this.connected = false;
     clearTimeout(this.timer);
     this.timer = undefined;
+    const voiceCalls = this.voiceCalls;
+    this.voiceCalls = undefined;
+    await voiceCalls?.destroy().catch(() => {});
     const socket = this.socket;
     this.socket = undefined;
     const auth = this.auth;

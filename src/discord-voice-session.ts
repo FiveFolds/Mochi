@@ -31,17 +31,23 @@ export class VoiceSession {
  private diagnosticCounts=new Map<string,number>();
  private diagnostic(reason:string){const n=this.diagnosticCounts.get(reason)??0;if(n>=8)return;this.diagnosticCounts.set(reason,n+1);try{this.hooks.diagnostic?.(reason);}catch{/* Diagnostics cannot kill a call. */}}
  private backendTimeout?:ReturnType<typeof setTimeout>;
- private output=Buffer.alloc(0);private outputTimes:Array<{bytes:number;at:number}>=[];private outputSeen=false;private lastSpeech=-Infinity;private resumeAt=0;
+ private output=Buffer.alloc(0);private outputTimes:Array<{bytes:number;at:number}>=[];private outputSeen=false;private lastSpeech=-Infinity;private resumeAt=0;private nextOutputAt=0;
  private deadline:ReturnType<typeof setTimeout>;private startup:ReturnType<typeof setTimeout>;private closing?:ReturnType<typeof setTimeout>;
  private tick:ReturnType<typeof setInterval>;private healthAt=0;private lastInput=Date.now();private lastTick=Date.now();private sequence=0;private generation=0;private controller?:AbortController;
  private transcript:VoiceFragment[]=[];private ids=new Set<string>();private delegations=new Set<string>();private requests=0;private busy=false;
  constructor(private cfg:VoiceConfig,private wire:VoiceWire,private emit:(event:Record<string,unknown>)=>void,private authorized:()=>boolean,private backend:Backend,private instructions:string,private ended:()=>void,private hooks:VoiceSessionHooks={}){
-  this.deadline=setTimeout(()=>this.stop('duration_limit'),cfg.durationMs);this.startup=setTimeout(()=>this.stop('startup_timeout'),10000);
+  this.deadline=setTimeout(()=>this.stop('duration_limit'),cfg.durationMs);this.startup=setTimeout(()=>this.stop('startup_timeout'),20000);
   this.tick=setInterval(()=>this.pace(),20);
  }
  start(){void this.startWithContext();}
  private async startWithContext(){
- let context='';try{if(this.hooks.context)context=await this.hooks.context();}catch{/* No context is better than leaking unrelated scope. */}
+ let context='';
+ if(this.hooks.context){
+  let timer:ReturnType<typeof setTimeout>|undefined;
+  try{
+   context=await Promise.race([this.hooks.context().catch(()=> ''),new Promise<string>(resolve=>{timer=setTimeout(()=>resolve(''),1500);timer.unref?.();})]);
+  }catch{context='';}finally{if(timer)clearTimeout(timer);}
+ }
  if(this.state!=='starting')return;if(!this.authorized())return this.stop('authorization_revoked');this.safeSend({type:'session.start',session:{model:this.cfg.model,store:false,audio:{format:{type:'audio/pcm',rate:24000},output:{voice:this.cfg.voice}},delegation:{type:'client'},instructions:this.instructions+context}});}
  private safeSend(event:ClientEvent){
   // A busy pipe is not a broken call. Session start still refuses when the wire is already backed up (there is no
@@ -71,7 +77,7 @@ export class VoiceSession {
  private interrupt(){
   // Owner-approved heuristic: ACKs do not guarantee an old-output boundary.
   const wasSpeaking=this.outputSeen;
-  this.output=Buffer.alloc(0);this.outputTimes=[];this.outputMetricTimes=[];this.outputSeen=false;this.resumeAt=Date.now()+300;
+  this.output=Buffer.alloc(0);this.outputTimes=[];this.outputMetricTimes=[];this.outputSeen=false;this.resumeAt=Date.now()+300;this.nextOutputAt=0;
   this.generation++;this.controller?.abort();
   try{this.emit({type:'flush'});}catch{return this.stop('ipc_emit_failure');}
   if(wasSpeaking)this.safeSend({type:'session.instructions.append',delegation_id:null,event_id:randomUUID(),content:'Stop the previous spoken answer and listen to the user interruption. Respond to the latest user speech, not the interrupted answer.'});
@@ -92,7 +98,7 @@ export class VoiceSession {
      if(event.delta.length>16384||!/^[A-Za-z0-9+/]*={0,2}$/.test(event.delta))throw new Error('Audio format');
      const b=Buffer.from(event.delta,'base64');if(!b.length||b.length%2||b.toString('base64')!==event.delta)throw new Error('Audio format');
      // Valid burst backlog is not malformed audio. Keep the existing hard memory cap, drop local old bytes.
-     if(b.length+this.output.length>9600){this.output=Buffer.alloc(0);this.outputTimes=[];this.outputMetricTimes=[];try{this.emit({type:'flush'});}catch{return this.stop('ipc_emit_failure');}this.diagnostic('output_backlog_flushed');}
+     if(b.length+this.output.length>9600){this.output=Buffer.alloc(0);this.outputTimes=[];this.outputMetricTimes=[];this.nextOutputAt=0;try{this.emit({type:'flush'});}catch{return this.stop('ipc_emit_failure');}this.diagnostic('output_backlog_flushed');}
      const bounded=b.length>9600?b.subarray(b.length-9600):b;
      this.outputMetricTimes.push({bytes:bounded.length,at:performance.now()});
      this.outputTimes.push({bytes:bounded.length,at:Date.now()});this.output=Buffer.concat([this.output,bounded]);this.outputSeen=true;
@@ -121,33 +127,42 @@ export class VoiceSession {
  private pace(){
   if(this.state==='ended'||this.state==='closing')return;
   if(!this.authorized())return this.stop('authorization_revoked');
-  const now=Date.now(),late=now-this.lastTick,silent=now-this.lastInput;this.lastTick=now;
+  const now=Date.now(),late=now-this.lastTick;this.lastTick=now;
   // The sidecar sends a frame every 20ms, so silence means either it died or this process was too busy to read the
   // socket. Only the first is a reason to hang up. A 200ms test could not tell them apart: any stall (a delegation
   // tokenizing a prompt, a worker settling) made the next tick see stale input and hang up mid-answer, which is
   // exactly what "she talks, then leaves when I ask for something" looked like on Nov 22.
+  if(this.state==='active'&&late>inputStallMs)this.lastInput=Math.min(now,this.lastInput+late);
+  const silent=now-this.lastInput;
   if(this.state==='active'&&silent>inputDeadMs)return this.stop('input_heartbeat_stale');
   if(this.state==='active'&&silent>inputHeartbeatMs&&late<=inputStallMs)return this.stop('input_heartbeat_stale');
   if(this.output.length&&Date.now()-this.outputTimes[0]!.at>250){
    // Never replay expired bytes; local playback flush is best-effort, not a provider fence.
-   this.output=Buffer.alloc(0);this.outputTimes=[];this.outputMetricTimes=[];this.outputSeen=false;
+   this.output=Buffer.alloc(0);this.outputTimes=[];this.outputMetricTimes=[];this.outputSeen=false;this.nextOutputAt=0;
    try{this.emit({type:'flush'});}catch{return this.stop('ipc_emit_failure');}
   }
   if(this.state==='active'&&Date.now()-this.healthAt>=100){this.healthAt=Date.now();try{this.emit({type:'health'});}catch{return this.stop('ipc_emit_failure');}}
   if(this.state==='active'&&this.output.length>=frameBytes){
-   this.recordQueue(this.outputMetricTimes[0]!.at);
-   const b=this.output.subarray(0,frameBytes);this.output=this.output.subarray(frameBytes);
-   let metricDrained=frameBytes;
-   while(metricDrained){const head=this.outputMetricTimes[0]!;const take=Math.min(metricDrained,head.bytes);head.bytes-=take;metricDrained-=take;if(!head.bytes)this.outputMetricTimes.shift();}
-   let drained=frameBytes;
-   while(drained){
-    const oldest=this.outputTimes[0]!;const take=Math.min(drained,oldest.bytes);
-    oldest.bytes-=take;drained-=take;if(!oldest.bytes)this.outputTimes.shift();
+   const due=Date.now();
+   if(!this.nextOutputAt||this.nextOutputAt<due-200)this.nextOutputAt=due;
+   let sent=0;
+   while(this.state==='active'&&this.output.length>=frameBytes&&this.nextOutputAt<=due&&sent<12){
+    this.recordQueue(this.outputMetricTimes[0]!.at);
+    const b=this.output.subarray(0,frameBytes);this.output=this.output.subarray(frameBytes);
+    let metricDrained=frameBytes;
+    while(metricDrained){const head=this.outputMetricTimes[0]!;const take=Math.min(metricDrained,head.bytes);head.bytes-=take;metricDrained-=take;if(!head.bytes)this.outputMetricTimes.shift();}
+    let drained=frameBytes;
+    while(drained){
+     const oldest=this.outputTimes[0]!;const take=Math.min(drained,oldest.bytes);
+     oldest.bytes-=take;drained-=take;if(!oldest.bytes)this.outputTimes.shift();
+    }
+    try{this.emit({type:'audio',pcm:b.toString('base64')});this.mark('output_ipc');}catch{
+     // One audio frame that could not be written is a busy pipe, not a dead call: skip it and keep talking.
+     this.diagnostic('output_ipc_dropped');
+    }
+    this.nextOutputAt+=20;sent++;
    }
-   try{this.emit({type:'audio',pcm:b.toString('base64')});this.mark('output_ipc');}catch{
-    // One audio frame that could not be written is a busy pipe, not a dead call: skip it and keep talking.
-    this.diagnostic('output_ipc_dropped');
-   }
+   if(this.output.length<frameBytes&&this.nextOutputAt<due)this.nextOutputAt=due;
   }
  }
  private replyDelegation(id:string,content:string){
@@ -199,7 +214,7 @@ export class VoiceSession {
 
  stop(reason='operator_or_supervisor_stop'){
   if(this.state==='closing'||this.state==='ended')return;
-  this.stopReason=reason;this.diagnostic('stop_'+reason);this.state='closing';this.generation++;this.controller?.abort();clearTimeout(this.backendTimeout);this.output=Buffer.alloc(0);this.outputTimes=[];this.outputMetricTimes=[];this.transcript=[];this.ids.clear();this.delegations.clear();this.commentaryIds.clear();clearTimeout(this.deadline);clearTimeout(this.startup);clearInterval(this.tick);
+  this.stopReason=reason;this.diagnostic('stop_'+reason);this.state='closing';this.generation++;this.controller?.abort();clearTimeout(this.backendTimeout);this.output=Buffer.alloc(0);this.outputTimes=[];this.outputMetricTimes=[];this.nextOutputAt=0;this.transcript=[];this.ids.clear();this.delegations.clear();this.commentaryIds.clear();clearTimeout(this.deadline);clearTimeout(this.startup);clearInterval(this.tick);
   // Synchronous local playback gate closes before provider finalization.
   try{this.emit({type:'end'});}catch{}
   this.closing=setTimeout(()=>this.finish(),2000);

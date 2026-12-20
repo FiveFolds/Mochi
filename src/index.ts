@@ -49,6 +49,7 @@ import {looksLikeRetraction,queueCorrection,startSelfAudit} from './self-improve
 import {interruptedNotice} from './job-ledger.js';
 import {ReplyBatches} from './batching.js';
 import {outOfCredits,replyFailureGate,failureNotice} from './reply-failure.js';
+import {chooseReminderDestination} from './reminder-routing.js';
 import {failureNoticeAllowed,failureNoticeCleared} from './notice-throttle.js';
 import {stopLearning,lessons} from './learning-runtime.js';
 import {sessions} from './sessions.js';
@@ -115,6 +116,7 @@ registerChatTransports(transports);
 registerSentFileHistory((key,owner,text)=>history.add(key,{role:'assistant',senderId:owner,text,at:Date.now()},undefined,isGroupChat(key)?undefined:{version:1,owner,channel:key.slice(0,key.indexOf(':')) as IncomingMessage['transport'],chat:key,author:owner}));
 startClockSkewWatch(config.provider.baseUrl);
 registerWhatsApp(transports,process.env,event=>logger.error({event},'WhatsApp operator intervention event'));
+const whatsappTransport=transports.get('whatsapp');if(whatsappTransport instanceof WhatsAppTransport)whatsappTransport.setVoiceRuntime(startupVoice,mainVoiceBridge);
 registerDiscord(transports);
 const interrupted=takeInterruptedJobs();
 for(const job of interrupted)activityLog.record({id:job.id,owner:job.owner,transport:job.transport,chat:job.chat,task:job.task,startedAt:job.startedAt,endedAt:Date.now(),outcome:'interrupted',summary:'interrupted by a restart before finishing'});
@@ -147,12 +149,25 @@ function providerFailure(error:unknown):{status?:number;provider?:string}{
  return {...(status?{status}:{}),...(body?{provider:body}:{})};
 }
 const reminderAuthorized=(item:{transport:string;chat:string;owner:string})=>{const discord=transports.get('discord'),whatsapp=transports.get('whatsapp');return item.transport==='telegram'?config.telegramAllowed.has(item.chat):item.transport==='whatsapp'?whatsapp instanceof WhatsAppTransport&&whatsapp.mayOwnChat(item.chat,item.owner):item.transport==='discord'&&discord instanceof DiscordSelfTransport&&discord.ownerChat(item.chat,item.owner);};
-reminders.start(async item=>{if(!reminderAuthorized(item))throw new Error('Reminder destination revoked');const transport=transports.get(item.transport);if(!transport)throw new Error('transport unavailable');
+const DISCORD_REMINDER_ACTIVITY_MS=5*60*1000;
+async function reminderDestination(item:{transport:string;chat:string;owner:string}){
+ const discord=transports.get('discord'),whatsapp=transports.get('whatsapp');
+ const discordChat=discord instanceof DiscordSelfTransport?discord.ownerPrivateChat(item.owner):undefined;
+ const whatsappChat=whatsapp instanceof WhatsAppTransport?whatsapp.ownerPrivateChat(item.owner):undefined;
+ let discordActive=false;
+ if(discord instanceof DiscordSelfTransport){
+  const recent=await history.ownerSentSince(item.owner,Date.now()-DISCORD_REMINDER_ACTIVITY_MS,500).catch(()=>[]);
+  discordActive=recent.some(row=>row.chat.startsWith('discord:')&&discord.ownerVisibleChannel(row.chat.slice('discord:'.length),item.owner));
+ }
+ return chooseReminderDestination({original:{transport:item.transport,chat:item.chat},discordActive,whatsappChat,discordChat});
+}
+reminders.start(async item=>{const target=await reminderDestination(item);const routed={...item,transport:target.transport,chat:target.chat};
+ if(!reminderAuthorized(routed))throw new Error('Reminder destination revoked');const transport=transports.get(routed.transport);if(!transport)throw new Error('transport unavailable');
  // A follow-up starts a worker; the worker reports the result.
  // Her scheduled and unprompted messages join the owner's shared history, so a reply to them has context.
- const key=`${item.transport}:${item.chat}`,owned={version:1 as const,owner:item.owner,channel:item.transport as IncomingMessage['transport'],chat:key,author:item.owner};
- if(item.kind==='task'){await fireFollowup(item,transport,(chat,from)=>history.chatLines(chat,from,200));return;}
- await transport.send(item.chat,item.text);try{await history.add(key,{role:'assistant',senderId:item.owner,text:item.text,at:Date.now()},undefined,owned);}catch(error){logger.error({err:errorType(error),reminderId:item.id},'Reminder sent; history persistence unavailable');}},reminderAuthorized);
+ const key=`${routed.transport}:${routed.chat}`,owned={version:1 as const,owner:routed.owner,channel:routed.transport as IncomingMessage['transport'],chat:key,author:routed.owner};
+ if(routed.kind==='task'){if(transport instanceof WhatsAppTransport)await transport.ensureDestination(routed.chat);await fireFollowup(item,transport,(chat,from)=>history.chatLines(chat,from,200),{chat:routed.chat});return;}
+ await transport.send(routed.chat,routed.text);try{await history.add(key,{role:'assistant',senderId:routed.owner,text:routed.text,at:Date.now()},undefined,owned);}catch(error){logger.error({err:errorType(error),reminderId:routed.id},'Reminder sent; history persistence unavailable');}},reminderAuthorized);
 // Durable, authorized, retried delivery; Discord waits for the sidecar to restore the owner DM.
 const deviceWatch=localDevices?startDeviceWatch({owners:()=>[...config.sandbox.allowed].filter(id=>ownerId(id)),devices:owner=>localDevices!.list(owner),chatOf:async owner=>(await history.ownerMessages(owner,Date.now()-21*86400000,600)).at(-1)?.chat}):undefined;
 // Known failures she recovers from on her own (a refused model role, dead web search); an empty provider balance gets one

@@ -23,10 +23,9 @@ export class GeminiVoiceLive extends EventEmitter {
  private user={text:'',start:-1,end:-1};private assistant={text:'',start:-1};private speechStart=-1;private speechEnd=-1;private dropping=false;
  // Gemini sends a whole answer in a few hundred milliseconds. The session plays 20 ms a tick, holds at most 200 ms and
  // drops bytes older than 250 ms, so a burst passed straight through flushed itself and the first call was silent
- // (Nov 18). Audio is handed over the way the session takes it: a 60 ms head start, then one 20 ms frame per 20 ms timer
- // tick. A wall clock drifts against the session's tick-driven playback and overflowed it within seconds; two timers of
- // the same period fire in the same loop turn, so tick for tick the queue stays level.
- private pending:Buffer[]=[];private pendingBytes=0;private pacer?:ReturnType<typeof setInterval>;
+ // (Nov 18). Audio is paced on a 20 ms deadline schedule with catch-up: coarse or delayed timers emit the due frames
+ // instead of stretching the stream slower than real time.
+ private pending:Buffer[]=[];private pendingBytes=0;private pacer?:ReturnType<typeof setInterval>;private nextDue=0;
  constructor(private cfg:VoiceConfig){
   super();
   this.ws=new WebSocket(cfg.endpoint,{headers:{'x-goog-api-key':cfg.apiKey},followRedirects:false,maxPayload:1048576,perMessageDeflate:false,handshakeTimeout:10000});
@@ -166,20 +165,30 @@ export class GeminiVoiceLive extends EventEmitter {
   if(this.pendingBytes+bytes.length>48000*120)throw new Error('audio backlog');
   this.pending.push(bytes);this.pendingBytes+=bytes.length;
   if(this.pacer)return;
-  this.pace(frameBytes*3);this.pacer=setInterval(()=>this.pace(frameBytes),20);
+  this.nextDue=performance.now();
+  this.pace();
+  if(this.pendingBytes)this.pacer=setInterval(()=>this.pace(),20);
  }
- private pace(limit:number){
-  let left=limit;
-  while(left>0&&this.pendingBytes){
-   const head=this.pending[0]!,piece=head.subarray(0,Math.min(left,head.length));
-   if(piece.length===head.length)this.pending.shift();else this.pending[0]=head.subarray(piece.length);
-   this.pendingBytes-=piece.length;left-=piece.length;
-   // The session still applies its own stale, backlog and barge-in gates.
-   this.emit('event',{type:'session.output_audio.delta',delta:piece.toString('base64')});
+ private pace(){
+  const now=performance.now();
+  if(!this.pendingBytes){this.stopPacer();return;}
+  if(!this.nextDue||this.nextDue<now-200)this.nextDue=now;
+  let slots=0;
+  while(this.nextDue<=now&&slots<12&&this.pendingBytes){this.nextDue+=20;slots++;}
+  for(let i=0;i<slots&&this.pendingBytes;i++){
+   let left=frameBytes;
+   while(left>0&&this.pendingBytes){
+    const head=this.pending[0]!,piece=head.subarray(0,Math.min(left,head.length));
+    if(piece.length===head.length)this.pending.shift();else this.pending[0]=head.subarray(piece.length);
+    this.pendingBytes-=piece.length;left-=piece.length;
+    // The session still applies its own stale, backlog and barge-in gates.
+    this.emit('event',{type:'session.output_audio.delta',delta:piece.toString('base64')});
+   }
   }
-  if(!this.pendingBytes){clearInterval(this.pacer);this.pacer=undefined;}
+  if(!this.pendingBytes)this.stopPacer();
  }
- private dropAudio(){this.pending=[];this.pendingBytes=0;clearInterval(this.pacer);this.pacer=undefined;}
+ private stopPacer(){if(this.pacer){clearInterval(this.pacer);this.pacer=undefined;}}
+ private dropAudio(){this.pending=[];this.pendingBytes=0;this.nextDue=0;this.stopPacer();}
  close(){
   if(this.stopping)return;this.stopping=true;this.dropAudio();
   if(this.ws.readyState===WebSocket.CLOSED)return;

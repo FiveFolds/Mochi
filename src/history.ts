@@ -12,7 +12,7 @@ import {hash,namespace} from './keys.js';
 export interface StoredMessage {provenance?:HistoryProvenance;voiceCall?:string;voiceCoverage?:string;voiceStartMs?:number;voiceEndMs?:number;sourceChat?:string;role:'user'|'assistant';sender?:string;senderId?:string;id?:string;credentialEligible?:boolean;text:string;at:number;}
 export interface RecalledExchange {chat:string;score:number;messages:StoredMessage[];}
 export interface RecallOptions {query:string;currentChat:string;owner?:string;isGroup:boolean;excludeIds?:ReadonlySet<string>;excludeTexts?:ReadonlySet<string>;days?:number;limit?:number;minScore?:number;}
-export interface HistoryQuery {query?:string;limit?:number;order?:'earliest'|'latest';role?:'user'|'assistant'|'all';afterId?:string;beforeId?:string;from?:number;to?:number;exact?:boolean;session?:string;}
+export interface HistoryQuery {query?:string;limit?:number;order?:'earliest'|'latest';role?:'user'|'assistant'|'all';afterId?:string;beforeId?:string;from?:number;to?:number;exact?:boolean;session?:string;count?:boolean;context?:boolean;}
 type CachedVec={id?:string;chat:string;role:'user'|'assistant';sender?:string;senderId?:string;owner:string;text:string;at:number;sequence:number;vec:Float32Array;};
 import {contextOwner} from './owner-context.js';
 import {chatKey,type IncomingMessage} from './types.js';
@@ -57,7 +57,7 @@ export class HistoryStore {
   return this.lookup(chatKey(incoming),owner,options,true);
  }
  async ownerRecent(incoming:IncomingMessage):Promise<StoredMessage[]> {
-  const result=await this.ownerLookup(incoming,{limit:Math.min(ownerHistoryLimit*2,this.limit),role:"all",session:await this.sessionFor(incoming)});return stableOwnerWindow(result.messages).reverse();
+  const result=await this.ownerLookup(incoming,{limit:Math.min(ownerHistoryLimit*2,this.limit),role:"all",session:await this.sessionFor(incoming),count:false,context:false});return stableOwnerWindow(result.messages).reverse();
  }
  async lookup(key:string,owner:string,options:HistoryQuery={},shared=false){
   try{return await this.lookupOnline(key,owner,options,shared);}catch(error){
@@ -95,10 +95,10 @@ export class HistoryStore {
    if(options.order)selected.sort((a,b)=>direction*(a.at-b.at||a.sequence-b.sequence||a._id.localeCompare(b._id)));
    semanticCoverage={scanned,scope:shared?'All retained verified rows in authenticated canonical owner namespace; no candidate cap':'All retained eligible rows in authenticated transport/chat/owner scope; no candidate cap',highWaterSequence:high?.sequence??0};
   }else if(!missingAnchor){
-   matched=await repo.count(base);selected=await repo.select(base,direction===1?'oldest':'newest',limit);
+   matched=options.count===false?0:await repo.count(base);selected=await repo.select(base,direction===1?'oldest':'newest',limit);
   }
 
-  const contextCount=config.historyContextMessages;
+  const contextCount=options.context===false?0:config.historyContextMessages;
   const contextRows=new Map<string,Row>();
   for(const hit of selected){contextRows.set(hit._id,hit);if(contextCount){
    const before=await repo.select({...scope,before:{at:hit.at,sequence:hit.sequence}},'newest',contextCount);
@@ -111,6 +111,8 @@ export class HistoryStore {
  }
  /** The owner's own verified messages across their chats since `from`, oldest first; for the owner profile only. */
  async ownerMessages(owner:string,from:number,limit=600):Promise<{text:string;at:number;chat:string}[]>{await this.ready();return (await this.repository.select({ns:this.ns,owner,role:'user',verified:true,from},'newest',limit)).reverse().map(r=>({text:redactCredentials(r.text),at:r.at,chat:r.chat}));}
+ /** Every recent message the owner sent, including group messages (which carry no verified provenance). */
+ async ownerSentSince(owner:string,from:number,limit=500):Promise<{chat:string;at:number}[]>{await this.ready();return (await this.repository.select({ns:this.ns,owner,role:'user',from},'newest',limit)).filter(r=>r.senderId===owner).map(r=>({chat:r.chat,at:r.at}));}
  /** Both sides of the owner's conversation since `from`, oldest first: owner rows only with verified provenance, never a WhatsApp or Discord group; for her self-review. */
  async ownerConversation(owner:string,from:number,limit=200):Promise<StoredMessage[]>{await this.ready();return (await this.repository.select({ns:this.ns,owner,from},'newest',limit)).filter(r=>!r.chat.endsWith('@g.us')&&!r.chat.startsWith('discord:channel:')&&(r.role==='assistant'||r.provenance?.owner===owner)).reverse().map(r=>({role:r.role,text:redactCredentials(r.text),at:r.at}));}
  /**
