@@ -79,6 +79,21 @@ test('cancelled or forgotten patterns stay gone', () => {
   assert.deepEqual(vetReflection(reflection({ recurring: [daily] }), p).recurring, [], 'the next reflection cannot bring it back');
 });
 
+test('stop_doing suppresses the matching check without wiping the matching profile facts', async () => {
+  const owner = '1000009'; config.telegramAllowed.add(owner); config.sandbox.allowed.add(owner);
+  profileStore().put(profile({ owner, interests: [{ text: 'anime', evidence: 9 }], preferences: [{ text: 'anime weekly', evidence: 4 }], recurring: [{ ...daily, label: 'anime queue', need: 'check the anime queue' }] }));
+  try {
+    const tools = profileTools({ transport: 'telegram', chatId: owner, senderId: owner, sender: 'owner', id: '9', text: 'stop checking the anime queue', isGroup: false, timestamp: Date.now() });
+    const result = await tools.forget_about_me!.execute!({ text: 'check the anime queue', stop_doing: true }, { toolCallId: 't', messages: [] }) as { stoppedChecks: number; forgotten: string };
+    const p = profileStore().get(owner)!;
+    assert.equal(result.forgotten, 'check the anime queue');
+    assert.deepEqual(p.interests.map(i => i.text), ['anime'], 'the matching interest is kept');
+    assert.deepEqual(p.preferences.map(i => i.text), ['anime weekly'], 'the matching preference is kept');
+    assert.deepEqual(p.forgotten, [], 'stop_doing must not record a forgotten fact');
+    assert.ok(p.suppressed.some(s => samePattern(s, 'check the anime queue')), 'the check stays suppressed');
+  } finally { config.telegramAllowed.delete(owner); config.sandbox.allowed.delete(owner); }
+});
+
 test('her own checks are one set across the owner\'s chats, and her messages wait for a lull in the conversation', async () => {
   const owner = 'dedupe-owner', telegram = `telegram:${owner}`, whatsapp = 'whatsapp:dedupe@lid';
   const s = store(); const now = Date.now();
@@ -107,8 +122,9 @@ test('a reflection reads new messages, updates the profile and books its checks 
   const owner = '1000001', chat = `telegram:${owner}`; config.telegramAllowed.add(owner); config.sandbox.allowed.add(owner);
   const s = store(); const prompts: string[] = []; let n = 0;
   const messages = Array.from({ length: 40 }, (_, i) => ({ text: `any new episodes? ${i}`, at: at(10 + (i % 20), 20, i), chat }));
+  const fixedNow = at(30, 21);
   try {
-    const done = await reflectOn(owner, { store: s, messages: async (_o, from) => messages.filter(m => m.at >= from), work: () => [], now: () => Date.now(), newKey: () => '00000000-0000-4000-8000-00000000000' + n++,
+    const done = await reflectOn(owner, { store: s, messages: async (_o, from) => messages.filter(m => m.at >= from), work: () => [], now: () => fixedNow, newKey: () => '00000000-0000-4000-8000-00000000000' + n++,
       generate: async prompt => { prompts.push(prompt); return JSON.stringify(reflection({ recurring: [daily] })); } });
     assert.ok(done); assert.equal(done.chat, chat);
     assert.match(prompts[0]!, /any new episodes\? 39/);
@@ -119,7 +135,7 @@ test('a reflection reads new messages, updates the profile and books its checks 
     assert.equal(booked.filter(r => r.routine?.auto).length, 1);
     assert.equal(booked.filter(r => !r.kind && /check every evening/.test(r.text)).length, 1, 'one announcement with an opt-out');
     assert.equal(s.get(owner)!.acted.length, 1);
-    assert.equal(await reflectOn(owner, { store: s, messages: async (_o, from) => messages.filter(m => m.at >= from), work: () => [], now: () => Date.now() + 3600000, generate: async () => { throw new Error('not called'); } }), undefined, 'nothing new, no model call');
+    assert.equal(await reflectOn(owner, { store: s, messages: async (_o, from) => messages.filter(m => m.at >= from), work: () => [], now: () => fixedNow + 3600000, generate: async () => { throw new Error('not called'); } }), undefined, 'nothing new, no model call');
     const incoming: IncomingMessage = { transport: 'telegram', chatId: owner, senderId: owner, sender: 'owner', id: '9', text: 'stop the evening anime check', isGroup: false, timestamp: Date.now() };
     const tools = profileTools(incoming);
     const stopped = await tools.forget_about_me!.execute!({ text: 'evening anime check', stop_doing: true }, { toolCallId: 't', messages: [] }) as { stoppedChecks: number };

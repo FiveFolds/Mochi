@@ -230,14 +230,22 @@ export const routes: RouteHandler = async (ctx: RouteContext) => {
       }
 
       if (action === 'pause' || action === 'unpause' || action === 'stop' || action === 'start' || action === 'remove') {
+        const instance = config.sandbox.instance || 'default';
         const containerName =
           typeof body?.container === 'string' && body.container.trim()
             ? body.container.trim()
-            : `kamakura-${config.sandbox.instance}-u${targetOwner}`;
+            : `kamakura-${instance}-u${targetOwner}`;
         const socketPath = existsSync(config.sandbox.socketPath) ? config.sandbox.socketPath : '/var/run/docker.sock';
         const docker = new Docker({ socketPath, timeout: 5000 });
         try {
           const c = docker.getContainer(containerName);
+          const info = await c.inspect();
+          const labels = info?.Config?.Labels || {};
+          const managed = labels['kamakura.sandbox'] === instance || labels['kamakura.egress'] === instance;
+          if (!managed) {
+            reply(403, { ok: false, action, container: containerName, error: 'Container is not a managed Kamakura sandbox' });
+            return true;
+          }
           if (action === 'pause') await c.pause();
           else if (action === 'unpause') await c.unpause();
           else if (action === 'stop') await c.stop();

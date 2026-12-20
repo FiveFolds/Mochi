@@ -30,6 +30,10 @@ export interface Sticker { name: string; data: Buffer }
  */
 export async function toSticker(data: Buffer, animated = false): Promise<Buffer | undefined> {
   try {
+    // AVIF/HEIC/HEIF are ISO-BMFF containers (`ftyp` box) that libheif can decompress to far more pixels than
+    // sharp's own limitInputPixels guards against. Refuse them by their major brand before sharp ever sees them.
+    const major = data.length > 12 && data.subarray(4, 8).toString('latin1') === 'ftyp' ? data.subarray(8, 12).toString('latin1') : '';
+    if (/^(avif|avis|heic|heix|hevc|hevx|heim|heis|hevm|hevs|mif1|msf1|heif)$/.test(major)) return undefined;
     const sharp = (await import('sharp')).default;
     const capped = animated ? STICKER_ANIMATED_MAX_BYTES : STICKER_MAX_BYTES;
     const make = async (target: number) => sharp(data, {animated, limitInputPixels: 20000000, failOn: 'error'})
@@ -39,12 +43,12 @@ export async function toSticker(data: Buffer, animated = false): Promise<Buffer 
       .toBuffer();
     const full = await make(STICKER_SIZE);
     if (full.length <= capped) return full;
-    // Too heavy for WhatsApp: shrink the canvas a little before giving up on it.
+    // Too heavy for WhatsApp: shrink the canvas, pad it back to the required 512 canvas, and only keep it when it
+    // then fits. The previous loop returned the shrunken (non-512) frame on the first size and never tried the rest.
     for (const target of [448, 384, 320]) {
       const smaller = await make(target);
-      if (smaller.length <= capped) return smaller;
-      // Pad back to the required 512 canvas so WhatsApp still accepts it.
-      return sharp(smaller, {animated}).resize({width: STICKER_SIZE, height: STICKER_SIZE, fit: 'contain', background: {r: 0, g: 0, b: 0, alpha: 0}}).webp({quality: 70, ...(animated ? {loop: 0} : {})}).toBuffer();
+      const padded = await sharp(smaller, {animated}).resize({width: STICKER_SIZE, height: STICKER_SIZE, fit: 'contain', background: {r: 0, g: 0, b: 0, alpha: 0}}).webp({quality: 70, ...(animated ? {loop: 0} : {})}).toBuffer();
+      if (padded.length <= capped) return padded;
     }
     return undefined;
   } catch { return undefined; }

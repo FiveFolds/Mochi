@@ -8,7 +8,10 @@ const safeLink=(s:string)=>{try{const u=new URL(s);return u.protocol==='https:'&
 /** Only called with provider-response fields. Never accepts a model HTML part. Reject, never rewrite. */
 export function trustedSuggestions(html:string):string {
  if(!html.trim()||Buffer.byteLength(html)>65536)throw new Error('Search suggestions unavailable');
- const tree=parseFragment(html);let nodes=0;
+ let parseErr=false;
+ const tree=parseFragment(html,{onParseError:err=>{if(/end-tag|eof-in-tag|missing-end-tag|unexpected-solidus/.test(err.code))parseErr=true;}});
+ if(parseErr||/<\/\s*(?:section|main|body|html|head|script|iframe|object|embed)\b/i.test(html))throw new Error('Malformed Search suggestions markup');
+ let nodes=0;
  const visit=(node:any)=>{if(++nodes>4096)throw new Error('Search suggestions too large');
   if(node.tagName){
    if(!new Set(['div','span','a','style','svg','path','g','circle','rect','polygon','polyline','line','title','p','br']).has(node.tagName))throw new Error('Unsupported Search suggestions markup');

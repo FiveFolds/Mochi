@@ -1,67 +1,123 @@
 /**
- * static/sessions.js - Session State & Sidebar Controller
- * 
+ * static/sessions.js - Mochi Session Rail & Active Thread Controller
+ *
  * Responsibilities:
- * 1. Session state management (list of sessions, activeSessionId, search filter).
- * 2. REST API interactions:
- *    - GET /api/sessions: loads session list, auto-creates initial session if empty.
- *    - POST /api/sessions: creates new session, sets active, updates UI.
- *    - POST /api/sessions/:id/switch: switches active session, reloads messages.
- *    - DELETE /api/sessions/:id: deletes session, falls back to remaining session.
- * 3. Real-time search filtering on #sessionSearch with clear button support.
- * 4. Safe DOM rendering of #sessionList with relative timestamps and delete buttons.
+ * 1. Session state management (sessions list, activeSessionId, search query, 4-thread default cap).
+ * 2. Real REST API interactions:
+ *    - GET    /api/sessions
+ *    - POST   /api/sessions
+ *    - POST   /api/sessions/:id/switch
+ *    - PATCH  /api/sessions/:id
+ *    - DELETE /api/sessions/:id
+ * 3. Accessible list rows (role="listitem" wrapper + native <button aria-current> + sibling actions)
+ *    with inline rename (Enter commits, Escape cancels, rollback on failure) and inline 2-step delete.
+ * 4. Default cap of 4 most recent threads + active (if outside 4) with "Show all (N)" / "Show fewer",
+ *    full-list search that restores prior expansion on clear, and load-failure Retry state.
  */
+
+import { icon } from './icons.js';
+
+const DEFAULT_VISIBLE_THREADS = 4;
 
 // ── Session State ────────────────────────────────────────────────────────────
 
 const state = {
-  sessions: [],        // Array of { id, title, createdAt, lastAt, count, active }
-  activeSessionId: '', // Active session identifier
-  searchQuery: '',     // Current filter string
-  isLoading: false,    // Loading indicator
+  sessions: [],            // Array<{ id, title, createdAt, lastAt, count, active }>
+  activeSessionId: '',     // Active session ID
+  searchQuery: '',         // Current lowercase filter string
+  isLoading: false,
+  hasLoaded: false,
+  loadFailed: false,
+  showAll: false,          // User-toggled expansion of thread list
+  showAllBeforeSearch: null, // Remembered expansion state while filtering
+  editingId: null,         // Session ID currently being renamed inline in sidebar
+  confirmDeleteId: null,   // Session ID awaiting inline delete confirmation
 };
 
+let confirmResetTimer = null;
+let topbarEditing = false;
+
 let coordinator = {
-  fetchWithAuth: typeof window !== 'undefined' ? window.fetch : (typeof fetch !== 'undefined' ? fetch : undefined),
+  fetchWithAuth:
+    typeof window !== 'undefined' && typeof window.fetch === 'function'
+      ? window.fetch.bind(window)
+      : (typeof fetch === 'function' ? fetch : undefined),
   sendWsMessage: () => {},
   onSessionSelected: () => {},
   onSessionCreated: () => {},
+  onSessionRenamed: () => {},
+  onToast: null,
 };
+
+// ── Initialization ───────────────────────────────────────────────────────────
 
 export function initSessions(options = {}) {
   coordinator = { ...coordinator, ...options };
+  if (typeof options.showToast === 'function' && !options.onToast) {
+    coordinator.onToast = options.showToast;
+  }
 
-  // "+ New Chat" button
+  if (typeof document === 'undefined') return;
+
+  // Hide count badge until first successful load
+  syncSessionCountBadge();
+
   const btnNewChat = document.getElementById('btnNewChat');
-  if (btnNewChat) {
+  if (btnNewChat && !btnNewChat.__mochiSessionsBound) {
+    btnNewChat.__mochiSessionsBound = true;
     btnNewChat.addEventListener('click', () => createSession('New Chat'));
   }
 
-  // Session search input
   const searchInput = document.getElementById('sessionSearch');
   const searchClear = document.getElementById('sessionSearchClear');
 
-  if (searchInput) {
-    searchInput.addEventListener('input', (e) => {
-      state.searchQuery = e.target.value.trim().toLowerCase();
-      if (searchClear) {
-        searchClear.hidden = !state.searchQuery;
+  const applySearch = (raw) => {
+    const nextQuery = String(raw || '').trim().toLowerCase();
+    const wasSearching = Boolean(state.searchQuery);
+    const isSearching = Boolean(nextQuery);
+
+    if (!wasSearching && isSearching) {
+      state.showAllBeforeSearch = state.showAll;
+    } else if (wasSearching && !isSearching) {
+      if (state.showAllBeforeSearch !== null) {
+        state.showAll = state.showAllBeforeSearch;
+        state.showAllBeforeSearch = null;
       }
-      renderSessionList();
+    }
+
+    state.searchQuery = nextQuery;
+    if (searchClear) {
+      searchClear.hidden = !state.searchQuery;
+    }
+    renderSessionList();
+  };
+
+  if (searchInput && !searchInput.__mochiSessionsBound) {
+    searchInput.__mochiSessionsBound = true;
+    searchInput.addEventListener('input', (e) => {
+      applySearch(e.target?.value || '');
+    });
+    searchInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && searchInput.value) {
+        if (e.preventDefault) e.preventDefault();
+        searchInput.value = '';
+        applySearch('');
+      }
     });
   }
 
-  if (searchClear) {
+  if (searchClear && !searchClear.__mochiSessionsBound) {
+    searchClear.__mochiSessionsBound = true;
     searchClear.addEventListener('click', () => {
       if (searchInput) {
         searchInput.value = '';
-        searchInput.focus();
+        if (typeof searchInput.focus === 'function') searchInput.focus();
       }
-      state.searchQuery = '';
-      searchClear.hidden = true;
-      renderSessionList();
+      applySearch('');
     });
   }
+
+  bindActiveSessionTitleInlineEdit();
 }
 
 export function getActiveSessionId() {
@@ -69,40 +125,54 @@ export function getActiveSessionId() {
 }
 
 export function getSessions() {
-  return [...state.sessions];
+  return state.sessions.map((s) => ({ ...s }));
 }
 
 // ── REST API Interactions ────────────────────────────────────────────────────
 
 /**
  * Loads the session list from GET /api/sessions.
- * If empty, automatically creates a new session.
+ * Automatically creates an initial session when the store is empty.
  */
 export async function loadSessions() {
+  if (!coordinator.fetchWithAuth) return;
   state.isLoading = true;
+  state.loadFailed = false;
+  clearDeleteConfirmState();
+
   try {
     const res = await coordinator.fetchWithAuth('/api/sessions');
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res || !res.ok) {
+      state.loadFailed = true;
+      syncSessionCountBadge();
+      renderSessionList();
+      return;
+    }
 
     const list = await res.json();
     state.sessions = Array.isArray(list) ? list : [];
+    state.hasLoaded = true;
+    state.loadFailed = false;
 
     if (state.sessions.length === 0) {
-      // Auto-create initial session if store is empty
       await createSession('New Chat');
       return;
     }
 
-    // Determine active session
-    const active = state.sessions.find(s => s.active) || state.sessions[0];
+    const active = state.sessions.find((s) => s.active) || state.sessions[0];
     state.activeSessionId = active.id;
-    state.sessions.forEach(s => { s.active = (s.id === state.activeSessionId); });
+    state.sessions.forEach((s) => {
+      s.active = s.id === state.activeSessionId;
+    });
 
+    syncSessionCountBadge();
     renderSessionList();
     updateActiveSessionTitle(active.title || 'New Chat');
-    coordinator.onSessionSelected(active.id, active.title || 'New Chat');
-  } catch (err) {
-    console.error('[sessions] Failed to load sessions:', err);
+    coordinator.onSessionSelected(active.id, active.title || 'New Chat', false);
+  } catch {
+    state.loadFailed = true;
+    syncSessionCountBadge();
+    renderSessionList();
   } finally {
     state.isLoading = false;
   }
@@ -112,41 +182,51 @@ export async function loadSessions() {
  * Creates a new session via POST /api/sessions.
  */
 export async function createSession(title = 'New Chat') {
+  if (!coordinator.fetchWithAuth) return null;
+  clearDeleteConfirmState();
+  state.editingId = null;
+
   try {
+    const requestedTitle = typeof title === 'string' && title.trim() ? title.trim() : 'New Chat';
     const res = await coordinator.fetchWithAuth('/api/sessions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: title.trim() || 'New Chat' }),
+      body: JSON.stringify({ title: requestedTitle }),
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res || !res.ok) {
+      notifyToast('Failed to create new chat', 'error');
+      return null;
+    }
 
     const newSession = await res.json();
+    const resolvedTitle = newSession.title || requestedTitle;
     state.activeSessionId = newSession.id;
+    state.hasLoaded = true;
+    state.loadFailed = false;
 
-    // Prepend to local session list
-    state.sessions.forEach(s => { s.active = false; });
+    state.sessions.forEach((s) => {
+      s.active = false;
+    });
     state.sessions.unshift({
       id: newSession.id,
-      title: newSession.title || title || 'New Chat',
+      title: resolvedTitle,
       createdAt: newSession.createdAt || Date.now(),
       lastAt: newSession.createdAt || Date.now(),
       count: 0,
       active: true,
     });
 
+    syncSessionCountBadge();
     renderSessionList();
-    updateActiveSessionTitle(newSession.title || title || 'New Chat');
+    updateActiveSessionTitle(resolvedTitle);
 
-    // Notify WebSocket connection
     coordinator.sendWsMessage({ type: 'switch_session', sessionId: newSession.id });
-
-    // Notify Chat module
-    coordinator.onSessionCreated(newSession.id, newSession.title || title || 'New Chat');
-
-    // Close mobile drawer if open
+    coordinator.onSessionCreated(newSession.id, resolvedTitle);
     closeMobileSidebarIfOpen();
-  } catch (err) {
-    console.error('[sessions] Failed to create session:', err);
+    return newSession;
+  } catch {
+    notifyToast('Failed to create new chat', 'error');
+    return null;
   }
 }
 
@@ -154,172 +234,547 @@ export async function createSession(title = 'New Chat') {
  * Switches the active session via POST /api/sessions/:id/switch.
  */
 export async function switchSession(sessionId) {
-  if (!sessionId || sessionId === state.activeSessionId) {
+  if (!sessionId) return;
+  clearDeleteConfirmState();
+
+  if (sessionId === state.activeSessionId) {
+    const current = state.sessions.find((s) => s.id === sessionId);
+    coordinator.onSessionSelected(sessionId, current?.title || 'New Chat', true);
     closeMobileSidebarIfOpen();
     return;
   }
+
+  if (!coordinator.fetchWithAuth) return;
 
   try {
     const res = await coordinator.fetchWithAuth(`/api/sessions/${encodeURIComponent(sessionId)}/switch`, {
       method: 'POST',
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res || !res.ok) {
+      notifyToast('Could not switch session', 'error');
+      return;
+    }
 
     state.activeSessionId = sessionId;
-    state.sessions.forEach(s => { s.active = (s.id === sessionId); });
+    state.sessions.forEach((s) => {
+      s.active = s.id === sessionId;
+    });
 
     renderSessionList();
 
-    const current = state.sessions.find(s => s.id === sessionId);
-    const title = current ? (current.title || 'New Chat') : 'New Chat';
+    const current = state.sessions.find((s) => s.id === sessionId);
+    const title = current?.title || 'New Chat';
     updateActiveSessionTitle(title);
 
-    // Notify WebSocket connection
     coordinator.sendWsMessage({ type: 'switch_session', sessionId });
-
-    // Notify Chat module to load messages
     coordinator.onSessionSelected(sessionId, title, true);
-
     closeMobileSidebarIfOpen();
-  } catch (err) {
-    console.error('[sessions] Failed to switch session:', err);
+  } catch {
+    notifyToast('Could not switch session', 'error');
   }
 }
 
 /**
- * Deletes a session via DELETE /api/sessions/:id with confirmation.
+ * Renames a session via PATCH /api/sessions/:id.
+ * Restores the last confirmed title in both sidebar and #activeSessionTitle on failure.
+ */
+export async function renameSession(sessionId, newTitle) {
+  const existing = state.sessions.find((s) => s.id === sessionId);
+  const lastConfirmedTitle = existing?.title || 'New Chat';
+  const trimmed = typeof newTitle === 'string' ? newTitle.trim() : '';
+
+  if (!sessionId || !trimmed || !coordinator.fetchWithAuth) {
+    state.editingId = null;
+    if (sessionId === state.activeSessionId) {
+      updateActiveSessionTitle(lastConfirmedTitle);
+    }
+    renderSessionList();
+    return false;
+  }
+
+  if (existing && existing.title === trimmed) {
+    state.editingId = null;
+    renderSessionList();
+    if (sessionId === state.activeSessionId) {
+      updateActiveSessionTitle(trimmed);
+    }
+    return true;
+  }
+
+  try {
+    const res = await coordinator.fetchWithAuth(`/api/sessions/${encodeURIComponent(sessionId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: trimmed }),
+    });
+    if (!res || !res.ok) {
+      notifyToast('Failed to rename thread', 'error');
+      state.editingId = null;
+      if (sessionId === state.activeSessionId) {
+        updateActiveSessionTitle(lastConfirmedTitle);
+      }
+      renderSessionList();
+      return false;
+    }
+
+    const updated = await res.json().catch(() => null);
+    const resolvedTitle =
+      updated && typeof updated.title === 'string' && updated.title.trim()
+        ? updated.title.trim()
+        : trimmed;
+
+    if (existing) {
+      existing.title = resolvedTitle;
+    }
+    state.editingId = null;
+    renderSessionList();
+
+    if (sessionId === state.activeSessionId) {
+      updateActiveSessionTitle(resolvedTitle);
+    }
+    coordinator.onSessionRenamed(sessionId, resolvedTitle);
+    return true;
+  } catch {
+    notifyToast('Failed to rename thread', 'error');
+    state.editingId = null;
+    if (sessionId === state.activeSessionId) {
+      updateActiveSessionTitle(lastConfirmedTitle);
+    }
+    renderSessionList();
+    return false;
+  }
+}
+
+/**
+ * Deletes a session via DELETE /api/sessions/:id.
  */
 export async function deleteSession(sessionId, event) {
   if (event) {
-    event.stopPropagation();
-    event.preventDefault();
+    if (typeof event.stopPropagation === 'function') event.stopPropagation();
+    if (typeof event.preventDefault === 'function') event.preventDefault();
   }
+  if (!sessionId || !coordinator.fetchWithAuth) return false;
 
-  const session = state.sessions.find(s => s.id === sessionId);
-  const name = session ? (session.title || 'Untitled Chat') : 'this chat';
-  if (!window.confirm(`Delete "${name}"? This cannot be undone.`)) {
-    return;
-  }
+  clearDeleteConfirmState();
 
   try {
     const res = await coordinator.fetchWithAuth(`/api/sessions/${encodeURIComponent(sessionId)}`, {
       method: 'DELETE',
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res || !res.ok) {
+      notifyToast('Failed to delete thread', 'error');
+      return false;
+    }
 
-    const wasActive = (state.activeSessionId === sessionId);
-
-    // Remove from local list
-    state.sessions = state.sessions.filter(s => s.id !== sessionId);
+    const wasActive = state.activeSessionId === sessionId;
+    state.sessions = state.sessions.filter((s) => s.id !== sessionId);
+    syncSessionCountBadge();
 
     if (wasActive) {
-      // Re-fetch sessions from server to synchronize server-designated active session
       await loadSessions();
     } else {
       renderSessionList();
     }
-  } catch (err) {
-    console.error('[sessions] Failed to delete session:', err);
+    notifyToast('Thread deleted', 'info');
+    return true;
+  } catch {
+    notifyToast('Failed to delete thread', 'error');
+    return false;
   }
 }
 
-// ── UI Rendering ─────────────────────────────────────────────────────────────
+// ── Inline Active Title Rename (#activeSessionTitle) ─────────────────────────
 
-/**
- * Renders session items in #sessionList with real-time search filtering.
- */
+function bindActiveSessionTitleInlineEdit() {
+  if (typeof document === 'undefined') return;
+  const titleEl = document.getElementById('activeSessionTitle');
+  if (!titleEl || titleEl.__mochiRenameBound) return;
+  titleEl.__mochiRenameBound = true;
+
+  titleEl.setAttribute('tabindex', '0');
+  titleEl.setAttribute('role', 'button');
+  titleEl.setAttribute('aria-label', 'Active thread title, click to rename');
+  titleEl.classList.add('is-editable');
+
+  const startEdit = () => {
+    if (topbarEditing || !state.activeSessionId || !titleEl.parentNode) return;
+    topbarEditing = true;
+
+    const currentSession = state.sessions.find((s) => s.id === state.activeSessionId);
+    const lastConfirmed = currentSession?.title || titleEl.textContent?.trim() || 'New Chat';
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'topbar-title-input';
+    input.value = lastConfirmed;
+    input.setAttribute('aria-label', 'Rename active thread');
+    input.setAttribute('maxlength', '120');
+
+    titleEl.hidden = true;
+    titleEl.parentNode.insertBefore(input, titleEl.nextSibling || null);
+
+    let finished = false;
+    const finish = async (save) => {
+      if (finished) return;
+      finished = true;
+      const nextVal = String(input.value || '').trim();
+      input.remove();
+      titleEl.hidden = false;
+      topbarEditing = false;
+
+      if (save && nextVal && nextVal !== lastConfirmed) {
+        await renameSession(state.activeSessionId, nextVal);
+      } else {
+        updateActiveSessionTitle(lastConfirmed);
+      }
+    };
+
+    input.addEventListener('keydown', (e) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Enter') {
+        if (e.preventDefault) e.preventDefault();
+        void finish(true);
+      } else if (e.key === 'Escape') {
+        if (e.preventDefault) e.preventDefault();
+        void finish(false);
+      }
+    });
+    input.addEventListener('blur', () => {
+      void finish(true);
+    });
+
+    if (typeof input.focus === 'function') input.focus();
+    if (typeof input.select === 'function') input.select();
+  };
+
+  titleEl.addEventListener('click', startEdit);
+  titleEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      if (e.preventDefault) e.preventDefault();
+      startEdit();
+    }
+  });
+}
+
+// ── Thread Visibility & Sidebar Rail Rendering ───────────────────────────────
+
+function computeVisibleSessions(filtered) {
+  // While searching, show all matching threads from the full loaded list
+  if (state.searchQuery) {
+    return { items: filtered, hasOverflow: false, totalCount: filtered.length };
+  }
+
+  // Sort by most recent activity while keeping original order for ties
+  const ordered = [...filtered];
+  if (state.showAll || ordered.length <= DEFAULT_VISIBLE_THREADS) {
+    return {
+      items: ordered,
+      hasOverflow: ordered.length > DEFAULT_VISIBLE_THREADS,
+      totalCount: ordered.length,
+    };
+  }
+
+  // Default: 4 most recent threads + active thread if outside those 4
+  const top = ordered.slice(0, DEFAULT_VISIBLE_THREADS);
+  const activeInTop = top.some((s) => s.id === state.activeSessionId);
+  if (!activeInTop && state.activeSessionId) {
+    const active = ordered.find((s) => s.id === state.activeSessionId);
+    if (active) {
+      top.push(active);
+    }
+  }
+
+  return {
+    items: top,
+    hasOverflow: ordered.length > top.length,
+    totalCount: ordered.length,
+  };
+}
+
 export function renderSessionList() {
   if (typeof document === 'undefined') return;
   const container = document.getElementById('sessionList');
   if (!container) return;
 
-  const filtered = filterSessions(state.sessions, state.searchQuery);
-
+  container.setAttribute('role', 'list');
   container.replaceChildren();
+
+  if (state.loadFailed && !state.hasLoaded) {
+    const errBox = document.createElement('div');
+    errBox.className = 'session-error';
+    errBox.setAttribute('role', 'alert');
+
+    const msg = document.createElement('span');
+    msg.textContent = 'Couldn’t load threads';
+    errBox.appendChild(msg);
+
+    const retryBtn = document.createElement('button');
+    retryBtn.type = 'button';
+    retryBtn.className = 'session-retry-btn';
+    retryBtn.textContent = 'Retry';
+    retryBtn.addEventListener('click', () => loadSessions());
+    errBox.appendChild(retryBtn);
+
+    container.appendChild(errBox);
+    return;
+  }
+
+  const filtered = filterSessions(state.sessions, state.searchQuery);
 
   if (filtered.length === 0) {
     const emptyEl = document.createElement('div');
     emptyEl.className = 'session-empty';
-    emptyEl.textContent = state.searchQuery ? 'No matching sessions' : 'No chats yet';
+    emptyEl.textContent = state.searchQuery ? 'No matching threads' : 'No threads yet';
     container.appendChild(emptyEl);
     return;
   }
 
-  for (const session of filtered) {
+  const { items: visibleSessions, hasOverflow, totalCount } = computeVisibleSessions(filtered);
+
+  for (const session of visibleSessions) {
+    const isActive = session.id === state.activeSessionId;
+    const isEditing = state.editingId === session.id;
+    const isConfirmingDelete = state.confirmDeleteId === session.id;
+
+    // role="listitem" wrapper — never nested interactive elements
     const item = document.createElement('div');
-    const isActive = (session.id === state.activeSessionId);
-    item.className = 'session-item' + (isActive ? ' active' : '');
+    item.className =
+      'session-item' +
+      (isActive ? ' active' : '') +
+      (isEditing ? ' is-editing' : '') +
+      (isConfirmingDelete ? ' is-confirming' : '');
     item.setAttribute('data-id', session.id);
-    item.setAttribute('role', 'option');
-    item.setAttribute('aria-selected', isActive ? 'true' : 'false');
-    item.setAttribute('tabindex', '0');
+    item.setAttribute('role', 'listitem');
 
-    // Click & Keyboard handlers for switching
-    item.addEventListener('click', () => switchSession(session.id));
-    item.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        switchSession(session.id);
+    if (isEditing) {
+      const editWrap = document.createElement('div');
+      editWrap.className = 'session-item-edit';
+
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'session-rename-input';
+      input.value = session.title || 'New Chat';
+      input.setAttribute('aria-label', 'Rename thread');
+      input.setAttribute('maxlength', '120');
+
+      let committed = false;
+      const commit = (save) => {
+        if (committed) return;
+        committed = true;
+        if (save) {
+          void renameSession(session.id, input.value);
+        } else {
+          state.editingId = null;
+          renderSessionList();
+        }
+      };
+
+      input.addEventListener('click', (e) => {
+        if (e && e.stopPropagation) e.stopPropagation();
+      });
+      input.addEventListener('keydown', (e) => {
+        if (e && e.stopPropagation) e.stopPropagation();
+        if (e.isComposing || e.keyCode === 229) return;
+        if (e.key === 'Enter') {
+          if (e.preventDefault) e.preventDefault();
+          commit(true);
+        } else if (e.key === 'Escape') {
+          if (e.preventDefault) e.preventDefault();
+          commit(false);
+        }
+      });
+      input.addEventListener('blur', () => commit(true));
+
+      editWrap.appendChild(input);
+      item.appendChild(editWrap);
+
+      setTimeout(() => {
+        if (typeof input.focus === 'function') input.focus();
+        if (typeof input.select === 'function') input.select();
+      }, 0);
+    } else {
+      // Primary selectable native button with aria-current="true" when active
+      const selectBtn = document.createElement('button');
+      selectBtn.type = 'button';
+      selectBtn.className = 'session-item-btn';
+      if (isActive) {
+        selectBtn.setAttribute('aria-current', 'true');
       }
-    });
+      selectBtn.addEventListener('click', () => {
+        if (state.confirmDeleteId === session.id) return;
+        switchSession(session.id);
+      });
 
-    // Content container
-    const content = document.createElement('div');
-    content.className = 'session-item-content';
+      const content = document.createElement('div');
+      content.className = 'session-item-content';
 
-    // Title
-    const titleEl = document.createElement('div');
-    titleEl.className = 'session-item-title';
-    titleEl.textContent = session.title || 'New Chat';
-    titleEl.title = session.title || 'New Chat';
-    content.appendChild(titleEl);
+      const titleEl = document.createElement('div');
+      titleEl.className = 'session-item-title';
+      titleEl.textContent = session.title || 'New Chat';
+      titleEl.title = session.title || 'New Chat';
+      titleEl.addEventListener('dblclick', (e) => {
+        if (e && e.stopPropagation) e.stopPropagation();
+        if (e && e.preventDefault) e.preventDefault();
+        beginInlineRename(session.id);
+      });
+      content.appendChild(titleEl);
 
-    // Meta (timestamp + message count)
-    const meta = document.createElement('div');
-    meta.className = 'session-item-meta';
+      const meta = document.createElement('div');
+      meta.className = 'session-item-meta';
 
-    const timeEl = document.createElement('span');
-    timeEl.className = 'session-time';
-    timeEl.textContent = formatRelativeTime(session.lastAt || session.createdAt);
-    meta.appendChild(timeEl);
+      const timeEl = document.createElement('span');
+      timeEl.className = 'session-time tabular-nums';
+      timeEl.textContent = formatRelativeTime(session.lastAt || session.createdAt);
+      meta.appendChild(timeEl);
 
-    const countEl = document.createElement('span');
-    countEl.className = 'session-count';
-    const count = session.count || 0;
-    countEl.textContent = `${count} ${count === 1 ? 'msg' : 'msgs'}`;
-    meta.appendChild(countEl);
+      const countEl = document.createElement('span');
+      countEl.className = 'session-count tabular-nums';
+      const count = Number(session.count) || 0;
+      countEl.textContent = `${count} ${count === 1 ? 'msg' : 'msgs'}`;
+      meta.appendChild(countEl);
 
-    content.appendChild(meta);
-    item.appendChild(content);
+      content.appendChild(meta);
+      selectBtn.appendChild(content);
+      item.appendChild(selectBtn);
+    }
 
-    // Delete button with trash SVG icon
-    const actions = document.createElement('div');
-    actions.className = 'session-item-actions';
+    // Sibling actions rail (never nested inside selectBtn)
+    if (!isEditing) {
+      const actions = document.createElement('div');
+      actions.className = 'session-item-actions';
 
-    const deleteBtn = document.createElement('button');
-    deleteBtn.className = 'session-action-btn delete session-delete-btn';
-    deleteBtn.type = 'button';
-    deleteBtn.title = 'Delete session';
-    deleteBtn.setAttribute('aria-label', `Delete session ${session.title || ''}`);
-    deleteBtn.innerHTML = `
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <polyline points="3 6 5 6 21 6"/>
-        <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
-      </svg>
-    `;
-    deleteBtn.addEventListener('click', (e) => deleteSession(session.id, e));
-    actions.appendChild(deleteBtn);
-    item.appendChild(actions);
+      if (isConfirmingDelete) {
+        const stopBubble = (e) => {
+          if (e && e.stopPropagation) e.stopPropagation();
+          if (e.key === 'Escape') {
+            if (e.preventDefault) e.preventDefault();
+            clearDeleteConfirmState();
+            renderSessionList();
+          }
+        };
+
+        const confirmBtn = document.createElement('button');
+        confirmBtn.type = 'button';
+        confirmBtn.className = 'session-confirm-btn danger';
+        confirmBtn.textContent = 'Delete';
+        confirmBtn.setAttribute('aria-label', `Confirm delete ${session.title || 'thread'}`);
+        confirmBtn.addEventListener('keydown', stopBubble);
+        confirmBtn.addEventListener('click', (e) => deleteSession(session.id, e));
+
+        const cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.className = 'session-confirm-btn';
+        cancelBtn.textContent = 'Cancel';
+        cancelBtn.addEventListener('keydown', stopBubble);
+        cancelBtn.addEventListener('click', (e) => {
+          if (e && e.stopPropagation) e.stopPropagation();
+          clearDeleteConfirmState();
+          renderSessionList();
+        });
+
+        actions.appendChild(cancelBtn);
+        actions.appendChild(confirmBtn);
+      } else {
+        const renameBtn = document.createElement('button');
+        renameBtn.type = 'button';
+        renameBtn.className = 'session-action-btn session-rename-btn';
+        renameBtn.title = 'Rename thread';
+        renameBtn.setAttribute('aria-label', `Rename ${session.title || 'thread'}`);
+        const editIc = icon('edit', 13);
+        if (editIc) renameBtn.appendChild(editIc);
+        else renameBtn.textContent = 'Rename';
+        renameBtn.addEventListener('click', (e) => {
+          if (e && e.stopPropagation) e.stopPropagation();
+          beginInlineRename(session.id);
+        });
+
+        const deleteBtn = document.createElement('button');
+        deleteBtn.type = 'button';
+        deleteBtn.className = 'session-action-btn delete session-delete-btn';
+        deleteBtn.title = 'Delete thread';
+        deleteBtn.setAttribute('aria-label', `Delete ${session.title || 'thread'}`);
+        const trashIc = icon('trash', 13) || icon('delete', 13);
+        if (trashIc) deleteBtn.appendChild(trashIc);
+        else deleteBtn.textContent = 'Delete';
+        deleteBtn.addEventListener('click', (e) => {
+          if (e && e.stopPropagation) e.stopPropagation();
+          armDeleteConfirm(session.id);
+        });
+
+        actions.appendChild(renameBtn);
+        actions.appendChild(deleteBtn);
+      }
+
+      item.appendChild(actions);
+    }
 
     container.appendChild(item);
   }
+
+  // "Show all (N)" / "Show fewer" toggle when not searching and total exceeds cap
+  if (!state.searchQuery && (hasOverflow || (state.showAll && totalCount > DEFAULT_VISIBLE_THREADS))) {
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'session-show-all-btn';
+    toggleBtn.setAttribute('aria-expanded', state.showAll ? 'true' : 'false');
+    toggleBtn.textContent = state.showAll ? 'Show fewer' : `Show all (${totalCount})`;
+    toggleBtn.addEventListener('click', () => {
+      state.showAll = !state.showAll;
+      renderSessionList();
+    });
+    container.appendChild(toggleBtn);
+  }
 }
 
+function beginInlineRename(sessionId) {
+  clearDeleteConfirmState();
+  state.editingId = sessionId;
+  renderSessionList();
+}
+
+function armDeleteConfirm(sessionId) {
+  clearDeleteConfirmState();
+  state.editingId = null;
+  state.confirmDeleteId = sessionId;
+  renderSessionList();
+  confirmResetTimer = setTimeout(() => {
+    confirmResetTimer = null;
+    if (state.confirmDeleteId === sessionId) {
+      state.confirmDeleteId = null;
+      renderSessionList();
+    }
+  }, 6000);
+}
+
+function clearDeleteConfirmState() {
+  if (confirmResetTimer) {
+    clearTimeout(confirmResetTimer);
+    confirmResetTimer = null;
+  }
+  state.confirmDeleteId = null;
+}
+
+function syncSessionCountBadge() {
+  if (typeof document === 'undefined') return;
+  const badge = document.getElementById('sessionCountBadge');
+  if (!badge) return;
+  if (!state.hasLoaded || state.loadFailed) {
+    badge.textContent = '';
+    badge.hidden = true;
+    return;
+  }
+  badge.hidden = false;
+  badge.textContent = String(state.sessions.length);
+}
+
+// ── Exported Pure Helpers (Unit & E2E Tested) ────────────────────────────────
+
 /**
- * Updates the top header title in the center panel.
+ * Updates the active session title in #activeSessionTitle.
+ * Defaults to 'New Chat' when blank, null, or non-string.
  */
 export function updateActiveSessionTitle(title) {
-  const resolved = (typeof title === 'string' && title.trim()) ? title.trim() : 'New Chat';
+  const resolved = typeof title === 'string' && title.trim() ? title.trim() : 'New Chat';
   if (typeof document !== 'undefined') {
     const titleEl = document.getElementById('activeSessionTitle');
     if (titleEl) {
@@ -337,17 +792,20 @@ export function filterSessions(sessions, query) {
   if (!Array.isArray(sessions)) return [];
   const q = (typeof query === 'string' ? query : '').trim().toLowerCase();
   if (!q) return [...sessions];
-  return sessions.filter(s => {
+  return sessions.filter((s) => {
     const title = (s && s.title ? String(s.title) : 'New Chat').toLowerCase();
     return title.includes(q);
   });
 }
 
 /**
- * Formats a numeric epoch timestamp (ms) into a clean, human-readable relative string.
+ * Formats a numeric epoch timestamp (ms) into a concise relative label:
+ * 'Just now', 'Xm ago', 'Xh ago', 'Xd ago', or short calendar date.
  */
 export function formatRelativeTime(timestamp) {
-  if (!timestamp || typeof timestamp !== 'number') return 'Just now';
+  if (typeof timestamp !== 'number' || !Number.isFinite(timestamp) || timestamp <= 0) {
+    return 'Just now';
+  }
 
   const diffSeconds = Math.floor((Date.now() - timestamp) / 1000);
   if (diffSeconds < 60) return 'Just now';
@@ -355,11 +813,26 @@ export function formatRelativeTime(timestamp) {
   if (diffSeconds < 86400) return `${Math.floor(diffSeconds / 3600)}h ago`;
   if (diffSeconds < 604800) return `${Math.floor(diffSeconds / 86400)}d ago`;
 
-  const date = new Date(timestamp);
-  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  try {
+    const date = new Date(timestamp);
+    return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  } catch {
+    return 'Just now';
+  }
+}
+
+function notifyToast(message, kind = 'info') {
+  if (typeof coordinator.onToast === 'function') {
+    try {
+      coordinator.onToast(message, kind);
+    } catch {
+      /* ignore */
+    }
+  }
 }
 
 function closeMobileSidebarIfOpen() {
+  if (typeof document === 'undefined') return;
   const sidebar = document.getElementById('sidebar');
   const overlay = document.getElementById('mobileOverlay');
   if (sidebar && sidebar.classList.contains('open')) {

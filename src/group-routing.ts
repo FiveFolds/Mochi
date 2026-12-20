@@ -22,6 +22,7 @@ export function groupRouter(turn: (m: IncomingMessage) => void, record: (m: Inco
       allowed = recent.length < guestTurnsPerHour;
       if (allowed) recent.push(at); else logger.warn({ event: 'whatsapp_group_guest_limited' }, 'Guest turn limit reached in a group');
       guestTurns.set(message.chatId, recent);
+      while (guestTurns.size > 1000) guestTurns.delete(guestTurns.keys().next().value!);
       // A back-and-forth with one guest (another AI bot traded insults with her for minutes, Nov 8): she is told how long
       // it has gone on, and past EXCHANGE_LIMIT turns in EXCHANGE_WINDOW_MS that guest only becomes context until it cools.
       const key = `${message.chatId}|${message.senderId}`, streak = (exchanges.get(key) ?? []).filter(t => at - t < EXCHANGE_WINDOW_MS);

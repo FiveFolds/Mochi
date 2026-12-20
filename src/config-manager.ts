@@ -484,6 +484,7 @@ export const CONFIG_SCHEMA_FIELDS: readonly ConfigFieldDescriptor[] = [
   f('channels', 'whatsappAllowedNumbers', 'WhatsApp Allowed Numbers', 'Allowed +E.164 WhatsApp numbers', 'string[]', [], { envVar: 'WHATSAPP_ALLOWED_NUMBERS', hotReloadable: false }),
   f('channels', 'whatsappOwnerNumbers', 'WhatsApp Owner Mappings', 'Map of +E.164 number to canonical owner ID', 'record', {}, { envVar: 'WHATSAPP_OWNER_NUMBERS', hotReloadable: false }),
   f('channels', 'whatsappLidBindings', 'WhatsApp LID Bindings', 'Map of <digits>@lid to +E.164', 'record', {}, { envVar: 'WHATSAPP_LID_BINDINGS', hotReloadable: false }),
+  f('channels', 'groupMuteProtected', 'Mute-Protected Users', 'Discord user IDs, WhatsApp +E.164 numbers/JIDs, or guest sender IDs the agent cannot mute in groups', 'string[]', [], { envVar: 'GROUP_MUTE_PROTECTED', hotReloadable: true }),
 
   // === 11. dashboard ===
   f('dashboard', 'theme', 'Dashboard Theme', 'Color theme for the Web UI dashboard', 'enum', 'default', { options: ['default', 'default-large', 'nous-blue', 'midnight', 'ember', 'mono', 'cyberpunk', 'rose', 'yotsuba', 'light', 'dark'], hotReloadable: true }),
@@ -1305,6 +1306,10 @@ const RUNTIME_BINDINGS: Record<string, RuntimeBinding> = {
     get: (rt) => (rt.discord?.owners ? Object.fromEntries(rt.discord.owners) : undefined),
     set: (rt, val) => { rt.discord.owners = new Map(Object.entries(val as Record<string, string>)); },
   },
+  'channels.groupMuteProtected': setBinding(
+    (rt) => rt.groupMuteProtected,
+    (rt, next) => { rt.groupMuteProtected = next; },
+  ),
 };
 
 function hasCustomStyleSource(styleText: unknown, stylePath: unknown): boolean {
@@ -2214,7 +2219,8 @@ export class ConfigManager {
 
       applied.push(field.path);
 
-      let requiresRestart = !field.hotReloadable;
+      const hasBinding = Boolean(RUNTIME_BINDINGS[field.path]);
+      let requiresRestart = !field.hotReloadable || (field.category !== 'dashboard' && !hasBinding);
 
       if (field.path === 'models.chatModel') {
         const prevFamily = modelFamily(typeof prevVal === 'string' ? prevVal : '');
@@ -2230,6 +2236,8 @@ export class ConfigManager {
 
       if (this.runtimeConfig && !requiresRestart) {
         this.applyToRuntimeConfig(field.path, nextVal);
+      } else if (this.runtimeConfig && field.envVar) {
+        this.mirrorFieldToProcessEnv(field, nextVal);
       }
     }
 
@@ -2305,7 +2313,16 @@ export class ConfigManager {
 
       const binding = RUNTIME_BINDINGS[field.path];
       if (!binding) {
-        skipped.push(field.path);
+        if (field.envVar) {
+          this.mirrorFieldToProcessEnv(field, persistedVal);
+          applied.push(field.path);
+          this.bootLogger.info(
+            { field: field.path, source: 'override', envVar: field.envVar },
+            `Applied config override ${field.path} via ${field.envVar}`,
+          );
+        } else {
+          skipped.push(field.path);
+        }
         continue;
       }
 

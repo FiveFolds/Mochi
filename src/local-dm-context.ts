@@ -78,6 +78,10 @@ export function localDMScope(message:IncomingMessage){
  const s=scopes.get(message);
  return s&&s.current()&&config.sandbox.allowed.has(s.owner)&&!message.isGroup&&message.senderId===s.owner&&message.chatId===s.chat&&message.transport===s.transport&&message.authenticatedAccountId===s.account&&message.authenticatedOwner===true?s:undefined;
 }
+/** An authenticated Web UI owner DM: the local debug chat, never a group or a quoted message. */
+export function webOwnerDM(message:IncomingMessage):boolean{
+ return message.transport==='web'&&message.authenticatedOwner===true&&!message.isGroup&&Boolean(message.senderId)&&message.chatId===message.senderId&&!message.replyContext;
+}
 export function localDMOwner(message:IncomingMessage){return localDMScope(message)?.owner;}
 export function copyLocalDM(source:IncomingMessage,copy:IncomingMessage){
  const s=localDMScope(source);if(s){scopes.set(copy,s);if(!localDMScope(copy))scopes.delete(copy);}

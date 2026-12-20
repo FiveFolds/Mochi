@@ -1,6 +1,7 @@
 import {FUTURE_SKEW_MS} from '../clock-skew.js';
 import {validateUpload} from '../file-upload.js';
 import {bindGroupControl,bindGroupUpload,bindLocalDM} from '../local-dm-context.js';
+import {DeliveryRefusedError} from '../delivery-preflight.js';
 import {sttConfig} from '../voice-note.js';
 import {whatsappMedia} from '../whatsapp-image.js';
 import {stickerPack} from '../stickers.js';
@@ -320,12 +321,14 @@ export class WhatsAppTransport implements Transport {
     }
     const m = withSticker(msg.message); // No wrapper unwrapping: view-once, ephemeral and edits are deferred.
     // A sticker in a DM she is in is a sticker she now owns, whether or not she was asked to look at it.
-    if (msg.message.stickerMessage) this.collectSticker(() => current(), msg.message.stickerMessage as proto.Message.IImageMessage);
+    if (msg.message.stickerMessage) this.collectSticker(() => current(), msg.message.stickerMessage);
     const context =
       m.extendedTextMessage?.contextInfo ??
       m.imageMessage?.contextInfo ??
       m.audioMessage?.contextInfo ??
-      m.videoMessage?.contextInfo;
+      m.videoMessage?.contextInfo ??
+      m.documentMessage?.contextInfo ??
+      m.documentWithCaptionMessage?.message?.documentMessage?.contextInfo;
     const text = cleanText(
       m.conversation ??
       m.extendedTextMessage?.text ??
@@ -355,11 +358,16 @@ export class WhatsAppTransport implements Transport {
       return;
     const media: MediaInput[] = [];
     let suffix = "";
-    if (m.imageMessage || m.videoMessage || m.documentMessage || m.audioMessage&&sttConfig().enabled&&config.sandbox.allowed.has(owner)) {
+    // A documentMessage is always decrypted with the 'document' HKDF media-key type, whatever its inner MIME says;
+    // an image/video/audio MIME only classifies how she reads it. An audio sent as a document still honours the STT
+    // gate: it is not downloaded when transcription is disabled, exactly like a voice note.
+    const audioDocument = Boolean(document) && documentMime.startsWith('audio/');
+    const wantsDownload = m.imageMessage || m.videoMessage || (m.documentMessage && !audioDocument) || ((m.audioMessage || audioDocument) && sttConfig().enabled && config.sandbox.allowed.has(owner));
+    if (wantsDownload) {
       try {
         const signal=AbortSignal.any([this.mediaAbort.signal,AbortSignal.timeout(config.mediaTimeoutMs)]);
         const item=m.imageMessage??m.videoMessage??m.documentMessage??m.audioMessage!; const type=kind??'image';
-        const data=await this.mediaDownload(item,type==='document'?'document':type,this.cfg.maxMediaBytes,signal);
+        const data=await this.mediaDownload(item,m.documentMessage?'document':type,this.cfg.maxMediaBytes,signal);
         if(!current())return;
         media.push({kind:type,mime:item.mimetype??'application/octet-stream',data,...(type==='document'?{filename:cleanName(String(document?.fileName??'attachment')).slice(0,120)||'attachment'}:{})});
       } catch { suffix=" [Image/video unavailable, unsupported or over limit. Do not pretend to have seen it.]"; }
@@ -452,10 +460,7 @@ export class WhatsAppTransport implements Transport {
     const ownerId = pn ? this.cfg.owners.get(pn) : undefined;
     const owner = ownerId && config.sandbox.allowed.has(ownerId) ? ownerId : undefined;
     const m = withSticker(msg.message);
-    // Collect stickers in a joined group even when they are not aimed at her: that is how a person ends up with the
-    // stickers their group actually uses, which is the whole point of sending them back.
-    if (msg.message.stickerMessage) this.collectSticker(() => current(), msg.message.stickerMessage as proto.Message.IImageMessage);
-    const context = m.extendedTextMessage?.contextInfo ?? m.imageMessage?.contextInfo ?? m.videoMessage?.contextInfo ?? m.audioMessage?.contextInfo;
+    const context = m.extendedTextMessage?.contextInfo ?? m.imageMessage?.contextInfo ?? m.videoMessage?.contextInfo ?? m.audioMessage?.contextInfo ?? m.documentMessage?.contextInfo;
     const typed = m.conversation ?? m.extendedTextMessage?.text ?? m.imageMessage?.caption ?? m.videoMessage?.caption ?? "", text = cleanText(typed);
     const command = text.trim().toLowerCase();
     if (owner && (command === "/join" || command === "/leave")) {
@@ -465,6 +470,9 @@ export class WhatsAppTransport implements Transport {
       return;
     }
     if (!this.groups.has(remote)) return;
+    // Collect stickers in a joined group even when they are not aimed at her: that is how a person ends up with the
+    // stickers their group actually uses. Never download from a group she is not in.
+    if (msg.message.stickerMessage) this.collectSticker(() => current(), msg.message.stickerMessage);
     const timestamp = Number(msg.messageTimestamp) * 1000;
     if (!Number.isFinite(timestamp) || Date.now() - timestamp > this.cfg.maxAgeMs || timestamp > Date.now() + FUTURE_SKEW_MS) return;
     const attachment = m.imageMessage ?? m.audioMessage ?? m.videoMessage ?? (owner ? m.documentMessage : undefined);
@@ -619,21 +627,23 @@ export class WhatsAppTransport implements Transport {
     if (!id) return;
     const entry = this.quotes.get(chat + ":" + id);
     if (!entry || entry.expires <= Date.now())
-      throw new Error("Reply target unavailable");
+      // The quoted message is gone (deleted, expired or never seen): nothing was sent, so it is a refusal, not an
+      // unconfirmed delivery. chat-tools then sends the reply plain instead of retrying or failing the turn.
+      throw new DeliveryRefusedError("Reply target unavailable");
     return entry.message;
   }
   /**
    * A sticker someone sent her in a chat she is in joins her own pack, so she can send the same ones back the way a
    * person does. Bounded and deduped; a failure here never affects the message itself.
    */
-  private collectSticker(live: () => boolean, item: proto.Message.IImageMessage): void {
+  private collectSticker(live: () => boolean, item: proto.Message.IStickerMessage): void {
     if (!live()) return;
     void (async () => {
       try {
         const signal = AbortSignal.any([this.mediaAbort.signal, AbortSignal.timeout(config.mediaTimeoutMs)]);
-        const data = await this.mediaDownload(item, 'image', this.cfg.maxMediaBytes, signal);
+        const data = await this.mediaDownload(item as unknown as proto.Message.IImageMessage, 'image', this.cfg.maxMediaBytes, signal);
         if (!live()) return;
-        await stickerPack().add(data, {animated: /animated/i.test(String(item.mimetype ?? '')) || Number(item.height) === 0});
+        await stickerPack().add(data, {animated: Boolean(item.isAnimated) || /animated/i.test(String(item.mimetype ?? '')) || Number(item.height) === 0});
       } catch { /* a sticker she cannot decode is not worth a word */ }
     })();
   }
@@ -692,9 +702,11 @@ export class WhatsAppTransport implements Transport {
   }
   startTyping(chat: string) {
     let done = false;
-    void this.destination(chat)
-      .sendPresenceUpdate("composing", chat)
-      .catch(() => {});
+    try {
+      void this.destination(chat)
+        .sendPresenceUpdate("composing", chat)
+        .catch(() => {});
+    } catch { /* a typing indicator must never take the turn down with a sync throw */ }
     return () => {
       if (done) return;
       done = true;
@@ -721,8 +733,11 @@ export class WhatsAppTransport implements Transport {
     this.closing = (async () => {
       try {
         try {
-          socket?.end(undefined);
-          await this.queue;
+          if (typeof socket?.end === 'function') socket.end(undefined);
+          let timer: NodeJS.Timeout | undefined;
+          try {
+            await Promise.race([this.queue, new Promise<void>(resolve => { timer = setTimeout(resolve, 5000); })]);
+          } finally { clearTimeout(timer); }
         } finally {
           await auth?.close();
         }

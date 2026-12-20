@@ -30,7 +30,10 @@ class Docker:
         self.env["PATH"] = "/usr/local/bin:/usr/bin:/bin"
     def run(self, args, seconds=60):
         try:
-            p = subprocess.run(["docker", "--host", "unix:///var/run/docker.sock", *args],
+            docker = shutil.which("docker", path=self.env["PATH"])
+            if docker is None:
+                raise FileNotFoundError("docker")
+            p = subprocess.run([docker, "--host", "unix:///var/run/docker.sock", *args],
                 env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 timeout=seconds, check=False)
         except (OSError, subprocess.TimeoutExpired):
@@ -86,15 +89,32 @@ def optional_fingerprint(path):
     if not path.exists() and not path.is_symlink():return None
     return fingerprint(path)
 
-def protected(container):
-    return {"id":container["Id"],"image":container["Image"],
-            "mounts":sorted(container["Mounts"],key=lambda x:x["Destination"]),"host":container["HostConfig"],
-            "networks":sorted(container["NetworkSettings"]["Networks"]),
-            "running":container["State"]["Running"],"started":container["State"]["StartedAt"]}
+MANAGED_LABELS = ("kamakura.sandbox", "kamakura.egress", "kamakura.owner", "kamakura.network-policy")
 
-def inventory(d, core_id):
-    # All other containers, not just this project's owner boxes.
-    return {c["Id"]:protected(c) for c in d.containers() if c["Id"]!=core_id}
+def managed(container, root):
+    labels = container["Config"].get("Labels") or {}
+    return labels.get("com.docker.compose.project.working_dir") == str(root) or any(label in labels for label in MANAGED_LABELS)
+
+def protected(container):
+    # Identity/configuration only. Runtime state (Running/StartedAt) is volatile: another
+    # container, or an idle sandbox, starting/stopping must never fail a healthy core update.
+    return {"id":container["Id"],"name":container["Name"],"image":container["Image"],
+            "mounts":sorted(container["Mounts"],key=lambda x:x["Destination"]),"host":container["HostConfig"],
+            "networks":sorted(container["NetworkSettings"]["Networks"]),"labels":container["Config"].get("Labels") or {}}
+
+def inventory(d, root, *excluded):
+    # Scope to containers this checkout owns (its Compose project and Kamakura
+    # sandbox/egress/owner boxes); unrelated host containers are not our concern.
+    skip=set(excluded)
+    return {c["Id"]:protected(c) for c in d.containers() if c["Id"] not in skip and managed(c, root)}
+
+def env_value(container, name):
+    # Docker normally guarantees k=v, but never assume it: a valueless entry is skipped.
+    for entry in container["Config"].get("Env") or []:
+        key, sep, value = entry.partition("=")
+        if sep and key == name:
+            return value
+    return None
 
 def healthy(d, ident, timeout=TIMEOUT):
     end=time.monotonic()+timeout
@@ -167,7 +187,8 @@ def args(argv):
 def update(d, root, a):
     root=Path(root).resolve()
     configfiles=[root/".env",root/".env.advanced",root/"compose.yaml"]
-    if (root/"compose.whatsapp.yaml").exists():configfiles.append(root/"compose.whatsapp.yaml")
+    for overlay in ("compose.whatsapp.yaml","compose.webui.yaml"):
+        if (root/overlay).exists():configfiles.append(root/overlay)
     before={str(p):optional_fingerprint(p) for p in configfiles}
     state_dir=root/".update-state"
     if state_dir.is_symlink():raise UpdateError("Unsafe updater state directory")
@@ -209,7 +230,7 @@ def update(d, root, a):
         if any(k.startswith("io.kamakura.beta.") for k in labels):
             raise UpdateError("Beta overlays are unsupported; use the protected overlay deployment procedure")
         cfgpaths=labels.get("com.docker.compose.project.config_files","").split(",")
-        allowed={str(root/"compose.yaml"),str(root/"compose.whatsapp.yaml")}
+        allowed={str(root/"compose.yaml"),str(root/"compose.whatsapp.yaml"),str(root/"compose.webui.yaml")}
         if str(root/"compose.yaml") not in cfgpaths or any(p not in allowed for p in cfgpaths) or len(set(cfgpaths))!=len(cfgpaths):
             raise UpdateError("Unsupported Compose override set; configuration review required")
         if old["HostConfig"].get("NetworkMode") in ("host","none") or any(v.get("IPAMConfig") for v in old["NetworkSettings"]["Networks"].values()):
@@ -219,13 +240,13 @@ def update(d, root, a):
         if contract!="1":
             raise UpdateError("Previous image lacks the supported storage contract; rebuild/install this version manually once")
         # Releases before SQLite-only default to MongoDB; this version has no MongoDB backend, so such a core is never updated in place.
-        storage=dict(value.split("=",1) for value in old["Config"]["Env"]).get("STORAGE","mongo")
+        storage=env_value(old,"STORAGE") or "mongo"
         if storage!="sqlite":raise UpdateError("This core uses "+storage+" storage; MongoDB support was removed, so move its data to SQLite manually first")
         if "sqlite" not in oi["Config"].get("Labels",{}).get("io.kamakura.backends","").split(","):raise UpdateError("Current image does not declare SQLite compatibility")
         if not healthy(d,old["Id"],10):raise UpdateError("Current core is not healthy")
         if shutil.disk_usage(root).free<MIN_FREE or shutil.disk_usage("/var/lib/docker").free<MIN_FREE:
             raise UpdateError("Insufficient disk headroom; nothing stopped or pruned")
-        inv=inventory(d,old["Id"])
+        inv=inventory(d,root,old["Id"])
         tag=a.target
         # The workflow publishes ONLY seven-character tags and latest.
         if len(tag)==40:
@@ -248,7 +269,7 @@ def update(d, root, a):
             print("Core already uses this immutable image");return
         if bad.exists() and json.loads(bad.read_text())==digest and not a.force:
             raise UpdateError("This digest previously failed; wait for a new digest or use --force")
-        if before!={str(p):optional_fingerprint(p) for p in configfiles} or inventory(d,old["Id"])!=inv:
+        if before!={str(p):optional_fingerprint(p) for p in configfiles} or inventory(d,root,old["Id"])!=inv:
             raise UpdateError("Protected inventory/configuration changed during precheck")
         if shutil.disk_usage(root).free<MIN_FREE or shutil.disk_usage("/var/lib/docker").free<MIN_FREE:
             raise UpdateError("Insufficient headroom after pull; current core untouched")
@@ -270,7 +291,7 @@ def update(d, root, a):
             now=d.inspect("container",state["new"])
             if now["Image"]!=digest or now["HostConfig"]!=old["HostConfig"] or now["Config"]["Env"]!=old["Config"]["Env"] or sorted(now["Mounts"],key=lambda x:x["Destination"])!=sorted(old["Mounts"],key=lambda x:x["Destination"]) or sorted(now["NetworkSettings"]["Networks"])!=sorted(old["NetworkSettings"]["Networks"]):
                 raise UpdateError("Protected core configuration mismatch")
-            afterinv=inventory(d,state["new"]);afterinv.pop(old["Id"],None)
+            afterinv=inventory(d,root,state["new"],old["Id"])
             if afterinv!=inv or before!={str(p):optional_fingerprint(p) for p in configfiles}:
                 raise UpdateError("Protected inventory changed")
             if previous.exists():

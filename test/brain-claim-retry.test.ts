@@ -17,10 +17,18 @@ test('a plain-text reply the claim check refuses gets one more round with the re
   const sent: string[] = []; let chatCalls = 0; let feedback = '';
   globalThis.fetch = async (_url, init) => {
     const raw = String(init?.body), body = JSON.parse(raw);
+    assert.equal(Object.hasOwn(body, 'verbosity'), false);
+    let seenConversation = false;
+    for (const message of body.messages) {
+      if (message.role === 'system') assert.equal(seenConversation, false, 'system messages must be first');
+      else seenConversation = true;
+    }
     if (raw.includes('Check one unsent chat reply')) return respond({ content: JSON.stringify({ unsupported: true, reason: 'no tool showed the session is gone' }) }, 'stop');
     chatCalls++;
     if (chatCalls === 1) return respond({ content: "i can't resume it, that session is gone" }, 'stop');
-    feedback = JSON.stringify(body.messages.at(-2) ?? body.messages.at(-1));
+    const correction = body.messages.find((message: { content: string }) => message.content?.includes('Your reply above was not sent'));
+    assert.equal(correction?.role, 'user');
+    feedback = JSON.stringify(correction);
     return respond({ tool_calls: [{ id: 'c2', type: 'function', function: { name: 'send_message', arguments: JSON.stringify({ text: 'checking the session first', purpose: 'chat', finish_turn: true }) } }] }, 'tool_calls');
   };
   try {

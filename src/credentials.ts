@@ -6,7 +6,7 @@ const patterns = [
   /\b(?:tskey-[a-z]+-|sk[-_]|gh[pousr]_|github_pat_|xox[baprs]-|AKIA)[A-Za-z0-9_-]{8,}/g,
   /\b\d{7,}:[A-Za-z0-9_-]{20,}/g,
   // Token-shaped only: "send it as a Bearer token" once made the word "token" a process-wide secret (Nov 17).
-  /\b(?:[Bb]earer|BEARER)\s+((?=[^\s'"`]*\d)[^\s'"`]{12,}|(?=[^\s'"`]*[a-z])(?=[^\s'"`]*[A-Z])[^\s'"`]{20,})/g,
+  /\b(?:[Bb]earer|BEARER|bearer)\s+((?=[^\s'"`]*\d)[^\s'"`]{8,}|(?=[^\s'"`]*[a-z])(?=[^\s'"`]*[A-Z])[^\s'"`]{20,})/gi,
   /\b(?:password|passwd|api[ _-]?key|auth[ _-]?key|access[ _-]?token|secret|credential|token)["'`]?\s*(?:[:=]|\bis\b)\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|`([^`]*)`|([^\s"'`;,}]+))/gi,
   /-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----/g,
 ];
@@ -58,7 +58,7 @@ const desktopHashes = new Map<string, number>();
 const desktopHash = (value: string) => createHash('sha256').update(value).digest('hex');
 export function registerDesktopCapability(value: string, expires: number): void {
   for (const [hash, expiry] of desktopHashes) if (expiry <= Date.now()) desktopHashes.delete(hash);
-  desktopHashes.set(desktopHash(value), expires);
+  desktopHashes.set(desktopHash(value.toLowerCase()), expires);
   while (desktopHashes.size > 8192) desktopHashes.delete(desktopHashes.keys().next().value!);
 }
 // Desktop capability links may be sent to their owner, but must never survive
@@ -67,7 +67,7 @@ export function redactStoredCredentials(text: string): string {
   return redactCredentials(text)
     .replace(/(https?:\/\/[^\s<>"'`/]+\/video-result\/)\b[a-f0-9]{64}\b/gi, '$1[result access redacted]')
     .replace(/(https?:\/\/[^\s<>"'`/]+\/)\b[a-f0-9]{64}\b(?=\/|[?\s<>"'`)]|$)/gi, '$1[desktop access redacted]')
-    .replace(/\b[a-f0-9]{64}\b/gi, value => desktopHashes.has(desktopHash(value)) ? '[desktop access redacted]' : value);
+    .replace(/\b[a-f0-9]{64}\b/gi, value => desktopHashes.has(desktopHash(value.toLowerCase())) ? '[desktop access redacted]' : value);
 }
 export function hasCredentials(text: string): boolean { return credentialValues(text).length>0 || redactStoredCredentials(text) !== text; }
 export function preventCredentialStorage(text: string): void {

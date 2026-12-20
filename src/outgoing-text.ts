@@ -11,7 +11,7 @@ const historyLabelLine = new RegExp(String.raw`^\s*\[(?:${historyLabels})\][ \t]
 const copiedLabelLine = new RegExp(String.raw`^\s*\[(?!sent an? (?:GIF|picture|file):)(?:${historyLabels})\][ \t]*\n?`);
 /** A whole clock/history stamp, bracketed or bare: ISO stamp, optional " | <long date> (<zone>)", or a long date alone. */
 const bareStamp = new RegExp(
-  String.raw`(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),? (?:January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2},? \d{4} at \d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)?\s*(?:GMT|UTC)[+-]\d{2}:\d{2}(?:\s*\([A-Za-z_]+/[A-Za-z_+-]+\))?|(?:\s*\[\s*)?(?:\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)(?:\s*\|\s*[^\n]*?(?:\([A-Za-z_]+/[A-Za-z_+-]+\)))?|TRUSTED CURRENT CLOCK[^\n]*|(?:GMT|UTC)[+-]\d{2}:\d{2}(?:\s*\([A-Za-z_]+/[A-Za-z_+-]+\))?`,
+  String.raw`(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),? (?:January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2},? \d{4} at \d{1,2}:\d{2}(?::\d{2})?\s*(?:(?:AM|PM)\s*)?(?:GMT|UTC)[+-]\d{2}:\d{2}(?:\s*\([A-Za-z_]+/[A-Za-z_+-]+\))?|(?:\[\s{0,16})?(?:\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)(?:\s*\|[^\n]{0,160}?(?:\([A-Za-z_]+/[A-Za-z_+-]+\)))?|TRUSTED CURRENT CLOCK[^\n]*|(?:GMT|UTC)[+-]\d{2}:\d{2}(?:\s*\([A-Za-z_]+/[A-Za-z_+-]+\))?`,
   'giu',
 );
 /** A half-copied label: "[message sent" with no closing bracket, or a bare "message sent <date>" run. */
@@ -68,6 +68,9 @@ export function outgoingText(text: string): string {
     .replace(/<\s*\/?\s*[｜|]\s*DSML\s*[｜|][^>]*>/gi, '')
     // Leaked control tags printed as text ("<end_turn>" / "end_turn" reached a group, Dec 19).
     .replace(/<\s*\/?\s*end_turn\s*\/?\s*>/gi, '')
+    // Reply control tags are instructions to the transport, never text for the owner.
+    .replace(/<\s*skip\s*>/gi, '')
+    .replace(/<\s*react:[^>\n]{1,16}>/gi, '')
     // Stray BBCode tags leaked by models on Discord/WhatsApp ("[i]aegis?[/i]", Nov 25).
     .replace(/\[([biu])\]([^\]\n]{1,120})\[\/\1\]/gi, '$2')
     // Internal routine sentinels are control words, never a reply.
@@ -85,8 +88,13 @@ const WHOLE_QUOTED = /^["“]([^"“”\n]+)["”]$/u;
  */
 export function firstSentence(text: string): string {
   const trimmed = text.trim();
-  const match = trimmed.match(/^([\s\S]*?[.!?…]+["'”’)\]]*)(?=\s+["'“(\[]?[A-Za-z0-9])/);
-  return match?.[1]?.trim() || trimmed;
+  const next = /\s+["'“(\[]?[A-Za-z0-9]/y;
+  for (const end of trimmed.matchAll(/[.!?…]+["'”’)\]]*/gu)) {
+    const boundary = end.index + end[0].length;
+    next.lastIndex = boundary;
+    if (next.test(trimmed)) return trimmed.slice(0, boundary);
+  }
+  return trimmed;
 }
 /**
  * Split a long message for delivery at the last paragraph, line, sentence or word boundary that fits, never inside a
@@ -106,6 +114,11 @@ export function splitMessage(text: string, size: number): string[] {
       if (best > 0) { cut = best; break; }
     }
     if (cut <= 0) cut = size;
+    // Never split a UTF-16 surrogate pair (an emoji or astral glyph) across the boundary.
+    if (cut < rest.length) {
+      const prev = rest.charCodeAt(cut - 1), next = rest.charCodeAt(cut);
+      if (prev >= 0xd800 && prev <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) cut--;
+    }
     parts.push(rest.slice(0, cut).trimEnd());
     rest = rest.slice(cut).trimStart();
   }

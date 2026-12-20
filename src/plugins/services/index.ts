@@ -25,10 +25,13 @@ export interface ServiceToolsOptions {
 
 const summary = (result: ProbeResult) => `${result.label}: ${result.health} (${result.detail})`;
 
+/** Restart cooldowns persist across turns, so a fresh turn cannot restart the same service back to back. */
+const sharedCooldowns = new Map<string, number>();
+
 export function serviceTools(incoming: IncomingMessage, options: ServiceToolsOptions): ToolSet {
   const {config} = options;
   const runtime = options.runtime ?? servicesRuntime(config.timeoutMs);
-  const cooldowns = options.cooldowns ?? new Map<string, number>();
+  const cooldowns = options.cooldowns ?? sharedCooldowns;
   const owner = incoming.senderId;
   const isOwner = () => Boolean(owner) && incoming.authenticatedOwner === true;
   // A service may name specific people who can restart it too. Their stored sender id, never a display name.
@@ -106,8 +109,9 @@ export const servicesPlugin = definePlugin({
   version: '1.0.0',
   permissions: ['tools', 'context'],
   // Not workerOnly: chat has to answer "is forgejo down?" itself, at chat speed.
-  // A guest may check status — they are the ones asking — but never restart anything.
-  guestTools: ['services_status'],
+  // A guest may check status — they are the ones asking. restart_service is exposed to guest turns too, but
+  // each call is guarded: only the owner or a services.json trustedGuest may actually restart.
+  guestTools: ['services_status', 'restart_service'],
   tools: incoming => {
     const active = services();
     return active?.services.length ? serviceTools(incoming, {config: active}) : {};

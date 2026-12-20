@@ -105,8 +105,6 @@ export async function pair(
     ended = true;
     unsubscribe?.();
     clearTimeout(timer);
-    process.off("SIGINT", stop);
-    process.off("SIGTERM", stop);
     try {
       socket?.end(undefined);
     } finally {
@@ -114,6 +112,9 @@ export async function pair(
         await auth.close();
       } catch {
         throw new Error("Pairing auth cleanup failed");
+      } finally {
+        process.off("SIGINT", stop);
+        process.off("SIGTERM", stop);
       }
     }
   }

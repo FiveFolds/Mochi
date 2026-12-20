@@ -110,6 +110,31 @@ test('fresh successful execution artifacts are current-turn scoped, hash-bound, 
 });
 
 
+test('parallel send_file calls cannot both consume one single-use artifact handle',async()=>{
+ config.sandbox.allowed.add(owner);config.telegramAllowed.add(owner);
+ const previous={read:sandboxes.workspaceBytes,changed:sandboxes.changedWorkspaceFiles};
+ let block=false,release!:()=>void,reads=0;
+ const gate=new Promise<void>(resolve=>{release=resolve;});
+ sandboxes.changedWorkspaceFiles=async()=>['result.txt'];
+ sandboxes.workspaceBytes=async(o,p)=>{reads++;const file={data,sha256,bytes:data.length,path:p,box:'concurrent-box'};if(block)await gate;return file;};
+ try{
+  const m:IncomingMessage={id:'concurrent-artifact',text:'deliver the report',transport:'telegram',chatId:owner,sender:owner,senderId:owner,isGroup:false,authenticatedOwner:true,timestamp:Date.now()};
+  let sends=0;bindLocalDM(m,()=>true,async()=>{},async()=>{sends++;return {receipt:'concurrent'};});
+  const found=await executionArtifacts(m,Date.now());assert.equal(found.length,1);
+  reads=0;block=true;
+  const artifact_handle=found[0]!.artifact_handle,tool=sendFileTools(m).send_file!,opts={toolCallId:'concurrent',messages:[]};
+  const settle=(p:Promise<unknown>)=>p.then(()=>({ok:true,error:undefined}),error=>({ok:false,error}));
+  const first=settle(tool.execute!({artifact_handle},opts)),second=settle(tool.execute!({artifact_handle},opts));
+  await new Promise(resolve=>setImmediate(resolve));
+  release();
+  const settled=await Promise.all([first,second]);
+  assert.equal(settled.filter(result=>result.ok).length,1);
+  assert.match(String(settled.find(result=>!result.ok)?.error??''),/Artifact expired or foreign|Artifact changed/);
+  assert.equal(reads,1,'the losing call must not read the workspace');
+  assert.equal(sends,1);
+ }finally{sandboxes.workspaceBytes=previous.read;sandboxes.changedWorkspaceFiles=previous.changed;}
+});
+
 test('normal model tool pipeline delivers current-X artifact once; old path, replay and foreign owner are denied',async()=>{
  config.learning.enabled=true;config.learning.owners.add(owner);config.sandbox.allowed.add(owner);config.telegramAllowed.add(owner);
  const old={read:sandboxes.workspaceBytes,changed:sandboxes.changedWorkspaceFiles};

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {parseServices, ServicesConfigError} from '../src/plugins/services/config.js';
-import {serviceTools} from '../src/plugins/services/index.js';
+import {serviceTools, servicesPlugin} from '../src/plugins/services/index.js';
 import {restartService, type ServicesRuntime} from '../src/plugins/services/health.js';
 import type {IncomingMessage} from '../src/types.js';
 
@@ -58,4 +58,23 @@ test('the cooldown still applies to a trusted guest', async () => {
   const again = await restartService(config, 'forgejo', down, cooldowns);
   assert.equal(again.ok, false);
   assert.equal(bounced, 1);
+});
+
+test('restart_service is exposed to guest turns so a trusted guest can reach it', () => {
+  assert.ok(servicesPlugin.guestTools?.includes('services_status'));
+  assert.ok(servicesPlugin.guestTools?.includes('restart_service'));
+});
+
+test('the restart cooldown is shared across turns, not recreated per turn', async () => {
+  const cfg = parseServices({ services: [{ id: 'cooldowntest', label: 'Cooldown', container: 'cd', restart: true, trustedGuests: ['333333333333333333'] }] });
+  let bounced = 0; let healthy = false;
+  const down: ServicesRuntime = { ...runtime(), probe: async () => healthy ? {ok: true, status: 200} : {ok: false}, restart: async () => { bounced++; healthy = true; } };
+  const first = await serviceTools(guest(TRUSTED), { config: cfg, runtime: down }).restart_service.execute!({ service: 'cooldowntest' }, {} as never) as { restarted: boolean };
+  assert.equal(first.restarted, true);
+  assert.equal(bounced, 1);
+  healthy = false;
+  const second = await serviceTools(guest(TRUSTED), { config: cfg, runtime: down }).restart_service.execute!({ service: 'cooldowntest' }, {} as never) as { restarted: boolean; reason: string };
+  assert.equal(second.restarted, false);
+  assert.equal(bounced, 1);
+  assert.match(second.reason, /already restarted/);
 });

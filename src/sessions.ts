@@ -4,6 +4,7 @@ import {z} from 'zod';
 import {scopeRepository} from './scope-storage.js';
 import {hash,namespace} from './keys.js';
 import {config} from './config.js';
+import {redactStoredCredentials} from './credentials.js';
 
 const sessionSchema=z.object({id:z.string().max(64),title:z.string().max(80),createdAt:z.number().int().nonnegative(),lastAt:z.number().int().nonnegative(),count:z.number().int().nonnegative()}).strict();
 const stateSchema=z.object({active:z.string().max(64),sessions:z.array(sessionSchema).max(20)}).strict();
@@ -11,6 +12,8 @@ export type Session=z.infer<typeof sessionSchema>;
 type State=z.infer<typeof stateSchema>;
 interface Row{_id:string;ns:string;scope:string;envelope:{current:{revision:string;data:State}}}
 const empty=():State=>({active:'',sessions:[]});
+/** Titles are derived from message text, so they cross the same credential-redaction boundary as history. */
+const cleanTitle=(raw:string,max:number)=>redactStoredCredentials(raw).replace(/\s+/g,' ').trim().slice(0,max);
 
 /**
  * Owner/chat-scoped index of conversation sessions, stored in the existing `lessons` table under its own
@@ -35,8 +38,7 @@ export class SessionsStore {
  async start(scope:string,at:number,title:string=''):Promise<string>{
   return this.mutate(scope,s=>{
    const id=randomUUID().slice(0,12);
-   const cleanTitle=(title||'').replace(/\s+/g,' ').trim().slice(0,80);
-   s.sessions=[{id,title:cleanTitle,createdAt:at,lastAt:at,count:0},...s.sessions].slice(0,20);
+   s.sessions=[{id,title:cleanTitle(title||'',80),createdAt:at,lastAt:at,count:0},...s.sessions].slice(0,20);
    s.active=id;
    return id;
   });
@@ -51,13 +53,13 @@ export class SessionsStore {
   });
  }
  async rename(scope:string,id:string,title:string):Promise<boolean>{
-  return this.mutate(scope,s=>{const x=s.sessions.find(x=>x.id===id);if(!x)return false;x.title=title.replace(/\s+/g,' ').trim().slice(0,80);return true;});
+  return this.mutate(scope,s=>{const x=s.sessions.find(x=>x.id===id);if(!x)return false;x.title=cleanTitle(title,80);return true;});
  }
  /** Create a session without making it active (used by dashboard import). */
  async add(scope:string,at:number,title:string,count:number):Promise<string>{
   return this.mutate(scope,s=>{
    const id=randomUUID().slice(0,12);
-   s.sessions=[{id,title:title.replace(/\s+/g,' ').trim().slice(0,80),createdAt:at,lastAt:at,count},...s.sessions].slice(0,20);
+   s.sessions=[{id,title:cleanTitle(title,80),createdAt:at,lastAt:at,count},...s.sessions].slice(0,20);
    return id;
   });
  }
@@ -70,7 +72,7 @@ export class SessionsStore {
    let x=s.sessions.find(x=>x.id===id);
    if(!x){x={id,title:'',createdAt:at,lastAt:at,count:0};s.sessions=[x,...s.sessions].slice(0,20);}
    x.count++;if(at>x.lastAt)x.lastAt=at;
-   if(!x.title&&title)x.title=title.replace(/\s+/g,' ').trim().slice(0,60);
+   if(!x.title&&title)x.title=cleanTitle(title,60);
   });
  }
 }

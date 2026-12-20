@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { htmlText, readableUrl, readPage, WebReadError } from '../src/web-read.js';
+import { Readable } from 'node:stream';
+import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib';
+import { decodeResponseBody, htmlText, readableUrl, readPage, WebReadError } from '../src/web-read.js';
 import { publicAttachmentAddress } from '../src/attachment-download.js';
 
 test('page text keeps the article and title, drops scripts, menus and footers', () => {
@@ -10,11 +12,53 @@ test('page text keeps the article and title, drops scripts, menus and footers', 
   assert.equal(page.text, 'Next match\n\nArsenal v Chelsea, Sat 14 Nov, 17:30.\n\nVenue: Emirates');
 });
 
+test('hidden text is dropped for inline styles and stylesheet class rules', () => {
+  const html = `<html><head><style>
+    .style-none { display: none; }
+    .style-invis { visibility: hidden }
+    .style-fade { opacity: 0 }
+    .shown { color: red }
+  </style></head><body><main>
+    <p>Visible intro.</p>
+    <p style="opacity: 0">opacity zero</p>
+    <p style="opacity:0">opacity compact</p>
+    <p style="position:absolute;left: -9999px">offscreen left</p>
+    <p style="text-indent:-9999px">offscreen indent</p>
+    <p style="position:absolute;clip: rect(0, 0, 0, 0)">clipped</p>
+    <p style="clip-path: inset(100%)">clip path</p>
+    <p style="font-size: 0">zero font</p>
+    <p style="width: 0; height: 0; overflow: hidden">collapsed</p>
+    <p aria-hidden="TRUE">aria hidden</p>
+    <p class="style-none">class none</p>
+    <p class="style-invis">class hidden</p>
+    <p class="style-fade">class fade</p>
+    <p class="shown">Visible tail.</p>
+  </main></body></html>`;
+  const page = htmlText(html);
+  assert.equal(page.text, 'Visible intro.\n\nVisible tail.');
+});
+
 test('only public http(s) URLs on standard ports, without credentials, can be read', () => {
   for (const bad of ['ftp://example.com', 'file:///etc/passwd', 'https://user:pw@example.com', 'http://example.com:8080/x', 'not a url']) assert.throws(() => readableUrl(bad), WebReadError, bad);
   assert.equal(readableUrl('https://example.com/a#frag').href, 'https://example.com/a');
   for (const address of ['127.0.0.1', '10.0.0.5', '192.168.10.10', '172.20.0.1', '169.254.169.254', '100.64.0.11', '0.0.0.0']) assert.equal(publicAttachmentAddress(address), false, address);
   assert.equal(publicAttachmentAddress('104.18.0.1'), true);
+});
+
+test('high-ratio compressed bodies are capped near MAX_BYTES instead of expanding unbounded', async () => {
+  const payload = Buffer.alloc(8 * 1024 * 1024, 0);
+  const encoders: Array<[string, (b: Buffer) => Buffer]> = [
+    ['gzip', gzipSync],
+    ['deflate', deflateSync],
+    ['br', brotliCompressSync],
+  ];
+  for (const [encoding, compress] of encoders) {
+    const bomb = compress(payload);
+    const fake = Object.assign(Readable.from([bomb]), {
+      headers: { 'content-encoding': encoding },
+    });
+    await assert.rejects(decodeResponseBody(fake as never), /too large/i, encoding);
+  }
 });
 
 test('every redirect is checked again, and long pages are read in pages', async () => {

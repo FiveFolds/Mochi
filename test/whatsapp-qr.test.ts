@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, stat, readFile, rm, symlink } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { privateAuth } from "../src/whatsapp-auth.js";
 import { whatsappConfig } from "../src/whatsapp-config.js";
@@ -9,6 +9,8 @@ import {
   WhatsAppTransport,
   reconnectDelay,
 } from "../src/transports/whatsapp.js";
+// Windows temporary directories can grant read access to other local users.
+const authTestRoot = process.platform === "win32" ? homedir() : tmpdir();
 const env = {
   WHATSAPP_ENABLED: "true",
   WHATSAPP_AUTH_DIR: "/run/private/wa",
@@ -44,7 +46,7 @@ test("disabled requires no credentials and strict owner authorization", () => {
     assert.throws(() => whatsappConfig({ ...env, ...change }));
 });
 test("auth atomic private buffers, app state, restart, lock, symlinks", async () => {
-  const root = await mkdtemp(join(tmpdir(), "wa-auth-"));
+  const root = await mkdtemp(join(authTestRoot, "wa-auth-"));
   const dir = join(root, "secret");
   try {
     let auth = await privateAuth(dir, true);
@@ -55,8 +57,10 @@ test("auth atomic private buffers, app state, restart, lock, symlinks", async ()
     });
     auth.state.creds.registered = true;
     await Promise.all([auth.saveCreds(), auth.saveCreds()]);
-    assert.equal((await stat(dir)).mode & 511, 448);
-    assert.equal((await stat(join(dir, "state.json"))).mode & 511, 384);
+    if (process.platform !== "win32") {
+      assert.equal((await stat(dir)).mode & 511, 448);
+      assert.equal((await stat(join(dir, "state.json"))).mode & 511, 384);
+    }
     await auth.close();
     auth = await privateAuth(dir);
     assert.deepEqual(
@@ -71,7 +75,7 @@ test("auth atomic private buffers, app state, restart, lock, symlinks", async ()
       Buffer.from("abc"),
     );
     await auth.close();
-    await symlink(dir, join(root, "link"));
+    await symlink(dir, join(root, "link"), "junction");
     await assert.rejects(privateAuth(join(root, "link")));
     assert.ok(
       (await readFile(join(dir, "state.json"), "utf8")).includes("creds"),
@@ -224,7 +228,7 @@ test("quoted replies redact cached text, expire, and reject group destinations",
   );
 });
 test("concurrent stop closes auth once and failed factory releases lock", async () => {
-  const root = await mkdtemp(join(tmpdir(), "wa-life-"));
+  const root = await mkdtemp(join(authTestRoot, "wa-life-"));
   const dir = join(root, "secret");
   try {
     const a = await privateAuth(dir, true);
@@ -322,7 +326,7 @@ test("incomplete image metadata is declined without invoking network", async () 
 });
 test("signal key write fsync rename failures trigger one fatal event and require restart", async () => {
   for (const stage of ["write", "fsync", "rename"] as const) {
-    const root = await mkdtemp(join(tmpdir(), "wa-fault-"));
+    const root = await mkdtemp(join(authTestRoot, "wa-fault-"));
     const dir = join(root, "private");
     try {
       const first = await privateAuth(dir, true);
@@ -389,6 +393,17 @@ test("auth cleanup survives socket end throw and queue rejection", async () => {
     assert.equal(tr.auth, undefined);
   }
 });
+test("stop releases auth when the receive queue never settles", async t => {
+  t.mock.timers.enable({apis: ["setTimeout"]});
+  const transport: any = new WhatsAppTransport(whatsappConfig(env));
+  let closed = false;
+  transport.auth = {close: async () => { closed = true; }};
+  transport.queue = new Promise(() => {});
+  const stopping = transport.stop();
+  t.mock.timers.tick(5000);
+  await stopping;
+  assert.equal(closed, true);
+});
 test("incomplete images and unsupported audio/video do not fetch; captions stay untrusted", async (c) => {
   let fetched = 0;
   c.mock.method(globalThis, "fetch", async () => {
@@ -433,9 +448,9 @@ test("incomplete images and unsupported audio/video do not fetch; captions stay 
   }
   await tr.stop();
 });
-test("group writable and service-owned sticky ancestors are rejected", async () => {
+test("group writable and service-owned sticky ancestors are rejected", {skip: process.platform === "win32"}, async () => {
   const { chmod } = await import("node:fs/promises");
-  const root = await mkdtemp(join(tmpdir(), "wa-chain-"));
+  const root = await mkdtemp(join(authTestRoot, "wa-chain-"));
   try {
     await chmod(root, 0o770);
     await assert.rejects(
@@ -603,7 +618,7 @@ test(
   { skip: process.getuid?.() !== 0 },
   async () => {
     const { chown } = await import("node:fs/promises");
-    const root = await mkdtemp(join(tmpdir(), "wa-foreign-"));
+    const root = await mkdtemp(join(authTestRoot, "wa-foreign-"));
     try {
       await chown(root, 65534, 65534);
       await assert.rejects(
@@ -618,13 +633,13 @@ test(
 );
 test(
   "pre-open pairing key write fsync rename failure promptly rejects and releases lock",
-  { timeout: 3000 },
+  { timeout: process.platform === "win32" ? 15000 : 3000 },
   async () => {
     const { pair } = await import("../src/whatsapp-pair.js");
     const before = { ...process.env };
     try {
       for (const stage of ["write", "fsync", "rename"] as const) {
-        const root = await mkdtemp(join(tmpdir(), "wa-pair-fatal-"));
+        const root = await mkdtemp(join(authTestRoot, "wa-pair-fatal-"));
         const dir = join(root, "private");
         Object.assign(process.env, env, { WHATSAPP_AUTH_DIR: dir });
         let ends = 0;
@@ -689,7 +704,7 @@ test(
 );
 
 test("fatal observers are independently exception isolated", async () => {
-  const root = await mkdtemp(join(tmpdir(), "wa-observer-"));
+  const root = await mkdtemp(join(authTestRoot, "wa-observer-"));
   const dir = join(root, "private");
   try {
     const auth = await privateAuth(dir, true, {

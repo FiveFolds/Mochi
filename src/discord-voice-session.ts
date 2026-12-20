@@ -87,7 +87,7 @@ export class VoiceSession {
   if(this.state==='ended'||this.state==='closing'&&event.type!=='session.input_transcript.delta'&&event.type!=='session.output_transcript.delta')return;
   if(!this.authorized())return this.stop('authorization_revoked');
   switch(event.type){
-   case 'session.started':if(this.state!=='starting')return this.stop('duplicate_session_started');clearTimeout(this.startup);this.state='active';this.lastInput=Date.now();this.emit({type:'ready'});break;
+   case 'session.started':if(this.state!=='starting')return this.stop('duplicate_session_started');clearTimeout(this.startup);this.state='active';this.lastInput=Date.now();try{this.emit({type:'ready'});}catch{return this.stop('ipc_emit_failure');}break;
    case 'session.output_audio.delta':
     if(this.state!=='active')return this.stop('output_before_active');
     // Old answer audio right after the caller spoke is dropped. Gemini answers within ~100 ms of the end of speech, so

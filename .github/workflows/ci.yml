@@ -18,6 +18,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  windows-installer:
+    name: Windows installer
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Windows PowerShell 5.1
+        shell: powershell
+        run: .\deploy\test-install.ps1
+      - name: PowerShell 7
+        shell: pwsh
+        run: .\deploy\test-install.ps1
+
   verify:
     name: Typecheck and test
     runs-on: ubuntu-latest
@@ -35,6 +48,8 @@ jobs:
           if ! command -v ffmpeg >/dev/null 2>&1; then
             sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
           fi
+      - name: Smoke test the piped installer
+        run: bash deploy/test-install.sh
       - run: npm ci
       - run: npm run check
       - run: npm test

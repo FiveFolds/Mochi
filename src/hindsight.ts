@@ -1,4 +1,4 @@
-import { config } from './config.js';
+import { config, endpoint } from './config.js';
 import { redactCredentials } from './credentials.js';
 import { unsafeLesson } from './learning.js';
 import { errorType, logger } from './logger.js';
@@ -53,7 +53,10 @@ export interface HindsightClientOptions {
 /** Read live Hindsight settings from env with static config fallbacks so hot-reloads take effect. */
 export function readHindsightSettings(): HindsightSettings {
   const provider = (process.env.MEMORY_PROVIDER ?? config.memoryProvider).trim().toLowerCase();
-  const apiUrl = (process.env.HINDSIGHT_API_URL ?? config.hindsight.apiUrl).trim().replace(/\/$/, '');
+  // Hot-reloads bypass config's boot validation, so an invalid URL must disable Hindsight, never be used.
+  const rawApiUrl = (process.env.HINDSIGHT_API_URL ?? config.hindsight.apiUrl).trim();
+  let apiUrl = '';
+  if (rawApiUrl) { try { apiUrl = endpoint(rawApiUrl, 'HINDSIGHT_API_URL'); } catch { apiUrl = ''; } }
   const apiToken = (process.env.HINDSIGHT_API_TOKEN ?? config.hindsight.apiToken).trim();
   const bankId = sanitizeBankId((process.env.HINDSIGHT_BANK_ID ?? config.hindsight.bankId).trim() || 'mochi');
   const rawOwnerBankId = (process.env.HINDSIGHT_OWNER_BANK_ID ?? '').trim();
@@ -143,13 +146,20 @@ export class HindsightClient {
   private async request<T>(url: string, init: RequestInit, timeoutMs = this.timeoutMs): Promise<T> {
     const res = await this.fetchImpl(url, {
       ...init,
+      // Never follow a redirect: a compromised or misconfigured base URL must not send the bearer token elsewhere.
+      redirect: 'manual',
       signal: init.signal ?? AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
       throw new Error(redactCredentials(`Hindsight HTTP ${res.status}${detail ? `: ${detail.slice(0, 200)}` : ''}`));
     }
-    return (await res.json()) as T;
+    const body = await res.text();
+    if (!body.trim()) return {} as T;
+    let data: unknown;
+    try { data = JSON.parse(body); } catch { throw new Error('Hindsight returned invalid JSON'); }
+    // A literal `null` is valid JSON but not a response object; callers read properties off it.
+    return (data && typeof data === 'object' ? data : {}) as T;
   }
 
   async retain(

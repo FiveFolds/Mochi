@@ -2,11 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {config} from '../src/config.js';
-import {bindLocalDM} from '../src/local-dm-context.js';
+import {bindLocalDM,bindGroupUpload,bindGroupControl} from '../src/local-dm-context.js';
 import {DangerousConfirmations} from '../src/dangerous-confirmations.js';
 import {LocalDMControl} from '../src/local-device-dm.js';
 import {handleConfirmation} from '../src/confirmation-router.js';
 import type {IncomingMessage} from '../src/types.js';
+import type {LocalDevices} from '../src/local-devices.js';
 const owner='approval-test-owner',other='approval-other';
 const tick=()=>new Promise(r=>setTimeout(r,5));
 function msg(text:string,out:string[]=[],fields:Partial<IncomingMessage>={},active=()=>true){
@@ -91,6 +92,58 @@ test('expired, stale session, quoted/forwarded, replay and argument mutation nev
  if(mode==='expire')await new Promise(r=>setTimeout(r,35));if(mode==='stale')active=false;if(mode==='mutate')args.command='rm -rf /work/b';
  const m=msg('/confirm',out,mode==='quote'?{replyContext:{id:'old',text:'/confirm'}}:mode==='forward'?{credentialEligible:false}:{});
  await handleConfirmation(m,undefined,c,l);if(mode==='quote'||mode==='forward')assert.equal(c.eligible(msg('task')).length,1);
- await rejected;c.close();
- }}finally{config.sandbox.allowed.delete(owner)}
+  await rejected;c.close();
+  }}finally{config.sandbox.allowed.delete(owner)}
 });
+test('local device routes and background work settle through /confirm and /approve, and no queue is ignored',async()=>{
+ config.sandbox.allowed.add(owner);
+ try{
+  const cloud=new DangerousConfirmations(5000),control=new LocalDMControl(),out:string[]=[];
+  // 1. /confirm <local device UUID> settles a device action route, not only cloud confirmations.
+  const approvalId=randomUUID();
+  await control.approvalContext(msg('task',out)).notify(owner,{approvalId,deviceId:'dev-1',action:'shell',preview:'ls',digest:'d'});
+  const approved:{id:string;allow:boolean}[]=[];
+  const devices={eligibleApproval:(_o:string,id:string)=>id===approvalId,approve:async(_o:string,id:string,allow:boolean)=>{approved.push({id,allow});return id===approvalId;}} as unknown as LocalDevices;
+  await handleConfirmation(msg('/confirm '+approvalId,out),devices,cloud,control);
+  assert.deepEqual(approved,[{id:approvalId,allow:true}]);
+  assert.match(out.at(-1)!,/Recorded for this exact action only/);
+  // 2. /confirm <task UUID> resolves background work, and its prompt carries that UUID for an explicit reply.
+  const dmSent:string[]=[],group=groupMsg(dmSent);
+  const started=control.requestTask(group,'short background task');
+  await tick();
+  const taskId=dmSent[0]!.match(/If more than one is waiting: \/approve ([a-f0-9-]{36})/)![1]!;
+  await handleConfirmation(msg('/confirm '+taskId,out),devices,cloud,control);
+  assert.equal(await started,true);
+  assert.match(out.at(-1)!,/Approved, starting it now/);
+  // 3. A bare /approve settles the only cloud confirmation instead of ignoring that queue.
+  let cloudDone=0;
+  const cp=cloud.require(msg('task',out),'run_command',{command:'rm -rf /work/x'}).then(()=>{cloudDone++});
+  await tick();
+  await handleConfirmation(msg('/approve',out),devices,cloud,control);
+  await cp;assert.equal(cloudDone,1);assert.match(out.at(-1)!,/Recorded for this exact action only/);
+  // 4. Cloud and background work pending together: a bare word asks for an ID and lists both, never picks one blindly.
+  const dmSent2:string[]=[],group2=groupMsg(dmSent2),task2=control.requestTask(group2,'second background task');
+  await tick();
+  const cp2=cloud.require(msg('task',out),'run_command',{command:'rm -rf /work/y'}),cloudRejected=assert.rejects(cp2);
+  await tick();
+  await handleConfirmation(msg('/approve',out),devices,cloud,control);
+  const ambiguity=out.at(-1)!;
+  assert.match(ambiguity,/More than one pending request/);
+  const task2Id=dmSent2[0]!.match(/If more than one is waiting: \/approve ([a-f0-9-]{36})/)![1]!;
+  const cloudId=cloud.eligible(msg('probe'))[0]!.id;
+  assert.match(ambiguity,new RegExp(task2Id));
+  assert.match(ambiguity,new RegExp(cloudId));
+  assert.match(ambiguity,/background work/);
+  assert.match(ambiguity,/external action/);
+  await handleConfirmation(msg('/deny '+task2Id,out),devices,cloud,control);
+  assert.equal(await task2,false);
+  await handleConfirmation(msg('/cancel '+cloudId,out),devices,cloud,control);
+  await cloudRejected;
+ }finally{config.sandbox.allowed.delete(owner)}
+});
+function groupMsg(sent:string[]):IncomingMessage{
+ const m={transport:'discord',chatId:'channel:1',senderId:owner,sender:owner,authenticatedOwner:true,isGroup:true,id:randomUUID(),text:'start work',timestamp:Date.now()} as IncomingMessage;
+ bindGroupUpload(m,()=>true,async()=>({receipt:'r'}));
+ bindGroupControl(m,{chat:'dm:test',transport:'discord',send:async text=>{sent.push(text)},upload:async()=>({receipt:'r'})});
+ return m;
+}

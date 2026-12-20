@@ -34,6 +34,6 @@ export function stableOwnerWindow<T extends StoredMessage>(newestFirst:T[],min=o
  while(kept.length>1&&size(kept)>maxBytes){start+=blockMs;const next=rows.filter(m=>m.at>=start);kept=next.length?next:rows.slice(0,1);}
  return kept;
 }
-export function boundedOwnerMessages<T extends StoredMessage>(messages:T[]):T[]{
- let bytes=0;return messages.slice(0,ownerHistoryLimit).map(m=>{const text=m.text.slice(0,6000),size=Buffer.byteLength(text);if(bytes+size>ownerHistoryBytes)return undefined;bytes+=size;return {...m,text};}).filter((m):m is T=>Boolean(m));
+export function boundedOwnerMessages<T extends StoredMessage>(messages:T[],limit=ownerHistoryLimit,maxBytes=ownerHistoryBytes):T[]{
+ let bytes=0;return messages.slice(0,limit).map(m=>{const text=m.text.slice(0,6000),size=Buffer.byteLength(text);if(bytes+size>maxBytes)return undefined;bytes+=size;return {...m,text};}).filter((m):m is T=>Boolean(m));
 }

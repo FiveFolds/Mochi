@@ -12,8 +12,11 @@ import re
 import subprocess
 import sys
 
+TOOLS = {name: "/usr/sbin/" + name for name in ("iptables", "ip6tables", "ip", "sysctl")}
+TOOLS["docker"] = "/usr/bin/docker"
+
 def run(*args):
-    return subprocess.check_output(args, text=True).strip()
+    return subprocess.check_output([TOOLS[args[0]], *args[1:]], text=True).strip()
 
 def policy_rules(core, subnet, bridge, wan):
     denied = ['0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16', '172.16.0.0/12', '192.0.0.0/24', '192.0.2.0/24', '192.168.0.0/16', '198.18.0.0/15', '198.51.100.0/24', '203.0.113.0/24', '224.0.0.0/3']
@@ -28,16 +31,16 @@ def policy_rules(core, subnet, bridge, wan):
     return rules
 
 def present(tool, table, parent, rule):
-    return subprocess.run([tool, '-w', '-t', table, '-C', parent, *rule],
+    return subprocess.run([TOOLS[tool], '-w', '-t', table, '-C', parent, *rule],
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
 
 def ensure(tool, table, parent, rule):
     if not present(tool, table, parent, rule):
-        subprocess.check_call([tool, '-w', '-t', table, '-I', parent, '1', *rule])
+        subprocess.check_call([TOOLS[tool], '-w', '-t', table, '-I', parent, '1', *rule])
 
 def delete_all(tool, table, parent, rule):
     while present(tool, table, parent, rule):
-        subprocess.check_call([tool, '-w', '-t', table, '-D', parent, *rule])
+        subprocess.check_call([TOOLS[tool], '-w', '-t', table, '-D', parent, *rule])
 
 def startup_guards(bridge, remove=False):
     # Runs BEFORE either daemon/core can restore owners. Retained after any error.
@@ -51,16 +54,16 @@ def startup_guards(bridge, remove=False):
                        '--comment', 'kamakura-startup-' + bridge, '-j', 'DROP'])
 
 def install(tool, table, chain, rules, parent):
-    subprocess.run([tool, '-w', '-t', table, '-N', chain], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run([TOOLS[tool], '-w', '-t', table, '-N', chain], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     # Keep bridge traffic closed while replacing only our own chain.
     guards = [['-i', BRIDGE, '-j', 'DROP']]
     if parent == 'FORWARD':
         guards.append(['-o', BRIDGE, '-j', 'DROP'])
     for rule in guards:
         ensure(tool, table, parent, rule)
-    subprocess.check_call([tool, '-w', '-t', table, '-F', chain])
+    subprocess.check_call([TOOLS[tool], '-w', '-t', table, '-F', chain])
     for rule in rules:
-        subprocess.check_call([tool, '-w', '-t', table, '-A', chain, *rule])
+        subprocess.check_call([TOOLS[tool], '-w', '-t', table, '-A', chain, *rule])
     delete_all(tool, table, parent, ['-j', chain])
     # Keep our startup barrier ahead of the replacement policy until BOTH
     # families and the marker succeed. Never let an early ACCEPT bypass it.
@@ -70,7 +73,7 @@ def install(tool, table, chain, rules, parent):
         if 'kamakura-startup-' + BRIDGE in line]
     if not positions:
         raise RuntimeError('Startup barrier missing')
-    subprocess.check_call([tool, '-w', '-t', table, '-I', parent,
+    subprocess.check_call([TOOLS[tool], '-w', '-t', table, '-I', parent,
                            str(max(positions) + 1), '-j', chain])
     # On failure the guards above remain. Retry also removes inherited duplicates.
     for rule in guards:
@@ -111,7 +114,7 @@ def main():
             raise SystemExit('Unsafe workspace root ancestors')
     marker = root / '.network-policy.json'
     marker.unlink(missing_ok=True)
-    found = subprocess.run([*docker, 'network', 'inspect', name], capture_output=True, text=True)
+    found = subprocess.run([TOOLS['docker'], *docker[1:], 'network', 'inspect', name], capture_output=True, text=True)
     if found.returncode:
         run(*docker, 'network', 'create', '--driver', 'bridge', '--subnet', subnet, '--gateway', gateway,
             '--opt', 'com.docker.network.bridge.name=' + BRIDGE, '--opt', 'com.docker.network.bridge.enable_icc=false',
@@ -129,11 +132,11 @@ def main():
         install('ip6tables', 'filter', 'KS6' + suffix + parent[0], rules, parent)
     # Override primary daemon's raw direct-route rejection only for permitted ingress.
     for rule in (['-s', core, '-d', subnet, '-p', 'tcp', '--dport', '6080', '-j', 'ACCEPT'], ['-d', subnet, '-m', 'conntrack', '--ctstate', 'RELATED,ESTABLISHED', '-j', 'ACCEPT']):
-        if subprocess.run(['iptables', '-w', '-t', 'raw', '-C', 'PREROUTING', *rule], capture_output=True).returncode:
-            subprocess.check_call(['iptables', '-w', '-t', 'raw', '-I', 'PREROUTING', '1', *rule])
+        if subprocess.run([TOOLS['iptables'], '-w', '-t', 'raw', '-C', 'PREROUTING', *rule], capture_output=True).returncode:
+            subprocess.check_call([TOOLS['iptables'], '-w', '-t', 'raw', '-I', 'PREROUTING', '1', *rule])
     nat = ['-s', subnet, '-o', wan, '-j', 'MASQUERADE']
-    if subprocess.run(['iptables', '-w', '-t', 'nat', '-C', 'POSTROUTING', *nat], capture_output=True).returncode:
-        subprocess.check_call(['iptables', '-w', '-t', 'nat', '-A', 'POSTROUTING', *nat])
+    if subprocess.run([TOOLS['iptables'], '-w', '-t', 'nat', '-C', 'POSTROUTING', *nat], capture_output=True).returncode:
+        subprocess.check_call([TOOLS['iptables'], '-w', '-t', 'nat', '-A', 'POSTROUTING', *nat])
     run('sysctl', '-q', '-w', 'net.ipv4.ip_forward=1')
     data = {'version': 1, 'bootId': Path('/proc/sys/kernel/random/boot_id').read_text().strip(), 'networkId': info['Id'], 'subnet': subnet, 'coreIp': core}
     fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)

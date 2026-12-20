@@ -110,8 +110,8 @@ const batches=new ReplyBatches(config.debounceMs,config.maxInputChars,async(mess
 },message=>recordIncoming(message),error=>logger.error({err:errorType(error)},'reply failed'),undefined,Math.max(config.debounceMs,config.groupDebounceMs));
 registerTelegram(transports);
 const webConfig=debugWebConfig();
-// The quick tunnel is for the loopback-only debug flow. A tailnet bind can turn it off with DEBUG_WEBCHAT_TUNNEL=0.
-if(webConfig)transports.set('web',new DebugWebTransport(webConfig,{tunnelEnabled:process.env.DEBUG_WEBCHAT_TUNNEL!=='0',sessions,history,profiles,skills,mcp:mcpManager,webhooks:webhooksManager}));
+// The quick tunnel is opt-in only; set DEBUG_WEBCHAT_TUNNEL=1 to expose a public trycloudflare.com URL.
+if(webConfig)transports.set('web',new DebugWebTransport(webConfig,{tunnelEnabled:process.env.DEBUG_WEBCHAT_TUNNEL==='1',sessions,history,profiles,skills,mcp:mcpManager,webhooks:webhooksManager,localDevices:localDevices??null}));
 registerChatTransports(transports);
 registerSentFileHistory((key,owner,text)=>history.add(key,{role:'assistant',senderId:owner,text,at:Date.now()},undefined,isGroupChat(key)?undefined:{version:1,owner,channel:key.slice(0,key.indexOf(':')) as IncomingMessage['transport'],chat:key,author:owner}));
 startClockSkewWatch(config.provider.baseUrl);
@@ -127,9 +127,48 @@ startWorkers(async(job,text)=>{
  const cleaned=textLike(outgoingText(text.replace(/<react:[^>\n]*>|<skip>/gi,'')).replace(/\s*—\s*/g,', ').trim());selfCheck(contextOwner(job.incoming),cleaned);const size=Math.max(config.maxReplyChars,1200);const messages=splitMessage(cleaned,size);if(!messages.length)messages.push('the worker finished without a written result.');
  for(const [index,text]of messages.entries()){if(index)await pause(Math.min(2000,config.messageDelayMs+text.length*12));await transport.send(job.incoming.chatId,text);await history.add(chatKey(job.incoming),{role:'assistant',senderId:job.incoming.senderId,text,at:Date.now()},job.incoming);}
 },incoming=>incoming.transport==='discord'?()=>{}:transports.get(incoming.transport)?.startTyping?.(incoming.chatId)??(()=>{}));
+// Register signal handlers before starting transports so SIGINT/SIGTERM during startup or fast restarts release locks cleanly.
+let stopDiscordVoice:()=>Promise<void>=async()=>{};
+let deviceWatch:{stop:()=>void}|undefined;
+let selfHealing:{stop:()=>void}|undefined;
+let agentWatch:{stop:()=>void}|undefined;
+let selfAudit:{stop:()=>void}|undefined;
+let stopPeople:()=>void=()=>{};
+let stopProfiler:()=>void=()=>{};
+let shuttingDown=false;
+const shutdown=async(code=0)=>{
+ if(shuttingDown)return;
+ shuttingDown=true;
+ rmSync('/tmp/kamakura-ready',{force:true});
+ clearInterval(storageRetry);
+ // Stop transports early so auth locks (e.g. WhatsApp process.lock) are released before Docker SIGKILL.
+ for(const transport of transports.values())await transport.stop().catch(()=>undefined);
+ await stopDiscordVoice().catch(()=>undefined);
+ dangerousConfirmations.close();
+ batches.stop();
+ stopWorkers();
+ stopLearning();
+ stopProfiler();
+ stopPeople();
+ deviceWatch?.stop();
+ selfHealing?.stop();
+ agentWatch?.stop();
+ selfAudit?.stop();
+ await pluginHooks.shutdown().catch(()=>undefined);
+ await mcpManager.shutdown().catch(()=>undefined);
+ reminders.stop();
+ sandboxes.stop();
+ desktopAccess?.close();
+ groundingPages?.close();
+ await stopLocalDevices().catch(()=>undefined);
+ await reminders.close().catch(()=>undefined);
+ await closeStorage().catch(()=>undefined);
+ process.exit(code);
+};
+process.once('SIGINT',()=>void shutdown());process.once('SIGTERM',()=>void shutdown());
 // WhatsApp and Discord group messages: unaddressed ones are only recorded, guests are rate-limited, no DM commands.
 const routeGroup=groupRouter(message=>batches.receive(message),recordIncoming,config.whatsappGroupGuestTurnsPerHour);
-for(const transport of transports.values())await transport.start(message=>{pluginHooks.message(message);if(ownedGroup(message)&&/^\/new\s*$/i.test(message.text.trim())){void handleGroupSessionCommand(message,text=>transport.send(message.chatId,text).then(()=>{})).catch(()=>logger.warn('Group session command unavailable'));return;}if(routeGroup(message))return;void handleConfirmation(message,localDevices).then(handled=>handled||localDMControl.handle(message,localDevices)).then(handled=>handled||handleSessionCommand(message)).then(handled=>handled||handleMemoryCommand(message)).then(handled=>handled||handlePeopleCommand(message)).then(handled=>{if(!handled)batches.receive(message);}).catch(()=>logger.warn('Local device control unavailable'));});sandboxes.start();await startDesktopAccess();await startLocalDevices();const stopDiscordVoice=await startDiscordVoice(startupVoice,{bridge:mainVoiceBridge,textEnv:transports.get('discord') instanceof DiscordSelfTransport?(transports.get('discord') as DiscordSelfTransport).sidecarEnv():undefined,
+for(const transport of transports.values())await transport.start(message=>{pluginHooks.message(message);if(ownedGroup(message)&&/^\/new\s*$/i.test(message.text.trim())){void handleGroupSessionCommand(message,text=>transport.send(message.chatId,text).then(()=>{})).catch(()=>logger.warn('Group session command unavailable'));return;}if(routeGroup(message))return;const replyToWeb=message.transport==='web'?((text:string)=>transport.send(message.chatId,text)):undefined;void handleConfirmation(message,localDevices).then(handled=>handled||localDMControl.handle(message,localDevices)).then(handled=>handled||handleSessionCommand(message,undefined,replyToWeb)).then(handled=>handled||handleMemoryCommand(message,replyToWeb)).then(handled=>handled||handlePeopleCommand(message)).then(handled=>{if(!handled)batches.receive(message);}).catch(()=>logger.warn('Local device control unavailable'));});sandboxes.start();await startDesktopAccess();await startLocalDevices();stopDiscordVoice=await startDiscordVoice(startupVoice,{bridge:mainVoiceBridge,textEnv:transports.get('discord') instanceof DiscordSelfTransport?(transports.get('discord') as DiscordSelfTransport).sidecarEnv():undefined,
  // A sidecar that died after a healthy start takes Discord text and voice down; let Compose restart core.
  onUnexpectedExit:({ready,downSince})=>{if(!ready)return;void (async()=>{if(downSince)await discordOutageNotice(downSince,Date.now()+20000);await shutdown(1);})();},
  onGatewayOutage:({since,until})=>{void discordOutageNotice(since,until);}});
@@ -148,7 +187,7 @@ function providerFailure(error:unknown):{status?:number;provider?:string}{
  const status=typeof inner?.statusCode==='number'?inner.statusCode:undefined,body=typeof inner?.responseBody==='string'?redactCredentials(inner.responseBody).replace(/\s+/g,' ').slice(0,300):undefined;
  return {...(status?{status}:{}),...(body?{provider:body}:{})};
 }
-const reminderAuthorized=(item:{transport:string;chat:string;owner:string})=>{const discord=transports.get('discord'),whatsapp=transports.get('whatsapp');return item.transport==='telegram'?config.telegramAllowed.has(item.chat):item.transport==='whatsapp'?whatsapp instanceof WhatsAppTransport&&whatsapp.mayOwnChat(item.chat,item.owner):item.transport==='discord'&&discord instanceof DiscordSelfTransport&&discord.ownerChat(item.chat,item.owner);};
+const reminderAuthorized=(item:{transport:string;chat:string;owner:string})=>{const discord=transports.get('discord'),whatsapp=transports.get('whatsapp');return item.transport==='telegram'?config.telegramAllowed.has(item.chat):item.transport==='web'?Boolean(webConfig&&item.chat===webConfig.owner&&item.owner===webConfig.owner):item.transport==='whatsapp'?whatsapp instanceof WhatsAppTransport&&whatsapp.mayOwnChat(item.chat,item.owner):item.transport==='discord'&&discord instanceof DiscordSelfTransport&&discord.ownerChat(item.chat,item.owner);};
 const DISCORD_REMINDER_ACTIVITY_MS=5*60*1000;
 async function reminderDestination(item:{transport:string;chat:string;owner:string}){
  const discord=transports.get('discord'),whatsapp=transports.get('whatsapp');
@@ -169,22 +208,21 @@ reminders.start(async item=>{const target=await reminderDestination(item);const 
  if(routed.kind==='task'){if(transport instanceof WhatsAppTransport)await transport.ensureDestination(routed.chat);await fireFollowup(item,transport,(chat,from)=>history.chatLines(chat,from,200),{chat:routed.chat});return;}
  await transport.send(routed.chat,routed.text);try{await history.add(key,{role:'assistant',senderId:routed.owner,text:routed.text,at:Date.now()},undefined,owned);}catch(error){logger.error({err:errorType(error),reminderId:routed.id},'Reminder sent; history persistence unavailable');}},reminderAuthorized);
 // Durable, authorized, retried delivery; Discord waits for the sidecar to restore the owner DM.
-const deviceWatch=localDevices?startDeviceWatch({owners:()=>[...config.sandbox.allowed].filter(id=>ownerId(id)),devices:owner=>localDevices!.list(owner),chatOf:async owner=>(await history.ownerMessages(owner,Date.now()-21*86400000,600)).at(-1)?.chat}):undefined;
+deviceWatch=localDevices?startDeviceWatch({owners:()=>[...config.sandbox.allowed].filter(id=>ownerId(id)),devices:owner=>localDevices!.list(owner),chatOf:async owner=>(await history.ownerMessages(owner,Date.now()-21*86400000,600)).at(-1)?.chat}):undefined;
 // Known failures she recovers from on her own (a refused model role, dead web search); an empty provider balance gets one
 // heads-up a day in the owner's latest chat, once they are awake.
-const selfHealing=startSelfHealing({
+selfHealing=startSelfHealing({
  probe:async role=>{await generateText({model:roleModel(role),prompt:'Reply with ok.',maxOutputTokens:256,maxRetries:0,abortSignal:AbortSignal.timeout(30000)});},
  tell:async(_kind,text)=>{for(const owner of [...config.sandbox.allowed].filter(id=>ownerId(id))){const chat=(await history.ownerMessages(owner,Date.now()-21*86400000,600)).at(-1)?.chat;if(!chat)continue;const i=chat.indexOf(':'),rhythm=profileStore().get(owner)?.rhythm;await reminders.schedule(chat.slice(0,i),chat.slice(i+1),owner,text,Math.max(Date.now()+5000,rhythm?awakeAt(rhythm,Date.now()):0));}},
 });
-const agentWatch=localDevices?startAgentWatch(localDevices):undefined;
+agentWatch=localDevices?startAgentWatch(localDevices):undefined;
 // She catches her own mistakes: a retraction in what she just said starts a self-check; a daily review finds the quiet ones.
 function selfCheck(owner:string|undefined,text:string){if(owner&&config.learning.enabled&&looksLikeRetraction(text))queueCorrection(owner,text,()=>history.ownerConversation(owner,Date.now()-6*3600000,80),2*60000,'self');}
-const selfAudit=config.learning.enabled?startSelfAudit({owners:()=>[...config.learning.owners].filter(id=>ownerId(id)),conversation:(owner,from)=>history.ownerConversation(owner,from,200)}):undefined;
-const stopPeople=startPeople({lines:(chat,from,limit)=>history.chatLines(chat,from,limit),count:(chat,from)=>history.countSince(chat,from),herLines:(from,limit)=>history.herLines(from,limit)});
-const stopProfiler=startProfiler({messages:(owner,from)=>history.ownerMessages(owner,from),work:owner=>activityLog.forOwner(owner),hasDevice:async owner=>!!localDevices&&(await localDevices.list(owner)).length>0});
+selfAudit=config.learning.enabled?startSelfAudit({owners:()=>[...config.learning.owners].filter(id=>ownerId(id)),conversation:(owner,from)=>history.ownerConversation(owner,from,200)}):undefined;
+stopPeople=startPeople({lines:(chat,from,limit)=>history.chatLines(chat,from,limit),count:(chat,from)=>history.countSince(chat,from),herLines:(from,limit)=>history.herLines(from,limit)});
+stopProfiler=startProfiler({messages:(owner,from)=>history.ownerMessages(owner,from),work:owner=>activityLog.forOwner(owner),hasDevice:async owner=>!!localDevices&&(await localDevices.list(owner)).length>0});
 for(const job of interrupted){try{if(reminderAuthorized(job))await reminders.schedule(job.transport,job.chat,job.owner,interruptedNotice(job.request),Date.now()+30000);}catch(error){logger.warn({err:errorType(error)},'Interrupted task notice unavailable');}}
-const shutdown=async(code=0)=>{rmSync('/tmp/kamakura-ready',{force:true});clearInterval(storageRetry);await stopDiscordVoice();dangerousConfirmations.close();batches.stop();stopWorkers();stopLearning();stopProfiler();stopPeople();deviceWatch?.stop();selfHealing.stop();agentWatch?.stop();selfAudit?.stop();await pluginHooks.shutdown();await mcpManager.shutdown().catch(()=>undefined);reminders.stop();sandboxes.stop();desktopAccess?.close();groundingPages?.close();await stopLocalDevices();for(const transport of transports.values())await transport.stop().catch(()=>undefined);await reminders.close();await closeStorage();process.exit(code);};
-process.once('SIGINT',()=>void shutdown());process.once('SIGTERM',()=>void shutdown());logger.info({transports:[...transports.keys()],model:config.model,voiceEnabled},config.botName + ' awake');
+logger.info({transports:[...transports.keys()],model:config.model,voiceEnabled},config.botName + ' awake');
 
 // Readiness is set only after existing startup gates, without provider probes.
 await pluginHooks.startup();

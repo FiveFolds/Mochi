@@ -1,6 +1,6 @@
 import type {IncomingMessage} from './types.js';
-import type {LocalDevices,ApprovalNotice} from './local-devices.js';
-import {approvalAnswer,consumeLocalCommand,groupControl,localDMScope,type DMReact} from './local-dm-context.js';
+import {concealedText,type LocalDevices,type ApprovalNotice} from './local-devices.js';
+import {APPROVE_REACTIONS,DENY_REACTIONS,approvalAnswer,consumeLocalCommand,groupControl,localDMScope,type DMReact} from './local-dm-context.js';
 import {outgoingText} from './outgoing-text.js';
 import {config} from './config.js';
 import {randomUUID} from 'node:crypto';
@@ -27,7 +27,15 @@ export class LocalDMControl {
   const group=groupControl(message);if(!group)return false;
   for(const [id,t] of this.tasks)if(t.expires<=Date.now())this.tasks.delete(id);
   if(this.tasks.size>=64)return false;
-  const id=randomUUID(),preview=outgoingText(task.replace(/\s+/g,' ').trim().slice(0,900));
+  const id=randomUUID(),normalized=outgoingText(task.replace(/\s+/g,' ').trim());
+  // Show the whole task, never a silent truncation: a destructive tail past the cut would otherwise be approved blind.
+  // If one approval message cannot carry it, fail closed rather than ask the owner to approve what they cannot see.
+  const text=['Background work approval','Requested from a group chat by your message there','Task: '+normalized,'Reply /approve to start it or /deny to stop it. Or react 👍 or 👎 to this message.','Approving also lets ordinary commands from your own messages in that group run for the next 10 minutes; anything destructive still asks.','If more than one is waiting: /approve '+id+' or /deny '+id].join('\n');
+  if(!normalized||concealedText.test(normalized)||outgoingText(text)!==text||Buffer.byteLength(text)>1900){
+   logger.warn({event:'background_approval_unpreviewable'},'Background work approval cannot be shown in full');
+   await Promise.resolve().then(()=>group.dm.send('A background work request was blocked: it is too long or contains hidden characters to show in full for approval.')).catch(()=>undefined);
+   return false;
+  }
   const react:DMReact|undefined=group.dm.react;
   return new Promise<boolean>(resolve=>{
    const onAbort=()=>done(false);
@@ -40,7 +48,7 @@ export class LocalDMControl {
     if(react)void Promise.allSettled([react(messageId,'👍'),react(messageId,'👎')]);
    };
    this.tasks.set(id,{owner:group.owner,transport:group.dm.transport,expires:Date.now()+ttlMs,done});
-   Promise.resolve().then(()=>group.dm.send(['Background work approval','Requested from a group chat by your message there','Task: '+preview,'Reply /approve to start it or /deny to stop. Or react 👍 or 👎 to this message.','Approving also lets ordinary commands from your own messages in that group run for the next 10 minutes; anything destructive still asks.'].join('\n'))).then(record).catch(()=>done(false));
+   Promise.resolve().then(()=>group.dm.send(text)).then(record).catch(()=>done(false));
   });
  }
  private waitingTasks(s:{owner:string;transport:string}){return [...this.tasks].filter(([,t])=>t.expires>Date.now()&&t.owner===s.owner&&t.transport===s.transport).map(([id])=>id);}
@@ -69,8 +77,16 @@ export class LocalDMControl {
   const s=localDMScope(message);if(!s||!devices)return [];
   this.prune();return [...this.routes].filter(([id,r])=>this.matches(r,s)&&r.current()&&devices.eligibleApproval(s.owner,id,r.scope)).map(([id])=>({id,description:'local device action'}));
  }
+ /** Background-work approvals waiting for the owner's DM, so /confirm and bare /approve see them like device actions. */
+ eligibleTasks(message:IncomingMessage){
+  const s=localDMScope(message);if(!s)return [];
+  return [...this.tasks].filter(([,t])=>t.expires>Date.now()&&t.owner===s.owner&&t.transport===s.transport).map(([id])=>({id,description:'background work'}));
+ }
  async settle(message:IncomingMessage,devices:LocalDevices|undefined,id:string,allow:boolean):Promise<boolean>{
-  const s=localDMScope(message);if(!s||!devices||!this.eligible(message,devices).some(r=>r.id===id))return false;
+  const s=localDMScope(message);if(!s)return false;
+  const task=this.tasks.get(id);
+  if(task&&task.expires>Date.now()&&task.owner===s.owner&&task.transport===s.transport){task.done(allow);return true;}
+  if(!devices||!this.eligible(message,devices).some(r=>r.id===id))return false;
   const route=this.routes.get(id)!;this.routes.delete(id);
   return devices.approve(s.owner,id,allow,route.scope);
  }

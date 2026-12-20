@@ -393,6 +393,10 @@ async def main():
 
         async def on_disconnect(self):
             diagnostic("gateway_disconnect")
+            # No reconnect continuity or identity/freshness assumptions. A live call's voice client is stale the
+            # moment the gateway drops, so tear it down instead of carrying stale DAVE/epoch state into a resume.
+            if self.active:
+                await self.close()
 
         async def on_resumed(self):
             diagnostic("gateway_resumed")
@@ -486,11 +490,6 @@ async def main():
             await self.finish()
             await super().close()
             writer.close()
-
-        async def on_disconnect(self):
-            # No reconnect continuity or identity/freshness assumptions.
-            if self.active:
-                await self.close()
 
         async def on_socket_event_type(self, event):
             # Exact installed gateway event hook, carrying only the event name.
@@ -677,11 +676,17 @@ async def main():
                 if s.get("participants"):
                     begin["participants"] = s["participants"]
                 await send(writer, begin)
-                begun = True
                 ready = await asyncio.wait_for(receive(reader), 20)
                 check_identity(ready, identity)
+                if ready.get("type") == "declined":
+                    # The supervisor declined this call (busy, a reused id, or an uncertain prior call). No provider
+                    # session was opened, so there is no end/clean handshake to complete: the supervisor has already
+                    # moved on. Tear down the Discord voice client only; sending end/clean here desynchronized the IPC
+                    # framing and made core destroy the socket and shut down.
+                    return
                 if ready.get("type") != "ready":
                     raise ValueError("Model not ready")
+                begun = True
                 stage = "listen_start"
                 s["voice"].listen(Sink(s), after=lambda error: diagnostic("listen_stopped", s["counts"], error))
                 s["voice"].play(Playback(s["gate"]))
@@ -706,7 +711,7 @@ async def main():
                     # Never leave that object cached after timeout/caller departure.
                     if str(exc) == "Connect cancellation incomplete":
                         self.block_voice("connect_cancellation_incomplete")
-                    partial = s["voice"] or self.voice_client
+                    partial = s["voice"] or (self.voice_clients[-1] if self.voice_clients else None)
                     trace("partial_cleanup", "start")
                     if partial:
                         try:
@@ -746,7 +751,7 @@ async def main():
                                 check_identity(msg, identity)
                                 if msg.get("type") == "complete":
                                     return msg.get("finalized") is True or msg.get("reusable") is True
-                                if msg.get("type") not in {"audio", "health", "end"}:
+                                if msg.get("type") not in {"audio", "health", "end", "flush"}:
                                     return False
                         confirmed = await asyncio.wait_for(wait_complete(), 4)
                         if not confirmed:
@@ -827,7 +832,6 @@ async def main():
                         # The pipe is full this tick. Skip the frame and keep the call; a dropped 20ms of microphone is
                         # exactly what a busy encoder does, and hanging up over it is what ended calls mid-conversation.
                         s["counts"]["ipc_dropped_frames"] = s["counts"].get("ipc_dropped_frames", 0) + 1
-                        sequence += 1
                         continue
                     duration(s["counts"], "ipc_send", send_at)
                     if real_input:

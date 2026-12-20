@@ -50,12 +50,17 @@ function zoned(epoch: number, tz: string) {
 
 /** Epoch for a wall-clock time in tz; re-checks the offset so DST changes land on the right hour. */
 export function wallClock(y: number, m: number, d: number, h: number, mi: number, tz: string): number {
-  let guess = Date.UTC(y, m - 1, d, h, mi);
+  const target = Date.UTC(y, m - 1, d, h, mi);
+  let guess = target;
   for (let i = 0; i < 2; i++) {
     const z = zoned(guess, tz);
-    const shown = Date.UTC(z.y, z.m - 1, z.d, z.h, z.mi, z.s);
-    guess += Date.UTC(y, m - 1, d, h, mi) - shown;
+    guess += target - Date.UTC(z.y, z.m - 1, z.d, z.h, z.mi, z.s);
   }
+  // A target in a spring-forward DST gap has no such local time; the offset fixpoint lands one gap early.
+  // Resolve forward to the first valid instant after the gap.
+  const z = zoned(guess, tz);
+  const readBack = Date.UTC(z.y, z.m - 1, z.d, z.h, z.mi, z.s);
+  if (readBack < target) guess += target - readBack;
   return guess;
 }
 

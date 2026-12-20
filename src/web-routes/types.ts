@@ -8,6 +8,7 @@ import type { WebhooksManager } from '../webhooks.js';
 import type { SessionsStore } from '../sessions.js';
 import type { HistoryStore } from '../history.js';
 import type { IncomingMessage } from '../types.js';
+import type { LocalDevices } from '../local-devices.js';
 
 /** Thrown by ctx.readJson; the mount layer converts it into an HTTP error reply. */
 export class HttpError extends Error {
@@ -33,6 +34,8 @@ export interface WebRouteDeps {
   webhooks: WebhooksManager;
   sessions: SessionsStore;
   history?: HistoryStore;
+  /** Process-wide LocalDevices singleton when enabled; null when explicitly disabled. */
+  localDevices?: LocalDevices | null;
   /** Session scope string for the web owner (same as the transport's getScope()). */
   scope: () => string;
   getActiveSessionId: () => string;

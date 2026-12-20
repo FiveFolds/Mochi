@@ -13,9 +13,10 @@ import { roleOutcomes, type Outcome } from './model-usage.js';
 export const mayFallBack = (role: string) => ['summary', 'learning', 'review', 'supervisor', 'worker-quick'].includes(role) || role.startsWith('review:');
 const WINDOW_MS = 30 * 60000, MIN_FAILURES = 4, PROBE_EVERY_MS = 3600000, SEARCH_PAUSE_MS = 3600000, SEARCH_FAILURES = 3;
 
-export const outOfCreditsText = (detail = '') => /insufficient credits|purchase more credits|balance is empty|payment required|\b402\b/i.test(detail);
+// Anthropic says "credit balance is too low ... Plans & Billing"; OpenAI says quota/billing; both are the same outage.
+export const outOfCreditsText = (detail = '') => /insufficient credits|purchase more credits|balance is empty|payment required|\b402\b|credit balance|insufficient (?:funds|balance|quota)|out of credits|quota (?:exceeded|exhausted)|exceeded your current quota|plans?\s*&\s*billing|billing (?:hard limit|issue)/i.test(detail);
 
-type Fallback = { since: number; reason: string; nextProbe: number };
+type Fallback = { since: number; reason: string; nextProbe: number; probing?: boolean };
 const fallbacks = new Map<string, Fallback>();
 let searchPausedUntil = 0, searchFailures: number[] = [];
 let creditsShortSince: number | undefined;
@@ -60,11 +61,11 @@ export async function healOnce(deps: HealingDeps): Promise<void> {
   for (const role of new Set([...Object.keys(outcomes), ...fallbacks.keys()].filter(mayFallBack))) {
     const current = fallbacks.get(role);
     if (current) {
-      if (now < current.nextProbe) continue;
-      // Bypass the fallback for the probe itself, then restore the original role if it answers.
-      fallbacks.delete(role);
-      try { await deps.probe(role); logger.info({ event: 'self_heal_role_restored', role }, 'Original model works again'); }
-      catch { fallbacks.set(role, { ...current, nextProbe: now + PROBE_EVERY_MS }); }
+      // Keep the fallback live while the probe runs: concurrent calls must not hit the model that is being refused.
+      if (current.probing || now < current.nextProbe) continue;
+      current.probing = true;
+      try { await deps.probe(role); fallbacks.delete(role); logger.info({ event: 'self_heal_role_restored', role }, 'Original model works again'); }
+      catch { fallbacks.set(role, { ...current, probing: false, nextProbe: now + PROBE_EVERY_MS }); }
       continue;
     }
     const reason = refusedRole(outcomes[role] ?? [], now);
@@ -77,7 +78,9 @@ export async function healOnce(deps: HealingDeps): Promise<void> {
   const short = latest.some(o => !o.ok && outOfCreditsText(o.detail)) && !latest.some(o => o.ok);
   if (short && creditsShortSince === undefined) { creditsShortSince = now; logger.warn({ event: 'self_heal_out_of_credits' }, 'Model provider is out of credits'); }
   if (!short && creditsShortSince !== undefined && latest.some(o => o.ok)) creditsShortSince = undefined;
-  if (creditsShortSince !== undefined) await tellOnce(deps, 'credits', "heads up: my model provider is out of credits, so my background work and checks are failing. top up your provider credits and i'll pick back up on my own.", now);
+  // Alert only while a credit failure is still current evidence: once things go idle, the last-known status stays but
+  // the daily notice stops instead of repeating an outage nobody has seen for a day.
+  if (short && creditsShortSince !== undefined) await tellOnce(deps, 'credits', "heads up: my model provider is out of credits, so my background work and checks are failing. top up your provider credits and i'll pick back up on my own.", now);
 }
 
 export function startSelfHealing(deps: HealingDeps, everyMs = 5 * 60000): { tick: () => Promise<void>; stop: () => void } {

@@ -36,6 +36,16 @@ test('undecodable bytes are refused rather than stored', async () => {
   assert.equal(await toSticker(Buffer.alloc(0)), undefined);
 });
 
+test('AVIF/HEIC/HEIF are refused by their ftyp major brand before sharp decodes them', async () => {
+  // An ISO-BMFF container: box size (4) + 'ftyp' + major brand + minor version + compatible brand.
+  const ftyp = (brand: string) => Buffer.concat([Buffer.from([0, 0, 0, 20]), Buffer.from(`ftyp${brand}mif1`), Buffer.alloc(4)]);
+  for (const brand of ['avif', 'avis', 'heic', 'heix', 'hevc', 'hevx', 'heif', 'mif1']) {
+    assert.equal(await toSticker(ftyp(brand)), undefined, `${brand} must not reach sharp`);
+  }
+  // An ordinary non-ftyp buffer still goes through the normal (failing) decode path.
+  assert.equal(await toSticker(Buffer.from('RIFFxxxxWEBP')), undefined);
+});
+
 test('the pack dedupes, sends a different one each time, and stays bounded', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'stickers-'));
   try {

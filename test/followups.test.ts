@@ -65,5 +65,24 @@ test('a due follow-up defers instead of dropping when workers are unavailable or
  try{
   for(let i=0;i<config.workerConcurrency;i++)startFollowup(incoming(),'check '+i,1);
   assert.throws(()=>startFollowup(incoming(),'one more',1),DeferDelivery);
- }finally{stopWorkers();globalThis.fetch=original;sandboxes.authorized=auth;await reminders.close();sandboxes.stop();}
+  }finally{stopWorkers();globalThis.fetch=original;sandboxes.authorized=auth;await reminders.close();sandboxes.stop();}
+});
+
+test('a non-task reminder retries at most five times and then stops',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'reminder-retry-')),r=new Reminders(join(dir,'reminders.sqlite'));
+ try{
+  await r.ready();const bucket=namespace(dir)+':'+hash('chat');
+  const repo=(r as unknown as {repository:{transition(b:string,m:object,p:Partial<Reminder>):Promise<boolean>}}).repository;
+  const id=await r.schedule('telegram','chat','alice','stretch',Date.now()+1000,{});
+  await delay(1200);let delivered=0;
+  for(let attempt=1;attempt<=5;attempt++){
+   await r.tick(async()=>{delivered++;throw new Error('down');});
+   const items=await r.list('chat','alice');
+   if(attempt<5){
+    assert.equal(items.length,1);assert.equal(items[0]!.state,'pending');assert.equal(items[0]!.attempts,attempt);
+    await repo.transition(bucket,{id,state:'pending'},{due:0});
+   }else assert.equal(items.length,0,'a failed reminder is no longer pending or sending');
+  }
+  assert.equal(delivered,5);await r.tick(async()=>{delivered++;});assert.equal(delivered,5,'a failed reminder is never retried');
+ }finally{await r.close();await rm(dir,{recursive:true,force:true});}
 });

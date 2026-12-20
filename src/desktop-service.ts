@@ -2,15 +2,17 @@ import {GroundingPages} from './video-grounding.js';
 import { DesktopAccess } from './desktop-access.js';
 import { config } from './config.js';
 import { sandboxes } from './sandbox.js';
+import { whatsappConfig } from './whatsapp-config.js';
 
-const authorized = (owner: string) => (config.telegramAllowed.has(owner)||owner.startsWith('discord-')) && sandboxes.authorized(owner);
-export const groundingPages=process.env.GEMINI_VIDEO_GOOGLE_SEARCH==='true'&&config.desktopPublicBaseUrl?new GroundingPages(config.desktopPublicBaseUrl,authorized):undefined;
+/** Owners authorized across every transport (Telegram, Discord, WhatsApp), not only Telegram numeric ids. */
+export const desktopAuthorized = (owner: string) => sandboxes.authorized(owner) && (config.telegramAllowed.has(owner) || [...config.discord.owners.values()].includes(owner) || [...whatsappConfig().owners.values()].includes(owner));
+export const groundingPages=process.env.GEMINI_VIDEO_GOOGLE_SEARCH==='true'&&config.desktopPublicBaseUrl?new GroundingPages(config.desktopPublicBaseUrl,desktopAuthorized):undefined;
 export const desktopAccess = config.desktopPublicBaseUrl ? new DesktopAccess({
   publicBaseUrl: config.desktopPublicBaseUrl,
   resultHandler:(req,res)=>groundingPages?.handle(req,res)??false,
   ttlMs: config.desktopTtlMs,
   trustedProxies: config.desktopTrustedProxies,
-  isAuthorized: authorized,
+  isAuthorized: desktopAuthorized,
   resolveTarget: async (owner, containerId) => {
     const target = await sandboxes.desktopTarget(owner);
     if (target.containerId !== containerId) throw new Error('Desktop container was replaced');
@@ -19,7 +21,7 @@ export const desktopAccess = config.desktopPublicBaseUrl ? new DesktopAccess({
 }) : undefined;
 
 export async function desktopLink(owner: string): Promise<{ url: string; expiresInSeconds: number }> {
-  if (!desktopAccess || !authorized(owner)) throw new Error('Desktop access is not configured or authorized');
+  if (!desktopAccess || !desktopAuthorized(owner)) throw new Error('Desktop access is not configured or authorized');
   const target = await sandboxes.desktopTarget(owner);
   return { url: desktopAccess.issue(owner, target.containerId), expiresInSeconds: Math.floor(config.desktopTtlMs / 1000) };
 }

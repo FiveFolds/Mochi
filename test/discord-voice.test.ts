@@ -20,6 +20,15 @@ test('bounded IPC parser handles split lines and rejects huge/invalid/burst data
  assert.throws(()=>new VoiceLines().feed(Buffer.from('garbage\n')));
  assert.throws(()=>new VoiceLines().feed(Buffer.from('{}\n'.repeat(129))));
 });
+test('a sticky overflow buffer clears on error so later diagnostics still parse',()=>{
+ const parser=new VoiceLines();
+ // An oversized frame leaves a sticky >maxLineBytes buffer in the old code; the next valid line then never parsed.
+ assert.throws(()=>parser.feed(Buffer.alloc(8193,65)));
+ assert.deepEqual(parser.feed(Buffer.from('{"stage":"call_counters"}\n')),[{stage:'call_counters'}]);
+ // A malformed JSON line also clears its partial content rather than poisoning the next chunk.
+ assert.throws(()=>parser.feed(Buffer.from('not json\n')));
+ assert.deepEqual(parser.feed(Buffer.from('{"ok":true}\n')),[{ok:true}]);
+});
 test('PCM accepts exact canonical 20ms frames only',()=>{
  assert.equal(pcm(Buffer.alloc(960).toString('base64')).length,960);
  for(const v of ['',Buffer.alloc(959).toString('base64'),Buffer.alloc(961).toString('base64'),'!'.repeat(1280),null])assert.throws(()=>pcm(v));
@@ -115,6 +124,18 @@ test('a dead pipe still ends the call even while the process keeps ticking',asyn
   f.session.disconnected();
  }finally{Date.now=real;}
 });
+test('a session.started emit that fails closes cleanly instead of throwing into core',()=>{
+ const sends:ClientEvent[]=[];let ended=0;
+ const wire:VoiceWire={send:e=>{sends.push(e);},close:()=>{},buffered:()=>0};
+ const session=new VoiceSession(voiceConfig(env),wire,e=>{if(e.type==='ready')throw new Error('IPC unavailable');},()=>true,async()=> 'x','p',()=>{ended++;});
+ session.start();
+ assert.doesNotThrow(()=>session.event(event({type:'session.started'})));
+ assert.equal(session.state,'closing');
+ assert.equal(session.stopReason,'ipc_emit_failure');
+ session.disconnected();
+ assert.equal(ended,1);
+});
+
 test('provider finalized event differs from uncertain disconnect',()=>{
  const f=fixture();active(f);f.session.event(event({type:'session.usage.updated',usage:{seconds:2}}));f.session.disconnected();assert.equal(f.session.finalized,false);assert.equal(f.session.seconds,2);
  const g=fixture();active(g);g.session.event(event({type:'session.closed'}));assert.equal(g.session.finalized,true);assert.equal(g.session.state,'ended');

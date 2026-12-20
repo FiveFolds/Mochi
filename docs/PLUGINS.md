@@ -85,7 +85,8 @@ Everything it can touch is declared in `data/services.json`, which is gitignored
   "timeoutMs": 4000,
   "cooldownMs": 600000,
   "services": [
-    { "id": "forgejo", "label": "Forgejo", "url": "https://git.example.dev/", "container": "forgejo", "restart": true },
+    { "id": "forgejo", "label": "Forgejo", "url": "https://git.example.dev/", "container": "forgejo", "restart": true,
+      "trustedGuests": ["discord-guest:123456789012345678"] },
     { "id": "jellyfin", "label": "Jellyfin", "url": "http://host.docker.internal:8096/health" }
   ]
 }
@@ -102,7 +103,10 @@ The safety shape, which is the whole point of the design:
   is down*, and the cooldown to have expired. A healthy service is never bounced, and a service
   without `restart: true` is never touched even when down.
 - **Owner gating.** Anyone in an authorized chat may check status (that is the point: guests ask).
-  Only the authenticated owner may restart, unless a per-service hook overrides it in
+  Only the authenticated owner may restart by default. A service with `restart: true` may also list
+  `trustedGuests` (transport-qualified sender IDs; a bare Discord ID becomes
+  `discord-guest:<id>`, and this field is rejected without `restart: true`) so those named people
+  can restart it too. An embedding hook can override the whole policy with
   `serviceTools({allowRestart})`.
 - **Health is two signals.** A stopped/exited container is down even if a proxy answers; a running
   container with a 5xx app is down too. A 4xx means up (it is just asking for a login).

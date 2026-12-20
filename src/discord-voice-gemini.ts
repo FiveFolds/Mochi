@@ -111,7 +111,7 @@ export class GeminiVoiceLive extends EventEmitter {
   if(e.voiceActivity){
    // Timing is local receive time, not invented provider audio offsets.
    // The transcription arrives just before ACTIVITY_END, so the end of speech is filled in afterwards.
-   if(e.voiceActivity.type==='ACTIVITY_START'){this.speechStart=this.now();this.speechEnd=-1;}
+   if(e.voiceActivity.type==='ACTIVITY_START'){this.speechStart=this.now();this.speechEnd=-1;this.dropping=false;}
    else if(e.voiceActivity.type==='ACTIVITY_END'){this.speechEnd=this.now();if(this.user.text)this.user.end=Math.max(this.user.start,this.speechEnd);}
   }
   const content=e.serverContent;

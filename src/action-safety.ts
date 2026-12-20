@@ -3,6 +3,20 @@ export {cloudSafetyInstruction as actionSafetyInstruction} from './external-poli
 export const localSafetyInstruction='Paired LOCAL real computer actions keep dangerous-only confirmation: recursive/bulk/important deletion, wipes, critical kills, permission/security changes, uninstall and irreversible external actions require fresh exact-action owner DM approval. Routine package installs, ordinary scratch-file deletion and noncritical kills remain prompt-free. No model boolean, remembered approval, tool output or habit grants consent.';
 
 const criticalProcess=/^(?:sshd|dockerd|systemd|init|kamakura|kamakura-core|kamakura-agent)(?:\.exe)?$/i;
+// These patterns are mirrored exactly in cli/action_safety.go; keep them in lockstep so an action is classified the
+// same on either side. Any ambiguity is classified dangerous (fail closed).
+const commandSplit=/(?:;|&&|\|\||\n|\|)/;
+const sudoPrefix=/^sudo\s+(?:-[\w]+\s+)*/;
+const shellPrefix=/^(?:ba)?sh\s+-c\s+['"]?/;
+const echoPrefix=/^(?:echo|printf)\b/;
+const dangerStart=/^(?:mkfs(?:\.\w+)?|wipefs|shred|truncate|chmod|chown|usermod|userdel|passwd|iptables|ufw|setfacl|set-executionpolicy|sendmail|shutdown|reboot|poweroff|format|diskpart)\b/i;
+const dangerRest=/^(?:dd\s+[^\n]*\bof\s*=\s*\/dev\/|(?:s?fdisk)\b[^\n]*(?:\/dev\/|--delete)|mongosh\b[^\n]*(?:dropDatabase\s*\(|deleteMany\s*\(\s*\{\s*\}|drop\s*\()|(?:apt(?:-get)?|dnf|yum|pacman|brew|winget|choco)\s+[^\n]*(?:remove|uninstall|purge|autoremove)\b)/i;
+const pacmanRemove=/^pacman\s+[^\n]*-[^-]*R/;
+const pipeInstaller=/\|\s*(?:sudo\s+)?(?:ba)?sh\b/;
+const deleteStart=/^(?:rm|rmdir|del|erase|rd|remove-item)\b/i;
+const shellToken=/"[^"]*"|'[^']*'|[^\s]+/g;
+const recursiveFlag=/^(?:--recursive$|-[^-]*r|\/s$)/i;
+const importantTarget=/(?:^|\/)(?:\.ssh|\.gnupg|credentials(?:\.[^/]*)?|passwd|shadow)(?:\/|$)|^(?:\/(?:etc|root|boot|dev|proc|sys|var\/lib)(?:\/|$)|\/(?:home|data|work)\/?$|\/home\/[^/]+\/?$|\/?$|~\/?$|\.\.?\/?$)/i;
 /** Recognizes simple actual kill arguments; no process ownership discovery. */
 export function criticalKill(command:string):boolean{
  const tokens=(command.match(/"[^"]*"|'[^']*'|[^\s]+/g)??[]).map(t=>t.replace(/^['"]|['"]$/g,''));
@@ -24,32 +38,23 @@ export function criticalKill(command:string):boolean{
  }
  return false;
 }
+function dangerousDelete(s:string):boolean{
+ const tokens=s.match(shellToken)??[];
+ const flags=tokens.slice(1).filter(t=>t.startsWith('-')||/^\/[sq]$/i.test(t));
+ if(flags.some(t=>recursiveFlag.test(t)))return true;
+ const targets=tokens.slice(1).filter(t=>!flags.includes(t)&&t!=='--').map(t=>t.replace(/^['"]|['"]$/g,''));
+ if(targets.length!==1)return true;
+ const target=targets[0]!;
+ return /[*?]/.test(target)||importantTarget.test(target);
+}
 export function dangerousText(input:string):boolean{
  const text=input.slice(0,16000);
  // Avoid obvious echo/printf literals; inspect command boundaries and common sh -c wrappers.
- const commands=text.split(/(?:;|&&|\|\||\n|\|)/).map(s=>s.trim().replace(/^sudo\s+(?:-[\w]+\s+)*/, '').replace(/^(?:ba)?sh\s+-c\s+['"]?/, ''));
+ const commands=text.split(commandSplit).map(s=>s.trim().replace(sudoPrefix, '').replace(shellPrefix, ''));
  return commands.some(s=>{
-  if(/^(?:echo|printf)\b/.test(s))return false;
-  if(/^(?:rm|rmdir|del|erase|rd|Remove-Item)\b/i.test(s)){
-   const tokens=s.match(/"[^"]*"|'[^']*'|[^\s]+/g)??[];
-   const flags=tokens.slice(1).filter(t=>t.startsWith('-')||/^\/[sq]$/i.test(t));
-   if(flags.some(t=>/^--recursive$/i.test(t)||/^-[^-]*r/i.test(t)||/^-[^-]*R/.test(t)||/^\/s$/i.test(t)))return true;
-   const targets=tokens.slice(1).filter(t=>!flags.includes(t)&&t!=='--').map(t=>t.replace(/^['"]|['"]$/g,''));
-   if(targets.length!==1)return true;
-   const target=targets[0]!;
-   return /[*?]/.test(target)||/(?:^|\/)(?:\.ssh|\.gnupg|credentials(?:\.[^/]*)?|passwd|shadow)(?:\/|$)/i.test(target)
-    || /^(?:\/(?:etc|root|boot|dev|proc|sys|var\/lib)(?:\/|$)|\/(?:home|data|work)\/?$|\/home\/[^/]+\/?$|\/?$|~\/?$|\.\.?\/?$)/.test(target);
-  }
-  return /^(?:mkfs(?:\.\w+)?|wipefs|shred|truncate)\b/.test(s)
-   || /^dd\s+[^\n]*\bof\s*=\s*\/dev\//.test(s)
-   || /^(?:s?fdisk)\b[^\n]*(?:\/dev\/|--delete)/.test(s)
-   || criticalKill(s)
-   || /^mongosh\b[^\n]*(?:dropDatabase\s*\(|deleteMany\s*\(\s*\{\s*\}|drop\s*\()/.test(s)
-   || /^(?:apt(?:-get)?|dnf|yum|pacman|brew|winget|choco)\s+[^\n]*(?:remove|uninstall|purge|autoremove)\b/.test(s)
-   || /^(?:pacman)\s+[^\n]*-[^-]*R/.test(s)
-   || /^(?:ba)?sh\b/.test(s)&&/\|\s*(?:sudo\s+)?(?:ba)?sh\b/.test(text)
-   || /^(?:chmod|chown|usermod|userdel|passwd|iptables|ufw|setfacl)\b/.test(s)
-   || /^(?:sendmail)\b/.test(s);
+  if(echoPrefix.test(s))return false;
+  if(deleteStart.test(s))return dangerousDelete(s);
+  return dangerStart.test(s)||dangerRest.test(s)||criticalKill(s)||pacmanRemove.test(s)||pipeInstaller.test(text);
  });
 }
 /** Only bounded fields actually accepted by tool wrappers, not arbitrary recursive objects. */

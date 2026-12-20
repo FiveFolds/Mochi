@@ -66,3 +66,13 @@ test('a second nudge knows when the owner already confirmed, and goes out whenev
   assert.ok(!alreadyConfirmed([line('user', 'done', -10), reminder], subject, at(-40)), 'a "done" before the reminder is about something else');
   assert.ok(!alreadyConfirmed([line('assistant', 'the download finished', -5), line('user', 'done', -4)], subject, at(-40)), 'a "done" after another topic does not count');
 });
+
+test('a routine in a spring-forward DST gap resolves forward, not an hour early', () => {
+  // US clocks spring forward at 02:00 on 2026-03-08, so 02:30 that morning does not exist.
+  const gap = wallClock(2026, 3, 8, 2, 30, 'America/New_York');
+  assert.equal(iso(gap, 'America/New_York'), '2026-03-08 03:30', 'moved forward past the gap');
+  assert.equal(new Date(gap).getUTCHours(), 7, '03:30 EDT is UTC-4');
+  const normal = wallClock(2026, 3, 8, 9, 0, 'America/New_York');
+  assert.equal(iso(normal, 'America/New_York'), '2026-03-08 09:00', 'a normal time on the same day is unaffected');
+  assert.equal(new Date(normal).getUTCHours(), 13, '09:00 EDT is UTC-4');
+});

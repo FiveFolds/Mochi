@@ -1,87 +1,341 @@
-import { h, pageHeader, loadInto, getOrThrow, card, pillBadge, button, icon, fmtBytes, fmtDuration, fmtNum } from './_ui.js';
+/**
+ * static/pages/status.js — Operational Status Overview (#status)
+ *
+ * Calm operational view backed by /api/status, /api/sessions/stats, and /api/profiles.
+ * Uses silent 15s background polling via loadInto().refresh(true), tri-state health,
+ * verified profile displayName || id, and honest unavailable states without invented fallbacks.
+ */
 
-export async function render(root, ctx) {
+import {
+  h,
+  pageHeader,
+  card,
+  metricGrid,
+  metricTile,
+  kvGrid,
+  progressBar,
+  button,
+  badge,
+  pillBadge,
+  banner,
+  loadInto,
+  getOrThrow,
+  num,
+  fmtNum,
+  fmtBytes,
+  fmtPct,
+  fmtDuration,
+  fmtTime,
+  fmtRelative,
+} from './_ui.js';
+
+const POLL_INTERVAL_MS = 15000;
+
+function formatVersion(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === '0.0.0') return '';
+  return trimmed.startsWith('v') ? trimmed : `v${trimmed}`;
+}
+
+function resolveProfileState(profilesRes) {
+  if (!profilesRes || !profilesRes.ok || !profilesRes.data || typeof profilesRes.data !== 'object') {
+    return { available: false, id: '', label: 'Unavailable', model: '' };
+  }
+  const activeId = typeof profilesRes.data.active === 'string' && profilesRes.data.active.trim()
+    ? profilesRes.data.active.trim()
+    : '';
+  const list = Array.isArray(profilesRes.data.profiles) ? profilesRes.data.profiles : [];
+  const match = activeId ? list.find((p) => p && p.id === activeId) : null;
+  if (!activeId) {
+    return { available: false, id: '', label: 'Unavailable', model: '' };
+  }
+  const display = match && typeof match.displayName === 'string' && match.displayName.trim()
+    ? match.displayName.trim()
+    : activeId;
+  return {
+    available: true,
+    id: activeId,
+    label: display,
+    model: match && typeof match.model === 'string' ? match.model.trim() : '',
+  };
+}
+
+function resolveStorageHealth(storage) {
+  if (!storage || typeof storage !== 'object' || typeof storage.healthy !== 'boolean') {
+    return { state: 'unavailable', label: 'Unavailable', tone: 'warn', pill: 'warn' };
+  }
+  if (storage.healthy === true) {
+    return { state: 'healthy', label: 'Healthy', tone: 'ok', pill: 'ok' };
+  }
+  return { state: 'degraded', label: 'Degraded', tone: 'danger', pill: 'bad' };
+}
+
+export async function mount(container, ctx) {
+  let disposed = false;
+  let polling = false;
+  let timer = null;
+  let loader = null;
+
   const body = h('div', { class: 'dp-body' });
-  const refresh = button('Refresh', () => load(), { primary: true, icon: 'refresh' });
-  root.append(
+
+  const triggerRefresh = async (silent = false) => {
+    if (disposed || polling) return;
+    polling = true;
+    try {
+      if (loader && typeof loader.refresh === 'function') {
+        await loader.refresh(silent);
+      }
+    } finally {
+      polling = false;
+    }
+  };
+
+  container.append(
     pageHeader(
       'Status',
-      'Runtime, storage, memory stores, sandbox environment, and transport health',
-      button('Memories', () => ctx.navigate('memories')),
-      button('Sandbox Control', () => ctx.navigate('sandbox')),
-      refresh,
+      'Current runtime health, storage status, and active profile',
+      button('Chat', () => ctx.navigate('chat'), { icon: 'chat', size: 'sm' }),
+      button('Sandbox', () => ctx.navigate('sandbox'), { icon: 'sandbox', size: 'sm' }),
+      button('Logs', () => ctx.navigate('logs'), { icon: 'logs', size: 'sm' }),
+      button('System', () => ctx.navigate('system'), { icon: 'system', size: 'sm' }),
+      button('Refresh', () => triggerRefresh(false), { ghost: true, icon: 'refresh', size: 'sm' }),
     ),
     body,
   );
-  let timer = null;
 
-  async function load() {
-    await loadInto(
-      body,
-      async () => {
-        const [st, mems, sb] = await Promise.all([
-          getOrThrow(ctx, '/api/status'),
-          ctx.api('/api/memories?hindsight=false'),
-          ctx.api('/api/sandbox'),
-        ]);
-        return {
-          status: st,
-          memories: mems.ok ? mems.data : null,
-          sandbox: sb.ok ? sb.data : null,
-        };
-      },
-      (el, { status: s, memories, sandbox }) => {
-        if (!root.isConnected || typeof document === 'undefined') return;
-        const storage = s.storage || {};
-        const transports = s.transports && typeof s.transports === 'object' ? s.transports : {};
-        const mem = s.memory || {};
-        const memCounts = (memories && memories.counts) || {};
-        const sbRes = (sandbox && sandbox.resources) || {};
-        const sbDocker = (sandbox && sandbox.docker) || {};
+  loader = await loadInto(
+    body,
+    async () => {
+      const [status, sessionStatsRes, profilesRes] = await Promise.all([
+        getOrThrow(ctx, '/api/status'),
+        ctx.api('/api/sessions/stats'),
+        ctx.api('/api/profiles'),
+      ]);
+      return {
+        status: status && typeof status === 'object' ? status : {},
+        sessionStatsOk: Boolean(sessionStatsRes && sessionStatsRes.ok && sessionStatsRes.data),
+        sessionStats: sessionStatsRes && sessionStatsRes.ok ? sessionStatsRes.data || {} : null,
+        profilesRes,
+        checkedAt: Date.now(),
+      };
+    },
+    (el, { status, sessionStatsOk, sessionStats, profilesRes, checkedAt }) => {
+      if (disposed || typeof document === 'undefined' || container.isConnected === false) return;
 
-        const row = (k, v) => h('div', { class: 'dp-kv-row' }, h('span', { class: 'dp-kv-label', text: k }), h('span', { class: 'dp-kv-val' }, v === undefined || v === null || v === '' ? '—' : v));
-        const drow = (k, v) => h('div', { class: 'dp-kv-row dp-kv-row-divided' }, h('span', { class: 'dp-kv-label', text: k }), h('span', { class: 'dp-kv-val' }, v));
-        const head = (title, right, sub) => h('header', { class: 'dp-card-header' },
-          sub ? h('div', null, h('h2', { class: 'dp-card-title', text: title }), h('p', { class: 'dp-muted', text: sub })) : h('h2', { class: 'dp-card-title', text: title }), right);
-        const tile = (label, val) => h('div', { class: 'dp-mini-tile' }, h('span', { class: 'dp-mini-tile-label', text: label }), h('span', { class: 'dp-mini-tile-val', text: val }));
-        const link = (label, page) => h('button', { type: 'button', class: 'dp-action-link', onclick: () => ctx.navigate(page) }, h('span', { text: label }), icon('arrow_forward', 16));
-        const tNames = Object.entries(transports);
+      const storage = status.storage && typeof status.storage === 'object' ? status.storage : {};
+      const health = resolveStorageHealth(storage);
+      const mem = status.memory && typeof status.memory === 'object' ? status.memory : {};
+      const transportsObj = status.transports && typeof status.transports === 'object' ? status.transports : {};
+      const webTransport = transportsObj.web;
+
+      const versionLabel = formatVersion(status.version);
+      const profile = resolveProfileState(profilesRes);
+
+      const hasSessionCount = sessionStatsOk && typeof sessionStats.totalSessions === 'number'
+        ? true
+        : typeof status.activeSessions === 'number';
+      const totalSessions = sessionStatsOk && typeof sessionStats.totalSessions === 'number'
+        ? sessionStats.totalSessions
+        : typeof status.activeSessions === 'number'
+          ? status.activeSessions
+          : null;
+      const totalMessages = sessionStatsOk && typeof sessionStats.totalMessages === 'number'
+        ? sessionStats.totalMessages
+        : null;
+      const lastActivityAt = sessionStatsOk ? sessionStats.lastActivityAt : null;
+
+      const hasHeapUsed = typeof mem.heapUsed === 'number' && Number.isFinite(mem.heapUsed);
+      const hasHeapTotal = typeof mem.heapTotal === 'number' && Number.isFinite(mem.heapTotal) && mem.heapTotal > 0;
+      const hasRss = typeof mem.rss === 'number' && Number.isFinite(mem.rss);
+      const heapRatio = hasHeapUsed && hasHeapTotal ? Math.min(1, Math.max(0, mem.heapUsed / mem.heapTotal)) : null;
+
+      // Surface actionable degradation banners only (never persistent healthy banners)
+      if (health.state === 'degraded') {
         el.append(
-          h('div', { class: 'dp-grid-4' },
-            h('article', { class: 'dp-card' }, head('Runtime', icon('memory', 18, 'dp-text-muted')),
-              h('div', { class: 'dp-kv-list' }, row('Version', s.version), row('Uptime', fmtDuration(s.uptimeSeconds)), row('Active sessions', fmtNum(s.activeSessions)), row('Active profile', s.profile || s.activeProfile || 'default'))),
-            h('article', { class: 'dp-card' }, head('Storage', pillBadge(storage.healthy ? 'Healthy' : 'Unhealthy', storage.healthy ? 'ok' : 'bad')),
-              h('div', { class: 'dp-kv-list' }, row('Backend', storage.backend), h('div', { class: 'dp-kv-list' }, h('span', { class: 'dp-kv-label', text: 'Data directory' }), h('code', { class: 'dp-code-box', text: storage.dataDir || '—' })))),
-            h('article', { class: 'dp-card' }, head('Process Memory', icon('speed', 18, 'dp-text-muted')),
-              h('div', { class: 'dp-kv-list' }, row('RSS', fmtBytes(mem.rss)), row('Heap used', fmtBytes(mem.heapUsed)), row('Heap total', fmtBytes(mem.heapTotal)))),
-            h('article', { class: 'dp-card' }, head('Transports', icon('sensors', 18, 'dp-text-muted')),
-              tNames.length
-                ? h('div', { class: 'dp-kv-list' }, tNames.map(([name, t]) => {
-                    const on = t === true || (t && (t.active || t.running || t.enabled || t.connected || t.configured));
-                    return row(name, pillBadge(on ? 'Active' : 'Inactive', on ? 'ok' : 'neutral'));
-                  }))
-                : h('div', { class: 'dp-state dp-empty', text: 'No transports reported' }))),
-          h('div', { class: 'dp-grid-2' },
-            h('article', { class: 'dp-card dp-card-flex' },
-              h('div', { class: 'dp-kv-list' }, head('Mochi Memory Stores', icon('database', 20, 'dp-text-primary'), 'Semantic facts, learned lessons, and self-corrections'),
-                h('div', { class: 'dp-mini-grid-2' }, tile('Total stored memories', fmtNum(memCounts.total || 0)), tile('Owner facts', fmtNum(memCounts.facts || 0)), tile('Learned lessons', fmtNum(memCounts.lessons || 0)), tile('Self-corrections', fmtNum(memCounts.selfLessons || 0)))),
-              h('footer', { class: 'dp-card-footer' }, link('Open Memories Browser', 'memories'))),
-            h('article', { class: 'dp-card dp-card-flex' },
-              h('div', { class: 'dp-kv-list' }, head('Sandbox Subsystem', icon('deployed_code', 20, 'dp-text-warn'), 'Container isolation and owner authorization'),
-                drow('Docker daemon', pillBadge(sbDocker.available ? 'Connected' : 'Offline', sbDocker.available ? 'ok' : 'warn')),
-                drow('Owner authorization', pillBadge(sandbox && sandbox.ownerAuthorized ? 'Authorized' : 'Restricted', sandbox && sandbox.ownerAuthorized ? 'ok' : 'warn')),
-                drow('Quotas', `${sbRes.cpus || 2} CPUs · ${sbRes.memory || '3g'} RAM · ${sbRes.disk || '35G'}`)),
-              h('footer', { class: 'dp-card-footer' }, link('Open Sandbox Control', 'sandbox')))),
+          banner(
+            `Storage check failed: ${storage.error || 'SQLite probe reported unhealthy status'}`,
+            'danger',
+            button('Open System Diagnostics', () => ctx.navigate('system'), { size: 'sm' }),
+          ),
         );
-      },
-    );
-  }
+      } else if (health.state === 'unavailable') {
+        el.append(
+          banner(
+            'Storage health status was not reported by the server.',
+            'warn',
+            button('Retry', () => triggerRefresh(false), { size: 'sm' }),
+          ),
+        );
+      }
 
-  await load();
+      if (!sessionStatsOk || !profile.available) {
+        const missing = [
+          !profile.available ? 'active profile' : '',
+          !sessionStatsOk ? 'session statistics' : '',
+        ].filter(Boolean).join(' and ');
+        el.append(
+          banner(
+            `Could not read ${missing}. Displayed values reflect only confirmed endpoints.`,
+            'warn',
+            button('Retry', () => triggerRefresh(false), { size: 'sm' }),
+          ),
+        );
+      }
+
+      const uptimeSubParts = [];
+      if (versionLabel) uptimeSubParts.push(versionLabel);
+      if (status.startedAt) uptimeSubParts.push(`started ${fmtRelative(status.startedAt)}`);
+
+      const profileSub = sessionStatsOk
+        ? `${hasSessionCount ? fmtNum(totalSessions) : '—'} session${totalSessions === 1 ? '' : 's'} · ${totalMessages !== null ? fmtNum(totalMessages) : '—'} msg${totalMessages === 1 ? '' : 's'}`
+        : 'Session stats unavailable';
+
+      const storageSub = storage.backend
+        ? `${String(storage.backend).toUpperCase()}${health.state === 'degraded' ? ' · probe failed' : ''}`
+        : 'Backend not reported';
+
+      const memorySub = hasHeapUsed && hasHeapTotal
+        ? `Heap ${fmtBytes(mem.heapUsed)} / ${fmtBytes(mem.heapTotal)}`
+        : 'Heap figures unavailable';
+
+      // One joined operational KPI strip
+      el.append(
+        metricGrid(
+          metricTile(
+            'Runtime uptime',
+            typeof status.uptimeSeconds === 'number' ? fmtDuration(status.uptimeSeconds) : '—',
+            uptimeSubParts.join(' · '),
+          ),
+          metricTile(
+            'Storage health',
+            health.label,
+            storageSub,
+            { tone: health.state === 'healthy' ? undefined : health.tone },
+          ),
+          metricTile(
+            'Active profile',
+            profile.label,
+            profileSub,
+            { tone: profile.available ? undefined : 'warn' },
+          ),
+          metricTile(
+            'Process memory',
+            hasRss ? fmtBytes(mem.rss) : '—',
+            memorySub,
+            { tone: heapRatio !== null && heapRatio > 0.9 ? 'warn' : undefined },
+          ),
+        ),
+      );
+
+      // Runtime & Active Context (left column)
+      const runtimeRows = [];
+      if (versionLabel) {
+        runtimeRows.push(['Version', h('code', { class: 'dp-mono', text: versionLabel })]);
+      }
+      runtimeRows.push(
+        ['Service uptime', typeof status.uptimeSeconds === 'number' ? fmtDuration(status.uptimeSeconds) : '—'],
+        [
+          'Process uptime',
+          typeof status.processUptimeSeconds === 'number' ? fmtDuration(status.processUptimeSeconds) : '—',
+        ],
+        ['Started at', status.startedAt ? fmtTime(status.startedAt) : '—'],
+        [
+          'Active profile',
+          profile.available
+            ? h(
+                'div',
+                { class: 'dp-row' },
+                h('span', { text: profile.label }),
+                badge(profile.id, 'mono'),
+                profile.model ? badge(profile.model, 'info') : null,
+              )
+            : badge('Unavailable', 'warn'),
+        ],
+        [
+          'Sessions / messages',
+          sessionStatsOk
+            ? `${totalSessions !== null ? fmtNum(totalSessions) : '—'} / ${totalMessages !== null ? fmtNum(totalMessages) : '—'}`
+            : 'Unavailable',
+        ],
+        [
+          'Active session',
+          status.activeSessionId
+            ? h('code', { class: 'dp-mono', text: String(status.activeSessionId) })
+            : '—',
+        ],
+        ['Last chat activity', lastActivityAt ? fmtRelative(lastActivityAt) : '—'],
+      );
+
+      if (webTransport && typeof webTransport === 'object' && typeof webTransport.active === 'boolean') {
+        runtimeRows.push([
+          'Web transport',
+          pillBadge(webTransport.active ? 'Web active' : 'Web inactive', webTransport.active ? 'ok' : 'neutral'),
+        ]);
+      }
+
+      runtimeRows.push(['Last checked', fmtTime(checkedAt)]);
+
+      const runtimeCard = card(
+        {
+          title: 'Runtime & active context',
+          subtitle: `Refreshes every 15s · Last checked ${fmtTime(checkedAt)}`,
+        },
+        kvGrid(runtimeRows),
+      );
+
+      // Storage & Memory (right column)
+      const storageRows = [
+        ['Backend', storage.backend ? String(storage.backend).toUpperCase() : '—'],
+        ['Health', pillBadge(health.label, health.pill)],
+        ['Data directory', storage.dataDir ? h('code', { class: 'dp-mono', text: String(storage.dataDir) }) : '—'],
+        ['Resident set (RSS)', hasRss ? fmtBytes(mem.rss) : '—'],
+        [
+          'V8 heap used',
+          hasHeapUsed
+            ? `${fmtBytes(mem.heapUsed)}${heapRatio !== null ? ` (${fmtPct(heapRatio)})` : ''}`
+            : '—',
+        ],
+        ['V8 heap total', hasHeapTotal ? fmtBytes(mem.heapTotal) : '—'],
+        ['External buffers', typeof mem.external === 'number' ? fmtBytes(mem.external) : '—'],
+      ];
+
+      const storageCardChildren = [kvGrid(storageRows)];
+      if (heapRatio !== null) {
+        storageCardChildren.push(
+          progressBar(heapRatio, {
+            label: 'Heap utilization',
+            valueText: fmtPct(heapRatio),
+            tone: heapRatio > 0.9 ? 'warn' : 'ok',
+          }),
+        );
+      }
+
+      const storageCard = card(
+        {
+          title: 'Storage & process memory',
+          subtitle: 'Local SQLite store and Node.js memory footprint',
+          action: pillBadge(health.label, health.pill),
+        },
+        ...storageCardChildren,
+      );
+
+      el.append(h('div', { class: 'dp-grid-2' }, runtimeCard, storageCard));
+    },
+  );
+
   timer = setInterval(() => {
-    if (typeof document !== 'undefined' && root.isConnected !== false) load();
-  }, 15000);
+    if (disposed || typeof document === 'undefined' || container.isConnected === false) return;
+    triggerRefresh(true);
+  }, POLL_INTERVAL_MS);
+
   return () => {
-    if (timer) clearInterval(timer);
+    disposed = true;
+    if (timer) {
+      clearInterval(timer);
+      timer = null;
+    }
   };
 }
+
+export { mount as render };

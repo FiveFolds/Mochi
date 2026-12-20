@@ -36,8 +36,11 @@ export function instagramPostURI(value:string):string|undefined {
  const u=parsed(value);if(!u)return;const h=u.hostname.toLowerCase();
  if(!['instagram.com','www.instagram.com'].includes(h))return;
  const raw=value.match(/^https?:\/\/([^/?#]+)([^?#]*)/i);
- if(!raw||/[\\\s]/.test(value)||/%/.test(raw[1]!+raw[2]!)||raw[2]!==u.pathname||u.username||u.password||u.port||!['https:','http:'].includes(u.protocol)||!/^\/(p|reel)\/[A-Za-z0-9_-]{1,64}\/?$/.test(u.pathname))throw new Error('Invalid Instagram post URI');
- return 'https://www.instagram.com'+u.pathname.replace(/\/?$/,'/');
+ // Instagram serves the same shortcode under /reels/<id> as /reel/<id>; the plural route used to
+ // throw and newVideoURLs() silently dropped the link. Canonicalize both to /reel/<id>/.
+ const match=/^\/(p|reel|reels)\/([A-Za-z0-9_-]{1,64})\/?$/.exec(u.pathname);
+ if(!raw||/[\\\s]/.test(value)||/%/.test(raw[1]!+raw[2]!)||raw[2]!==u.pathname||u.username||u.password||u.port||!['https:','http:'].includes(u.protocol)||!match)throw new Error('Invalid Instagram post URI');
+ return 'https://www.instagram.com/'+(match[1]==='p'?'p':'reel')+'/'+match[2]!+'/';
 }
 /** Only known YouTube share tracking is removable. Never strip signed/CDN queries. */
 export function normalizeVideoURL(value:string):string {

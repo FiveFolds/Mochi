@@ -1,4 +1,4 @@
-import {consumeLocalCommand,localDMScope,uploadScope} from './local-dm-context.js';
+import {consumeLocalCommand,uploadScope,webOwnerDM,type DMSend} from './local-dm-context.js';
 import {ownedGroup} from './whatsapp-groups.js';
 import {contextOwner} from './owner-context.js';
 import {chatKey,type IncomingMessage} from './types.js';
@@ -23,36 +23,38 @@ export async function handleGroupSessionCommand(message:IncomingMessage,send:(te
 }
 
 /** Owner-only `/new` and `/resume`. Returns true (consumed) for any matching command so it never reaches the model. */
-export async function handleSessionCommand(message:IncomingMessage,store:SessionsStore=sessions):Promise<boolean>{
+export async function handleSessionCommand(message:IncomingMessage,store:SessionsStore=sessions,reply?:DMSend):Promise<boolean>{
  const match=COMMAND.exec(message.text.trim());
  if(!match)return false;
  const s=consumeLocalCommand(message);
- if(!s)return true;
+ // The Web UI has no bound local DM scope; its authenticated owner reply callback is the send path.
+ const send=s?.send??(webOwnerDM(message)?reply:undefined);
+ if(!send)return true;
  const scope=scopeOf(message);
  const kind=match[1]!.toLowerCase();
  const arg=(match[2]??'').trim();
  try{
   if(kind==='new'){
    await store.start(scope,Date.now());
-   if(localDMScope(message))await s.send('Started a new session — clean slate. Your earlier conversations are still here; send /resume to switch back to one.');
+   await send('Started a new session — clean slate. Your earlier conversations are still here; send /resume to switch back to one.');
    return true;
   }
   const list=await store.list(scope);
   if(!arg){
-   if(!list.length){await s.send('No earlier sessions yet. Everything so far is one continuous conversation.');return true;}
+   if(!list.length){await send('No earlier sessions yet. Everything so far is one continuous conversation.');return true;}
    const active=await store.active(scope);
    const lines=list.map((x,i)=>`${i+1}. ${x.title||'(untitled)'} — ${x.count} message${x.count===1?'':'s'}${x.id===active?'  ← current':''}`);
-   await s.send(`Sessions (newest first):\n${lines.join('\n')}\n\nSend /resume <number> to switch.`);
+   await send(`Sessions (newest first):\n${lines.join('\n')}\n\nSend /resume <number> to switch.`);
    return true;
   }
   const index=Number(arg);
-  if(!Number.isInteger(index)||index<1||index>list.length){await s.send(`No session ${arg}.`);return true;}
+  if(!Number.isInteger(index)||index<1||index>list.length){await send(`No session ${arg}.`);return true;}
   const target=list[index-1]!;
   const ok=await store.switch(scope,target.id);
-  await s.send(ok?`Switched to "${target.title||'(untitled)'}".`:'Could not switch to that session.');
+  await send(ok?`Switched to "${target.title||'(untitled)'}".`:'Could not switch to that session.');
   return true;
  }catch{
-  if(localDMScope(message))await s.send('Session command unavailable.');
+  await send('Session command unavailable.').catch(()=>{});
   return true;
  }
 }

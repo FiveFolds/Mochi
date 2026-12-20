@@ -440,6 +440,7 @@ export const ENV_CATALOG: readonly EnvCatalogEntry[] = [
   entry('ENABLE_REACTIONS', 'channels', 'Allow emoji reaction tool in chat', { advanced: true, restartRequired: false, defaultValue: 'true' }),
   entry('WHATSAPP_AUTH_DIR', 'channels', 'Private absolute WhatsApp auth volume path', { advanced: true, restartRequired: true, defaultValue: '/run/kamakura-whatsapp' }),
   entry('WHATSAPP_LID_BINDINGS', 'channels', 'JSON map of <digits>@lid to +E.164', { advanced: true, restartRequired: true, defaultValue: '{}' }),
+  entry('GROUP_MUTE_PROTECTED', 'channels', 'Comma-separated Discord IDs, WhatsApp +E.164 numbers/JIDs, or guest sender IDs the agent cannot mute', { advanced: true, restartRequired: false }),
   entry('DATA_DIR', 'storage', 'Persistent data directory', { advanced: true, restartRequired: true, defaultValue: './data' }),
   entry('HISTORY_LIMIT', 'general', 'Retained messages per chat window (2..200)', { advanced: true, restartRequired: true, defaultValue: '40' }),
   entry('HISTORY_CONTEXT_MESSAGES', 'general', 'Same-owner chronological neighbor messages (0..10)', { advanced: true, restartRequired: false, defaultValue: '3' }),
@@ -812,23 +813,23 @@ function isFallbackFsError(err: unknown): boolean {
 
 /**
  * Formats a single-line value so dotenv@17.0.0 parses it back identically
- * without hitting dotenv's "..." backslash-unescaping omission.
+ * without silently corrupting quotes, backslashes, or escape sequences.
  */
 function formatEnvValue(value: string): string {
   if (value === '') return '';
-  if (!/[\s"'`#$\\]/.test(value)) {
-    return value;
+  const candidates: string[] = [];
+  if (!/[\s"'`#$\\]/.test(value)) candidates.push(value);
+  if (!value.includes("'")) candidates.push(`'${value}'`);
+  if (!value.includes('`')) candidates.push(`\`${value}\``);
+  if (!value.includes('"')) candidates.push(`"${value}"`);
+  for (const candidate of candidates) {
+    if (parseDotenv(`K=${candidate}`).K === value) return candidate;
   }
-  if (!value.includes("'") && !value.endsWith('\\')) {
-    return `'${value}'`;
-  }
-  if (!value.includes('"')) {
-    return `"${value}"`;
-  }
-  if (!value.includes('`')) {
-    return `\`${value}\``;
-  }
-  return `"${value.replace(/"/g, '\\"')}"`;
+  throw new EnvManagerError(
+    400,
+    'ENV_VALIDATION_ERROR',
+    'Value contains an unrepresentable combination of quote characters for .env format.',
+  );
 }
 
 function scanDotenvSpans(normalized: string): DotenvSpan[] {

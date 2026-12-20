@@ -135,3 +135,15 @@ test('owned groups use the longer groupDebounceMs so rapid human bursts merge in
     assert.deepEqual(turns, ['dm:fast dm', 'g:gtfo\nshare it with me']);
   } finally { queue.stop(); }
 });
+
+test('a held turn bounds the queued messages and stop clears the pending hold', async () => {
+  const queue = new ReplyBatches(5, 1000, async (_m, _current, _delivered, hold) => { hold?.(); await new Promise<void>(() => {}); }, () => {}, () => {}, 1000);
+  const msg = (id: string): IncomingMessage => ({ transport: 'telegram', chatId: '1', senderId: '1', sender: 'o', id, text: id, isGroup: false, timestamp: Date.now() });
+  queue.receive(msg('first'));
+  await pause(20);
+  for (let i = 0; i < 50; i++) queue.receive(msg(`m${i}`));
+  const batch = [...(queue as unknown as { batches: Map<string, { queued?: unknown[] }> }).batches.values()][0]!;
+  assert.ok((batch.queued?.length ?? 0) <= 32, 'the held queue stays bounded');
+  queue.stop();
+  assert.equal((queue as unknown as { batches: Map<string, unknown> }).batches.size, 0, 'stop clears pending batches');
+});

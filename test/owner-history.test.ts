@@ -36,6 +36,13 @@ test('verified owner history merges mapped channels only; namespace, same platfo
  assert.deepEqual((await h.ownerRecent(msg('telegram'))).map(m=>m.provenance?.channel),['telegram','whatsapp','discord']);
  }finally{disable();rmSync(dir,{recursive:true,force:true});rmSync(dir2,{recursive:true,force:true});}
 });
+test('ownerRecent honors a configured HISTORY_LIMIT past the old 20-message cap',async()=>{
+ enable();const dir=mkdtempSync(join(tmpdir(),'owner-limit-'));try{
+  const h=new HistoryStore(dir,60);
+  for(let i=0;i<60;i++)await save(h,msg('telegram',owner,String(200+i)),'budget '+i,i);
+  assert.equal((await h.ownerRecent(msg('telegram'))).length,60);
+ }finally{disable();rmSync(dir,{recursive:true,force:true});}
+});
 test('mapping changes affect new saves, never rewrite old owner; standalone Discord and serialized capability stay isolated',async()=>{
  enable();const dir=mkdtempSync(join(tmpdir(),'owner-remap-'));try{
  const h=new HistoryStore(dir,20);await save(h,msg('discord',isolated,'first'));assert.equal((await h.ownerLookup(msg('telegram'))).messages.length,0);
@@ -48,7 +55,9 @@ test('mapping changes affect new saves, never rewrite old owner; standalone Disc
 test('shared recency caps, honest voice labels, immutable origin targets and passive approval denial',async()=>{
  enable();const oldReactions=config.reactions;config.reactions=true;const dir=mkdtempSync(join(tmpdir(),'owner-caps-'));const service=new DangerousConfirmations(1000);try{
  const h=new HistoryStore(dir,40);for(let i=0;i<25;i++)await save(h,msg(i%2?'telegram':'whatsapp',owner,String(100+i)),'message '+i,i);
- const recent=await h.ownerRecent(msg('telegram'));assert.equal(recent.length,20);assert.deepEqual(recent.map(m=>m.at),Array.from({length:20},(_,i)=>i+5));
+ // The configured history budget reaches the stable window: all 25 land in one 12-hour block instead of a hard 20.
+ const recent=await h.ownerRecent(msg('telegram'));assert.equal(recent.length,25);assert.deepEqual(recent.map(m=>m.at),Array.from({length:25},(_,i)=>i));
+ const wide=await h.ownerLookup(msg('telegram'),{limit:40,role:'all',session:''});assert.equal(wide.messages.length,25,'ownerRecent may fetch past the old hard 20');
  const capped=boundedOwnerMessages(Array.from({length:30},(_,i)=>({role:'user' as const,text:'😀'.repeat(6000),at:i})));assert(capped.length<=20);assert(Buffer.byteLength(capped.map(m=>m.text).join(''))<=24000);
  const origin=msg('telegram',owner,'999'),out:string[]=[];const foreign=msg('whatsapp',owner,'888');await save(h,foreign);
  const tools=chatTools(origin,h,{current:()=>true,send:async(text,id)=>{out.push('send '+id);},react:async(e,id)=>{out.push('react '+id);}},await h.ownerRecent(origin),()=>{});

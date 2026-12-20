@@ -10,10 +10,20 @@ export function speechSettings(){
 }
 export async function speechAvailable():Promise<boolean>{
  if(!speechSettings())return false;
- try{const base=new URL(config.speech.baseUrl);const headers={Authorization:`Bearer ${config.speech.apiKey}`};
- const response=await fetch(new URL('../openapi.json',base.href.endsWith('/')?base:new URL(base.href+'/')),{headers,signal:AbortSignal.timeout(5000),redirect:'error'});if(!response.ok)return false;
- const schema=await response.json() as {paths?:Record<string,unknown>};if(!schema.paths?.['/v1/audio/speech']&&!schema.paths?.['/audio/speech'])return false;
- const models=await fetch(new URL('models',base.href.endsWith('/')?base:new URL(base.href+'/')),{headers,signal:AbortSignal.timeout(5000),redirect:'error'});if(!models.ok)return false;const data=await models.json() as {data?:{id:string}[]};return Boolean(data.data?.some(m=>m.id===config.speech.model));
+ try{
+  const base=new URL(config.speech.baseUrl);const at=(path:string)=>new URL(path,base.href.endsWith('/')?base:new URL(base.href+'/'));
+  const headers={Authorization:`Bearer ${config.speech.apiKey}`};
+  // A schema is optional: standard OpenAI-compatible TTS servers expose /audio/speech but no openapi.json.
+  try{
+   const response=await fetch(at('../openapi.json'),{headers,signal:AbortSignal.timeout(5000),redirect:'error'});
+   if(response.ok){
+    const schema=await response.json() as {paths?:Record<string,unknown>};
+    // A published schema that does not describe speech is a definite "not a TTS server".
+    if(!schema.paths?.['/v1/audio/speech']&&!schema.paths?.['/audio/speech'])return false;
+   }
+  }catch{ /* no usable schema: confirm the configured model below instead */ }
+  const models=await fetch(at('models'),{headers,signal:AbortSignal.timeout(5000),redirect:'error'});if(!models.ok)return false;
+  const data=await models.json() as {data?:{id:string}[]};return Boolean(data.data?.some(m=>m.id===config.speech.model));
  }catch{return false;}
 }
 export async function synthesizeVoice(text:string):Promise<Buffer>{

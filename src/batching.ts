@@ -10,6 +10,8 @@ type Batch = { last: IncomingMessage; revision: number; due: number; busy: boole
   heldUntil?: number; queued?: { message: IncomingMessage; recording: Promise<void> }[]; holdTimer?: NodeJS.Timeout };
 /** Longest a running turn may keep newer messages waiting; after that they interrupt it as usual. */
 export const HOLD_MS = 45000;
+/** Messages waiting behind a held turn are bounded; older ones are already recorded in history. */
+const MAX_QUEUED = 32;
 
 /**
  * Turns are serialised per chat; in a WhatsApp or Discord group per sender too, so a guest's message never supersedes (cancels)
@@ -48,7 +50,7 @@ export class ReplyBatches {
     void recording.catch(()=>undefined);
     const existing = this.batches.get(key);
     // A turn doing quick computer work finishes first; the new message becomes the next turn.
-    if (existing?.busy && existing.heldUntil && Date.now() < existing.heldUntil) { (existing.queued ??= []).push({ message, recording }); traceTurn(message,'turn_queued_behind_hold'); return; }
+    if (existing?.busy && existing.heldUntil && Date.now() < existing.heldUntil) { const queued = existing.queued ??= []; if (queued.length >= MAX_QUEUED) queued.shift(); queued.push({ message, recording }); traceTurn(message,'turn_queued_behind_hold'); return; }
     if (existing) this.merge(key, existing, message, recording);
     else {
       const batch: Batch = { last: message, revision: 1, due: Date.now() + this.delayFor(message), busy: false, receivedAt:monotonicNow(), recording };
@@ -116,7 +118,9 @@ export class ReplyBatches {
     }
   }
   stop(): void {
-    for (const batch of this.batches.values()) clearTimeout(batch.timer);
+    for (const batch of this.batches.values()) { clearTimeout(batch.timer); clearTimeout(batch.holdTimer); batch.queued = undefined; }
     this.batches.clear();
+    this.chatTurns.clear();
+    this.seen.clear();
   }
 }
