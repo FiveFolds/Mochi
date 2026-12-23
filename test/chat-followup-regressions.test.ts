@@ -68,3 +68,18 @@ test('an explicit multi-bubble request is not collapsed by the casual single-bub
   assert.equal(explicitMultiBubble('reply in 3 messages'), true);
   assert.equal(explicitMultiBubble('mimo is honestly way more efficient than the rest'), false);
 });
+
+test('a tool-backed answer to a short follow-up is not capped to a few words', async () => {
+  const incoming: IncomingMessage = {
+    transport: 'discord', chatId: 'channel:1570078919405863073', senderId: '1', sender: 'owner', id: 'm3',
+    text: 'How far', isGroup: true, authenticatedOwner: true, timestamp: 0,
+  };
+  const sent: string[] = [];
+  const tools = chatTools(incoming, {} as HistoryStore, delivery(sent), [], () => {},
+    undefined, undefined, undefined, undefined, undefined, true, undefined, () => true);
+  const result = await Promise.resolve(tools.send_message.execute!(
+    { text: 'the queue is still downloading with three episodes left', purpose: 'chat' }, options,
+  )).then(() => 'sent', error => String((error as Error).message));
+  assert.equal(result, 'sent');
+  assert.deepEqual(sent, ['the queue is still downloading with three episodes left']);
+});

@@ -29,8 +29,11 @@ export class DiscordSelfTransport implements Transport {
  private destinations=new Map<string,{account:string;owner:string;channel:string}>();
  /** Group names as Discord shows them ("Dev Chat"), learned from messages there and persisted across restarts. */
  private titles=new Map<string,string>();
+ /** Member roster per joined group, learned from the sidecar's group_titles update. */
+ private members=new Map<string,{id:string;name:string}[]>();
  private readonly titlesFile=join(config.dataDir,'discord-group-titles.json');
  groupTitle(chat:string){return this.titles.get(chat);}
+ groupMembers(chat:string){const key=DISCORD_GROUP.test(chat)?chat:/^[0-9]{17,20}$/.test(chat)?'channel:'+chat:'';return key?[...(this.members.get(key)??[])]:[];}
  private loadTitles(){
   try{
    const raw=JSON.parse(readFileSync(this.titlesFile,'utf8')) as Record<string,unknown>;
@@ -93,6 +96,22 @@ export class DiscordSelfTransport implements Transport {
         if(clean&&this.titles.get(chat)!==clean){this.titles.set(chat,clean);changed=true;}
        }
        if(changed)this.saveTitles();
+       if(m.members&&typeof m.members==='object'&&!Array.isArray(m.members)){
+        for(const [key,list] of Object.entries(m.members as Record<string,unknown>)){
+         const chat=DISCORD_GROUP.test(key)?key:/^[0-9]{17,20}$/.test(key)?'channel:'+key:'';
+         if(!chat||!this.groups.has(chat)||!Array.isArray(list))continue;
+         const members:{id:string;name:string}[]=[],seen=new Set<string>();
+         for(const raw of list.slice(0,100)){
+          if(!raw||typeof raw!=='object')continue;
+          const item=raw as {id?:unknown;name?:unknown};
+          const id=typeof item.id==='string'?item.id:'';
+          if(!/^[1-9][0-9]{16,19}$/.test(id)||seen.has(id))continue;
+          const name=typeof item.name==='string'?item.name.replace(/[\u0000-\u001f\[\]]/g,'').trim().slice(0,60)||id:id;
+          seen.add(id);members.push({id,name});
+         }
+         if(members.length)this.members.set(chat,members);else this.members.delete(chat);
+        }
+       }
        continue;
       }
       if((m.type!=='message'&&m.type!=='group_message')||this.queued>=32)throw new Error('IPC type/budget');

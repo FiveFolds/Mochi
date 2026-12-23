@@ -4,7 +4,7 @@ import {skills} from './skills.js';
 import {mcpManager} from './mcp.js';
 import {webhooksManager} from './webhooks.js';
 import {startClockSkewWatch} from './clock-skew.js';
-import {registerChatTransports} from './other-chats.js';
+import {registerChatTransports,registerOtherChatRuntime} from './other-chats.js';
 import {registerSentFileHistory} from './send-file.js';
 import {linkedMedia} from './image-search.js';
 import {ownerId} from './owner-id.js';
@@ -27,6 +27,7 @@ import {VoiceBridge} from './discord-voice-bridge.js';
 import {contextOwner} from './owner-context.js';
 import {chatDelivery} from './chat-delivery.js';
 import {registerDiscord,registerWhatsApp,registerTelegram} from './transport-registration.js';
+import {registerWhatsAppCallRuntime} from './whatsapp-call-tool.js';
 import {startLocalDevices,stopLocalDevices} from './local-device-service.js';
 import {groundingPages,desktopAccess,startDesktopAccess} from './desktop-service.js';
 import pLimit from 'p-limit';
@@ -113,10 +114,27 @@ const webConfig=debugWebConfig();
 // The quick tunnel is opt-in only; set DEBUG_WEBCHAT_TUNNEL=1 to expose a public trycloudflare.com URL.
 if(webConfig)transports.set('web',new DebugWebTransport(webConfig,{tunnelEnabled:process.env.DEBUG_WEBCHAT_TUNNEL==='1',sessions,history,profiles,skills,mcp:mcpManager,webhooks:webhooksManager,localDevices:localDevices??null}));
 registerChatTransports(transports);
-registerSentFileHistory((key,owner,text)=>history.add(key,{role:'assistant',senderId:owner,text,at:Date.now()},undefined,isGroupChat(key)?undefined:{version:1,owner,channel:key.slice(0,key.indexOf(':')) as IncomingMessage['transport'],chat:key,author:owner}));
+const recordAssistantMessage=async(key:string,owner:string,text:string)=>{const channel=key.slice(0,key.indexOf(':')) as IncomingMessage['transport'];await history.add(key,{role:'assistant',senderId:owner,text,at:Date.now()},undefined,isGroupChat(key)?undefined:{version:1,owner,channel,chat:key,author:owner});};
+registerSentFileHistory(recordAssistantMessage);
+registerOtherChatRuntime({ownerChats:(owner,since)=>history.ownerChats(owner,since),record:recordAssistantMessage});
 startClockSkewWatch(config.provider.baseUrl);
 registerWhatsApp(transports,process.env,event=>logger.error({event},'WhatsApp operator intervention event'));
 const whatsappTransport=transports.get('whatsapp');if(whatsappTransport instanceof WhatsAppTransport)whatsappTransport.setVoiceRuntime(startupVoice,mainVoiceBridge);
+registerWhatsAppCallRuntime({
+ launch: input => whatsappTransport instanceof WhatsAppTransport ? whatsappTransport.placeOutboundCall(input) : Promise.reject(new Error('WhatsApp is not connected')),
+ deliver: async (message, text) => {
+  const transport = transports.get(message.transport);
+  if (!transport || !message.senderId) throw new Error('Origin chat is unavailable');
+  const clean = textLike(outgoingText(text));
+  if (!clean) return;
+  await transport.send(message.chatId, clean);
+  await recordAssistantMessage(chatKey(message), message.senderId, clean);
+ },
+ record: async (message, text) => {
+  if (!message.senderId) throw new Error('Origin chat is unavailable');
+  await recordAssistantMessage(chatKey(message), message.senderId, text);
+ },
+});
 registerDiscord(transports);
 const interrupted=takeInterruptedJobs();
 for(const job of interrupted)activityLog.record({id:job.id,owner:job.owner,transport:job.transport,chat:job.chat,task:job.task,startedAt:job.startedAt,endedAt:Date.now(),outcome:'interrupted',summary:'interrupted by a restart before finishing'});

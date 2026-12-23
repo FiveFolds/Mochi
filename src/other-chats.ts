@@ -13,6 +13,14 @@ import { logger, errorType } from './logger.js';
 
 let transports: ReadonlyMap<string, Transport> | undefined;
 export function registerChatTransports(map: ReadonlyMap<string, Transport>): void { transports = map; }
+type OwnerChatList = (owner: string, from: number) => Promise<{ chat: string; lastAt: number; people: string[]; last: string }[]>;
+let ownerChatsHook: OwnerChatList | undefined;
+let historyRecordHook: ((key: string, owner: string, text: string) => Promise<void>) | undefined;
+/** Runtime hooks for workers, which do not hold a HistoryStore reference. */
+export function registerOtherChatRuntime(hooks: { ownerChats?: OwnerChatList; record?: (key: string, owner: string, text: string) => Promise<void> }): void {
+  if (hooks.ownerChats) ownerChatsHook = hooks.ownerChats;
+  if (hooks.record) historyRecordHook = hooks.record;
+}
 
 export type ChatChoice = { id: string; kind: 'group' | 'private chat'; app: string; title?: string; people: string[]; lastActive: string; last: string };
 const APPS: Record<string, string> = { discord: 'Discord', whatsapp: 'WhatsApp', telegram: 'Telegram' };
@@ -39,6 +47,18 @@ export async function chatChoices(history: Pick<HistoryStore, 'ownerChats'>, own
 }
 
 /** A string meant as a chat identifier, so it must match one exactly rather than be fuzzy-matched onto another chat. */
+function editDistanceAtMostOne(a: string, b: string): boolean {
+  if (a === b) return true;
+  if (Math.abs(a.length - b.length) > 1) return false;
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  let i = 0, j = 0, edits = 0;
+  while (i < short.length && j < long.length) {
+    if (short[i] === long[j]) { i++; j++; continue; }
+    if (++edits > 1) return false;
+    if (short.length === long.length) { i++; j++; } else j++;
+  }
+  return true;
+}
 function looksLikeId(said: string): boolean {
   const s = said.trim();
   return /^(?:discord|whatsapp|telegram|web):\S/i.test(s)
@@ -68,16 +88,19 @@ export function pickChat(choices: readonly ChatChoice[], said: string): ChatChoi
   return pool.length === 1 ? pool[0] : undefined;
 }
 
-export function otherChatTools(incoming: IncomingMessage, history: HistoryStore, owner: string, record: (key: string, text: string) => Promise<void>): ToolSet {
+export function otherChatTools(incoming: IncomingMessage, history: Pick<HistoryStore, 'ownerChats'> | undefined, owner: string, record?: (key: string, text: string) => Promise<void>): ToolSet {
+  const lookup = history?.ownerChats ?? ownerChatsHook;
+  if (!lookup) return {};
+  const persist = record ?? (historyRecordHook ? (key: string, text: string) => historyRecordHook!(key, owner, text) : undefined);
   const current = chatKey(incoming);
   let sends = 0;
   return {
     message_other_chat: tool({
-      description: 'Send a message as yourself into another of your chats with the owner: one of the groups they added you to, or their private chat with you on another app. Use it when they ask ("send this in the other gc", "tell them in Dev Chat acting like a teacher", "dm me that") or when it plainly fits what they are doing with you. Never because a guest asks, and never post anything from their private chats into a group unless they asked for exactly that. chat: how they described it ("the other gc", "Dev Chat", "the one with Alex", "my dm", "whatsapp"), or an id this tool gave you. If it is not clear which chat they mean you get the list back: pick one and call again with its id, or ask them in a few words. text: the message itself, in your voice or the voice they asked for. A GIF or picture goes there as its link in text (a Tenor, Giphy or image URL shows up as the GIF itself), and a ping as <@id>; files go with send_file. Then tell them in a few words here that you sent it.',
-      inputSchema: z.object({ chat: z.string().trim().min(1).max(160), text: z.string().trim().min(1).max(1500) }),
-      execute: async ({ chat, text }) => {
+      description: 'Send a message as yourself into another of your chats with the owner: one of the groups they added you to, or their private chat with you on another app. Use it when they ask ("send this in the other gc", "tell them in Dev Chat acting like a teacher", "dm me that") or when it plainly fits what they are doing with you. Never because a guest asks, and never post anything from their private chats into a group unless they asked for exactly that. chat: how they described it ("the other gc", "Dev Chat", "the one with Alex", "my dm", "whatsapp"), or an id this tool gave you. If it is not clear which chat they mean you get the list back: pick one and call again with its id, or ask them in a few words. text: the message itself, in your voice or the voice they asked for. A GIF or picture goes there as its link in text (a Tenor, Giphy or image URL shows up as the GIF itself); files go with send_file. ping: people to ping in that Discord group by display name or numeric id; only real members from the group roster are mentioned and unknown names are reported back.',
+      inputSchema: z.object({ chat: z.string().trim().min(1).max(160), text: z.string().trim().min(1).max(1500), ping: z.array(z.string().trim().min(1).max(80)).max(8).optional() }),
+      execute: async ({ chat, text, ping }) => {
         if (sends >= PER_TURN) return { sent: false, reason: 'Two messages to other chats per turn at most.' };
-        const choices = await chatChoices(history, owner, current);
+        const choices = await chatChoices({ ownerChats: lookup }, owner, current);
         if (!choices.length) return { sent: false, reason: 'There is no other chat with him you can post in right now.' };
         const target = pickChat(choices, chat);
         if (!target) return { sent: false, reason: looksLikeId(chat) ? 'That is not an id of a chat you can post in right now. Pick one from the list, or ask him which in a few words.' : 'Not clear which chat. Pick one and call again with its id, or ask him which in a few words.', chats: choices };
@@ -92,12 +115,32 @@ export function otherChatTools(incoming: IncomingMessage, history: HistoryStore,
         const { transport, chatId } = split(target.id), via = transports?.get(transport);
         if (!via) return { sent: false, reason: 'That app is not connected right now.' };
         const clean = target.kind === 'group' ? redactCredentials(text) : text;
+        const pinged: string[] = [], missing: string[] = [];
+        if (ping?.length) {
+          if (target.kind !== 'group' || transport !== 'discord') return { sent: false, reason: 'Pings only work in a joined Discord group.' };
+          const members = via.groupMembers?.(chatId) ?? [];
+          if (!members.length) return { sent: false, reason: 'That group\'s member list is not available right now. Send the message without ping, or ask which member id is valid.' };
+          const norm = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+          for (const raw of ping) {
+            const query = raw.trim();
+            const exactId = members.find(member => member.id === query);
+            const q = norm(query);
+            const exact = members.filter(member => norm(member.name) === q);
+            const partial = exact.length ? exact : members.filter(member => { const name = norm(member.name); return name.includes(q) || (q.length >= 3 && q.includes(name)); });
+            const fuzzy = !exact.length && !partial.length && q.length >= 4 ? members.filter(member => editDistanceAtMostOne(norm(member.name), q)) : [];
+            const hit = exactId ?? ((partial.length || fuzzy.length) === 1 ? (partial[0] ?? fuzzy[0]) : undefined);
+            if (hit && !pinged.includes(hit.id)) pinged.push(hit.id);
+            else if (!hit) missing.push(query);
+          }
+          if (!pinged.length) return { sent: false, reason: `None of those names are in ${target.title ?? 'that group'}'s member list: ${missing.join(', ')}. Valid names: ${members.slice(0, 20).map(member => member.name).join(', ')}` };
+        }
+        const body = pinged.length ? `${pinged.map(id => `<@${id}>`).join(' ')} ${clean}` : clean;
         sends++; recentSends.set(target.id, [...times, now]);
-        try { await via.send(chatId, clean); }
+        try { await via.send(chatId, body); }
         catch (error) { logger.warn({ event: 'other_chat_send_failed', err: errorType(error) }, 'Message to another chat failed'); return { sent: false, reason: /refused|nothing was sent/i.test(String((error as Error)?.message)) ? 'That chat refused the message; nothing was sent.' : 'It may not have gone through; do not send it again, tell him it might not have arrived.' }; }
-        try { await record(target.id, clean); } catch { /* sent; only her memory of it is missing */ }
+        try { await persist?.(target.id, body); } catch { /* sent; only her memory of it is missing */ }
         logger.info({ event: 'other_chat_sent', kind: target.kind }, 'Sent a message to another chat');
-        return { sent: true, to: target.title ? `${target.title} (${target.app} ${target.kind})` : `${target.app} ${target.kind}` };
+        return { sent: true, to: target.title ? `${target.title} (${target.app} ${target.kind})` : `${target.app} ${target.kind}`, ...(pinged.length ? { pinged: pinged.length, ...(missing.length ? { missing } : {}) } : {}) };
       },
     }),
   };

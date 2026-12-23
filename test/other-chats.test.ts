@@ -95,3 +95,35 @@ test('from a DM only an explicit group request opens a group; generic "there"/"t
   }
   assert.deepEqual(sent.map(([chat]) => chat), [groupChat, groupChat]);
 });
+
+test('group pings resolve names against the sidecar member roster and report unknown names', async () => {
+  const groupChat = 'channel:1324788711275106377';
+  discordGroups().enable(groupChat, owner);
+  const sent: [string, string][] = [], recorded: [string, string][] = [];
+  const members = [
+    { id: '1365151121735290932', name: 'lz (Lucas)' },
+    { id: '1112392784117235752', name: 'makieify' },
+    { id: '1124047438093766689', name: 'Marcos' },
+    { id: '971762450212986982', name: 'Urosh' },
+  ];
+  const discord = {
+    send: async (chat: string, text: string) => { sent.push([chat, text]); },
+    groupTitle: (chat: string) => chat === groupChat ? 'RAM Altman fc' : undefined,
+    groupMembers: (chat: string) => chat === groupChat ? members : [],
+  } as unknown as Transport;
+  registerChatTransports(new Map([['discord', discord]]));
+  const history = { ownerChats: async () => [{ chat: 'discord:' + groupChat, lastAt: Date.now() - 60000, people: ['Marcos'], last: '' }] } as never;
+  const dm = { transport: 'discord', chatId: 'dm:333333333333333333', senderId: owner, sender: 'owner', id: 'm', text: 'send it to RAM Altman fc and ping Lucas, makeify, Marcos, urosh', isGroup: false, authenticatedOwner: true, timestamp: 0 } as IncomingMessage;
+  const tools = otherChatTools(dm, history, owner, async (key, text) => { recorded.push([key, text]); }) as Record<string, { execute: (i: object, o: object) => Promise<Record<string, unknown>> }>;
+  const out = await tools.message_other_chat!.execute({ chat: 'RAM Altman fc', text: 'watch this', ping: ['Lucas', 'makeify', 'Marcos', 'urosh', 'nobody'] }, call);
+  assert.equal(out.sent, true);
+  assert.equal(out.pinged, 4);
+  assert.deepEqual(out.missing, ['nobody']);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]![1], '<@1365151121735290932> <@1112392784117235752> <@1124047438093766689> <@971762450212986982> watch this');
+  assert.equal(recorded[0]![1], sent[0]![1]);
+
+  const unknown = await tools.message_other_chat!.execute({ chat: 'RAM Altman fc', text: 'hello', ping: ['not-a-member'] }, call);
+  assert.equal(unknown.sent, false);
+  assert.match(String(unknown.reason), /Valid names: lz \(Lucas\), makieify, Marcos, Urosh/);
+});

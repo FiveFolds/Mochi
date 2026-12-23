@@ -12,6 +12,8 @@ import type { ActivityEntry, ActivityOutcome } from './activity-log.js';
 
 export interface WorkJob {
   id: string; task: string; incoming: IncomingMessage;
+  /** Recent chat lines from the originating turn, used only to match tone when rewriting a completion report. */
+  tone?: string;
   /** A quiet routine run: a QUIET_REPLY result is recorded, not delivered. */
   quiet?: boolean;
   /** Called once after a real result was delivered (one-time watches end themselves here). */
@@ -101,7 +103,7 @@ export class BackgroundJobs {
 
   private ownerJobs(owner: string): ActiveJob[] { return [...this.active.values()].filter(entry => entry.owner === owner); }
 
-  start(incoming: IncomingMessage, task: string, options: { depth?: number; tier?: 'quick' | 'deep'; continuation?: number; boxOnly?: boolean; quiet?: boolean; onReported?: () => unknown; onQuiet?: () => unknown; onUnavailable?: (reason: string) => unknown; capture?: (text: string) => unknown; worthTelling?: (text: string) => Promise<boolean>; chain?: ProgressChain } = {}): { id: string; status: 'started'; tier: 'quick' | 'deep' } {
+  start(incoming: IncomingMessage, task: string, options: { depth?: number; tier?: 'quick' | 'deep'; continuation?: number; boxOnly?: boolean; quiet?: boolean; onReported?: () => unknown; onQuiet?: () => unknown; onUnavailable?: (reason: string) => unknown; capture?: (text: string) => unknown; worthTelling?: (text: string) => Promise<boolean>; chain?: ProgressChain; tone?: string } = {}): { id: string; status: 'started'; tier: 'quick' | 'deep' } {
     if (this.stopped) throw new Error('Workers are shutting down');
     if (!this.authorize(incoming)) throw new Error('Background work requires an authenticated authorized owner and chat');
     if (!task.trim() || task.length > 8000) throw new Error('Worker task must be 1-8000 characters');
@@ -111,7 +113,7 @@ export class BackgroundJobs {
     if (running >= perOwner) throw new Error(perOwner === 1 ? 'You already have a worker running' : `You already have ${running} workers running; wait for one or cancel one first`);
     if (this.active.size >= this.settings.concurrency) throw new Error('Workers are busy, try again later');
     // Copy trusted routing fields. The model never chooses another owner/chat.
-    const job: WorkJob = { id: randomUUID(), task, incoming: copyDiscordDM(incoming,{ ...incoming, media: undefined }), depth: options.depth ?? 0, tier: options.tier ?? 'deep', continuation: options.continuation ?? 0, ...(options.boxOnly ? { boxOnly: true } : {}), ...(options.quiet ? { quiet: true } : {}), ...(options.onReported ? { onReported: options.onReported } : {}), ...(options.onQuiet ? { onQuiet: options.onQuiet } : {}), ...(options.onUnavailable ? { onUnavailable: options.onUnavailable } : {}), ...(options.capture ? { capture: options.capture } : {}), ...(options.worthTelling ? { worthTelling: options.worthTelling } : {}) };
+    const job: WorkJob = { id: randomUUID(), task, incoming: copyDiscordDM(incoming,{ ...incoming, media: undefined }), ...(options.tone ? { tone: options.tone } : {}), depth: options.depth ?? 0, tier: options.tier ?? 'deep', continuation: options.continuation ?? 0, ...(options.boxOnly ? { boxOnly: true } : {}), ...(options.quiet ? { quiet: true } : {}), ...(options.onReported ? { onReported: options.onReported } : {}), ...(options.onQuiet ? { onQuiet: options.onQuiet } : {}), ...(options.onUnavailable ? { onUnavailable: options.onUnavailable } : {}), ...(options.capture ? { capture: options.capture } : {}), ...(options.worthTelling ? { worthTelling: options.worthTelling } : {}) };
     // A worker started from a group keeps the owner's DM route, so an external action it declares can still ask them
     // there instead of dying on "Dangerous actions require a direct owner DM" (Nov 22).
     copyApprovalRoute(incoming, job.incoming, () => this.authorize(job.incoming));

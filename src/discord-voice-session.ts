@@ -56,7 +56,12 @@ export class VoiceSession {
   try{
    if(event.type==='session.start'&&this.wire.buffered()>16384)throw new Error('Voice backpressure');
    this.wire.send(event);
-  }catch{this.stop('wire_or_emit_failure');}
+  }catch{
+   // A single microphone frame hitting provider backpressure is droppable; ending the call made a brief network/provider
+   // stall look like a disconnect. The provider close event still ends real dead sockets.
+   if(event.type==='session.input_audio.append'){this.diagnostic('input_send_dropped');return;}
+   this.stop('wire_or_emit_failure');
+  }
  }
  input(event:Record<string,unknown>){
   if(this.state!=='active'||!this.authorized())return this.stop('input_state_or_authorization');

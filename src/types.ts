@@ -44,6 +44,8 @@ export interface Transport {
   startTyping?(chatId: string): () => void;
   /** The group's own name, when the platform has shown it. */
   groupTitle?(chatId: string): string | undefined;
+  /** Members of a joined group, when the platform has shown them, for resolving pings by name or id. */
+  groupMembers?(chatId: string): { id: string; name: string }[];
   /** Delete her own most recent messages in this chat (never anyone else's): the newest `count`, or only those containing `contains`. */
   unsend?(chatId: string, options: { count: number; contains?: string }): Promise<void>;
   /** One file into this chat, as the platform's media where it is a picture, GIF or video. */

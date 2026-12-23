@@ -2,6 +2,7 @@ import {groupControl} from './local-dm-context.js';
 import {ownerAskedFor} from './group-intent.js';
 import {bareGifLink,gifLinks} from './image-search.js';
 import {otherChatTools} from './other-chats.js';
+import {whatsAppCallTools} from './whatsapp-call-tool.js';
 import {voiceCallerTools,discordMentionHint} from './voice-caller-tools.js';
 import {isGroupChat} from './history.js';
 import {imageRequested} from './chat-tools.js';
@@ -257,7 +258,7 @@ async function thinkUncached(history: StoredMessage[], incoming: IncomingMessage
   const sentTexts:string[]=[];
   const historyQuestion=Boolean(conversation&&!guest&&asksAboutHistory(incoming.text));
   const messaging=conversation?chatTools(incoming,conversation.history,conversation.delivery,history,(text,purpose,finishTurn)=>{sentIntent=true;work.sent(text,purpose);casual.delivered(purpose,finishTurn);if(purpose!=='progress'){deliveredAnswer=true;if(text.trim())sentTexts.push(text.trim());}},()=>{searchedHistory=true;work.attempted();},()=>work.canEnd(),config.replyReview.enabled?(text,messages,signal)=>reviewChatReply(text,incoming.text,messages,signal):undefined,deliver=>{deliverFallback=deliver;},config.claimCheck.enabled?checkClaims:undefined,chatTurn,()=>{checkedWork=true;},()=>toolEvidence,()=>({move})):{};
-  const availableWorkers = workerTool(incoming,()=>{checkedWork=true;});
+  const availableWorkers = workerTool(incoming,()=>{checkedWork=true;},history);
   // Whenever this chat can start a worker, chat coordinates and workers execute; chat never runs commands itself.
   const delegating = Object.hasOwn(availableWorkers,'start_worker');
   const chatWork = <T extends Record<string,unknown>>(tools:T):T=>delegating?withoutWorkerOnly(tools):tools;
@@ -466,7 +467,7 @@ If a recent message shows [Attachment not opened.], you did NOT see that picture
   // Quick things on the owner's paired computer run here, at chat speed; long work still goes to a worker.
   const generationWork:ToolSet={...chatWork(workTools(incoming,conversation?.signal)),...macTools};
   // A successful handoff answers a task request; the turn may end after a short note.
-  const generationWorkers:ToolSet=workerTool(incoming);
+  const generationWorkers:ToolSet=workerTool(incoming,undefined,history);
   // Pictures the owner attached (now, or just before when they say "this pic"), saved into their box once per turn so a
   // worker can open them. Only when work is actually handed over: saving wakes the box.
   let picturesNote:string|undefined;
@@ -580,6 +581,7 @@ If a recent message shows [Attachment not opened.], you did NOT see that picture
       ...messaging,
       ...(conversation&&ownedGroup(incoming)?muteTools(incoming):{}),
       ...voiceCallerTools(incoming,conversation?.history),
+      ...whatsAppCallTools(incoming,history),
       // Posting into another of her chats with the owner: his own turns only, never a guest's.
       ...(conversation&&canWork(incoming)&&(Boolean(contextOwner(incoming))||incoming.isGroup&&incoming.authenticatedOwner===true)&&typeof conversation.history.ownerChats==='function'?otherChatTools(incoming,conversation.history,owner,async(key,text)=>{const channel=key.slice(0,key.indexOf(':')) as IncomingMessage['transport'];await conversation.history.add(key,{role:'assistant',senderId:owner,text,at:Date.now()},undefined,isGroupChat(key)?undefined:{version:1,owner,channel,chat:key,author:owner});}):{}),
       ...(conversation ? {} : progress.tools),

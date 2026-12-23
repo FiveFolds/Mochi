@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MockLanguageModelV4 } from 'ai/test';
-import { needsCondense, splitNotes, condenseReport } from '../src/report-style.js';
+import { needsCondense, splitNotes, condenseReport, humanizeReport } from '../src/report-style.js';
 
 const model = (reply: string | Error, seen: string[] = []) => new MockLanguageModelV4({
   doGenerate: async options => {
@@ -34,12 +34,29 @@ test('a long report is rewritten through the model and notes are re-attached', a
   assert.doesNotMatch(seen[0]!, /checked against what the worker/, 'notes are never sent for rewriting');
 });
 
-test('model errors, empty or longer rewrites fall back to the original', async () => {
-  assert.equal(await condenseReport(report, 'q', { model: model(new Error('down')) }), report);
-  assert.equal(await condenseReport(report, 'q', { model: model('') }), report);
-  assert.equal(await condenseReport(report, 'q', { model: model(report + ' and more') }), report);
+test('model errors, empty or longer rewrites fall back to humanized prose', async () => {
+  const clean = humanizeReport(report);
+  assert.doesNotMatch(clean, /\n- |\*\*|pid 77512/);
+  assert.equal(await condenseReport(report, 'q', { model: model(new Error('down')) }), clean);
+  assert.equal(await condenseReport(report, 'q', { model: model('') }), clean);
+  assert.equal(await condenseReport(report, 'q', { model: model(report + ' and more') }), clean);
   const short = 'done: 4 episodes added.';
   assert.equal(await condenseReport(short, 'q', { model: model('should not be called') }), short);
+});
+
+test('completion rewrites see recent chat tone and drop job ids and bullets', async () => {
+  const seen: string[] = [];
+  const out = await condenseReport(report, 'download the season', {
+    model: model("it's downloading, gimme a bit", seen),
+    tone: 'owner: yo download it\nyou: on it',
+  });
+  assert.equal(out, "it's downloading, gimme a bit");
+  assert.match(seen[0]!, /Owner's originating message/);
+  assert.match(seen[0]!, /Recent chat lines/);
+  assert.match(seen[0]!, /owner: yo download it/);
+  const dirty = 'All three movies are done:\n\n- Dreaming Girl, job 20261221-191116-84234, 1 mp4 (539M)\n- Knapsack Kid, job 20261221-191819-85815, 1 mp4 (802M)';
+  const clean = humanizeReport(dirty);
+  assert.doesNotMatch(clean, /job 2026|\n- /);
 });
 
 test('a report carrying the output the owner asked for is sent as written, never condensed to a summary', async () => {

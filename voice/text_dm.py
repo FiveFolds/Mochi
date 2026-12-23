@@ -151,6 +151,23 @@ class TextDM:
             name = ", ".join(clean(getattr(u, "display_name", None) or getattr(u, "name", "")) for u in recipients[:4])
         return name[:60]
 
+    def group_members(self, channel):
+        """Known members of a joined group for ping resolution; never exposes the bot itself."""
+        out, seen = [], set()
+        users = list(getattr(channel, "recipients", None) or [])
+        guild = getattr(channel, "guild", None)
+        if not users and guild is not None:
+            users = list(getattr(guild, "members", None) or [])
+        for user in users:
+            uid = str(getattr(user, "id", "") or "")
+            if not re.fullmatch(r"[1-9][0-9]{16,19}", uid) or uid == self.self_id or uid in seen:
+                continue
+            seen.add(uid)
+            raw = getattr(user, "display_name", None) or getattr(user, "name", None) or ""
+            name = re.sub(r"[\x00-\x1f\[\]]", "", str(raw)).strip()[:60] or uid
+            out.append({"id": uid, "name": name})
+        return out[:100]
+
     async def group_message(self, m):
         cid, account, text = str(m.channel.id), str(m.author.id), m.content or ""
         joined = cid in self.groups
@@ -366,7 +383,7 @@ class TextDM:
                     if m.get("self") == self.self_id and isinstance(channels, list) and len(channels) <= 256 and all(isinstance(c, str) and re.fullmatch("[0-9]{17,20}", c) for c in channels):
                         self.groups = set(channels)
                         self.group_channels = {k: v for k, v in self.group_channels.items() if k in self.groups}
-                        titles = {}
+                        titles, members = {}, {}
                         for cid in channels:
                             channel = self.group_channels.get(cid)
                             if channel is None:
@@ -377,7 +394,10 @@ class TextDM:
                                 name = self.group_title(channel)
                                 if name:
                                     titles[cid] = name
-                        await self.write({"type": "group_titles", "self": self.self_id, "titles": titles})
+                                roster = self.group_members(channel)
+                                if roster:
+                                    members[cid] = roster
+                        await self.write({"type": "group_titles", "self": self.self_id, "titles": titles, "members": members})
                     continue
                 reason = None
                 try:

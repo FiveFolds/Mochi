@@ -28,7 +28,7 @@ import type { IncomingMessage, Transport, MediaInput } from "../types.js";
 import type { IncomingCall } from "baileys-voip";
 import type { VoiceConfig } from "../discord-voice-config.js";
 import type { VoiceBridge } from "../discord-voice-bridge.js";
-import { WhatsAppVoiceCalls, type WhatsAppVoiceHost } from "../whatsapp-voice.js";
+import { WhatsAppVoiceCalls, type WhatsAppVoiceHost, type WhatsAppOutboundCallInput } from "../whatsapp-voice.js";
 import { atomic, insert, remove, rows } from "../sqlite.js";
 import { logger } from "../logger.js";
 import { cleanName, cleanText, guestText, noteHidden, plainTokens } from "../incoming-text.js";
@@ -131,6 +131,11 @@ export class WhatsAppTransport implements Transport {
   setVoiceRuntime(cfg: VoiceConfig, bridge?: VoiceBridge): void {
     this.voiceRuntime = { cfg, bridge };
   }
+  /** Place an owner-directed outbound WhatsApp call from her own number. */
+  placeOutboundCall(input: WhatsAppOutboundCallInput): Promise<{started:boolean;to:string}> {
+    if (!this.voiceCalls) return Promise.reject(new Error("WhatsApp voice calls are unavailable"));
+    return this.voiceCalls.placeOutbound(input);
+  }
   private async resolveVoiceOwner(offer: IncomingCall, socket: WASocket) {
     for (const candidate of [offer.callerPn, offer.caller]) {
       if (typeof candidate !== "string") continue;
@@ -197,6 +202,7 @@ export class WhatsAppTransport implements Transport {
       const host: WhatsAppVoiceHost = {
         resolveOwner: (offer, sock) => this.resolveVoiceOwner(offer, sock),
         send: (chat, text) => this.send(chat, text),
+        sendContact: (chat, text) => this.sendContactText(chat, text),
         upload: (chat, file) => this.uploadFile(chat, file),
         connected: () => !this.stopped && this.connected,
       };
@@ -597,6 +603,25 @@ export class WhatsAppTransport implements Transport {
     const message: IncomingMessage = { transport: "whatsapp", chatId: chat, id, senderId: owner, sender: "owner", text, isGroup: false, addressed: true, authenticatedOwner: true, credentialEligible: false, learningEligible: false, timestamp: Date.now() };
     bindLocalDM(message, active, async t => { if (!active()) throw new Error("DM unavailable"); return this.send(chat, t); }, async file => { if (!active()) throw new Error("DM unavailable"); return this.uploadFile(chat, file); });
     return message;
+  }
+  /** Fallback text to an explicitly dialed outbound call contact, without widening owner-chat destinations. */
+  async sendContactText(chat: string, text: string) {
+    if (!/^[0-9]{7,20}@(s[.]whatsapp[.]net|lid)$/.test(chat) || GROUP_JID.test(chat)) throw new Error("Private contact required");
+    text = outgoingText(text);
+    if (!text) return;
+    if (text.length > 16000) throw new Error("Outbound cap");
+    const chunks = Array.from({ length: Math.ceil(text.length / 3500) }, (_, i) => text.slice(i * 3500, (i + 1) * 3500));
+    let last: string | undefined;
+    for (const chunk of chunks) {
+      if (this.stopped || !this.connected || !this.socket) throw new Error("WhatsApp unavailable");
+      const socket = this.socket;
+      const messageId = await this.outboundId(chat, socket);
+      if (socket !== this.socket) throw new Error("WhatsApp destination unavailable");
+      await socket.sendMessage(chat, { text: chunk }, { messageId });
+      this.sentMine(chat, messageId, chunk);
+      last = messageId;
+    }
+    return last ? { id: last } : undefined;
   }
   async send(chat: string, text: string, options?: { replyTo?: string }) {
     // A group is not private: keys, tokens and passwords never go there, whoever's turn it was.

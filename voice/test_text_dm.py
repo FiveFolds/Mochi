@@ -236,6 +236,11 @@ class GroupTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):await a.command({**m,'request':'c'*32,'count':1,'contains':'nothing like this'})
         with self.assertRaises(ValueError):await a.command({**m,'request':'d'*32,'count':50})
 
+    def test_group_members_roster_excludes_self_and_invalid_ids(self):
+        a=self.make();g=Group()
+        g.recipients=[SimpleNamespace(id=33,display_name='self'),SimpleNamespace(id=111111111111111111,display_name='Ann'),SimpleNamespace(id=222222222222222222,name='bob'),SimpleNamespace(id='bad',display_name='x')]
+        self.assertEqual(a.group_members(g),[{'id':'111111111111111111','name':'Ann'},{'id':'222222222222222222','name':'bob'}])
+
     async def test_unnamed_group_dm_titles_fall_back_to_recipient_names(self):
         a=self.make();g=Group();g.name=None
         g.recipients=[SimpleNamespace(id=33,name='self',display_name='self'),SimpleNamespace(id=11,display_name='Ann'),SimpleNamespace(id=22,name='bob')]

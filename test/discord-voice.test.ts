@@ -46,6 +46,18 @@ test('session handshake then identity revocation shuts down and never resumes',(
  f.setAuth(false);f.session.input({type:'audio',seq:0,pcm:Buffer.alloc(960).toString('base64'),speech:false});
  assert.equal(f.session.state,'closing');assert.equal(f.ipc.at(-1)?.type,'end');f.session.disconnected();f.session.disconnected();assert.deepEqual(f.stats(),{closed:1,ended:1});
 });
+test('a provider backpressure dropped microphone frame keeps the call alive',()=>{
+ let fail=true;const sends:ClientEvent[]=[],ipc:Record<string,unknown>[]=[];
+ const session=new VoiceSession(voiceConfig(env),{send:e=>{if(fail&&e.type==='session.input_audio.append')throw new Error('provider busy');sends.push(e);},close:()=>{},buffered:()=>0},e=>ipc.push(e),()=>true,async()=> 'x','test',()=>{});
+ try{
+  session.start();session.event(event({type:'session.started'}));
+  session.input({type:'audio',seq:0,pcm:Buffer.alloc(960).toString('base64'),speech:false});
+  assert.equal(session.state,'active');
+  fail=false;session.input({type:'audio',seq:1,pcm:Buffer.alloc(960).toString('base64'),speech:false});
+  assert.equal(session.state,'active');
+  assert.equal(sends.filter(e=>e.type==='session.input_audio.append').length,1,'the following frame recovers');
+ }finally{session.disconnected();}
+});
 test('sequence, size, backpressure and early audio fail closed',()=>{
  for(const msg of [{type:'audio',seq:1,pcm:Buffer.alloc(960).toString('base64'),speech:false},{type:'audio',seq:0,pcm:'bad',speech:false},{type:'bad'}]){
   const f=fixture();active(f);f.session.input(msg);assert.equal(f.session.state,'closing');f.session.disconnected();
