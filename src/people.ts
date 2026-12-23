@@ -268,7 +268,7 @@ export function selfContext(text: string, aboutHer: boolean, store = selfStorySt
   return `What you have said about your own life before. Stay consistent with it: if someone quotes one of these back, it was you. Don't bring it up unprompted, and always paraphrase naturally in casual spoken English — never copy a bullet verbatim.\n${picked.map(f => '- ' + f).join('\n')}`;
 }
 
-const COMMAND = /^\/people(?:\s+(.*))?$/i;
+const COMMAND = /^\/(?:people|contacts)(?:\s+(.*))?$/i;
 /** The owner's view of who she has a read on, from his own private chat: /people, /people <name>, /people forget <name>. */
 export async function handlePeopleCommand(message: IncomingMessage, store = peopleStore()): Promise<boolean> {
   const match = COMMAND.exec(message.text.trim());

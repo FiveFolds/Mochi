@@ -3,6 +3,7 @@ import {ownerAskedFor} from './group-intent.js';
 import {bareGifLink,gifLinks} from './image-search.js';
 import {otherChatTools} from './other-chats.js';
 import {whatsAppCallTools} from './whatsapp-call-tool.js';
+import {contactTools} from './contacts.js';
 import {voiceCallerTools,discordMentionHint} from './voice-caller-tools.js';
 import {isGroupChat} from './history.js';
 import {imageRequested} from './chat-tools.js';
@@ -581,6 +582,7 @@ If a recent message shows [Attachment not opened.], you did NOT see that picture
       ...messaging,
       ...(conversation&&ownedGroup(incoming)?muteTools(incoming):{}),
       ...voiceCallerTools(incoming,conversation?.history),
+      ...contactTools(incoming),
       ...whatsAppCallTools(incoming,history),
       // Posting into another of her chats with the owner: his own turns only, never a guest's.
       ...(conversation&&canWork(incoming)&&(Boolean(contextOwner(incoming))||incoming.isGroup&&incoming.authenticatedOwner===true)&&typeof conversation.history.ownerChats==='function'?otherChatTools(incoming,conversation.history,owner,async(key,text)=>{const channel=key.slice(0,key.indexOf(':')) as IncomingMessage['transport'];await conversation.history.add(key,{role:'assistant',senderId:owner,text,at:Date.now()},undefined,isGroupChat(key)?undefined:{version:1,owner,channel,chat:key,author:owner});}):{}),

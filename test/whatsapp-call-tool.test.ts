@@ -5,6 +5,10 @@ import {normalizeWhatsAppCallTarget} from '../src/whatsapp-voice.js';
 import {bindLocalDM} from '../src/local-dm-context.js';
 import {config} from '../src/config.js';
 import type {IncomingMessage} from '../src/types.js';
+import {contactsStore} from '../src/contacts.js';
+import {rmSync} from 'node:fs';
+import {join} from 'node:path';
+import {config} from '../src/config.js';
 
 const options={toolCallId:'t',messages:[]};
 
@@ -44,4 +48,35 @@ test('call_on_whatsapp is available only to the authenticated owner DM and repor
   assert.equal(second.started,false);
   assert.equal(launches.length,1);
  }finally{if(added)config.sandbox.allowed.delete(owner);}
+});
+
+
+test('call_on_whatsapp resolves a saved contact or asks for a missing number instead of looking it up elsewhere', async () => {
+ const owner='1000002';const added=!config.sandbox.allowed.has(owner);if(added)config.sandbox.allowed.add(owner);
+ const launches:any[]=[];
+ registerWhatsAppCallRuntime({
+  launch:async input=>{launches.push(input);return {started:true,to:input.to};},
+  deliver:async()=>{},
+  record:async()=>{},
+ });
+ const direct:IncomingMessage={transport:'whatsapp',chatId:'15550000001@s.whatsapp.net',id:'m2',senderId:owner,sender:'owner',text:'call my tuition teacher and ask about tomorrow',isGroup:false,addressed:true,timestamp:0,authenticatedOwner:true};
+ bindLocalDM(direct,()=>true,async()=>({}));
+ try{
+  rmSync(join(config.dataDir,'contacts.json'),{force:true});
+  contactsStore().save(owner,{name:'Tuition Teacher',aliases:['teacher'],phone:'+15557654321'});
+  const tools=whatsAppCallTools(direct,[]) as Record<string,{execute:(i:object,o:object)=>Promise<any>}>;
+  const resolved=await tools.call_on_whatsapp!.execute({contact:'my tuition teacher',brief:'Politely ask if tomorrow\'s lesson is still on.'},options);
+  assert.equal(resolved.started,true);
+  assert.equal(resolved.to,'+15557654321');
+  assert.equal(launches.length,1);
+  assert.equal(launches[0].to,'+15557654321');
+  const tools2=whatsAppCallTools(direct,[]) as Record<string,{execute:(i:object,o:object)=>Promise<any>}>;
+  const missing=await tools2.call_on_whatsapp!.execute({contact:'Trayven',brief:'Ask if he is free.'},options);
+  assert.equal(missing.started,false);
+  assert.match(missing.reason,/don't have a contact named "Trayven"|phone number/i);
+  assert.equal(launches.length,1);
+ }finally{
+  rmSync(join(config.dataDir,'contacts.json'),{force:true});
+  if(added)config.sandbox.allowed.delete(owner);
+ }
 });

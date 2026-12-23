@@ -105,6 +105,8 @@ test('outbound WhatsApp call places the call, captures transcript, summarizes, r
   assert.equal(live?.status,'active');
   assert.match(systemInstruction,/warm, kind, patient and respectful/i);
   assert.match(systemInstruction,/never pretend to be the owner/i);
+  assert.match(systemInstruction,/Speak English on this call/i);
+  assert.match(systemInstruction,/stay strictly in English for the rest of the call/i);
   assert.match(live?.transcript.map(x=>x.text).join(' '),/call him back in ten minutes/);
   const call=rt.getCall()!;call.status='ended';call.emit('stateChange',{status:'active'},{status:'ended'});
   await waitFor(()=>rt.reports.length?true:undefined,'outbound report');
@@ -157,6 +159,7 @@ test('outbound WhatsApp call failure is reported to the owner and marked failed'
   assert.match(reports[0]??'',/texted them/);
   assert.match(JSON.stringify(fallbackRequests[0]),/warm, kind and respectful/i);
   assert.match(JSON.stringify(fallbackRequests[0]),/teachers, tutors, elders/i);
+  assert.match(JSON.stringify(fallbackRequests[0]),/Write in English unless/i);
   assert.deepEqual(rt.contactMessages,[`15551234567@s.whatsapp.net:${generated}`]);
   const record=recentWhatsAppCalls('1').at(-1)!;
   assert.equal(record.status,'failed');
